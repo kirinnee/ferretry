@@ -29,7 +29,7 @@ function world(options: { readonly max?: number; readonly sendAnswer?: () => num
   };
   const clock = fixedClock('2026-12-19T09:00:00.000Z');
   const registry = new WorkerRegistry(options.max);
-  const link = new WorkerLink({ downstream, workerId: 'fy_device_w1', registry, clock, log });
+  const link = new WorkerLink({ downstream, workerId: 'fy_device_w1', relay: true, registry, clock, log });
   const hello = (over: Record<string, unknown> = {}): string =>
     JSON.stringify({
       t: 'hello',

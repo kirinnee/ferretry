@@ -11,6 +11,7 @@
   "exports": {
     "./contract": "./contract/index.ts",
     "./contract/testing": "./contract/testing/index.ts",
+    "./passkey-check": "./daemon/adapters/passkeys/check.ts",
     "./manifest": "./manifest.ts",
     "./daemon": "./daemon/index.ts",
     "./app": "./app/index.ts",

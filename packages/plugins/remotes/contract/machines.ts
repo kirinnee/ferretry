@@ -85,4 +85,5 @@ export function resolveMachine(machines: readonly Machine[], query: string): Mac
 }
 
 /** The one line the owner runs on the new machine. The link is quoted for a POSIX shell, so a `#` or `;` in it is not the shell's. */
-export const installLine = (link: string): string => `fyw register '${link.replaceAll("'", "'\\''")}'`;
+export const installLine = (link: string, yesFrom?: string): string =>
+  `fyw register '${link.replaceAll("'", "'\\''")}'${yesFrom === undefined ? '' : ` --yes-from ${yesFrom}`}`;

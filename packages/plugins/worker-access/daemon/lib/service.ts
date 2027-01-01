@@ -1,0 +1,608 @@
+import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
+import type { AuditActor } from '@ferretry/core-gate/contract';
+import type { Cancel, FerretId } from '@ferretry/kernel/contract';
+import type { CommandWorker } from '@ferretry/plugin-remotes/contract';
+import {
+  type Answered,
+  type AnswerRequest,
+  type AskAnswer,
+  type AskRequest,
+  type CommandsAnswer,
+  EMPTY_LEDGER,
+  type Ledger,
+  type MineAnswer,
+  NO_LASTS_MS,
+  type PressAnswer,
+  type ReachesAnswer,
+  type RunAnswer,
+  type RunRequest,
+  type RunsAnswer,
+  clockTime,
+  commandLine,
+  spanWords,
+  type ViewAnswer,
+  WORKER_AUDIT,
+  type WorkerCard,
+  wordsSeen,
+} from '../../contract/index.ts';
+import type { CommandLog } from './log.ts';
+import type { WorkerAccessPorts } from './ports.ts';
+import { Run, type Runs } from './runs.ts';
+import { holdsPlace, shownWords } from './words.ts';
+
+type Grant = Ledger['grants'][number];
+type Waiting = Ledger['asks'][number];
+type Proof = Parameters<WorkerAccessPorts['commands']['reaches']>[1]['proof'];
+type EndedBy = 'owner' | 'time' | 'ferret' | 'device' | 'worker' | 'restart';
+
+/** How often what may have been missed is looked at again: an end that was not heard, a question that was closed elsewhere. */
+const LOOK_EVERY_MS = 60_000;
+const COMMANDS_PAGE = 50;
+
+const ENDED: Readonly<Record<EndedBy, string>> = {
+  owner: 'The owner ended it.',
+  time: 'Its time was over.',
+  ferret: 'The ferret it was given to has ended.',
+  device: 'The device the yes came from was taken away.',
+  worker: 'The worker computer was taken away.',
+  restart: 'The worker on that computer was started again.',
+};
+
+const refused = (sentence: string) => ({ kind: 'refused', sentence }) as const;
+const line = wordsSeen;
+
+/**
+ * WHO MAY RUN COMMANDS ON WHICH WORKER, as this side knows it.
+ *
+ * THE WORKER HOLDS THE GRANT and makes it from the owner's own signature. What is kept here is a note: with it, each command is asked the one
+ * thing the worker can not know, whether the ferret that sends it is the one the owner said yes to or one that ferret started. A note the
+ * worker knows nothing of opens nothing, and a note taken out ends the grant there.
+ */
+export class WorkerAccess {
+  #ledger: Ledger = EMPTY_LEDGER;
+  /** When each grant ends by the clock that only runs forward. */
+  readonly #forwardEnd = new Map<string, number>();
+  #turn: Promise<unknown> = Promise.resolve();
+  #written: Promise<unknown> = Promise.resolve();
+  #clock: Cancel = () => undefined;
+
+  constructor(
+    private readonly ports: WorkerAccessPorts,
+    private readonly log: CommandLog,
+    readonly runs: Runs,
+  ) {}
+
+  /** Before any worker links: what it is told first is whose grants still run. */
+  async start(): Promise<void> {
+    this.#ledger = await this.ports.ledger.read();
+    for (const grant of this.#ledger.grants)
+      this.#forwardEnd.set(this.#key(grant), this.ports.forwardMs() + grant.until - this.ports.nowMs());
+    this.ports.commands.grantsOn(worker =>
+      this.#ledger.grants
+        .filter(grant => grant.worker === worker && this.#leftMs(grant) > 0)
+        .map(grant => grant.ferret),
+    );
+    this.ports.commands.onOver((worker, ferret) => void this.#workerEnded(worker, ferret));
+    this.#look();
+  }
+
+  // ─── a ferret's side ───────────────────────────────────────────────────────────────────────────────────────────────
+
+  mine(ferret: FerretId): MineAnswer {
+    return {
+      workers: this.#linked().map(worker => {
+        const card = this.#card(worker);
+        const grant = this.#grantFor(ferret, worker.id);
+        if (grant !== undefined) return { ...card, stands: 'may' as const, at: grant.until };
+        if (this.#waiting(ferret, worker.id) !== undefined) return { ...card, stands: 'asked' as const };
+        const no = this.#noFor(ferret, worker.id);
+        return no === undefined
+          ? { ...card, stands: 'not-asked' as const }
+          : { ...card, stands: 'no' as const, at: no.at };
+      }),
+    };
+  }
+
+  async ask(ferret: FerretId, request: AskRequest): Promise<AskAnswer> {
+    return await this.#inTurn(async () => {
+      const worker = this.#find(request.worker);
+      if ('sentence' in worker) return worker;
+      const card = this.#card(worker);
+      const grant = this.#grantFor(ferret, worker.id);
+      // Enough is left of it. A ferret that needs much longer asks, and a yes then sets the new end.
+      if (grant !== undefined && this.#leftMs(grant) * 2 >= request.minutes * 60_000)
+        return { kind: 'may', worker: card, until: grant.until };
+      const open = this.#waiting(ferret, worker.id);
+      if (open !== undefined) return { kind: 'asked', worker: card, ask: open.ask };
+      const no = this.#noFor(ferret, worker.id);
+      if (no !== undefined)
+        return refused(
+          `The owner said no to commands on ${card.name} at ${clockTime(no.at)}. Do it another way, or ask again after ${clockTime(no.at + NO_LASTS_MS)}.`,
+        );
+      const why = line(request.why);
+      const name = ferretInTitle(await this.ports.ferrets.name(ferret));
+      const ask = await this.ports.asks.raise({
+        ferret,
+        once: this.ports.once(),
+        title: `${name} wants to run commands on ${card.name}`,
+        why: `For ${spanWords(request.minutes)}, as the user ${card.user} there. ${name} writes: ${why}`.slice(0, 300),
+        context: [
+          `The computer: ${card.name}, where commands run as the user ${card.user}.`,
+          card.reaches === ''
+            ? 'You have not written what it reaches.'
+            : `What it reaches, in your words: ${card.reaches}`,
+          `For how long: ${spanWords(request.minutes)}`,
+          `${name} writes: ${why}`,
+        ].join('\n'),
+        howToResolve:
+          'Answer on its card, with the passkey for worker computers. If there are no buttons here, reload the page to answer this.',
+      });
+      await this.#save({
+        ...this.#ledger,
+        asks: [
+          ...this.#ledger.asks,
+          { ask, ferret, worker: card, minutes: request.minutes, why, askedAt: this.ports.nowMs() },
+        ],
+      });
+      return { kind: 'asked', worker: card, ask };
+    });
+  }
+
+  async run(ferret: FerretId, request: RunRequest): Promise<RunAnswer> {
+    const known = this.runs.get(request.id);
+    // The same id from the same ferret is its own second try.
+    if (known !== undefined)
+      return known.ferret === ferret
+        ? { kind: 'running', run: known.id, worker: known.worker.name }
+        : refused('That run belongs to another ferret.');
+    const worker = this.#find(request.worker);
+    if ('sentence' in worker) return worker;
+    const { name } = this.#card(worker);
+    const grant = this.#grantFor(ferret, worker.id);
+    if (grant === undefined) return refused(this.#noGrant(ferret, worker.id, name));
+    const command = shownWords(request.argv);
+    const run = new Run(
+      request.id,
+      ferret,
+      grant.ferret,
+      { id: worker.id, name },
+      commandLine(command),
+      this.ports.nowMs(),
+      request.keep === true,
+      { after: this.ports.after, redaction: this.ports.redaction },
+    );
+    // From here on a second try finds this one.
+    this.runs.add(run);
+    const not = async (sentence: string): Promise<RunAnswer> => {
+      this.runs.drop(run);
+      return refused(sentence);
+    };
+    if (holdsPlace([...request.argv, request.dir ?? '']))
+      return await not('No stored secret goes to a worker computer, so ${secret:…} is not filled in there.');
+    const names = await this.#secretsIn([...request.argv, request.dir ?? '']);
+    if (names === undefined) return await not('The stored secrets could not be read, so nothing was sent.');
+    if (names.length > 0)
+      return await not(
+        `That command holds the stored secret ${names.join(', ')}. No stored secret goes to a worker computer.`,
+      );
+    try {
+      await this.log.add(worker.id, {
+        format: 1,
+        line: 'sent',
+        run: run.id,
+        at: run.at,
+        ferret,
+        ferretName: await this.ports.ferrets.name(ferret),
+        grant: grant.ferret,
+        command,
+        ...(request.dir === undefined ? {} : { dir: request.dir }),
+      });
+    } catch (error) {
+      this.ports.warn(`a command for a worker could not be written down: ${String(error)}`);
+      return await not('The command could not be written down, so it was not sent.');
+    }
+    const sent = this.ports.commands.run(
+      worker.id,
+      {
+        id: run.id,
+        ferret: grant.ferret,
+        argv: request.argv,
+        ...(request.dir === undefined ? {} : { dir: request.dir }),
+      },
+      { output: (fd, bytes) => run.output(fd, bytes) },
+      // The last look, with nothing between it and the sending.
+      () => this.#grantFor(ferret, worker.id) !== undefined,
+    );
+    run.runs(sent, end => {
+      this.runs.over(run);
+      void this.log
+        .add(worker.id, { format: 1, line: 'over', run: run.id, at: this.ports.nowMs(), end })
+        .catch(error => this.ports.warn(`the end of a command could not be written down: ${String(error)}`));
+    });
+    void this.#inTurn(async () => {
+      await this.#save({
+        ...this.#ledger,
+        grants: this.#ledger.grants.map(each =>
+          this.#key(each) === this.#key(grant) ? { ...each, commands: each.commands + 1 } : each,
+        ),
+      });
+    });
+    return { kind: 'running', run: run.id, worker: name };
+  }
+
+  /** A run that `ferret` may read or stop: its own, or one of a ferret it started. */
+  runOf(ferret: FerretId, id: string): Run | undefined {
+    const run = this.runs.get(id);
+    return run !== undefined && this.ports.ferrets.belongs(ferret, run.ferret) ? run : undefined;
+  }
+
+  runsOf(ferret: FerretId): RunsAnswer {
+    return {
+      runs: this.runs
+        .all()
+        .filter(run => this.ports.ferrets.belongs(ferret, run.ferret))
+        .map(run => ({
+          run: run.id,
+          worker: run.worker.name,
+          command: run.command,
+          at: run.at,
+          over: run.end !== undefined,
+        })),
+    };
+  }
+
+  // ─── the owner's side ──────────────────────────────────────────────────────────────────────────────────────────────
+
+  async view(): Promise<ViewAnswer> {
+    const workers = this.#linked();
+    const names = new Map<string, string>();
+    for (const { ferret } of [...this.#ledger.asks, ...this.#ledger.grants])
+      if (!names.has(ferret)) names.set(ferret, await this.ports.ferrets.name(ferret));
+    return {
+      workers: workers.map(worker => this.#card(worker)),
+      asks: this.#ledger.asks.map(({ worker, ...ask }) => {
+        const now = workers.find(({ id }) => id === worker.id);
+        return {
+          ...ask,
+          ferretName: names.get(ask.ferret) as string,
+          worker: now === undefined ? worker : this.#card(now),
+          connected: now !== undefined,
+        };
+      }),
+      grants: this.#ledger.grants
+        .filter(grant => this.#leftMs(grant) > 0)
+        .map(({ by: _by, commands: _commands, ...grant }) => ({
+          ...grant,
+          ferretName: names.get(grant.ferret) as string,
+        })),
+    };
+  }
+
+  async commandsOn(worker: string, before?: string): Promise<CommandsAnswer> {
+    return await this.log.rows(worker, COMMANDS_PAGE, before);
+  }
+
+  /** A press on a card: the worker draws a number for it. */
+  async askPress(ask: string, press: string): Promise<PressAnswer> {
+    const open = this.#ledger.asks.find(each => each.ask === ask);
+    return open === undefined ? refused('This was answered already.') : await this.workerPress(open.worker.id, press);
+  }
+
+  async workerPress(worker: string, press: string): Promise<PressAnswer> {
+    const said = await this.ports.commands.number(worker, press);
+    if (said.kind !== 'ok') return refused(said.sentence);
+    const { number, name, user, reaches } = said;
+    // As the worker says them, sign for sign: these are the words the page shows and has signed.
+    return { kind: 'number', number, worker: { id: worker, name, user, reaches } as WorkerCard };
+  }
+
+  async answer(ask: string, answer: AnswerRequest, actor: AuditActor): Promise<Answered> {
+    return await this.#inTurn(async () => {
+      const open = this.#ledger.asks.find(each => each.ask === ask);
+      if (open === undefined) return { kind: 'gone' };
+      if (answer.say === 'no') {
+        await this.#no(open, actor);
+        await this.ports.asks.close(ask, 'refused', 'You said no.');
+        return { kind: 'no' };
+      }
+      const { press, minutes, proof } = answer;
+      const { ferret, why, worker } = open;
+      const said = await this.ports.commands.yes(worker.id, { press, ferret, minutes, why, proof });
+      if (said.kind !== 'ok') {
+        // No answer came: it may hold one all the same, and this side knows nothing of it.
+        if (said.kind === 'lost' && this.#grantOf(ferret, worker.id) === undefined)
+          this.ports.commands.over(worker.id, ferret);
+        return refused(said.sentence);
+      }
+      const now = this.ports.nowMs();
+      const lasts = Math.min(said.leftMs, minutes * 60_000);
+      const older = this.#grantOf(ferret, worker.id);
+      const grant: Grant = {
+        ferret,
+        worker: worker.id,
+        workerName: worker.name,
+        why,
+        since: older?.since ?? now,
+        until: now + lasts,
+        commands: older?.commands ?? 0,
+        ...(actor.kind === 'device' && actor.deviceId !== undefined
+          ? { by: actor.deviceId as Grant['by'] & string }
+          : {}),
+      };
+      this.#forwardEnd.set(this.#key(grant), this.ports.forwardMs() + lasts);
+      await this.#save({
+        ...this.#ledger,
+        asks: this.#ledger.asks.filter(each => each !== open),
+        grants: [...this.#ledger.grants.filter(each => each !== older), grant],
+        nos: this.#ledger.nos.filter(no => no.ferret !== ferret || no.worker !== worker.id),
+      });
+      this.#look();
+      await this.#secure({
+        event: WORKER_AUDIT.allowed,
+        actor,
+        subject: worker.name,
+        outcome: 'succeeded',
+        detail: { ferret, worker: worker.id, minutes },
+      });
+      await this.ports.asks.close(ask, 'approved', `You said yes, until ${clockTime(grant.until)}.`);
+      await this.#tell(
+        ferret,
+        `The owner said yes: you, and the ferrets you start, may run commands on ${line(worker.name)} until ${clockTime(grant.until)}. ` +
+          `fy remote run ${line(worker.name)} -- <command>`,
+      );
+      return { kind: 'allowed', until: grant.until };
+    });
+  }
+
+  async reaches(
+    worker: string,
+    change: { readonly press: string; readonly next: string; readonly proof: Proof },
+  ): Promise<ReachesAnswer> {
+    const said = await this.ports.commands.reaches(worker, change);
+    if (said.kind !== 'ok') return refused(said.sentence);
+    this.ports.changed();
+    return { kind: 'kept' };
+  }
+
+  /** The owner takes a yes back. It needs no passkey: it only takes away. */
+  async endFor(worker: string, ferret: string, actor: AuditActor): Promise<boolean> {
+    return await this.#inTurn(async () => {
+      const grant = this.#grantOf(ferret, worker);
+      if (grant === undefined) return false;
+      await this.#end(grant, 'owner', actor);
+      return true;
+    });
+  }
+
+  // ─── what ends it ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /** A paired device was taken away: a worker with all it had, or a phone with the yeses it gave. */
+  async deviceGone(device: string): Promise<void> {
+    await this.#inTurn(async () => {
+      for (const grant of this.#ledger.grants)
+        if (grant.worker === device) await this.#end(grant, 'worker');
+        else if (grant.by === device) await this.#end(grant, 'device');
+      for (const ask of this.#ledger.asks)
+        if (ask.worker.id === device) await this.#withdraw(ask, 'That computer was taken away.');
+    });
+  }
+
+  async ferretChanged(ferret: string): Promise<void> {
+    const concerned = [...this.#ledger.asks, ...this.#ledger.grants].some(each => each.ferret === ferret);
+    if (!concerned) return;
+    // Its crash, a restart and a move onto another login are no end: it comes back and goes on.
+    if ((await this.ports.ferrets.stands(ferret as FerretId)) === 'here') return;
+    await this.#inTurn(async () => {
+      for (const grant of this.#ledger.grants) if (grant.ferret === ferret) await this.#end(grant, 'ferret');
+      for (const ask of this.#ledger.asks)
+        if (ask.ferret === ferret) await this.#withdraw(ask, 'The ferret that asked has ended.');
+    });
+  }
+
+  /** Some question changed: one of ours that is closed there, and not by us, was put away without a yes. */
+  async asksChanged(ask?: string): Promise<void> {
+    for (const open of this.#ledger.asks) {
+      if (ask !== undefined && ask !== open.ask) continue;
+      if (await this.ports.asks.open(open.ask)) continue;
+      await this.#inTurn(async () => {
+        if (this.#ledger.asks.includes(open)) await this.#no(open);
+      });
+    }
+  }
+
+  async #workerEnded(worker: string, ferret: string): Promise<void> {
+    await this.#inTurn(async () => {
+      const grant = this.#grantOf(ferret, worker);
+      // The worker's clock may be a moment ahead of this one.
+      if (grant !== undefined) await this.#end(grant, this.#leftMs(grant) > 5_000 ? 'restart' : 'time');
+    });
+  }
+
+  /** Ends what is over now, and wakes again when the next one is. */
+  #look(): void {
+    this.#clock();
+    const next = Math.min(LOOK_EVERY_MS, ...this.#ledger.grants.map(grant => Math.max(0, this.#leftMs(grant))));
+    this.#clock = this.ports.after(next, () => {
+      void (async () => {
+        await this.#inTurn(async () => {
+          for (const grant of this.#ledger.grants) if (this.#leftMs(grant) <= 0) await this.#end(grant, 'time');
+        });
+        for (const ferret of new Set([...this.#ledger.asks, ...this.#ledger.grants].map(each => each.ferret)))
+          await this.ferretChanged(ferret);
+        await this.asksChanged();
+      })()
+        .catch(error => this.ports.warn(`the grants on worker computers could not be looked at: ${String(error)}`))
+        .finally(() => this.#look());
+    });
+  }
+
+  async #end(grant: Grant, by: EndedBy, actor?: AuditActor): Promise<void> {
+    const key = this.#key(grant);
+    for (const run of this.runs.all())
+      if (run.worker.id === grant.worker && run.grant === grant.ferret) run.endsBecause(ENDED[by]);
+    this.#ledger = { ...this.#ledger, grants: this.#ledger.grants.filter(each => this.#key(each) !== key) };
+    this.#forwardEnd.delete(key);
+    // First what runs there, then the paper. Away, the worker hears at its next link that this one is not named any more.
+    this.ports.commands.over(grant.worker, grant.ferret);
+    await this.#save(this.#ledger);
+    await this.#secure({
+      event: WORKER_AUDIT.ended,
+      ...(actor === undefined ? {} : { actor }),
+      subject: grant.workerName,
+      outcome: 'succeeded',
+      detail: { ferret: grant.ferret, worker: grant.worker, commands: grant.commands, reason: ENDED[by] },
+    });
+    if (by !== 'time' && by !== 'ferret')
+      await this.#tell(
+        grant.ferret,
+        `You may not run commands on ${line(grant.workerName)} any more. ${ENDED[by]}${by === 'restart' ? ' Ask anew if you still need it.' : ''}`,
+      );
+  }
+
+  async #no(ask: Waiting, actor?: AuditActor): Promise<void> {
+    const at = this.ports.nowMs();
+    await this.#save({
+      ...this.#ledger,
+      asks: this.#ledger.asks.filter(each => each !== ask),
+      nos: [
+        ...this.#ledger.nos.filter(no => no.at + NO_LASTS_MS > at),
+        { ferret: ask.ferret, worker: ask.worker.id, at },
+      ],
+    });
+    await this.#secure({
+      event: WORKER_AUDIT.refused,
+      ...(actor === undefined ? {} : { actor }),
+      subject: ask.worker.name,
+      outcome: 'refused',
+      detail: { ferret: ask.ferret, worker: ask.worker.id },
+    });
+    await this.#tell(
+      ask.ferret,
+      `The owner said no to commands on ${line(ask.worker.name)}. Do it another way, or say what you can not do.`,
+    );
+  }
+
+  async #withdraw(ask: Waiting, note: string): Promise<void> {
+    await this.#save({ ...this.#ledger, asks: this.#ledger.asks.filter(each => each !== ask) });
+    await this.ports.asks.close(ask.ask, 'withdrawn', note);
+  }
+
+  // ─── small things ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+  readonly #key = (grant: Pick<Grant, 'ferret' | 'worker'>): string => `${grant.worker} ${grant.ferret}`;
+
+  /** By the earlier of two clocks: one can be put back, the other stands still while the computer sleeps. */
+  #leftMs(grant: Grant): number {
+    const forward = this.#forwardEnd.get(this.#key(grant)) ?? 0;
+    return Math.min(grant.until - this.ports.nowMs(), forward - this.ports.forwardMs());
+  }
+
+  #grantOf(ferret: string, worker: string): Grant | undefined {
+    return this.#ledger.grants.find(grant => grant.ferret === ferret && grant.worker === worker);
+  }
+
+  /** The grant a ferret runs under on a worker: its own, or that of a ferret above it. Asked at every command; the longest one counts. */
+  #grantFor(ferret: FerretId, worker: string): Grant | undefined {
+    return this.#ledger.grants
+      .filter(
+        grant => grant.worker === worker && this.#leftMs(grant) > 0 && this.ports.ferrets.belongs(grant.ferret, ferret),
+      )
+      .sort((a, b) => Number(b.ferret === ferret) - Number(a.ferret === ferret) || b.until - a.until)[0];
+  }
+
+  #waiting(ferret: FerretId, worker: string): Waiting | undefined {
+    return this.#ledger.asks.find(ask => ask.ferret === ferret && ask.worker.id === worker);
+  }
+
+  /** A No stands for the ferret that asked and for the ones it started. */
+  #noFor(ferret: FerretId, worker: string): Ledger['nos'][number] | undefined {
+    return this.#ledger.nos.find(
+      no =>
+        no.worker === worker &&
+        no.at + NO_LASTS_MS > this.ports.nowMs() &&
+        this.ports.ferrets.belongs(no.ferret, ferret),
+    );
+  }
+
+  #noGrant(ferret: FerretId, worker: string, name: string): string {
+    if (this.#waiting(ferret, worker) !== undefined)
+      return `The owner has not answered yet whether you may run commands on ${name}. You are told when they have.`;
+    const no = this.#noFor(ferret, worker);
+    if (no !== undefined) return `The owner said no to commands on ${name} at ${clockTime(no.at)}.`;
+    return `You may not run commands on ${name}. Ask the owner: fy remote ask ${name} --for 4h --why "<what you need it for>"`;
+  }
+
+  #linked(): readonly CommandWorker[] {
+    return this.ports.commands.workers().filter(worker => worker.relay);
+  }
+
+  readonly #card = ({ id, name, user, reaches }: CommandWorker): WorkerCard => ({
+    id: id as WorkerCard['id'],
+    name: line(name),
+    user: line(user),
+    reaches: line(reaches),
+  });
+
+  /** A linked worker by its device id, or by its name when exactly one has it. */
+  #find(reference: string): CommandWorker | ReturnType<typeof refused> {
+    const linked = this.#linked();
+    const wanted = reference.trim().toLowerCase();
+    const found = linked.filter(({ id, name }) => id === reference || line(name).toLowerCase() === wanted);
+    if (found.length === 1) return found[0] as CommandWorker;
+    if (found.length > 1)
+      return refused(
+        `More than one computer is called ${reference}. Name it by its id: ${found.map(({ id }) => id).join(', ')}.`,
+      );
+    const direct = this.ports.commands
+      .workers()
+      .some(({ id, name, relay }) => !relay && (id === reference || line(name).toLowerCase() === wanted));
+    if (direct) return refused(`${reference} did not come through the relay, and commands are sent on no other link.`);
+    return refused(
+      linked.length === 0
+        ? 'No worker computer that takes commands is connected.'
+        : `No worker computer called ${reference} is connected. Connected: ${linked.map(({ name }) => line(name)).join(', ')}.`,
+    );
+  }
+
+  /** The names of the stored secrets that stand in these words; `undefined` when that can not be said. */
+  async #secretsIn(words: readonly string[]): Promise<readonly string[] | undefined> {
+    try {
+      return await this.ports.redaction(
+        async scope => await scope.secretNamesIn?.(new TextEncoder().encode(words.join('\n'))),
+      );
+    } catch {
+      return undefined;
+    }
+  }
+
+  async #tell(ferret: string, text: string): Promise<void> {
+    await this.ports.asks
+      .tell(ferret as FerretId, text, this.ports.once())
+      .catch(error => this.ports.warn(`a ferret could not be told about its worker computer: ${String(error)}`));
+  }
+
+  async #secure(entry: Parameters<WorkerAccessPorts['security']>[0]): Promise<void> {
+    await this.ports
+      .security({ ...entry, subject: line(entry.subject).slice(0, 160) || 'a worker computer' })
+      .catch(error => this.ports.warn(`the security log could not be written: ${String(error)}`));
+  }
+
+  /** What is in memory counts at once; the file follows in order. A file that can not be written is said and changes nothing that runs. */
+  async #save(ledger: Ledger): Promise<void> {
+    this.#ledger = ledger;
+    this.#written = this.#written
+      .then(() => this.ports.ledger.write(ledger))
+      .catch(error => {
+        this.ports.warn(`the grants on worker computers could not be written: ${String(error)}`);
+      });
+    await this.#written;
+    this.ports.changed();
+  }
+
+  /** One change at a time, so two presses never make two grants or two questions. */
+  async #inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const mine = this.#turn.then(work, work);
+    this.#turn = mine.catch(() => undefined);
+    return await mine;
+  }
+}

@@ -1,9 +1,10 @@
 import { jsonResponse } from '@ferretry/kernel/contract';
-import { implementDaemon } from '@ferretry/kernel/manifest';
+import { implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import { LINK_CLOSES, RemotesAnswerSchema } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { acceptLink } from './lib/accept.ts';
 import { RemoteChannels } from './lib/channels.ts';
+import { RemoteCommands } from './lib/commands.ts';
 import { WorkerRegistry } from './lib/registry.ts';
 import { remotesApi } from './lib/port.ts';
 
@@ -18,6 +19,7 @@ export default implementDaemon(manifest, {
   build({ kernel }) {
     const registry = new WorkerRegistry();
     const channels = new RemoteChannels(registry, kernel.clock, kernel.log.child('remotes'));
+    const commands = new RemoteCommands(registry, kernel.clock, kernel.log.child('remotes'));
     return {
       routes: {
         'GET /v1/remotes': async () => jsonResponse(RemotesAnswerSchema.parse({ workers: registry.list() })),
@@ -25,7 +27,12 @@ export default implementDaemon(manifest, {
       sockets: {
         'GET /v1/remotes/link': acceptLink({ registry, clock: kernel.clock, log: kernel.log.child('remotes') }),
       },
-      provides: { remotes: remotesApi(registry, channels) },
+      provides: {
+        // Commands are lent to the one plugin that holds the grants: no other plugin can send one, by mistake or otherwise.
+        remotes: perNeeder(needer =>
+          needer.id === 'worker-access' ? remotesApi(registry, channels, commands) : remotesApi(registry, channels),
+        ),
+      },
       subscribers: {
         // The session layer ends a revoked device's sessions itself; this is the plugin's own end of it, so a link
         // (and, later, its tabs) is gone the moment the record is, whatever order the two hear it in.
