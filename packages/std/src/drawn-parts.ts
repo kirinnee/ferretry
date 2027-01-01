@@ -57,8 +57,8 @@ export const closesBox = (line: string): boolean => /^:::[ \t]*$/u.test(line);
 
 /**
  * A DRAWING IN A LANGUAGE THAT IS NO LONGER DRAWN, found in a text a ferret writes. A ferret that started before its teaching changed goes on writing it,
- * and the person then reads code. So the ferret is told in the answer to its command (`packages/cli/src/lib/old-drawings-line.ts`), and once with a next
- * message when it wrote one in its chat (`packages/plugins/conversation/daemon/turns/lib/old-drawings.ts`).
+ * and the person then reads code. So the ferret is told in the answer to its command (`packages/cli/src/lib/old-drawings-line.ts`; for a design's folder, which
+ * Board reads itself, `packages/plugins/board/cli/lib/design-folder.ts`), and once with a next message when it wrote one in its chat (`packages/plugins/conversation/daemon/turns/lib/old-drawings.ts`).
  *
  * ONLY A FENCE COUNTS. A text that talks about Mermaid, in a sentence, in `a code span` or in an example inside a longer fence, holds no drawing.
  */
@@ -86,4 +86,16 @@ export function oldDrawings(text: string): readonly string[] {
     } else if (run[0] === open[0] && run.length >= open.length && word === '' && rest.trim() === '') open = undefined;
   }
   return [...found];
+}
+
+/** The one line that says it of these texts, with what to write instead; nothing when none of them holds such a drawing. */
+export function oldDrawingsLine(texts: readonly string[]): string | undefined {
+  const names = [...new Set(texts.flatMap(oldDrawings))];
+  if (names.length === 0) return undefined;
+  const parts = names.includes('fy-render')
+    ? 'graph, sequence, state, chart or interactive'
+    : 'graph, sequence, state or chart';
+  return names.length === 1
+    ? `${names[0]} shows as code here. Write it as ${parts}.`
+    : `${names.join(' and ')} show as code here. Write them as ${parts}.`;
 }

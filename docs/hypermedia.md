@@ -33,7 +33,9 @@ chart and an animation to the same numbers (`PART_LIMITS` in `contract/durian-fe
 is past that, is the code it is, that one alone. An `svg` fence, which Durian refuses,
 and a `codewalk`, which reads the files of a repository, are the code they are, and so are a `mermaid` and an `fy-render` fence, which older texts hold; a formula in
 dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are
-(`@ferretry/std/drawn-parts`; a test fails when a release adds a part nobody decided about). The [`interactive`](#the-interactive-part) part is the one
+(`@ferretry/std/drawn-parts`; a test fails when a release adds a part nobody decided about). A ferret that writes one of the two old fences is told what to
+write instead: in the answer of the command that took its item, task, spec, design, plan, comment or topic, which keeps the text as it is
+(`packages/cli/src/lib/old-drawings-line.ts`), and once in its chat ([a note that goes with the next message](message-delivery.md#a-note-that-goes-with-the-next-message)). The [`interactive`](#the-interactive-part) part is the one
 whose code runs. A `references` fence is a list of sources **only when
 the same text cites one of its ids** (`[@smith2020]`); otherwise both stay as written (`contract/cited-references.ts`). And a message over the
 pre-parse limits (5,000 link openers or 10,000 runs of `*`, `_` or `~` in the WHOLE message, code blocks included) is not parsed at all: it is

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { oldDrawings } from '../../src/drawn-parts.ts';
+import { oldDrawings, oldDrawingsLine } from '../../src/drawn-parts.ts';
 
 const F = '`'.repeat(3);
 
@@ -30,4 +30,16 @@ describe('a drawing in a language that is no longer drawn', () => {
   ])('is not found in %s', (_where, text) => {
     expect(oldDrawings(text)).toEqual([]);
   });
+});
+
+test('the one line names each language once, and says what to write instead', () => {
+  const mermaid = `${F}mermaid\nA\n${F}`;
+  const render = `${F}fy-render\ntype: svg\n${F}`;
+  expect(oldDrawingsLine(['words', mermaid, mermaid])).toBe(
+    'Mermaid shows as code here. Write it as graph, sequence, state or chart.',
+  );
+  expect(oldDrawingsLine([mermaid, render])).toBe(
+    'Mermaid and fy-render show as code here. Write them as graph, sequence, state, chart or interactive.',
+  );
+  expect(oldDrawingsLine(['words'])).toBeUndefined();
 });

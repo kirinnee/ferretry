@@ -457,7 +457,7 @@ async function runPluginVerb(
   const attended =
     io.isTty && world.stderrIsTty !== false && !optionOn(invocation, 'json') && !inPane(world.environment);
   const prompt = attended ? world.prompt : undefined;
-  const written = new WrittenTexts();
+  const written = new WrittenTexts(plugin.id);
   const built = half.build({
     manifest,
     // The client opens lazily: a verb that never calls the daemon never reads a credential.
@@ -485,11 +485,8 @@ async function runPluginVerb(
       `${plugin.facts.title} declares "${entry.line}" but its ${identity.binary} half implements none`,
     );
   const code = await handler(invocation);
-  // Said to a ferret alone, and never by the command whose work is to say it.
-  const line =
-    code === EXIT.ok && inPane(world.environment) && entry.line !== 'render check'
-      ? written.line(invocation)
-      : undefined;
+  // Said to a ferret alone: a person sees the page itself.
+  const line = code === EXIT.ok && inPane(world.environment) ? written.line(invocation) : undefined;
   if (line !== undefined) io.err(`${line}\n`);
   return code;
 }

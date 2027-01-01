@@ -197,11 +197,20 @@ describe('the context every plugin cli half is handed', () => {
     const OLD = `${F}mermaid\nA-->B\n${F}`;
     const LINE = 'Mermaid shows as code here. Write it as graph, sequence, state or chart.\n';
     /** One verb that reads the file it is given, or stdin, and ends with the code it is told. */
-    const writes = async (words: readonly string[], text: string, inFerret = true, code = 0) => {
+    const writes = async (words: readonly string[], text: string, inFerret = true, code = 0, id = 'topics') => {
+      const manifest = definePlugin({
+        id,
+        title: 'Writer',
+        version: '5.0.0',
+        api: 5,
+        core: false,
+        kinds: ['command'],
+        actions: { routes: [], cli: [verb('probe')] },
+      });
       const half = entry(
-        probeManifest,
-        'h-probe',
-        implementCli(probeManifest, {
+        manifest,
+        'h-writer',
+        implementCli(manifest, {
           build: (ctx: CliContext<Manifest>) => ({
             verbs: {
               probe: async (invocation: { args: readonly string[] }) => {
@@ -215,7 +224,7 @@ describe('the context every plugin cli half is handed', () => {
       );
       const made = fakeWorld({
         registry: registryOf(half),
-        inventory: inventoryOf({ id: 'probe', contract: 'h-probe' }),
+        inventory: inventoryOf({ id, contract: 'h-writer' }),
         environment: inFerret ? { FY_SESSION_ID: 'f1' } : {},
         host: createPluginHost({
           home: '/h',
@@ -243,6 +252,10 @@ describe('the context every plugin cli half is handed', () => {
       should((await writes(['-'], 'Mermaid is gone: `mermaid` shows as code.')).err).equal('');
       should((await writes(['-'], OLD, false)).err).equal('');
       should((await writes(['-'], OLD, true, 1)).err).equal('');
+    });
+
+    it('should say nothing of a text that goes elsewhere: GitHub draws Mermaid itself', async () => {
+      should((await writes(['-'], OLD, true, 0, 'git-accounts')).err).equal('');
     });
   });
 
