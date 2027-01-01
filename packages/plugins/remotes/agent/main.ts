@@ -363,6 +363,12 @@ async function run(argv: readonly string[], env: Env): Promise<number> {
   return command === '--help' || command === 'help' ? 0 : 64;
 }
 
+/**
+ * How long the program may stand after its last word. Everything is ended or being ended by then: what ran under a yes has five seconds before it is
+ * killed, and the keeper goes on with the rest. Only a line whose other side never says good-bye would hold it longer.
+ */
+const GONE_AFTER_MS = 6_000;
+
 try {
   const refusal = secretMemoryRefusal();
   if (refusal !== undefined) throw new InstallRefusal(refusal);
@@ -374,3 +380,4 @@ try {
   // An unusable key file or a refused setting is final (no service manager should restart into the same sentence); a bug restarts.
   process.exitCode = reason instanceof KeyFileError || reason instanceof InstallRefusal ? EXIT_FINAL : 1;
 }
+setTimeout(() => process.exit(), GONE_AFTER_MS).unref();
