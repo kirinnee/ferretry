@@ -141,7 +141,7 @@ export const scrollVerdict = (
   const movedUp = metrics.scrollTop < memory.lastScrollTop - 1;
   const resized =
     metrics.scrollHeight < memory.scrollHeight - 1 || Math.abs(metrics.clientHeight - memory.clientHeight) > 1;
-  if (movedUp && state.byReader && (state.turnedUp === true || !resized) && state.following) return 'detach';
+  if (movedUp && state.byReader && !resized && state.following) return 'detach';
   if (!movedUp && !state.following && gapFromBottom(metrics) <= TRANSCRIPT_REENGAGE_PX) return 'reengage';
   return 'stay';
 };
