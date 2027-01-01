@@ -393,6 +393,25 @@ const listAtLeft = async (page: Page, what: string): Promise<void> => {
   expect(free, `its search box is free, ${what}`).toBe(true);
 };
 
+test('a finger on a tab of a just opened item never lands beside it: what is heard of later stands behind', async () => {
+  const itemUrl = await itemAddress();
+  const page = windows.at(-1)?.page;
+  if (page === undefined) throw new Error('no window');
+  const tab = (name: string) => page.locator('[data-item-tab]').filter({ hasText: name });
+  for (let n = 1; n <= 20; n += 1) {
+    await page.goto('about:blank');
+    await page.goto(itemUrl);
+    await tab('Design').waitFor({ timeout: 90_000 });
+    const box = await tab('Design').boundingBox();
+    await page.mouse.move((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2);
+    await page.mouse.down();
+    await tab('Discovery').waitFor({ timeout: 90_000 });
+    await page.mouse.up();
+    await tab('Design').and(page.locator('[aria-selected="true"]')).waitFor({ timeout: 5_000 });
+    expect((await tab('Design').boundingBox())?.x, `opening ${n}: the tab stands where it stood`).toBe(box?.x ?? -1);
+  }
+});
+
 test('in its item the answers stay in sight while the pages are read', async () => {
   const itemUrl = await itemAddress();
   for (const { page } of windows) {
@@ -406,16 +425,31 @@ test('in its item the answers stay in sight while the pages are read', async () 
     // What the task has to read stands in the item by itself; it opens on "Now", and Approve can be pressed there.
     const tabs = page.locator('[data-item-tab]');
     await tabs.filter({ hasText: 'Discovery' }).waitFor({ timeout: 90_000 });
-    expect((await tabs.allInnerTexts()).slice(0, 3)).toEqual(['Now', 'Discovery', 'Design']);
+    expect((await tabs.allInnerTexts()).slice(0, 3)).toEqual(['Now', 'Design', 'Discovery']);
     expect(await tabs.nth(0).getAttribute('aria-selected')).toBe('true');
     await answers.and(page.locator(':enabled')).waitFor({ timeout: 15_000 });
-    await tabs.nth(2).click();
-    await tabs.nth(2).and(page.locator('[aria-selected="true"]')).waitFor({ timeout: 15_000 });
-    await tabs.nth(2).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
-    expect(await tabs.nth(2).isVisible(), 'the tabs are on the screen').toBe(true);
+    await tabs.nth(1).click();
+    await tabs.nth(1).and(page.locator('[aria-selected="true"]')).waitFor({ timeout: 15_000 });
+    await tabs.nth(1).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
+    expect(await tabs.nth(1).isVisible(), 'the tabs are on the screen').toBe(true);
     for (const colorScheme of ['dark', 'light'] as const) {
       await page.emulateMedia({ colorScheme });
       await shot(page, `item-tabs-${width}-${colorScheme}`);
+    }
+    // One row over the design: its version, and at the end the two icons, each free to press.
+    const middle = async (what: string): Promise<number> => {
+      const box = await page.locator(what).first().boundingBox();
+      return (box?.y ?? -999) + (box?.height ?? 0) / 2;
+    };
+    const row = await middle('.fy-work-doc__head .kt-badge');
+    for (const icon of ['[data-open-task]', '[data-item-full]']) {
+      expect(Math.abs((await middle(icon)) - row), `${icon} in the row of the version at ${width}`).toBeLessThan(8);
+      expect(await page.locator(icon).innerText(), `${icon} is an icon`).toBe('');
+      const pressable = await page.locator(icon).evaluate(button => {
+        const { x, y, width: wide, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(x + wide / 2, y + height / 2));
+      });
+      expect(pressable, `${icon} takes a press at ${width}`).toBe(true);
     }
     const approve = page.locator('[data-answer="approve"]');
     expect(await approve.count(), 'Approve stands once').toBe(1);
@@ -560,7 +594,7 @@ test('a comment stands at its words, is sent and answered, and a second window w
   await shot(phone, 'comment-kept-390');
   // The same comments stand in the item, and one is written there: nobody has to leave it.
   await phone.goto(await itemAddress());
-  await phone.locator('[data-item-tab]').nth(2).click({ timeout: 90_000 });
+  await phone.locator('[data-item-tab]').nth(1).click({ timeout: 90_000 });
   await phone.locator('[data-comment-add]').click();
   await box(phone).fill('Who carries the water?');
   await done(phone, 'Keep').click();
@@ -668,7 +702,8 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     };
     await page.goto(asks);
     await tab('Plans').waitFor({ timeout: 90_000 });
-    expect(await tabs.allInnerTexts()).toEqual(all);
+    // The one the yes is for stands before the others.
+    expect(await tabs.allInnerTexts()).toEqual(['Now', 'Spec', 'From discovery', 'Design', 'Plans']);
     expect(await tab('Now').getAttribute('aria-selected')).toBe('true');
     const approve = page.locator('[data-answer="approve"]');
     await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });

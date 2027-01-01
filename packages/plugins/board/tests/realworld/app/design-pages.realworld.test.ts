@@ -197,4 +197,55 @@ describe('a document of several pages', () => {
         expect(run.errors).toEqual([]);
       });
   });
+
+  it('has its version and its title on one line; in a narrow view a title that does not fit gives way', async () => {
+    for (const [width, title] of [
+      [732, 'visible'],
+      [390, 'hidden'],
+    ] as const)
+      await scene.open({ width, scheme: 'light' }, async (page, run) => {
+        await run.goto('/?theme=studio-light&open=when');
+        await page.waitForSelector('.fy-work-doc__text .fy-hm h2');
+        await settled(page);
+        const seen = await page.evaluate(() => {
+          const box = (what: string): DOMRect => (document.querySelector(what) as HTMLElement).getBoundingClientRect();
+          const middle = (what: string): number => box(what).y + box(what).height / 2;
+          return {
+            title: getComputedStyle(document.querySelector('.fy-work-doc__title') as HTMLElement).visibility,
+            apart: Math.round(Math.abs(middle('.fy-work-state .kt-badge') - middle('.fy-work-doc__title'))),
+          };
+        });
+        expect(seen.title, `at ${String(width)}`).toBe(title);
+        expect(seen.apart, 'px between the middles of the two').toBeLessThanOrEqual(4);
+      });
+  });
+
+  it('keeps 640px for its text: until then the list of pages is behind the menu button, and comments stay beside the text before the list does', async () => {
+    // The fixture leaves 32px of the window beside the document.
+    for (const [width, more, list, comments] of [
+      [879, '', false, false],
+      [880, '', true, false],
+      [1000, '&comments=1', false, true],
+      [1170, '&comments=1', true, true],
+    ] as const)
+      await scene.open({ width: width + 32, scheme: 'light' }, async (page, run) => {
+        await run.goto(`/?theme=studio-light&open=when${more}`);
+        await page.waitForSelector('.fy-work-doc__text .fy-hm h2');
+        await settled(page);
+        const seen = await page.evaluate(() => {
+          const shown = (what: string): DOMRect | undefined =>
+            [...document.querySelectorAll(what)].find(each => each.getClientRects().length > 0)?.getBoundingClientRect();
+          return {
+            list: shown('nav.fy-work-doc__pages') !== undefined,
+            menu: shown('.fy-work-doc__menu') !== undefined,
+            comments: shown('.fy-work-doc__beside') !== undefined,
+            text: Math.round(shown('.fy-work-doc__text')?.width ?? 0),
+            side: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          };
+        });
+        expect(seen, `at ${String(width)}${more}`).toMatchObject({ list, menu: !list, comments, side: 0 });
+        if (more === '') expect(seen.text, `the text at ${String(width)}`).toBeGreaterThanOrEqual(640);
+        expect(run.errors).toEqual([]);
+      });
+  });
 });
