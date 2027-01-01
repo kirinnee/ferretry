@@ -1,0 +1,138 @@
+/** An opening draws the newest pieces of a chat and the older ones behind them; the line a person reads stays where it is meanwhile. */
+import { afterEach, expect, test } from 'bun:test';
+import { interact, mount, must, type Mounted } from '@ferretry/app/testing';
+import { Transcript } from '../../../../app/chat/transcript.tsx';
+import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
+import { pageClock } from '../../../support/app/page-clock.ts';
+
+const clock = pageClock();
+const realRect = globalThis.Element?.prototype.getBoundingClientRect;
+let view: Mounted | undefined;
+afterEach(async () => {
+  await view?.unmount();
+  view = undefined;
+  if (realRect !== undefined) globalThis.Element.prototype.getBoundingClientRect = realRect;
+});
+
+const rows = (length: number): TranscriptEntry[] =>
+  Array.from({ length }, (_, index) => ({
+    id: `r${index}`,
+    kind: 'user',
+    text: `Invented ${index}.`,
+    records: [`r${index}`],
+  }));
+const drawn = (): number => must(view, 'the chat').container.querySelectorAll('[data-transcript-kind]').length;
+const log = (): HTMLElement =>
+  must(view?.container.querySelector<HTMLElement>('.fy-transcript') ?? undefined, 'the scroller');
+
+/** The chat puts in one piece after the other, and React draws only when a wait ends: so time goes in short waits. */
+const time = async (milliseconds: number): Promise<void> => {
+  for (let left = milliseconds; left > 0; left -= 100) await clock.wait(Math.min(100, left));
+};
+
+test('an opening draws the newest rows, however many the page kept, and the older ones behind them', async () => {
+  view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows(320)} />);
+  expect(drawn()).toBe(64);
+  expect(view.container.textContent).toContain('Invented 319.');
+  await time(900);
+  expect(drawn()).toBe(64);
+  await time(3_000);
+  expect(drawn()).toBe(320);
+  expect(view.container.querySelector('.fy-transcript-space')).toBeNull();
+});
+
+test('rows that come while the older ones wait are drawn, and none of the older ones is lost', async () => {
+  view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows(320)} />);
+  await view.render(<Transcript daemonId="d" sessionId="s" entries={rows(360)} />);
+  expect(view.container.textContent).toContain('Invented 359.');
+  await time(4_000);
+  expect(drawn()).toBe(360);
+});
+
+test('a chat that opens further up is drawn whole at once, so its kept place is the same line', async () => {
+  const place = { read: () => ({ top: 500, atLatest: false }), write: () => {} };
+  view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows(320)} readingPosition={place} />);
+  expect(drawn()).toBe(320);
+});
+
+test('a row that is asked for is drawn although the older ones still wait', async () => {
+  view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows(320)} />);
+  expect(view.container.textContent).not.toContain('Invented 5.');
+  await interact(() => {
+    log().dispatchEvent(new CustomEvent('conversation-reveal', { detail: { recordId: 'r5' } }));
+  });
+  expect(view.container.textContent).toContain('Invented 5.');
+});
+
+/** Every drawn piece is 1,000 px high, every kept room as high as it says; the chat is 600 px high. */
+const layOut = (): { readonly topOf: (piece: Element) => number } => {
+  const scroller = log();
+  const height = (element: Element): number =>
+    element.matches('[data-transcript-piece]')
+      ? 1_000
+      : element.matches('.fy-transcript-space')
+        ? Number.parseFloat((element as HTMLElement).style.height)
+        : 0;
+  const topOf = (element: Element): number => {
+    let top = -scroller.scrollTop;
+    for (let before = element.previousElementSibling; before !== null; before = before.previousElementSibling)
+      top += height(before);
+    return top;
+  };
+  Object.defineProperties(scroller, {
+    clientHeight: { configurable: true, get: () => 600 },
+    scrollHeight: {
+      configurable: true,
+      get: () =>
+        [...must(scroller.firstElementChild ?? undefined, 'the content').children].reduce(
+          (sum, each) => sum + height(each),
+          0,
+        ),
+    },
+  });
+  globalThis.Element.prototype.getBoundingClientRect = function (this: Element) {
+    const inside = this.matches('[data-transcript-piece], .fy-transcript-space');
+    return new DOMRect(0, inside ? topOf(this) : 0, 390, inside ? height(this) : 0);
+  };
+  return { topOf };
+};
+
+test('the line a person reads does not move while older pieces are put in above it', async () => {
+  view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows(320)} />);
+  const { topOf } = layOut();
+  const scroller = log();
+  await interact(() => {
+    scroller.scrollTop = scroller.scrollHeight - 600;
+    scroller.dispatchEvent(new Event('scroll'));
+  });
+  await interact(() => {
+    scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -700, bubbles: true }));
+    scroller.scrollTop -= 700;
+    scroller.dispatchEvent(new Event('scroll'));
+  });
+  const reading = must([...scroller.querySelectorAll('[data-transcript-piece]')].at(-2), 'the piece in view');
+  const before = topOf(reading);
+  const began = drawn();
+  const stood: number[] = [];
+  for (let step = 0; step < 50; step += 1) {
+    await clock.wait(100);
+    stood.push(topOf(reading));
+  }
+  expect(drawn()).toBe(320);
+  expect(began).toBeLessThan(320);
+  expect([...new Set(stood)]).toEqual([before]);
+});
+
+test('no older piece is put in while the chat is being scrolled', async () => {
+  view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows(320)} />);
+  layOut();
+  for (let turn = 0; turn < 20; turn += 1) {
+    await interact(() => {
+      log().dispatchEvent(new Event('scroll'));
+    });
+    await clock.wait(200);
+  }
+  expect(drawn()).toBeLessThan(320);
+  await time(4_000);
+  expect(drawn()).toBe(320);
+});

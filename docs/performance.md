@@ -236,6 +236,18 @@ where it differs. There is one way to do it, `useKeptRead` in `packages/app/src/
 ferret are read ahead in a quiet moment after the ferret is opened. What may be kept, and what never is, is
 [the last answers this device shows at the press](security/kept-answers.md).
 
+## An opening draws the newest part of a chat
+
+A page keeps the rows of a chat it once read, up to 1,000, so a page that stands open all day has ever more of them. Drawing all of them at
+each opening held back the first word: with twenty new messages before each, 1.2 s at the first opening and 4.1 s at the nineteenth, on a
+phone page with a slow processor. So an opening draws the newest 64 rows or fewer, and the older ones behind them, one piece at a time from a
+second after the press, never while the chat is being scrolled (`packages/plugins/conversation/app/chat/transcript-window.tsx`). Three cases
+keep their own way: an older part a person scrolls to, or a row that is asked for, is drawn at once; a chat that opens further up is drawn
+whole, since its place is kept in pixels; and of a chat longer than sixteen pieces only the part near the reader is ever drawn.
+
+The line a person reads does not move while older pieces take their room above it. Safari does not hold it by itself, so the chat does
+(`hold-line.tsx`).
+
 ## A new message draws itself alone
 
 Every message on the screen of a chat draws itself again when its entry is a new object. A turn of a ferret at work is hundreds of rows long,
