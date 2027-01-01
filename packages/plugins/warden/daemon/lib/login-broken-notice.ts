@@ -1,4 +1,6 @@
+import { NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import type { MachineAgendaPort } from './machine-notices.ts';
+import { clipAtWord } from './protocol.ts';
 import { dayTimeOf, OWNER_ZONE } from './time.ts';
 
 /** The ref of the one machine item of a login whose new program ended at its start: by the LOGIN, never by a ferret (it may be stopped). */
@@ -19,7 +21,9 @@ export class LoginBrokenNotices {
 
   /** `wrapper` is the login's name as the owner knows it; `untilMs` is when the Warden looks at it again. */
   async raise(login: string, wrapper: string, untilMs: number): Promise<void> {
-    const title = `${wrapper} did not start`;
+    // A login's name may hold 64 characters and a title 50: the name is cut in the TITLE alone, the lines below keep it whole.
+    const ending = ' did not start';
+    const title = `${clipAtWord(wrapper, NOTICE_TITLE_LENGTH - ending.length)}${ending}`;
     // One member, the login at this strike: without a member Asks counts nothing as news and raises NOTHING. A later strike of the same
     // login (after its hour) is a new episode, so it is news again even when the owner closed the earlier one.
     await this.machine.raiseOrUpdate(
