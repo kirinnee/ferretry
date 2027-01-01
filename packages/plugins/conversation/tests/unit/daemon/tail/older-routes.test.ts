@@ -254,12 +254,26 @@ describe('reading down and jumping to a place', () => {
       { recordId: 'r11' },
     ]);
     expect((await ask(host, '/v1/ferrets/f1/conversation-rows', 'afterId=nope')).status).toBe(404);
+    // The newest of it: what one page holds as above, nothing new as no row, and the newest page where more came or the row is gone.
+    const newest = async (query: string) => {
+      const answer = await ask(host, '/v1/ferrets/f1/conversation-rows', `${query}&newest=true&max=3`);
+      const { rows, above, below } = answer.json<{ rows: { id: string }[]; above?: string; below?: string }>();
+      return [rows.map(row => row.id), above, below];
+    };
+    expect(await newest('afterId=r9')).toEqual([['r10', 'r11', 'r12'], 'head', undefined]);
+    expect(await newest('afterId=r12')).toEqual([[], 'head', undefined]);
+    expect(await newest('afterId=r2')).toEqual([['r10', 'r11', 'r12'], undefined, 'more']);
+    expect(await newest('after=1.2')).toEqual([['r10', 'r11', 'r12'], undefined, 'more']);
+    expect(await newest('afterId=nope')).toEqual([['r10', 'r11', 'r12'], undefined, 'more']);
     for (const query of [
       'after=1',
       'before=1.2&after=1.3',
       'beforeId=r1&afterId=r2',
       'after=1.2&afterId=r1',
       'afterId=',
+      'afterId=r1&newest=1',
+      'beforeId=r3&newest=true',
+      'newest=true',
     ]) {
       const answer = await ask(host, '/v1/ferrets/f1/conversation-rows', query);
       expect([query, answer.status]).toEqual([query, 400]);

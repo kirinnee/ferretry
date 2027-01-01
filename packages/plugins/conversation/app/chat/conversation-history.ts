@@ -9,12 +9,16 @@ export interface ConversationPage {
   readonly next: string | null;
   readonly below: 'more' | 'start' | 'gone';
   readonly head: { readonly epoch: number; readonly seq: number } | null;
+  /** The newest page of the log, given for what came after a row because that is more than one page (or the row is gone). */
+  readonly newest?: true;
 }
 export interface ConversationQuery {
   readonly before?: string;
   readonly beforeId?: string;
   readonly after?: string;
   readonly afterId?: string;
+  /** Beside `after` or `afterId`: where more came than one page holds, the newest page is wanted instead. */
+  readonly newest?: true;
   /** The most rows of the page; absent, the most the machine gives. */
   readonly max?: number;
 }
@@ -289,10 +293,10 @@ export class ConversationHistory {
 
   /**
    * THE NEW MESSAGE GOES FIRST. A chat opened again draws the rows this device kept; its live rows come over a connection of
-   * their own, dialled only when the first one has answered. On a slow link that is many seconds, so the newest
-   * {@link AHEAD_ROWS} rows are asked for ONCE per opened chat, over the connection that stands first. The message a person came
-   * back for is the last one, so it is asked for at once and not after a look at how much is new: that would be a second trip.
-   * Where the rows reach back to the kept ones they are the whole rest; otherwise they stand behind a gap.
+   * their own, dialled only when the first one has answered. On a slow link that is many seconds, so what came after the kept
+   * rows is asked for ONCE per opened chat, over the connection that stands first. When that is more than {@link AHEAD_ROWS},
+   * the same answer brings the newest rows instead, and they stand behind a gap: the message a person came back for is the last one.
+   * A machine that does not know this answers with the oldest of them, and is asked a second time.
    *
    * Device Sync stays the truth. This only adds rows of the same log: another epoch, a refusal, or an answer that comes after the
    * live rows changes nothing here. It says nothing about the chat being current, so the "as of" mark stays; and the live rows
@@ -303,9 +307,17 @@ export class ConversationHistory {
     const newest = this.#view.rows.findLast(row => row.damaged === undefined && !this.#holes.has(row.id));
     if (newest === undefined) return;
     this.#aheadOver = true;
-    const rows = (await this.#ahead({ max: AHEAD_ROWS }))?.rows ?? [];
+    const next = await this.#ahead({ afterId: newest.id, max: AHEAD_ROWS, newest: true });
+    if (next === undefined) return;
+    // The kept row goes with them: the machine said that they follow it, also where a version between them has no row.
+    if (next.newest !== true && next.below !== 'more') {
+      if (next.rows.length > 0) this.#addAhead([newest, ...next.rows]);
+      return;
+    }
+    const rows = (next.newest === true ? next : await this.#ahead({ max: AHEAD_ROWS }))?.rows ?? [];
     // A kept row that changed since stands at a later version too: it is there already.
-    const later = rows.filter(row => row.id !== newest.id && older(newest.version, row.version));
+    const held = new Set(this.#view.rows.map(row => row.id));
+    const later = rows.filter(row => !held.has(row.id) && older(newest.version, row.version));
     // The page reaches back to the kept rows. The last of them goes with what follows it: the page shows that nothing stands between
     // them, also where a version between them has no row.
     if (rows.some(row => !older(newest.version, row.version))) {

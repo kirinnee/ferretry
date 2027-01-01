@@ -378,6 +378,22 @@ export async function afterOf(
   };
 }
 
+/**
+ * What came after a row, for somebody who wants the LAST of it: the rows after it when one page holds them all, and the newest page
+ * of the log when it does not, or when the log does not hold that row any more. One way there and back instead of two, and nothing
+ * new is nothing sent. The newest page says `below` and the other one `above`: so a reader knows which it got.
+ */
+export async function newestAfterOf(
+  deps: OlderDeps,
+  ferret: string,
+  query: AfterQuery,
+  masks: StoredMasks,
+): Promise<OlderResult<AfterRows | OlderRows>> {
+  const next = await afterOf(deps, ferret, query, masks);
+  if (next.ok ? next.value.above === 'head' : next.why !== 'unknown-row') return next;
+  return await olderOf(deps, ferret, { max: query.max }, masks);
+}
+
 export interface AroundRows {
   /** Oldest first: the hit's neighbours below it, the hit and the rest of its line, and the neighbours above. */
   readonly rows: readonly ConversationRow[];
