@@ -152,7 +152,7 @@ interface Recorded {
   /** The one message each go-on for a driven ferret typed, by ferret. */
   readonly said: { readonly sessionId: string; readonly message: string; readonly sendId: string }[];
   readonly stoppedFor: string[];
-  readonly notices: { sessionId: string; title: string; subject: string; key?: string }[];
+  readonly notices: { sessionId: string; title: string; subject: string; key?: string; facts?: unknown }[];
   /** The owner's item for a login a moved ferret gave no sign of life on: raised (login, wrapper, until) and closed (login). */
   readonly brokenRaised: {
     login: string;
@@ -432,6 +432,7 @@ function subject(
         sessionId: notice.sessionId,
         title: notice.title,
         subject: notice.subject,
+        facts: notice.facts,
         ...(notice.key === undefined ? {} : { key: notice.key }),
       });
     },
@@ -7717,6 +7718,37 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
     should(standing.recorded.brokenRaised.at(-1)).containEql({ ferret: 's1', more: 1 });
     should(standing.recorded.notices.filter(notice => notice.title.includes('failed'))).have.length(0);
     should(away.recorded.notices.filter(notice => notice.title.includes('failed'))).have.length(1);
+  });
+
+  it('should list the ferrets that stand at a usage limit as waiting for their login while moves between logins are switched off, until the limit resets', async () => {
+    const reset = NOW + 5 * HOUR;
+    const r = subject({ facts: async () => fleet() });
+    const two = [
+      limited('s1', 'rate_limited', 'claude-a-wrapper', reset),
+      limited('s2', 'rate_limited', 'claude-a-wrapper', reset),
+    ];
+
+    await r.sweep(NOW, config({ enabled: false }), two);
+    await r.sweep(NOW + MINUTE, config({ enabled: false }), two);
+
+    // Assert: one line for each, once; nobody is moved; the words carry the reset
+    should(r.recorded.notices.map(notice => notice.title)).deepEqual([
+      's1 is waiting for its login',
+      's2 is waiting for its login',
+    ]);
+    should(r.recorded.notices[0]?.facts).containEql({ kind: 'waiting', resetAtMs: reset });
+    should(r.recorded.moves).have.length(0);
+  });
+
+  it('should list nobody as waiting when the Warden is off altogether, or when a ferret is not at a limit', async () => {
+    const off = subject({ facts: async () => fleet() });
+    const works = subject({ facts: async () => fleet() });
+
+    await off.sweep(NOW, { ...config({ enabled: false }), enabled: false }, ferrets(['s1']));
+    await works.sweep(NOW, config({ enabled: false }), [limited('s1', 'working', 'claude-a-wrapper')]);
+
+    should(off.recorded.notices).have.length(0);
+    should(works.recorded.notices).have.length(0);
   });
 
   it('should raise no item for a login when the move only ended with another code (a start that is only slow)', async () => {

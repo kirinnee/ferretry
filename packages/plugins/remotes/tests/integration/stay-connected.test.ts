@@ -8,6 +8,7 @@ import { loadIdentity } from '../../agent/key-file.ts';
 import { stayConnected } from '../../agent/reconnect.ts';
 import { registerWorker } from '../support/register-worker.ts';
 import { RELAY_ORIGIN, workerMachine } from '../support/worker-machine.ts';
+import type { RemoteCapability } from '../../contract/index.ts';
 
 /**
  * `fyw run` AGAINST A REAL DAEMON: the worker's own dialer and loop, the app's own session transport, a real rendezvous and Access's
@@ -31,7 +32,12 @@ async function enrolled(machine: Machine): Promise<{ directory: string; cleanup:
   return { directory, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
-function worker(machine: Machine, directory: string, sleep: (ms: number) => Promise<void> = async () => undefined) {
+function worker(
+  machine: Machine,
+  directory: string,
+  sleep: (ms: number) => Promise<void> = async () => undefined,
+  commands?: { readonly offers: readonly RemoteCapability[] },
+) {
   const stop = new AbortController();
   const seen = { dials: 0, linked: 0, waits: [] as number[], said: [] as string[] };
   const dial = linkDialer({
@@ -44,7 +50,16 @@ function worker(machine: Machine, directory: string, sleep: (ms: number) => Prom
       return () => clearTimeout(handle);
     },
     name: 'build box',
-    offers: ['browser'],
+    offers: commands?.offers ?? ['browser'],
+    ...(commands === undefined
+      ? {}
+      : {
+          commands: async () => ({
+            offer: { user: 'deploy', reaches: 'office network', can: ['run'] },
+            serve: () => () => undefined,
+          }),
+        }),
+    say: line => void seen.said.push(line),
     now: Date.now,
     onLinked: () => {
       seen.linked += 1;
@@ -65,6 +80,65 @@ function worker(machine: Machine, directory: string, sleep: (ms: number) => Prom
   });
   return { seen, ended, stop };
 }
+
+/** What every release before commands says to a hello with the field `commands`, which its strict shape does not know. */
+const beforeCommands = (hello: string): string | undefined =>
+  (JSON.parse(hello) as { capabilities: string[] }).capabilities.includes('terminal')
+    ? 'The first message must be a hello: {"t":"hello","protocol":"ferretry-remotes/1","name":"…","capabilities":[…]}.'
+    : undefined;
+
+describe('fyw run --offer terminal, and a daemon that is older or newer', () => {
+  test('a daemon that takes commands hears who it runs as and what it reaches', async () => {
+    const machine = await workerMachine();
+    const { directory, cleanup } = await enrolled(machine);
+    try {
+      const run = worker(machine, directory, undefined, { offers: [] });
+      await until('the link', () => run.seen.linked === 1);
+      expect(machine.registry.live()).toMatchObject([
+        { capabilities: [], relay: true, commands: { user: 'deploy', reaches: 'office network', can: ['run'] } },
+      ]);
+      // The list a page reads names nothing it did not know before.
+      expect(JSON.stringify(machine.registry.list())).not.toContain('terminal');
+      run.stop.abort();
+      await run.ended;
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('an older daemon still gets everything else: the worker links again without commands and says so', async () => {
+    const machine = await workerMachine({ refusesHello: beforeCommands });
+    const { directory, cleanup } = await enrolled(machine);
+    try {
+      const run = worker(machine, directory, undefined, { offers: ['browser'] });
+      await until('the link', () => run.seen.linked === 1);
+      expect(run.seen.dials).toBe(2);
+      expect(machine.registry.list()).toMatchObject([{ capabilities: ['browser'] }]);
+      expect(run.seen.said.join(' ')).toContain('Update Ferretry there');
+      run.stop.abort();
+      await run.ended;
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('an older daemon and a worker with nothing else: it waits and says what to do', async () => {
+    const machine = await workerMachine({ refusesHello: beforeCommands });
+    const { directory, cleanup } = await enrolled(machine);
+    try {
+      const run = worker(machine, directory, async () => await new Promise(done => setTimeout(done, 5)), {
+        offers: [],
+      });
+      await until('two tries', () => run.seen.dials >= 3);
+      expect(run.seen.linked).toBe(0);
+      expect(run.seen.said.join(' ')).toContain('does not take commands yet');
+      run.stop.abort();
+      await run.ended;
+    } finally {
+      cleanup();
+    }
+  });
+});
 
 describe('fyw run against a real daemon', () => {
   test('the worker links, and when the rendezvous goes away under it, it comes back by itself', async () => {

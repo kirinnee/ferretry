@@ -44,6 +44,8 @@ const REQUEST_KEYS: Readonly<Record<string, readonly string[]>> = {
   // A command to allow, a dialog of the harness, or helpers that wait for either. A ferret's own question is an item.
   conversation: ['conversation.prompt:p:permission:*', 'conversation.prompt:p:dialog:*', 'conversation.prompt:g:*'],
   warden: ['f.*.warden-dialog:*'],
+  // A ferret asks whether it may run commands on a worker computer: answered on its card, with the passkey the worker checks.
+  'worker-access': ['worker-access.ask:*'],
   // A paid call that waits for the owner's word.
   create: ['create-spend:*'],
 };
