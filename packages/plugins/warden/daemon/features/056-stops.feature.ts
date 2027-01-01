@@ -5,6 +5,7 @@ import { STOP_ACK_COMMAND, WardenStopAcked, WardenStopNeedsOwner } from '../../c
 import { StateStops, stopRoutes } from '../adapters/index.ts';
 import { limitedFerrets, withRateLimited } from '../fleet.ts';
 import { contributeRoutes } from '../lib/feature-routes.ts';
+import { keptNothing } from '../lib/kept-nothing.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { clipAtWord } from '../lib/protocol.ts';
 import { StopLadderService, StopQuestionKept } from '../lib/stop-ladder-service.ts';
@@ -56,6 +57,9 @@ function register({
       // Kept by the mailbox, not delivered yet (the first answer of an ordinary send to a busy ferret): a distinct failure.
       if (sent.ok && (sent.value.fate === 'accepted' || sent.value.fate === 'queued'))
         throw new StopQuestionKept('the question is kept in its queue, not delivered yet');
+      // Mailbox refuses a question that was typed and not proven too: the parent may be reading it.
+      if (!sent.ok && !keptNothing(sent.error.code))
+        throw new StopQuestionKept('the question may be with it, and nothing proves it yet');
       throw new Error('the question has no confirmed delivery');
     },
     // The chain line of a stop with no room (`tellLeads`): the passive live-lead route of the lead teller, never a turn, never a revive.

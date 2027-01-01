@@ -76,6 +76,7 @@ export { type AutoMoveAnswers, allowsAutoMove, type JobsUnderMoves } from './aut
 export * from './renewal-wire.ts';
 export * from './renew-now.ts';
 export * from './renewal-words.ts';
+export * from './resting.ts';
 export * from './budget-words.ts';
 export * from './budget-place.ts';
 export * from './wire.ts';

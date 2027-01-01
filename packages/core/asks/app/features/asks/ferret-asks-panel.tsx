@@ -8,8 +8,7 @@
  * It leaves out the ask a ferret's wait on a permission prompt or a harness dialog raised: the chat has that card already
  * (the harness's own), and a second one saying the same is noise. The Inbox keeps it.
  *
- * "Rules you gave" (`RulesPanel`) is the ferret's standing rules from the owner: drawn here with Agenda on AND off, because a rule
- * is not an ask and Agenda does not draw it; it draws nothing while there are none.
+ * The rules the ferret keeps are a tab of its side panel (`RulesPanel`), never drawn here; `RulesWatch` only marks that tab when they cannot be read.
  */
 import { useAppHook, useHarnessPromptCards } from '@ferretry/app';
 import { AGENDA_PLUGIN, AGENDA_PROVIDES } from './agenda-on.ts';
@@ -22,7 +21,7 @@ import {
   type ShownHarnessCards,
 } from '../../../contract/v2/index.ts';
 import type { WaitingAsk } from './asks-model.ts';
-import { RulesPanel } from './rules-panel.tsx';
+import { RulesWatch } from './rules-watch.tsx';
 import { QuestionList } from './question-list.tsx';
 import { useAsks } from './use-asks.ts';
 import { useQuestions } from './use-questions.ts';
@@ -39,7 +38,7 @@ export function FerretAsksPanel({ client, daemon, ferret }: FerretAsksPanelProps
   const cards = useHarnessPromptCards(ferret);
   return (
     <>
-      <RulesPanel client={client} ferret={ferret} />
+      <RulesWatch client={client} ferret={ferret} />
       {agendaOn ? null : <Waiting cards={cards} client={client} ferret={ferret} />}
     </>
   );

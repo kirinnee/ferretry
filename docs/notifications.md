@@ -100,6 +100,13 @@ push opens at the queue's first item — a blocker first — and its count is th
 stop is named by that `turnStateAt` instant, so the same stop never pushes twice — across a daemon restart too — and
 the next idle period is a new stop.
 
+**A turn too quick to be seen counts too.** Ferretry looks at a ferret every 2 seconds, and at a quiet one only every 10. A turn that
+begins and ends between two looks (a message typed in the ferret's own terminal, a ferret that wakes because its background job is done) is
+found in the transcript at the next look and announced once, as begun and ended: the phone rings for the items it left, the agenda's check and
+the Board's check look at it. Two such turns in one wait are one stop. Nothing is announced for an interrupted turn, a compaction or a cleared
+chat, nor for a turn from before Ferretry, or the ferret's program, was started. Gap: a harness whose transcript Ferretry does not read
+here (only Claude Code's and Codex's are) still has such a turn missed.
+
 **What never buzzes.**
 
 - The owner's own actions. A phone is never buzzed by what its owner just did.

@@ -21,6 +21,8 @@ import {
 } from '../../../src/shell/view-place.tsx';
 import { memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
+import { settleUntil } from '../../../src/testing/settle.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { changeRefusalExplanation } from '../../../src/ui/change-authority.ts';
 import { interact, type Mounted, mount } from '../../support/dom.ts';
@@ -154,7 +156,14 @@ interface Prompt {
   readonly daemon: string;
 }
 
+/**
+ * The page's clock, moved by hand from `setup()` until the row is over: one millisecond a turn. The shell keeps a loader that stood for 300 ms on
+ * purpose (`useHeldLoading`), so on the real clock a process that stood still while the page opened still showed the loader where a row read the page.
+ */
+let clock: ManualClock | null = null;
+
 function setup(options: { daemons?: readonly string[]; selected?: string } = {}) {
+  clock ??= installManualClock();
   const ids = options.daemons ?? ['d1'];
   const machines = new Map(ids.map(id => [id, daemonOf()]));
   const prompts: Prompt[] = [];
@@ -230,18 +239,35 @@ const browser: ShellWindow = {
   matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
   document: { documentElement: document.documentElement },
 };
+/** One turn of the event loop, and one millisecond of the page's clock. */
+const turn = (work: () => Promise<void>): Promise<void> =>
+  interact(async () => {
+    await work();
+    clock?.advance(1);
+  });
 const settle = async (): Promise<void> => {
-  for (let i = 0; i < 12; i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  for (let i = 0; i < 12; i += 1) await turn(() => new Promise(resolve => setImmediate(resolve)));
 };
 const go = (path: string): void => window.history.replaceState({}, '', path);
 let view: Mounted | null = null;
 afterEach(async () => {
-  await view?.unmount();
+  try {
+    await view?.unmount();
+  } finally {
+    clock?.restore();
+    clock = null;
+  }
   view = null;
   go('/');
   delete seen.place;
 });
 
+/** Conv's own screen stands on the page: its control, or the word that the control is hidden. */
+const drawn = (): boolean => view?.container.querySelector('[data-testid="act"], [data-testid="hidden"]') != null;
+
+/**
+ * Opens the page and waits for the screen ITSELF, not for a number of turns: a loader may still stand after any number of them.
+ */
 async function open(parts: ReturnType<typeof setup>, path = '/d/d1/main'): Promise<Mounted> {
   go(path);
   const storage = memoryStore();
@@ -253,6 +279,11 @@ async function open(parts: ReturnType<typeof setup>, path = '/d/d1/main'): Promi
       browser={browser}
       scroll={new ScrollMemory(null)}
     />,
+  );
+  await settleUntil(
+    drawn,
+    () => `Conv's screen at ${window.location.pathname}; on the page stood: ${view?.container.textContent}`,
+    turn,
   );
   await settle();
   return view;

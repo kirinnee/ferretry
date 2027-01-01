@@ -128,6 +128,33 @@ const handedOn = (): Journey => {
   return journey;
 };
 
+it('Start pressed while the message box is still loading: the ferret starts, once, when the box stands', async () => {
+  const context = await newDevice();
+  try {
+    const page = await context.newPage();
+    await page.goto(`${origin}/?late-box`);
+    await opened(page);
+    await intoProjectSetup(page);
+    await pageSettled(page);
+    const started = async (): Promise<number> =>
+      await page.evaluate(
+        () => (window as unknown as { __fake: { started: () => readonly unknown[] } }).__fake.started().length,
+      );
+    expect(await page.locator('[data-first-ferret-job] [data-live-editor]').count(), 'the box is not here yet').toBe(0);
+    await page.locator('[data-step-next]').click();
+    // The box is loading, so the page is never "settled" here: long enough for a start that would go past it.
+    await page.waitForTimeout(500);
+    expect(await started(), 'nothing is sent past the box, which may hold files').toBe(0);
+    await Promise.all([
+      page.waitForURL(/\/ferrets\/ferret-1\/chat/u, { timeout: 30_000 }),
+      page.evaluate(() => (window as unknown as { __fake: { letBoxIn: () => void } }).__fake.letBoxIn()),
+    ]);
+    expect(await started(), 'one press, one ferret').toBe(1);
+  } finally {
+    await context.close();
+  }
+});
+
 describe('project setup, one device walked from a fresh open to the first ferret', () => {
   afterAll(async () => {
     await device?.close();
@@ -224,8 +251,11 @@ describe('project setup, one device walked from a fresh open to the first ferret
     if (relaunched === undefined)
       throw new Error('the earlier test of this journey failed: its relaunched page is missing');
     await pageSettled(relaunched);
-    await relaunched.locator('[data-step-next]').click();
-    await relaunched.waitForURL(/\/ferrets\/ferret-1\/chat/u, { timeout: 30_000 });
+    // Listened for from before the press: the machine's open item opens over the conversation by itself a moment later.
+    await Promise.all([
+      relaunched.waitForURL(/\/ferrets\/ferret-1\/chat/u, { timeout: 30_000 }),
+      relaunched.locator('[data-step-next]').click(),
+    ]);
     expect(
       await relaunched.locator('[data-flow-end]').count(),
       '(d) no end page between the step and the conversation',

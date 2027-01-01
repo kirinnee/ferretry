@@ -16,13 +16,11 @@ import type {
   LessonsScanScope,
   ProposalState,
   ProposalView,
-  LessonsFerret,
 } from '../../contract/index.ts';
 import { Lightbulb, ScanSearch, X } from 'lucide-react';
-import { useRead } from '@ferretry/app';
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { cn, Loading } from '@ferretry/app/ui';
-import { type LessonsConnection, lessonsErrorMessage } from './api.ts';
+import { type LessonsConnection, lessonsErrorMessage, useLessonsRead } from './api.ts';
 import { ActionButton, Button } from '@ferretry/app/ui';
 import {
   emptyTabSentence,
@@ -36,13 +34,12 @@ import {
 } from './model.ts';
 import { LessonRow } from './lesson-row.tsx';
 import { usePassiveLessons } from './passive.tsx';
-import { ScanDialog, ScanProgressBar } from './scan-dialog.tsx';
+import { ScanProgressBar } from './scan-dialog.tsx';
+import { ScanHost } from './scan-host.tsx';
 import { useLessonsScan } from './use-scan.ts';
 
 export interface LessonsPageProps {
   readonly connection: LessonsConnection;
-  /** This machine's ferrets: names for evidence and source chips, and the scan's "Specific ferrets". */
-  readonly ferrets?: readonly LessonsFerret[] | null;
   /** The machine on screen (its paired id): evidence links to a ferret's chat under it. */
   readonly daemon?: string;
   readonly onNavigate?: (to: string) => void;
@@ -57,19 +54,15 @@ export function LessonsPage(props: LessonsPageProps) {
   return <LessonsHub key={props.connection.key} {...props} />;
 }
 
-function LessonsHub({
-  connection,
-  ferrets = null,
-  daemon,
-  onNavigate,
-  scanPollMs,
-  estimateDelayMs,
-  now,
-  timeZone,
-}: LessonsPageProps) {
+function LessonsHub({ connection, daemon, onNavigate, scanPollMs, estimateDelayMs, now, timeZone }: LessonsPageProps) {
   const { api } = connection;
-  const { value: proposals, error, refresh, set: setProposals } = useRead(call => api.list(call), [api]);
-  const defaultAgent = useRead(call => api.config(call), [api]).value?.agent;
+  const {
+    value: proposals,
+    error,
+    refresh,
+    set: setProposals,
+  } = useLessonsRead(connection, (from, call) => from.list(call));
+  const defaultAgent = useLessonsRead(connection, (from, call) => from.config(call)).value?.agent;
   const [tab, setTab] = useState<ProposalState>('pending');
   const [source, setSource] = useState<SourceFilter>('all');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -78,7 +71,8 @@ function LessonsHub({
   const scanControl = useLessonsScan(connection, scanPollMs);
   const lessons = usePassiveLessons(connection);
 
-  const byId = useMemo(() => new Map((ferrets ?? []).map(view => [view.ferretId, view])), [ferrets]);
+  // The names for evidence and source chips.
+  const byId = useMemo(() => new Map((lessons.records ?? []).map(view => [view.ferretId, view])), [lessons.records]);
 
   // A scan that ends while the hub is open has added lessons: read them.
   const scan = scanControl.scan;
@@ -228,7 +222,7 @@ function LessonsHub({
         </div>
       </div>
       {scanScope !== null && (
-        <ScanDialog
+        <ScanHost
           connection={connection}
           control={scanControl}
           initialScope={scanScope}
@@ -239,7 +233,6 @@ function LessonsHub({
             setSource('scan');
             setOpenId(null);
           }}
-          ferrets={ferrets}
           passive={lessons.passive}
           {...(defaultAgent === undefined ? {} : { defaultAgent })}
           {...(now === undefined ? {} : { now })}

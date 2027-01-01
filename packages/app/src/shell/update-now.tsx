@@ -63,7 +63,7 @@ export function updateNowWords(view: UpdateDoorView, onStopPage = false): string
         : 'Starting. If this device asks, confirm that it is you.';
     case 'open':
       return view.door?.behind === true
-        ? `It keeps a copy of your data first. Ferretry stops for about a minute. ${RESTART_AND_FERRETS}`
+        ? `It keeps a copy of your data first. ${RESTART_AND_FERRETS}`
         : view.door?.behind === false
           ? onStopPage
             ? 'The button shows here in a few minutes.'

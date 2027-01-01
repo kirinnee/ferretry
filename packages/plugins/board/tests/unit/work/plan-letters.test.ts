@@ -86,6 +86,19 @@ describe('a text that is approved, letter for letter', () => {
       expect(letterForLetter(written)).toBe(page);
   });
 
+  it('keeps slanted words that stand by themselves, and no line or star of a name', () => {
+    for (const [written, page] of [
+      ['the _old_ hose, *not* this', 'the _old_ hose, *not* this'],
+      ['(_two words_). **bold _in_**', '(_two words_). **bold \\_in\\_**'],
+      ['_a_b_ and _a <b>_', '\\_a_b\\_ and _a &lt;b>_'],
+      [
+        '__init__ snake_case _.x_ src/_old_/x _a_x _ a_ *.log*',
+        '\\_\\_init\\_\\_ snake_case \\_.x\\_ src/\\_old\\_/x \\_a_x \\_ a\\_ \\*.log\\*',
+      ],
+    ] as const)
+      expect(letterForLetter(written)).toBe(page);
+  });
+
   it('keeps a code span only where every reader sees one', () => {
     // A row of a table is cut at its pipes first; three marks at the front of a line open a block for one of the readers.
     expect(letterForLetter('| `x | [w](https://b.example) ` |')).toBe('| \\`x | \\[w](<https://b.example>) \\` |');

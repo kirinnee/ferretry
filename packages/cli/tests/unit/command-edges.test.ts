@@ -86,7 +86,9 @@ describe('fy daemon restart counts the ferrets mid-turn', () => {
     should(await runFy(['daemon', 'restart'], world)).equal(0);
 
     should(asked).deepEqual([3]);
-    should(said[0]).containEql('3 ferrets are mid-turn. On most Linux computers every ferret but a Kiro one goes on');
+    should(said[0]).containEql(
+      '3 ferrets are mid-turn. Your ferrets keep working. Only Ferretry itself is away for about a minute.',
+    );
     should(transport.sent.map(request => request.path)).deepEqual(['/v1/daemon/update']);
   });
 

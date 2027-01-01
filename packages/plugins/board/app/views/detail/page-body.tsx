@@ -1,12 +1,14 @@
 /**
  * ONE PAGE OF A DESIGN, OR ANOTHER TEXT SOMEBODY SAYS YES TO, AS IT IS DRAWN (`contract/work/page-parts.ts` says what is a drawing or a picture): its text letter for letter, looked at once it stands
- * there; a drawing by the narrow door of a page (`illustrations`), with its source under it; a picture of this version as an `<img>` and nothing else.
+ * there; a part of Durian Markdown by the reader that draws every text (`WorkProse`), with its source behind one small sign in its corner; a picture of this version as an
+ * `<img>` and nothing else.
  *
- * WHILE THE VERSION WAITS FOR A YES EVERY SOURCE STANDS OPEN. A drawing can hold what it does not show, and the ferret that builds reads the source. So
- * the yes waits until each source stands there whole, as it does for the text. When nobody is asked they are folded behind a button.
+ * A yes waits for the text and for the pictures. It does not wait for a source: whoever wants to read what a drawing was made of opens it. Only a picture whose
+ * file holds words has them open while the version waits, because the picture does not say them.
  */
 import { DRAWING_PLACE_ATTRIBUTE, type LiveOnPage, type ProseTerm, ShownWhole, WorkProse } from '@ferretry/app';
 import { everySignSeen } from '@ferretry/std';
+import { Code2 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { type DesignPicture, letterForLetter, longerThanAny, pageParts } from '../../../contract/index.ts';
 import type { PagePictures, PictureRead } from '../../hooks/use-page-pictures.ts';
@@ -24,22 +26,23 @@ type Told = (stands: boolean) => void;
 
 const linesOf = (count: number): string => `Source, ${String(count)} ${count === 1 ? 'line' : 'lines'}`;
 
-/** What stands behind a drawing, letter for letter. */
+/** What stands behind a drawing, letter for letter: one small sign in the corner of the drawing, which takes no line of its own, and the text under it once somebody asks. */
 function Source({
   written,
   plain,
   lines,
-  open,
+  open = false,
   docKey,
   onStands,
 }: {
   readonly written: string;
   readonly plain: string;
   readonly lines: number;
-  /** It stands open and cannot be folded. */
-  readonly open: boolean;
+  /** It stands open and cannot be folded. Not said: it is folded. */
+  readonly open?: boolean;
   readonly docKey: string;
-  readonly onStands: Told;
+  /** Told whether it stands there whole. */
+  readonly onStands?: Told;
 }): ReactNode {
   const [asked, setAsked] = useState(false);
   const id = useId();
@@ -54,16 +57,18 @@ function Source({
         <button
           aria-controls={shown ? id : undefined}
           aria-expanded={shown}
-          className="fy-page-source__name"
+          aria-label={linesOf(lines)}
+          className="fy-page-source__sign"
           data-not-words=""
           onClick={() => setAsked(!asked)}
+          title={linesOf(lines)}
           type="button"
         >
-          {linesOf(lines)}
+          <Code2 aria-hidden="true" size={14} />
         </button>
       )}
       {shown ? (
-        <div id={id}>
+        <div className="fy-page-source__text" id={id}>
           <ShownWhole onShown={onStands} plain={everySignSeen(plain)} written={written}>
             <WorkProse className="fy-seg" docKey={docKey} fileKey={`page:${docKey}`} text={written} />
           </ShownWhole>
@@ -226,7 +231,7 @@ export function PageBody({
   const [undrawn, setUndrawn] = useState<ReadonlySet<number>>(new Set());
   const told = useCallback((part: number, stands: boolean): void => setStanding(marked(part, stands)), []);
   const toldBroken = useCallback((part: number, broken: boolean): void => setUndrawn(marked(part, broken)), []);
-  const whole = parts.every((part, at) => standing.has(at) || (part.kind === 'drawing' && !waits));
+  const whole = parts.every((part, at) => standing.has(at) || part.kind === 'drawing');
   const missing = parts
     .flatMap(part => {
       if (part.kind !== 'picture') return [];
@@ -272,15 +277,8 @@ export function PageBody({
       );
     return (
       <div className="fy-page-drawing" key={key} {...{ [DRAWING_PLACE_ATTRIBUTE]: '' }}>
-        <WorkProse className="fy-seg" docKey={key} fileKey={`page:${key}`} illustrations text={part.block} />
-        <Source
-          docKey={`${key}:source`}
-          lines={part.lines}
-          onStands={onPart}
-          open={waits}
-          plain={part.plain}
-          written={part.source}
-        />
+        <WorkProse className="fy-seg" docKey={key} fileKey={`page:${key}`} text={part.block} />
+        <Source docKey={`${key}:source`} lines={part.lines} plain={part.plain} written={part.source} />
       </div>
     );
   });

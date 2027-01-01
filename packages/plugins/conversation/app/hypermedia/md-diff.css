@@ -19,14 +19,46 @@
    (`hypermedia.css`, which says why the lists that carry a class are left alone). */
 .fy-dh12
   .dh-doc
-  ul:not([class], :is(.ftree, .ide-side, .toc-block, .toc-inline, .scn-steps, .scn-legend, .cites, .fx) *) {
+  ul:not(
+    [class],
+    :is(
+        .ftree,
+        .ide-side,
+        .toc-block,
+        .toc-inline,
+        .scn-steps,
+        .scn-legend,
+        .cites,
+        .fx,
+        .gr-list,
+        .map-values,
+        .chart-note-key
+      )
+      *
+  ) {
   list-style: disc;
   padding-inline-start: 1.5em;
 }
 
 .fy-dh12
   .dh-doc
-  ol:not([class], :is(.ftree, .ide-side, .toc-block, .toc-inline, .scn-steps, .scn-legend, .cites, .fx) *) {
+  ol:not(
+    [class],
+    :is(
+        .ftree,
+        .ide-side,
+        .toc-block,
+        .toc-inline,
+        .scn-steps,
+        .scn-legend,
+        .cites,
+        .fx,
+        .gr-list,
+        .map-values,
+        .chart-note-key
+      )
+      *
+  ) {
   list-style: decimal;
   padding-inline-start: 1.5em;
 }

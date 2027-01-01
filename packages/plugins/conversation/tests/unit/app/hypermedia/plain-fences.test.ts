@@ -5,7 +5,8 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { PART_NAMES } from 'durian-markdown';
-import { DRAWN_PART_WORDS, PLAIN_FENCE_WORDS, writtenLanguage } from '../../../../contract/durian-fences.ts';
+import { closesBox, opensDrawnBox, opensDrawnFence } from '@ferretry/std/drawn-parts';
+import { DIAGRAM_WORDS, DRAWN_PART_WORDS, writtenLanguage } from '../../../../contract/durian-fences.ts';
 import { holdFences } from '../../../../app/hypermedia/held-fence-parse.ts';
 import { mustRead } from './must-read.ts';
 
@@ -25,25 +26,71 @@ const mdOf = (text: string): readonly Md[] =>
 const wordsOf = (nodes: readonly Md[]): string =>
   nodes.map(node => node.v ?? node.text ?? wordsOf(node.c ?? [])).join('');
 
-/** The parts of the release this app draws or holds, each decided about on its own. */
+/** Every part this app draws, and the one it holds as code (`codewalk`, which reads files of a repository no message has). */
 const DECIDED = new Set([
   ...['toc', 'terminal', 'filetree', 'editor', 'tierlist', 'alignment', 'human', 'llm'],
   ...['chart', 'codewalk', 'animation', 'tabs', 'accordion', 'columns'],
   'references',
+  ...DIAGRAM_WORDS,
   ...DRAWN_PART_WORDS,
 ]);
 
-describe('every part of the installed release is decided about', () => {
-  it('is drawn, held, or plain code: a new one fails here until somebody says which', () => {
-    const undecided = PART_NAMES.filter(name => !DECIDED.has(name) && !PLAIN_FENCE_WORDS.has(name));
-    expect(undecided).toEqual([]);
-    expect([...PLAIN_FENCE_WORDS, ...DRAWN_PART_WORDS].filter(name => !PART_NAMES.includes(name))).toEqual([]);
-    expect([...DRAWN_PART_WORDS].filter(name => PLAIN_FENCE_WORDS.has(name))).toEqual([]);
+describe('every part of the installed release', () => {
+  it('is drawn: a new one fails here until it is', () => {
+    expect(PART_NAMES.filter(name => !DECIDED.has(name))).toEqual([]);
+    expect([...DIAGRAM_WORDS, ...DRAWN_PART_WORDS].filter(name => !PART_NAMES.includes(name))).toEqual([]);
   });
 });
 
+describe('what a page asks before the text is read', () => {
+  it('names every part by its fence, and no other word', () => {
+    // Boxes, and what a page's author cannot open with a fence. A list of sources is drawn only where the same text cites one, which the reader finds
+    // out by itself; the other three are held as code, or need the files of a repository.
+    const others = [
+      'toc',
+      'human',
+      'llm',
+      'tabs',
+      'accordion',
+      'columns',
+      'codewalk',
+      'references',
+      'svg',
+      'interactive',
+    ];
+    expect(PART_NAMES.filter(name => !opensDrawnFence(name) && !others.includes(name))).toEqual([]);
+    expect(others.filter(name => opensDrawnFence(name))).toEqual([]);
+    for (const info of ['filetree title="The shed"', 'console', 'json explore', 'yaml  explore title=x'])
+      expect(opensDrawnFence(info), info).toBe(true);
+    for (const info of ['', 'ts', 'json', 'mermaid', 'fy-render', 'explore-it', 'Chart', 'tierlists', 'json explorer'])
+      expect(opensDrawnFence(info), info).toBe(false);
+  });
+
+  it('names the boxes that are drawn, and the line that ends one', () => {
+    for (const line of [':::tabs', ':::accordion title="More"']) expect(opensDrawnBox(line), line).toBe(true);
+    for (const line of ['::: tabs', ':::llm', ':::tabset', ' :::tabs', 'tabs'])
+      expect(opensDrawnBox(line), line).toBe(false);
+    expect([closesBox(':::'), closesBox(':::  '), closesBox(':::tabs'), closesBox('words')]).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+  });
+});
+
+/** Parts that read any text: every line is a line of a log, and a formula may hold any letters. */
+const READS_ANYTHING: ReadonlySet<string> = new Set(['log', 'math']);
+
 describe('a fence of a word Durian made a part since', () => {
-  for (const word of [...PLAIN_FENCE_WORDS, ...DRAWN_PART_WORDS, 'svg', 'SVG', 'interactive', 'references'])
+  for (const word of [
+    ...DIAGRAM_WORDS,
+    ...[...DRAWN_PART_WORDS].filter(each => !READS_ANYTHING.has(each)),
+    'svg',
+    'SVG',
+    'interactive',
+    'references',
+  ])
     it(`${word} is the code it was, with its language and text`, () => {
       const body = ['first: [1, 2]', '- second', '+ third'];
       const blocks = blocksOf(`Before.\n\n${fence(word, ...body)}\n\nAfter.`);
@@ -56,17 +103,18 @@ describe('a fence of a word Durian made a part since', () => {
       expect(mustRead(fence(word, ...body), 'p-').doc.problems).toEqual([]);
     });
 
-  it('json explore is code too, and plain json is untouched', () => {
-    expect(mdOf(fence('json explore', '{}'))).toMatchObject([{ t: 'code', lang: 'json' }]);
+  it('json explore is code too where it is no JSON, and plain json is untouched', () => {
+    expect(mdOf(fence('json explore', '{ bed'))).toMatchObject([{ t: 'code', lang: 'json' }]);
+    expect(blocksOf(fence('json explore', '{ "bed": 1 }')).map(block => block.type)).toEqual(['explore']);
     expect(holdFences(fence('json', '{}'))).toBe(fence('json', '{}'));
   });
 
   it('is code inside a list, a quote and a :::human segment, and keeps what follows the word', () => {
     const quoted = ['> ' + FENCE + 'diff', '> - a', '> ' + FENCE].join('\n');
-    const listed = ['- item', '', `  ${FENCE}log title=x`, '  line', `  ${FENCE}`].join('\n');
-    const human = [':::human', fence('http', 'GET /'), ':::'].join('\n');
+    const listed = ['- item', '', `  ${FENCE}class title=x`, '  line', `  ${FENCE}`].join('\n');
+    const human = [':::human', fence('er', 'GET /'), ':::'].join('\n');
     const drawn = JSON.stringify(blocksOf([quoted, listed, human].join('\n\n')));
-    for (const lang of ['diff', 'log', 'http']) expect(drawn).toContain(`"lang":"${lang}"`);
+    for (const lang of ['diff', 'class', 'er']) expect(drawn).toContain(`"lang":"${lang}"`);
     expect(drawn).not.toContain('fy-as-code-');
     expect(drawn).not.toContain('"type":"error"');
   });

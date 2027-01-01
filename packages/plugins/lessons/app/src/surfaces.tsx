@@ -1,11 +1,9 @@
 /**
  * The three surfaces Lessons contributes (§2.3): the Lessons screen, a ferret's toolbar panel and the Settings tab.
- * Each reads the ferret directory through Lessons' own client, since a half talks only to its own plugin.
  */
 
-import { daemonHomeHref, useOptionalRouter, useRead } from '@ferretry/app';
+import { daemonHomeHref, useOptionalRouter } from '@ferretry/app';
 import { useMemo } from 'react';
-import type { LessonsFerret } from '../../contract/index.ts';
 import type { LessonsConnection } from './api.ts';
 import { FerretLessonsPanel } from './ferret-lessons-panel.tsx';
 import { LessonsPage } from './lessons-page.tsx';
@@ -20,13 +18,8 @@ export const lessonsHref = (route: object): string => {
   return daemon === undefined ? `/${LESSONS_PATH}` : `${daemonHomeHref(daemon)}/${LESSONS_PATH}`;
 };
 
-/** The ferret directory: `null` until the first read answers, and for a daemon that cannot answer it. */
-const useLessonsFerrets = ({ api }: LessonsConnection): readonly LessonsFerret[] | null =>
-  useRead(call => api.directory(call), [api]).value ?? null;
-
 export function lessonsSurfaces(connection: LessonsConnection) {
   function LessonsScreen() {
-    const ferrets = useLessonsFerrets(connection);
     const router = useOptionalRouter();
     const navigate = useMemo(() => (router === null ? undefined : router.navigate), [router]);
     const daemon =
@@ -36,7 +29,6 @@ export function lessonsSurfaces(connection: LessonsConnection) {
     return (
       <LessonsPage
         connection={connection}
-        ferrets={ferrets}
         {...(daemon === undefined ? {} : { daemon })}
         {...(navigate === undefined ? {} : { onNavigate: to => navigate(to) })}
       />
@@ -44,22 +36,19 @@ export function lessonsSurfaces(connection: LessonsConnection) {
   }
 
   function FerretLessons({ subject }: { readonly subject?: string }) {
-    const ferrets = useLessonsFerrets(connection);
     const router = useOptionalRouter();
     if (subject === undefined) return null;
     return (
       <FerretLessonsPanel
         connection={connection}
         ferretId={subject}
-        ferrets={ferrets}
         {...(router === null ? {} : { onViewLessons: () => router.navigate(lessonsHref(router.route)) })}
       />
     );
   }
 
   function LessonsSettings() {
-    const ferrets = useLessonsFerrets(connection);
-    return <LessonsSettingsSurface connection={connection} ferrets={ferrets} />;
+    return <LessonsSettingsSurface connection={connection} />;
   }
 
   return { LessonsScreen, FerretLessons, LessonsSettings };

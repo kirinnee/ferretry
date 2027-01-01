@@ -216,6 +216,72 @@ checking the same 200 ms main-loop ceiling. The index guards make every disk wri
 test shows the old behaviour first: a 1,500-row sweep committing on the main thread stalled the loop
 for 1,520 ms; with the writer thread the longest stall was about 85 ms.
 
+## A page stands when its code is there
+
+A plugin's page loads its code at the first opening and stands under a loader until it is there. React draws the end of such a wait
+no sooner than 300 ms after the loader was shown, also when the code came in 20 ms from this device, and a page with a slot in it
+waits twice. So the component that holds the loader asks for an ordinary draw in the moment the code arrives
+(`useDrawWhenLoaded` in `packages/app/src/shell/draw-when-loaded.ts`): every lazy view says through `loading()` in its `app/lazy.ts`
+what it still waits for. Code that comes late still stands under its loader. The guard is `packages/app/tests/unit/shell/draw-when-loaded.test.tsx`.
+
+The wait before it, for the machine to say what it offers, ends the same way: the page is drawn in the turn the answer comes. A loader that
+stands for a least time (`useHeldLoading`) is for the button that was pressed, never for a page: an answer after 350 ms once stood 410 ms
+behind its loader, and what the page itself reads began as late.
+
+## An opening draws the newest part of a chat
+
+A page keeps the rows of a chat it once read, up to 1,000, so a page that stands open all day has ever more of them. Drawing all of them at
+each opening held back the first word: with twenty new messages before each, 1.2 s at the first opening and 4.1 s at the nineteenth, on a
+phone page with a slow processor. So an opening draws the newest 64 rows or fewer (more where folded steps would leave the window empty),
+and the older ones behind them, one piece at a time from a second after the press, never while a person scrolls
+(`packages/plugins/conversation/app/chat/transcript-window.tsx`). Three cases keep their own way: an older part a person scrolls to, or a
+row that is asked for, is drawn at once; a chat that opens further up is drawn whole, so that the rows it was left at are there; and of a
+chat longer than sixteen pieces only the part near the reader is ever drawn.
+
+The line a person reads does not move while older pieces take their room above it. Safari does not hold it by itself, so the chat does
+(`hold-line.tsx`).
+The place a chat is left at is kept as the rows that stood in view and how far under the top edge each began
+(`packages/plugins/conversation/app/chat/rows-in-view.ts`), with the pixels only for when none of them is there: a chat that was left while
+older pieces still had an estimated room would open again at another line. Of a chat too long to be drawn whole, the part around those rows is
+drawn first.
+
+## A page that was open before stands at the press
+
+A page of settings or options asks the machine for each of its answers, one way there and back at the least, and on a slow link seconds. So
+its last answer is kept and drawn in the turn the page is opened, the machine is asked behind it, and the new answer takes its place only
+where it differs. There is one way to do it, `useKeptRead` in `packages/app/src/kept/`; a page builds no store of its own. The Options of a
+ferret are read ahead in a quiet moment after the ferret is opened. What may be kept, and what never is, is
+[the last answers this device shows at the press](security/kept-answers.md).
+
+## The chats a person talks in are followed before they are opened
+
+A chat that was not followed has to ask for what came meanwhile, and the reader waits for the way there and back. So six chats of
+interactive ferrets on the machine on screen are followed from a quiet moment on, one after the other, over the connection that is open
+anyway (Device Sync, which sends only what is new). Opening one draws what is already there. Up to four places go to the chats opened last
+on this page, the others to the ferrets that moved last: where many ferrets write all the time, the newest alone would push out the chat a
+person comes back to. A reload forgets what was opened. A ferret that works by itself is not followed, nor one that ended, and a person whose
+browser asks to save data gets nothing ahead (`packages/plugins/conversation/app/chat/ready-chats.ts`).
+
+Each new row of a followed chat is a message on the way to the page, and the relay counts messages. So the six are followed only while the page
+is seen: what came stays and is shown at once, and when somebody looks again the same chats are followed again and bring what is new.
+
+## A design that was read before stands at the press
+
+The pages of a design are named by the checksum of their text, so a page this device keeps is never asked for again. Which version counts is
+asked each time; until the machine has said it, the version read before is there to read, and no yes is taken on it
+(`packages/plugins/board/app/hooks/use-design.ts`).
+
+## A new message draws itself alone
+
+Every message on the screen of a chat draws itself again when its entry is a new object. A turn of a ferret at work is hundreds of rows long,
+and its rows are read anew as it grows, so an entry that says what it said before stays the same object
+(`packages/plugins/conversation/app/chat/conversation-projection.ts`), and the list of gaps, which every row reads, stays the same list.
+Without that each new message drew every other one on the screen again: a chat opened again with twenty new messages in it computed for three
+seconds on a slow phone, message by message, before the last one stood.
+
+Messages that come close together are drawn together (`packages/plugins/conversation/app/chat/rows-together.ts`): the first at once, those of
+the next tenth of a second in one more draw. What is no plain addition to the log (gone, a lost link, another log) is drawn at once.
+
 ## Safe to share
 
 The report contains no session text, no command arguments, no file contents and no secrets. Each item

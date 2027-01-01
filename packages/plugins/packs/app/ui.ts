@@ -12,15 +12,18 @@
 
 export {
   daemonOfClient,
+  keptFirst,
   useAskBeforeLeaving,
   useDocumentVisible,
   Markdown,
   relativeTime,
   requestSidePanel,
+  useAhead,
   useOptionalRouter,
   useReferenceSurface,
   useScreenHref,
   WorkProse,
+  WrittenBy,
 } from '@ferretry/app';
 export {
   ActionButton,

@@ -1315,6 +1315,7 @@ describe('a lead that never reads its notice', () => {
       sessionId: 'child',
       subject: /does not answer$/,
       why: /no lead has helped it in 10 minutes/,
+      ping: true,
     });
     should(given[1]).be.undefined();
     should(h.nudges[0]?.message).containEql('fy send child');
@@ -1323,10 +1324,32 @@ describe('a lead that never reads its notice', () => {
     // The Warden's own stop is told in the same way; there is nothing left to do about a hang.
     await h.tell(request({ cause: { kind: 'unanswered', stopped: true }, causeKey: 'child@stopped' }));
     should((given[2] as { sourceRef: string }).sourceRef).startWith('warden-lead-report.unanswered.stopped.');
+    should(given[2]).not.have.property('ping');
+    await h.tell(request({ cause: { ...HANG, loop: true }, causeKey: 'child@loop' }));
+    should(given[3]).not.have.property('ping');
     should(h.nudges[2]?.message).endWith('No reply is needed.');
   });
 
-  it('should buzz for one that nobody leads, and for no other: a loop, one with a lead, one that died', async () => {
+  it('should say that the owner’s notice of a hang stands only when it was written, so that it is tried again', async () => {
+    const h = harness(HANGING());
+    const notice = {
+      sessionId: 'child',
+      sourceRef: 'warden-hang',
+      subject: 'child does not answer',
+      why: 'Nobody helped.',
+    };
+    const stands = async (noteOwner: () => Promise<string>): Promise<boolean> => {
+      Object.assign(h.ports, { noteOwner });
+      return await h.teller.noteHang(notice);
+    };
+    should(await stands(async () => 'created')).be.true();
+    should(await stands(async () => 'unchanged')).be.true();
+    should(await stands(async () => 'rejected')).be.false();
+    should(await stands(async () => 'offline')).be.false();
+    should(await stands(async () => await Promise.reject(new Error('disk full')))).be.false();
+  });
+
+  it('should buzz for one that hangs, whoever leads it, and for no other: a loop, one that died, one the Warden stopped for its lead', async () => {
     const alone = view({ id: 'child', status: 'running' });
     const pings = async (fleet: readonly WardenSessionView[], cause: LeadCause): Promise<unknown[]> => {
       const h = harness(fleet, { nudgeFails: true });
@@ -1336,7 +1359,10 @@ describe('a lead that never reads its notice', () => {
     should(await pings([alone], HANG)).eql([true]);
     should(await pings([alone], { ...HANG, loop: true })).eql([undefined]);
     should(await pings([view({ id: 'child', status: 'failed' })], DEATH)).eql([undefined]);
-    should(await pings(HANGING(), HANG)).eql([undefined]);
+    should(await pings(HANGING(), HANG)).eql([true]);
+    should(await pings(HANGING(), { ...HANG, loop: true })).eql([undefined]);
+    should(await pings([alone], { ...HANG, stopped: true })).eql([true]);
+    should(await pings(HANGING(), { ...HANG, stopped: true })).eql([undefined]);
   });
 
   it('should say of one the Warden did not touch that it did nothing', async () => {

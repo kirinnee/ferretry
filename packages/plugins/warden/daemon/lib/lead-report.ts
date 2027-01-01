@@ -72,7 +72,14 @@ type CannotMoveWhy =
       readonly resumesItself?: boolean;
     }
   | { readonly code: 'resume_refused'; readonly reason: string }
-  | { readonly code: 'move_refused'; readonly to: string; readonly reason: string; readonly never?: true }
+  | {
+      readonly code: 'move_refused';
+      readonly to: string;
+      readonly reason: string;
+      readonly never?: true;
+      /** The move LANDED on `to` and failed after it: its new program `ended` at its start, or the ferret stands there `unfed` (not handed its turn). */
+      readonly landed?: 'ended' | 'unfed';
+    }
   | { readonly code: 'unexpected'; readonly reason: string };
 
 /** One cause and the facts that make its message. */
@@ -139,8 +146,11 @@ export type LeadCause =
       /** Escape was pressed but the words telling it to resume never reached it, so the Warden did NOT stop it. */
       readonly wordsUndelivered?: true;
       readonly nudgeUnproven?: true;
-      /** The sweep saw it frozen and the stuck ladder has not touched it (it may not, or it was refused). */
+      /** The sweep saw it hang and the stuck ladder has not touched it (it may not, or it was refused). */
       readonly untouched?: true;
+      /** With `untouched`: how it hangs, where it is not simply frozen, and what was seen of it (since when, what stands still). */
+      readonly hangs?: 'command' | 'thinking';
+      readonly seen?: string;
       /** The guarded restart stopped without a new launch, or its effect could not be established. */
       readonly restart?: 'stopped' | 'unknown' | 'refused';
       readonly restartWhy?: string;
@@ -587,6 +597,29 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
             stopIt,
           ],
         };
+      // The move LANDED: the ferret stands on `to` now, not on `from`. Never the command that moves it to that login, never the reset of
+      // the login it left.
+      if (why.landed === 'ended')
+        return {
+          kind: 'cannot_move',
+          ferret,
+          happened: `${ferret.name} was moved from ${from} to ${why.to} and ended at its start there.`,
+          // The reason of the refusal ("stop and resume it to hand it a turn again") is left out: a resume starts it on the very login
+          // that does not start. The letter says all without it.
+          why: `${because}. The Warden sends nobody to ${why.to} for an hour.`,
+          options: [MOVE_TO_ANOTHER_FOR(ferret), stopIt],
+        };
+      if (why.landed === 'unfed')
+        return {
+          kind: 'cannot_move',
+          ferret,
+          happened: `${ferret.name} was moved to ${why.to} and was not handed its turn.`,
+          why: `It was moved from ${from} because ${because}. ${why.reason}`,
+          options: [
+            { label: 'Send it a word, so that it goes on', commands: [`fy send ${ferret.id} "go on"`] },
+            stopIt,
+          ],
+        };
       return {
         kind: 'cannot_move',
         ferret,
@@ -624,6 +657,12 @@ export const tellsOfStop = (cause: LeadCause): boolean =>
   cause.kind === 'unanswered' &&
   (cause.stopped || cause.stopUnknown === true || (cause.restart !== undefined && cause.restart !== 'refused'));
 
+const HANGS_HOW = {
+  frozen: 'does not answer',
+  command: 'is stuck in a command',
+  thinking: 'has been thinking for a long while and writes nothing',
+} as const;
+
 function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'unanswered' }>): LeadReport {
   if (cause.stopUnknown === true)
     return {
@@ -652,14 +691,20 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
             ? `${ferret.name} stopped during a restart, but could not be started again.`
             : `The result of ${ferret.name}'s guarded restart is unknown. The Warden will not repeat it.`,
       why: cause.restartWhy ?? 'The recovery result could not be proved. The episode rests for a person to inspect it.',
-      options: [{ label: 'Look at it before choosing another recovery', commands: [] }],
+      options: [
+        ...(cause.restart === 'stopped' ? [{ label: 'Start it again yourself', commands: [resume(ferret)] }] : []),
+        { label: 'Look at it before choosing another recovery', commands: [] },
+      ],
     };
   if (cause.untouched === true)
     return {
       kind: 'unanswered',
       ferret,
-      happened: `${ferret.name} does not answer. The Warden did nothing to it.`,
-      why: 'It is in the middle of a turn and has shown no output, token or command progress for a long while.',
+      happened: `${ferret.name} ${HANGS_HOW[cause.hangs ?? 'frozen']}. The Warden did nothing to it.`,
+      why:
+        cause.seen === undefined
+          ? 'It is in the middle of a turn and has shown no output, token or command progress for a long while.'
+          : `Seen: ${cause.seen}.`,
       options: [
         { label: 'Look at it, and stop it if it is stuck', commands: [stop(ferret)] },
         LEAVE_IT_RUNNING(ferret),

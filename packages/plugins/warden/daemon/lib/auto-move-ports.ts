@@ -133,6 +133,14 @@ export interface WardenAutoMovePorts {
    */
   agentOf(sessionId: string): Promise<string | undefined>;
   /**
+   * The owner's ONE item for a login a moved ferret gave no sign of life on (by the login, never by a ferret: that one may be stopped),
+   * and its end: when a move there works, or the hour the Warden leaves it alone is over. Absent: nothing is raised.
+   */
+  readonly loginBroken?: {
+    raise(login: string, wrapper: string, untilMs: number): Promise<void>;
+    clear(login: string, why: string): Promise<void>;
+  };
+  /**
    * The model (its exact selector, `[1m]` included) and the effort the ferret runs on NOW, read live; `undefined` when they
    * cannot be established (none recorded and none its runtime is known to launch with, the ferret is gone). A failed read throws. Every move is refused without it.
    */

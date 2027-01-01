@@ -39,7 +39,9 @@ export function TagsForm({
   readonly known: () => Promise<readonly string[]>;
 }) {
   const id = useId();
-  const [shown, setShown] = useState<Pick<FerretSummary, 'tags' | 'tagsByAgents'>>(ferret);
+  // What the last press here answered; before the first one, the ferret as it is read.
+  const [answered, setAnswered] = useState<Pick<FerretSummary, 'tags' | 'tagsByAgents'>>();
+  const shown = answered ?? ferret;
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<{ readonly field?: string; readonly form?: string }>({});
@@ -66,7 +68,7 @@ export function TagsForm({
     try {
       const answer = await change(next);
       if (!drawn.current) return;
-      setShown(answer);
+      setAnswered(answer);
       if (next.add !== undefined) setTyped('');
     } catch (reason) {
       if (drawn.current) setRefused({ form: reason instanceof Error ? reason.message : String(reason) });

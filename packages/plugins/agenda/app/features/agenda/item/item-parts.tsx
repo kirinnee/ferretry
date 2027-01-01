@@ -39,7 +39,6 @@ import {
   AGENDA_ITEM_WORK_SLOT,
   type AgendaItemWorkSlotProps,
   type SpecSeen,
-  TASK_DOCUMENTS,
   type TaskDocumentNamed,
 } from '../../../../contract/slots.ts';
 import type { PlanOnPage } from '../../../hooks/use-plan-ask.ts';
@@ -172,11 +171,6 @@ export interface ItemPartsProps {
   readonly onPlanTab?: ((at: PlanTabAt | undefined) => void) | undefined;
   /** The topic is being read for the first time: the row's height is kept free, so its tabs move no answer under a thumb. */
   readonly topicComing?: boolean | undefined;
-  /**
-   * The item's own tabs may DRAW a diagram, a chart or an inline picture. Only an item a ferret raised for itself says so: in an item of the
-   * program ("Approve the spec") the tab's words are what the person says yes to, so a code block stands there as the code it is.
-   */
-  readonly illustrations?: boolean | undefined;
 }
 
 /** The tabs every item may have. A colon cannot be in a tab id, so they never take the name of one the ferret wrote. */
@@ -214,9 +208,6 @@ const DOCUMENT = {
   spec: { kind: 'own', id: 'plan', title: 'Spec', body: '' },
   design: { kind: 'own', id: 'design', title: 'Design', body: '' },
 } satisfies Record<PlanOnPage['plan']['kind'], ItemTab>;
-
-/** The order the documents of a task stand in. */
-const ORDER: readonly string[] = TASK_DOCUMENTS;
 
 /** The tab of a task that holds what a tab of an item shows, by the same name; its cards have none, so the task opens as it does by itself. */
 const taskTab = (work: WorkShown): string | undefined => (work === 'cards' ? undefined : work);
@@ -292,12 +283,15 @@ function WorkTab({
   read,
   daemon,
   tab,
+  bar,
   renderAsked,
   renderAct,
 }: {
   readonly read: AgendaRound;
   readonly daemon: string;
   readonly tab: Extract<ItemTab, { kind: 'work' }>;
+  /** Stands right over the document, in the row of its version. */
+  readonly bar: ReactNode;
   readonly renderAsked: ItemPartsProps['renderAsked'];
   readonly renderAct: ItemPartsProps['renderAct'];
 }) {
@@ -305,13 +299,19 @@ function WorkTab({
   const [seen, setSeen] = useState<SpecSeen | null>(null);
   const { work } = tab;
   if (!usable)
-    return <WorkProse docKey={`agenda:${read.id}:work:${tab.id}`} text={`See the ${tab.work} of &${tab.task}`} />;
+    return (
+      <>
+        {bar}
+        <WorkProse docKey={`agenda:${read.id}:work:${tab.id}`} text={`See the ${tab.work} of &${tab.task}`} />
+      </>
+    );
   // The slot keeps a panel by its place, not by its props: a key of item, tab, task and kind makes the next tab a new panel.
   return (
     <Fragment key={`${read.id}:${tab.id}:${tab.task}:${tab.work}`}>
       {(work === 'spec' || work === 'design') && seen?.canApprove === true
         ? renderAsked?.({ kind: work, task: tab.task, version: seen.version }, seen.asks)
         : null}
+      {bar}
       <PanelSlot
         daemon={daemon}
         props={
@@ -601,7 +601,6 @@ export function ItemParts({
   todoLeft = 0,
   plan,
   onPlanTab,
-  illustrations = false,
 }: ItemPartsProps) {
   const page = itemPageOf(read);
   const base = useId();
@@ -646,21 +645,14 @@ export function ItemParts({
   const pageList = (each: ItemTab): boolean =>
     byPanel !== undefined && plan?.plan.kind === 'design' && each.kind === 'own' && each.id === 'pages';
   const others = written.filter(each => !copies.includes(each) && !pageList(each));
-  const ofTask = task === undefined ? [] : documentTabs(task, documents, others);
-  // The document the yes is for stands among the others of its task, in the order they were written; a ferret's own tabs stand before them, for they are
-  // about the question.
-  const before = (kind: string): boolean => ORDER.indexOf(kind) < ORDER.indexOf(plan?.plan.kind ?? '');
-  const own =
-    plan === undefined
-      ? [...others, ...ofTask]
-      : [
-          ...ofTask.filter(each => before(each.work)),
-          ...asked,
-          ...ofTask.filter(each => each.work !== plan.plan.kind && !before(each.work)),
-          ...others,
-        ];
-  const named = new Set(own.flatMap(each => (each.kind === 'topic' ? [each.topicTab] : [])));
-  const tabs = [...own, ...topicPages.filter(each => !named.has(each)).map(fromTopic)];
+  // A tab that stands is never moved by one that is heard of later, for a finger may be on its way to it: the document the yes is for comes first, then
+  // what the item itself holds, its topic's pages, and the documents of its task at the end. Those wait for the topic's pages, which stand before them.
+  const ofTask =
+    task === undefined || topicComing
+      ? []
+      : documentTabs(task, documents, others).filter(each => each.work !== plan?.plan.kind);
+  const named = new Set(others.flatMap(each => (each.kind === 'topic' ? [each.topicTab] : [])));
+  const tabs = [...asked, ...others, ...topicPages.filter(each => !named.has(each)).map(fromTopic), ...ofTask];
   const has = (node: ReactNode): boolean => node !== undefined && node !== null && node !== false;
   const now = (
     <>
@@ -809,6 +801,38 @@ export function ItemParts({
     tab !== undefined &&
     (tab.kind === 'own' || tab.kind === 'work' || (byPanel !== undefined && tab.id === byPanel.id));
   const full = useFullScreen(readable, panel);
+  /** The task whose document is on show: its icon stands beside "Full screen". */
+  const original =
+    tab === undefined
+      ? undefined
+      : plan !== undefined && tab === byPanel
+        ? { task: plan.plan.task, tab: taskTab(plan.plan.kind) }
+        : tab.kind === 'work'
+          ? { task: tab.task, tab: taskTab(tab.work) }
+          : undefined;
+  const bar = readable ? (
+    <div className="fy-item__full-bar" data-item-full-bar="" data-over-doc={original === undefined ? undefined : ''}>
+      {full.on ? <span className="fy-item__full-name">{tab === undefined ? '' : nameOf(tab)}</span> : null}
+      {original === undefined ? null : (
+        <OpenTask daemon={daemon} ferret={ferret} tab={original.tab} task={original.task} />
+      )}
+      <Button
+        aria-label={full.on ? 'Back to the item' : 'Full screen'}
+        aria-pressed={full.on}
+        className="fy-item__full-button"
+        data-item-full={full.on ? 'on' : 'off'}
+        onClick={full.toggle}
+        size="sm"
+        title={full.on ? 'Back to the item (Esc)' : 'Read full screen'}
+        type="button"
+        variant="quiet"
+      >
+        {full.on ? <Minimize2 aria-hidden="true" size={16} /> : <Maximize2 aria-hidden="true" size={16} />}
+        {/* Over a document of a task both are icons, in the row of its version. */}
+        {full.on ? <span>Back</span> : original === undefined ? <span>Full screen</span> : null}
+      </Button>
+    </div>
+  ) : null;
   const asksBoard =
     boardHere && task !== undefined ? (
       <DocumentsOf daemon={daemon} onDocuments={onDocuments} read={read} task={task} />
@@ -856,25 +880,7 @@ export function ItemParts({
         ref={panel}
         {...(count < 2 ? {} : { 'aria-labelledby': pageTabId(base, current), role: 'tabpanel' })}
       >
-        {readable ? (
-          <div className="fy-item__full-bar" data-item-full-bar="">
-            {full.on ? <span className="fy-item__full-name">{tab === undefined ? '' : nameOf(tab)}</span> : null}
-            <Button
-              aria-label={full.on ? 'Back to the item' : 'Full screen'}
-              aria-pressed={full.on}
-              className="fy-item__full-button"
-              data-item-full={full.on ? 'on' : 'off'}
-              onClick={full.toggle}
-              size="sm"
-              title={full.on ? 'Back to the item (Esc)' : 'Read full screen'}
-              type="button"
-              variant="quiet"
-            >
-              {full.on ? <Minimize2 aria-hidden="true" size={16} /> : <Maximize2 aria-hidden="true" size={16} />}
-              <span>{full.on ? 'Back' : 'Full screen'}</span>
-            </Button>
-          </div>
-        ) : null}
+        {original === undefined ? bar : null}
         {parts.map(each => (
           <div className="fy-item__part" data-item-pane={each.id} hidden={each.id !== selected} key={each.id}>
             {each.node}
@@ -883,7 +889,7 @@ export function ItemParts({
         {plan !== undefined && tab !== undefined && (tab === byPanel || copies.includes(tab)) ? overPlan : null}
         {tab === undefined ? null : plan !== undefined && tab === byPanel ? (
           <>
-            <OpenTask daemon={daemon} ferret={ferret} tab={taskTab(plan.plan.kind)} task={plan.plan.task} />
+            {bar}
             <PlanTab daemon={daemon} plan={plan} read={read} />
           </>
         ) : plan !== undefined && isPlanCopy(tab) && tab.kind === 'own' ? (
@@ -906,12 +912,7 @@ export function ItemParts({
             />
           </>
         ) : tab.kind === 'own' ? (
-          <WorkProse
-            docKey={`agenda:${read.id}:tab:${tab.id}`}
-            text={tab.body}
-            {...(illustrations ? { illustrations } : {})}
-            {...cards}
-          />
+          <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} {...cards} />
         ) : tab.kind === 'unknown' ? (
           <p className="fy-item__line" data-item-unknown="" role="status">
             Update the app to see this page.
@@ -922,10 +923,15 @@ export function ItemParts({
           // One key per item and tab: a choice made inside one topic page (a view's Table, say) is never carried to the next.
           <Fragment key={`${read.id}:${tab.id}`}>{renderTopicTab(tab.topicTab)}</Fragment>
         ) : (
-          <Fragment key={tab.id}>
-            <OpenTask daemon={daemon} ferret={ferret} tab={taskTab(tab.work)} task={tab.task} />
-            <WorkTab daemon={daemon} read={read} renderAct={renderAct} renderAsked={renderAsked} tab={tab} />
-          </Fragment>
+          <WorkTab
+            bar={bar}
+            daemon={daemon}
+            key={tab.id}
+            read={read}
+            renderAct={renderAct}
+            renderAsked={renderAsked}
+            tab={tab}
+          />
         )}
       </div>
     </div>

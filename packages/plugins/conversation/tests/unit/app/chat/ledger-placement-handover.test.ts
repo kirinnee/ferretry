@@ -62,6 +62,24 @@ describe('a note of Ferretry’s that goes with the next message', () => {
   });
 });
 
+describe('a notice of Ferretry’s that has landed', () => {
+  const message = '[ferretry] The owner said no to “run gh pr comment”.';
+  const notice = send({ sendId: 'tell:kernel:kernel.bypass:A5:no', message });
+  const landed = (text: string) => conversationEntries([timedRow(1, 'user', text, iso(1_000))]);
+
+  test('is one line in the chat, before the daemon confirmed it and after', () => {
+    for (const record of [notice, { ...notice, fate: 'delivered' as const, fateAt: iso(1_500) }]) {
+      const rows = placeLedgerRows(landed(message), [record], T0 + 2_000);
+      expect(shape(rows)).toEqual([{ id: sendRowId(notice.sendId), kind: 'system', send: notice.sendId }]);
+    }
+  });
+
+  test('is never taken for a message a person typed with the same words', () => {
+    const typed = send({ message: 'The owner said no to “run gh pr comment”.' });
+    expect(placeLedgerRows(landed(message), [typed], T0 + 2_000)).toHaveLength(2);
+  });
+});
+
 describe('a send that has landed in the transcript before the daemon confirmed it', () => {
   test('is worn by the row it became, under the same key its bubble had, and is not drawn twice', () => {
     const before = placeLedgerRows([user('a', 'earlier', -60_000)], [send()], T0 + 1_000);

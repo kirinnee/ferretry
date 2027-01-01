@@ -1,10 +1,11 @@
 import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { DaemonCallError } from '@ferretry/app';
+import { DaemonCallError, useReferenceSurface } from '@ferretry/app';
 import {
   ensureDom,
   mount,
   type Mounted,
+  RouterProvider,
   runAsync,
   WithSlotPanels,
   WithAppHooks,
@@ -14,6 +15,7 @@ import { PageCoveredProvider } from '@ferretry/app/testing/router';
 import type { EventDef } from '@ferretry/kernel/contract';
 import { useContext, useState } from 'react';
 import type { DeviceSync, ObjectView } from '@ferretry/app';
+import { TOGETHER_MS } from '../../../../app/chat/rows-together.ts';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
 import { forgetAttachmentShelves, shelfFor } from '../../../../app/composer/attachment-shelf.ts';
@@ -502,6 +504,60 @@ describe('the chat screen', () => {
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
+  });
+
+  test('a new message draws no other one again, one after the other; a message that changed is drawn with its new words', async () => {
+    const lines = ['user/message: Begin', 'assistant/message: One', 'assistant/message: Two'];
+    const client = daemon(() => lines.map((line, at) => `[10:20:0${at}] ${line}`).join('\n'));
+    // How often each message was drawn: a panel under it, which also reads what every message reads its references through.
+    const draws = new Map<string, number>();
+    const Under = ({ entry }: { readonly entry: { readonly id: string } }) => {
+      useReferenceSurface();
+      draws.set(entry.id, (draws.get(entry.id) ?? 0) + 1);
+      return null;
+    };
+    const view = await mount(
+      <RouterProvider>
+        <ConversationClientProvider client={client}>
+          <WithSlotPanels
+            slots={{
+              'conversation.row': [
+                {
+                  plugin: 'probe',
+                  id: 'under',
+                  view: props => <Under entry={props['entry'] as { readonly id: string }} />,
+                },
+              ],
+            }}
+          >
+            <SyncedChatScreen client={client} params={{ ferret: 'shared' }} />
+          </WithSlotPanels>
+        </ConversationClientProvider>
+      </RouterProvider>,
+    );
+    views.push(view);
+    const text = () => view.container.textContent ?? '';
+    const arrives = async (): Promise<void> => {
+      await runAsync(async () => synced.get(client)?.publish());
+      // Rows that come close together are one draw (`rows-together.ts`): each of these is a draw of its own.
+      await runAsync(async () => await clock.wait(TOGETHER_MS + 50));
+    };
+    await waitFor(() => text().includes('Two') && draws.has('invented-2'), 'the chat', text);
+    await arrives();
+    const before = new Map(draws);
+    for (const words of ['Three', 'Four', 'Five']) {
+      lines.push(`assistant/message: ${words}`);
+      await arrives();
+      expect(text()).toContain(words);
+    }
+    // The last one of before is no longer the last, which it may say; the others have nothing new.
+    for (const id of ['invented-0', 'invented-1']) expect([id, draws.get(id)]).toEqual([id, before.get(id)]);
+    // Still being written, or its body came whole: the same message with other words.
+    lines[1] = 'assistant/message: One and a half';
+    await arrives();
+    expect(text()).toContain('One and a half');
+    expect(draws.get('invented-1')).toBeGreaterThan(before.get('invented-1') ?? 0);
+    expect(draws.get('invented-0')).toBe(before.get('invented-0'));
   });
 
   test('says the link names no ferret when it has none, and reads nothing', async () => {

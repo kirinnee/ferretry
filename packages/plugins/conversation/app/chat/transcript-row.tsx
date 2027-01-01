@@ -16,7 +16,7 @@ import { OwnText } from '../hypermedia/own-text.tsx';
 import { stripFraming } from './message-framing.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import type { SendReceipt } from './send-receipt-model.ts';
-import type { AgentRunMark, TranscriptEntry } from './transcript-entries.ts';
+import { type AgentRunMark, screenIdOf, type TranscriptEntry } from './transcript-entries.ts';
 import {
   BoardNudgeRow,
   FerretryMessageRow,
@@ -175,7 +175,7 @@ export function TranscriptRow({
     return <HandoffRow answered={answered} entry={entry} handoff={entry.handoff} rhythm={rhythm} />;
   if (entry.kind === 'system' && entry.event !== undefined)
     return <HarnessEventRow event={entry.event} rhythm={rhythm} rest={entry.rest} />;
-  if (entry.kind === 'system') return <SystemNoticeRow entry={entry} rhythm={rhythm} />;
+  if (entry.kind === 'system') return <SystemNoticeRow entry={entry} folds={entry.notice === true} rhythm={rhythm} />;
   if (entry.kind === 'user' && entry.send !== undefined && isBoardNudge(entry.send))
     return <BoardMessageRow entry={entry} rhythm={rhythm} text={entry.text} />;
   const instructions = entry.kind === 'user' ? parseInstructionsUpdate(entry.text, entry.send?.queue?.by) : null;
@@ -185,7 +185,11 @@ export function TranscriptRow({
     return <FerretryMessageRow entry={entry} feature={ferretryFeature} rhythm={rhythm} text={entry.text} />;
   if (entry.kind === 'user' && entry.send !== undefined && isFerretryNoticeSend(entry.send))
     return (
-      <SystemNoticeRow entry={{ ...entry, text: parseFerretryNotice(entry.text) ?? entry.text }} rhythm={rhythm} />
+      <SystemNoticeRow
+        entry={{ ...entry, text: parseFerretryNotice(entry.text) ?? entry.text }}
+        folds
+        rhythm={rhythm}
+      />
     );
   if (entry.kind === 'user') return <OwnMessageRow answered={answered} entry={entry} rhythm={rhythm} />;
   return <TranscriptTextRow arriving={live && lastAssistant} entry={entry} rhythm={rhythm} run={run} />;
@@ -675,6 +679,8 @@ function transcriptRhythm(
     'data-transcript-turn': speakerChanged ? 'true' : undefined,
     // The log records the row stands for (space-joined ids), so a search hit can be scrolled to (`chat-search-model.ts`).
     'data-transcript-records': entry.records === undefined ? undefined : entry.records.join(' '),
+    // The row's own name, the same at every opening: the place a chat is left at is kept by it (`rows-in-view.ts`).
+    'data-transcript-row': screenIdOf(entry),
   };
 }
 

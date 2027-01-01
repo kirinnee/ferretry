@@ -1078,7 +1078,8 @@ cannot be read proves nothing: a ferret already flagged stays as it stands, on t
    deliverer.
    A revive the reviver refused is not retried: it is a decision. Nothing is deleted or resent on a guess, and a
    person's draft is never touched. Journal: `fleet.warden_inbox_rechecked` with what each act did.
-2. **Escalation**, when the same episode is still flagged a sweep later: the ferret is named on ONE machine item,
+2. **Escalation**, when the same episode is still flagged a sweep later, and something in it is not the Warden's own (its
+   letters to a ferret that hangs never count: the lead has its one word about that hang already): the ferret is named on ONE machine item,
    `warden:inbox-stuck` ([agenda.md](agenda.md#the-machine-agenda)), one line each — who, how many, how long, the
    cause and the send in the way — and leaves it once its queue moves (`fleet.warden_inbox_noticed`,
    `fleet.warden_inbox_recovered`), or once what waits in it is past the horizon (`fleet.warden_inbox_expired`: no

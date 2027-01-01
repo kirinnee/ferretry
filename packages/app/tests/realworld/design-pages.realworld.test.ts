@@ -65,11 +65,10 @@ const PLAN = [
   '</svg>',
 ].join('\n');
 const DRAWING = [
-  '```mermaid',
-  'flowchart TD',
-  '  A[Before sunrise] --> B[Is the bed dry?]',
-  '  B --> C[Water it]',
-  '  %% Never at noon.',
+  '```state title="When to water"',
+  '[start] -> dry',
+  'dry -> wet "before sunrise"',
+  'wet -> dry "a day of sun"',
   '```',
 ];
 const texts = Array.from({ length: PAGES }, (_, index) => {
@@ -257,12 +256,23 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   await shot(page, 'drawn-390');
   // A diagram is drawn when it comes near the screen, so the reader goes there.
   await page.locator('[data-page-drawing]').evaluate(each => each.scrollIntoView({ block: 'center' }));
-  await page.locator('[data-page-drawing] img').first().waitFor({ timeout: 60_000 });
+  await page.locator('[data-page-drawing] .scn svg').first().waitFor({ timeout: 60_000 });
   const drawnWidths = await page
     .locator('[data-page-picture] img')
     .evaluateAll(all => all.map(each => (each as HTMLImageElement).naturalWidth));
   expect(drawnWidths).toEqual([320]);
-  expect(await page.locator('[data-page-drawing] [data-source="open"]').innerText()).toContain('%% Never at noon.');
+  // What a drawing was made of is a press away, and no yes waits for it.
+  // Its sign is small on a phone too, and a finger has its 44 px around it.
+  const sign = page.locator('[data-page-drawing] button.fy-page-source__sign');
+  const seen = (await sign.boundingBox()) ?? { width: 0, height: 0 };
+  expect([seen.width, seen.height]).toEqual([24, 24]);
+  const near = await sign.evaluate(each => {
+    const { left, top } = each.getBoundingClientRect();
+    return [-9, 33].map(off => each.contains(document.elementFromPoint(left + 12, top + off)));
+  });
+  expect(near).toEqual([true, true]);
+  await sign.click();
+  expect(await page.locator('[data-page-drawing] [data-source="asked"]').innerText()).toContain('a day of sun');
   expect(await page.locator('[data-page-picture="pictures/plan.svg"] [data-source="open"]').innerText()).toContain(
     'The bed stands north to south.',
   );
@@ -368,8 +378,23 @@ const itemAddress = async (title = 'Approve the design: Water the garden'): Prom
   return `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${LEAD_FERRET}/${id}`;
 };
 
-/** Wide, the list of pages stands at the left of the text, and nothing lies over its search box. */
+/** With comments beside the text there is no room for the list of pages at 1280: it is behind its button, and opens from there. */
+const listBehindButton = async (page: Page, what: string): Promise<void> => {
+  await page.locator('.fy-work-doc[data-comments]').waitFor();
+  expect(await page.locator('nav.fy-work-doc__pages').isVisible(), `the text keeps its width, ${what}`).toBe(false);
+  // By its role: the list that has no room is no box to a reader.
+  const search = page.getByRole('textbox', { name: 'Search in these pages' });
+  expect(await search.count()).toBe(0);
+  await page.locator('.fy-work-doc__menu').click();
+  await search.waitFor();
+  await page.keyboard.press('Escape');
+  await search.waitFor({ state: 'detached' });
+};
+
+/** In a wider window an item has room for all three: the list stands at the left of the text, and nothing lies over its search box. */
 const listAtLeft = async (page: Page, what: string): Promise<void> => {
+  const was = page.viewportSize() ?? { width: 1280, height: 844 };
+  await page.setViewportSize({ width: 1700, height: was.height });
   const list = page.locator('nav.fy-work-doc__pages');
   await list.waitFor();
   const [names, text] = [await list.boundingBox(), await page.locator('.fy-work-doc__main').boundingBox()];
@@ -381,7 +406,29 @@ const listAtLeft = async (page: Page, what: string): Promise<void> => {
     return box.contains(document.elementFromPoint(x + width / 2, y + height / 2));
   });
   expect(free, `its search box is free, ${what}`).toBe(true);
+  await page.setViewportSize(was);
 };
+
+test('a finger on a tab of a just opened item never lands beside it: what is heard of later stands behind', async () => {
+  const itemUrl = await itemAddress();
+  const page = windows.at(-1)?.page;
+  if (page === undefined) throw new Error('no window');
+  const tab = (name: string) => page.locator('[data-item-tab]').filter({ hasText: name });
+  for (let n = 1; n <= 20; n += 1) {
+    await page.goto('about:blank');
+    await page.goto(itemUrl);
+    await tab('Design').waitFor({ timeout: 90_000 });
+    const box = await tab('Design').boundingBox();
+    await page.mouse.move((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2);
+    await page.mouse.down();
+    await tab('Discovery').waitFor({ timeout: 90_000 });
+    await page.mouse.up();
+    await tab('Design').and(page.locator('[aria-selected="true"]')).waitFor({ timeout: 5_000 });
+    // "Now" is a hair narrower when it is no longer the open one.
+    const moved = Math.abs(((await tab('Design').boundingBox())?.x ?? -999) - (box?.x ?? 0));
+    expect(moved, `opening ${n}: the tab stands where it stood`).toBeLessThan(3);
+  }
+});
 
 test('in its item the answers stay in sight while the pages are read', async () => {
   const itemUrl = await itemAddress();
@@ -396,16 +443,36 @@ test('in its item the answers stay in sight while the pages are read', async () 
     // What the task has to read stands in the item by itself; it opens on "Now", and Approve can be pressed there.
     const tabs = page.locator('[data-item-tab]');
     await tabs.filter({ hasText: 'Discovery' }).waitFor({ timeout: 90_000 });
-    expect((await tabs.allInnerTexts()).slice(0, 3)).toEqual(['Now', 'Discovery', 'Design']);
+    expect((await tabs.allInnerTexts()).slice(0, 3)).toEqual(['Now', 'Design', 'Discovery']);
     expect(await tabs.nth(0).getAttribute('aria-selected')).toBe('true');
     await answers.and(page.locator(':enabled')).waitFor({ timeout: 15_000 });
-    await tabs.nth(2).click();
-    await tabs.nth(2).and(page.locator('[aria-selected="true"]')).waitFor({ timeout: 15_000 });
-    await tabs.nth(2).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
-    expect(await tabs.nth(2).isVisible(), 'the tabs are on the screen').toBe(true);
+    await tabs.nth(1).click();
+    await tabs.nth(1).and(page.locator('[aria-selected="true"]')).waitFor({ timeout: 15_000 });
+    await tabs.nth(1).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
+    expect(await tabs.nth(1).isVisible(), 'the tabs are on the screen').toBe(true);
     for (const colorScheme of ['dark', 'light'] as const) {
       await page.emulateMedia({ colorScheme });
       await shot(page, `item-tabs-${width}-${colorScheme}`);
+    }
+    // One row over the design: its version, and at the end the two icons, each free to press.
+    // Read at one moment: a page that is still scrolling stands elsewhere at the next question.
+    const middles = await page.evaluate(
+      wanted =>
+        wanted.map(what => {
+          const box = document.querySelector(what)?.getBoundingClientRect();
+          return box === undefined ? -999 : box.y + box.height / 2;
+        }),
+      ['.fy-work-doc__head .kt-badge', '[data-open-task]', '[data-item-full]'],
+    );
+    for (const [at, icon] of ['[data-open-task]', '[data-item-full]'].entries()) {
+      const apart = Math.abs((middles[at + 1] ?? 0) - (middles[0] ?? 0));
+      expect(apart, `${icon} in the row of the version at ${width}`).toBeLessThan(8);
+      expect(await page.locator(icon).innerText(), `${icon} is an icon`).toBe('');
+      const pressable = await page.locator(icon).evaluate(button => {
+        const { x, y, width: wide, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(x + wide / 2, y + height / 2));
+      });
+      expect(pressable, `${icon} takes a press at ${width}`).toBe(true);
     }
     const approve = page.locator('[data-answer="approve"]');
     expect(await approve.count(), 'Approve stands once').toBe(1);
@@ -550,7 +617,7 @@ test('a comment stands at its words, is sent and answered, and a second window w
   await shot(phone, 'comment-kept-390');
   // The same comments stand in the item, and one is written there: nobody has to leave it.
   await phone.goto(await itemAddress());
-  await phone.locator('[data-item-tab]').nth(2).click({ timeout: 90_000 });
+  await phone.locator('[data-item-tab]').nth(1).click({ timeout: 90_000 });
   await phone.locator('[data-comment-add]').click();
   await box(phone).fill('Who carries the water?');
   await done(phone, 'Keep').click();
@@ -576,7 +643,8 @@ test('Approve in two windows at once: one yes counts, and both say that it is ap
   }
   await shot(phone, 'approved-390');
   await shot(desk, 'approved-1280');
-  await listAtLeft(desk, 'approved, on the task');
+  // A task's own page is never wider than a text is read well, so the list stays behind its button there.
+  await listBehindButton(desk, 'approved, on the task');
   const answered = (await call('GET', `/v1/board/tasks/${task}`)) as Record<
     'card' | 'task',
     { history?: { type: string; text?: string }[] } | undefined
@@ -658,7 +726,8 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     };
     await page.goto(asks);
     await tab('Plans').waitFor({ timeout: 90_000 });
-    expect(await tabs.allInnerTexts()).toEqual(all);
+    // The one the yes is for stands before the others.
+    expect(await tabs.allInnerTexts()).toEqual(['Now', 'Spec', 'From discovery', 'Design', 'Plans']);
     expect(await tab('Now').getAttribute('aria-selected')).toBe('true');
     const approve = page.locator('[data-answer="approve"]');
     await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
@@ -734,6 +803,7 @@ test('an item shows what its task has to read: one item asks for the yes to the 
       if (name === 'From discovery') await pictures('from-discovery');
       if (name === 'Design' && width > 1000) {
         // Approved, and read in the item of another task: also deep in the text the list stands where it always does.
+        await listBehindButton(page, 'approved, in an item');
         await listAtLeft(page, 'approved, in an item');
         await page
           .getByText('Line 18 of bed 1: it is watered')

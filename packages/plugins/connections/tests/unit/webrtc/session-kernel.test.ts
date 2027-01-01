@@ -6,7 +6,13 @@
 
 import { expect, it } from 'bun:test';
 import { WEBRTC_SESSION_CHANNEL_LABEL } from '../../../contract/index.ts';
-import { WebRtcCarrier, type WebRtcChannelPort, type WebRtcPeerPort } from '../../../daemon/lib/webrtc/index.ts';
+import {
+  MAX_WEBRTC_CHANNELS_PER_PEER,
+  MAX_WEBRTC_PEERS_PER_DEVICE,
+  WebRtcCarrier,
+  type WebRtcChannelPort,
+  type WebRtcPeerPort,
+} from '../../../daemon/lib/webrtc/index.ts';
 import { sealedWebRtcSessions } from '../../../daemon/lib/webrtc/session.ts';
 import {
   DEFAULT_HOSTED_RELAY_LIMITS,
@@ -204,26 +210,34 @@ it('R670 WebRTC sessions are never charged against hosted ceilings: more than th
       length => kernelCrypto.randomBytes(length),
     ),
   });
-  const device = await fx.paired();
+  // One device holds at most four copies of the app, so two devices are needed to pass the hosted ceiling.
+  const devices = [await fx.paired('A'), await fx.paired('B')];
   const wanted = DEFAULT_HOSTED_RELAY_LIMITS.maxConcurrentConnectionsPerDaemon + 4;
+  const deviceOf = (copy: number) => {
+    const device = devices[Math.floor(copy / MAX_WEBRTC_PEERS_PER_DEVICE)];
+    if (device === undefined) throw new Error(`no device for copy ${String(copy)}`);
+    return device;
+  };
 
-  // Act — four copies of the app, each with a full peer of channels, every channel a proved session.
-  for (let copy = 0; copy < 4; copy += 1)
-    expect(await carrier.offer('offer', { deviceId: device.deviceId, appSession: `copy-${String(copy)}` })).toEqual({
+  // Act — copies of the app on both devices, each with a full peer of channels, every channel a proved session.
+  for (let copy = 0; copy < Math.ceil(wanted / MAX_WEBRTC_CHANNELS_PER_PEER); copy += 1)
+    expect(
+      await carrier.offer('offer', { deviceId: deviceOf(copy).deviceId, appSession: `copy-${String(copy)}` }),
+    ).toEqual({
       kind: 'answered',
       sdp: 'answer',
     });
   const channels: Channel[] = [];
   // One at a time: the kernel's own pre-credential bound (R232) is not what is being measured here.
-  for (const peer of peers)
-    for (let index = 0; index < 8 && channels.length < wanted; index += 1) {
+  for (const [copy, peer] of peers.entries())
+    for (let index = 0; index < MAX_WEBRTC_CHANNELS_PER_PEER && channels.length < wanted; index += 1) {
       const channel = peer.open();
       channels.push(channel);
       await channel.browser.settled();
       const ready = channel.browser.controls[0];
       if (ready === undefined) throw new Error('no ready');
       expect(await channel.browser.handshake(ready.sessionId, fx.daemonId)).toBe(true);
-      await channel.browser.auth(device);
+      await channel.browser.auth(deviceOf(copy));
     }
   for (const channel of channels)
     await channel.browser.until(() => channel.browser.last('authenticated') !== undefined, 'authenticated');

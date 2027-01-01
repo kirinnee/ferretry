@@ -780,11 +780,13 @@ describe('a runtime’s own page', () => {
     await view.unmount();
   });
 
-  it('a login with a refresh due says nothing needs doing', async () => {
+  it('a Claude login whose short token ran out rests: nothing needs doing, and no refresh-due warning', async () => {
     const view = await page('claude-work');
-    const note = must(view.container.querySelector('[data-runtime-note="refresh"]'), 'refresh note');
-    expect(note.textContent).toContain('Refresh due');
-    expect(note.textContent).toContain('Ferretry renews the sign-in when you launch. Nothing to do.');
+    const note = must(view.container.querySelector('[data-runtime-note="resting"]'), 'resting note');
+    expect(note.textContent).toContain('Resting');
+    expect(note.textContent).toContain('It renews itself when a ferret uses it. Nothing to do.');
+    expect(view.container.querySelector('[data-runtime-note="refresh"]')).toBeNull();
+    expect(view.container.textContent).not.toContain('Refresh due');
     expect(view.container.querySelector('[data-runtime-note="sign-in"]')).toBeNull();
     await view.unmount();
   });

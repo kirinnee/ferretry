@@ -115,6 +115,12 @@ export type SessionMoveFailure =
   /** The relaunch under the new account was attempted and failed. The session records why. */
   | 'failed'
   /**
+   * The relaunch under the new account came up and its program ENDED at its start (its pane is gone, or holds only a dead
+   * program). Proved, never guessed: a start that is only slow, a turn that could not be typed into a live pane and typing held
+   * are all `failed`/`refused` and say nothing of it.
+   */
+  | 'ended_at_start'
+  /**
    * Asked to have the agent stop its background jobs, the daemon looked again and found none of the
    * agent's own jobs in the way — they finished, or what blocks is something else. Nothing was queued.
    */
@@ -233,6 +239,7 @@ const REFUSALS: Readonly<Record<SessionMoveFailure, { readonly status: number; r
   // `conversation: 'fresh'` — that only the person may make.
   unresumable: { status: 409, code: 'conversation_unresumable' },
   failed: { status: 500, code: 'session_move_failed' },
+  ended_at_start: { status: 500, code: 'session_move_ended_at_start' },
   // 409: the session's own condition — there is nothing of the agent's to ask about — and the remedy is
   // the safety check the caller was about to run again anyway.
   no_jobs: { status: 409, code: 'no_background_jobs' },

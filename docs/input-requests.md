@@ -108,6 +108,10 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
   event re-reads that kind only (once, when the read in flight finishes), so a finished read is never discarded for a newer
   one. A kind that is slow shows nothing of its own yet and holds no other kind's Requests back; a kind that cannot be read
   right now keeps showing what it last listed; a kind that leaves (even the last) takes its Requests and the seat at once.
+- **A read that failed is made again by itself**, for that kind alone: after 3 s, 10 s, 30 s, 60 s, and then every 5 minutes until it
+  goes well. News of the kind reads at once and begins the gaps anew. No clock asks again when only a right or the owner's passkey can
+  change the answer: a machine that wanted the unlock is read once it is unlocked, and an answer that another place got after the owner
+  confirmed there is taken as it is.
 - **A Request older than a minute** is observed by its kind the moment it opens (`observe`), and the list is read again.
 - **Agendas are unchanged**: an agenda item is still answered on its own page; the modal is only for a Request that needs a
   typed or tapped answer now. `<html data-fy-input-modal="open">` is the one plain signal that the modal is up.

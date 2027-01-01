@@ -180,3 +180,19 @@ describe('TmuxRunner.exited on a real tmux', () => {
     expect(after).toBe(before);
   }, 30_000);
 });
+
+describe('TmuxRunner.paneOf on a real tmux: whether a new program ENDED at its start', () => {
+  test('a program that lives is its pane; one that ended (pane kept) and a session that is gone are both gone', async () => {
+    const { runner, ferretPane, dead, closeSession } = await server();
+    const pane = await ferretPane(A, WORKING);
+    await Bun.sleep(500);
+    expect(await runner.paneOf(A)).toBe(pane.handle);
+
+    process.kill(pane.pid, 'SIGTERM');
+    await dead(pane.session);
+    expect(await runner.paneOf(A)).toBe('gone');
+
+    await closeSession(pane.session);
+    expect(await runner.paneOf(A)).toBe('gone');
+  }, 60_000);
+});

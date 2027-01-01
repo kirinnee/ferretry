@@ -9,11 +9,11 @@
  * the daemon's sentence says it: Auto is never shown as chosen when it may not be.
  */
 
-import { controlState, daemonOfClient, useViewPlace } from '@ferretry/app';
+import { controlState, daemonOfClient, keptFirst, useAhead, useViewPlace } from '@ferretry/app';
 import { Loading, pageLines } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { Gauge } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { type CompactAt, describeCompactAt, type FerretCompactAt } from '../../contract/index.ts';
 import { useConversationClient } from '../client.ts';
 import { getFerretCompactAt, patchFerretCompactAt } from './compact-at-api.ts';
@@ -71,22 +71,25 @@ function CompactAtControl({
   // The ferret's own value as last answered or saved; `undefined` while unread or when it follows the default.
   const [own, setOwn] = useState<CompactAt | undefined>(undefined);
   const [unused, setUnused] = useState(false);
+  // A size saved here was answered: a read that was under way does not take it back.
+  const savedHere = useRef(false);
+  const ahead = useAhead();
   useEffect(() => {
     let live = true;
-    getFerretCompactAt(client, ferretId).then(
-      read => {
-        if (!live) return;
-        setOwn(read.own);
-        setUnused(unusedOf(read) !== undefined);
-      },
-      () => undefined,
-    );
+    savedHere.current = false;
+    const show = (read: FerretCompactAt): void => {
+      if (!live || savedHere.current) return;
+      setOwn(read.own);
+      setUnused(unusedOf(read) !== undefined);
+    };
+    keptFirst(client, from => getFerretCompactAt(from, ferretId), show, { ahead }).then(show, () => undefined);
     return () => {
       live = false;
     };
-  }, [client, ferretId]);
+  }, [client, ferretId, ahead]);
 
   const saved = (value: CompactAt): void => {
+    savedHere.current = true;
     setOwn(value);
     setUnused(false);
   };
