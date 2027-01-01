@@ -8,7 +8,7 @@ import {
   jsonResponse,
   queryValue,
 } from '@ferretry/kernel/contract';
-import { type FerretId, START_NEVER_RAN, startFingerprintText } from '../../contract/index.ts';
+import { type FerretId, START_NEVER_RAN, startFingerprintText, type StartRequest } from '../../contract/index.ts';
 import { agentAddressName, ambiguousAgentAddressMessage } from '../../contract/agent-address.ts';
 import { confirmRestore } from '../lib/route-security/restore.ts';
 import { conversationCopyRefusal } from '../lib/route-security/conversation-copy.ts';
@@ -19,8 +19,19 @@ import { mintLinkedAuthority } from '../lib/ferrets/linked-authority.ts';
 import { FY_REQUEST_ID_HEADER } from '../lib/protocol/headers.ts';
 import { WARDEN_LABEL } from '../lib/session/peers/warden-lifecycle.ts';
 import { RENAME_HTTP } from '../lib/ferrets/service.ts';
-import { parseRenameBody, parseResumeBody, parseStartBody, parseStopBody } from '../lib/ferrets/wire.ts';
+import {
+  CARD_MOVED,
+  cardHolds,
+  signedBrief,
+  TOP_LEVEL_ACT,
+  TOP_LEVEL_CODE,
+  topLevelCard,
+  topLevelRefusal,
+} from '../lib/ferrets/top-level-start.ts';
+import { asksTopLevel, parseRenameBody, parseResumeBody, parseStartBody, parseStopBody } from '../lib/ferrets/wire.ts';
 import { FerretTagError, type FerretTagErrorCode } from '../lib/ferret-tags/index.ts';
+import { AUDIT_KINDS, type AuditActor } from '@ferretry/core-gate/contract';
+import { FLEET_START } from '../../manifest/kit.ts';
 import { callerFerret, causeActorOf, resumeActorOf, tagSetterOf } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
@@ -49,6 +60,10 @@ const principalOf = (call: CallContext): string => `http:${call.actor}`;
 const RUNS_WITHOUT_ITS_TASK =
   'It runs, but its first message was never sent to it, because it was stopped first. Send that message again.';
 
+/** Who the security log says allowed a top-level start: the device that pressed, from Gate's standing alone. */
+const presserOf = ({ credential }: CallContext): AuditActor =>
+  credential?.tokenClass === 'device' ? { kind: 'device', deviceId: credential.principal.holder } : { kind: 'host' };
+
 function register(f: FerretsContext): FeatureContribution | undefined {
   const {
     registry,
@@ -64,6 +79,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     parseJson,
     stateHomeReach,
     knownLaunchRoots,
+    projectNameOf,
   } = f;
   const noticeOf = (id: FerretId): { readonly notice?: string } => {
     const notice = registry.detailsOf(id)?.notice;
@@ -102,13 +118,108 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     throw new ApiError(status, failure.reason, failure.over === true ? START_NEVER_RAN : failure.code);
   };
 
+  /** The request id every start carries: a retry of the same one answers the ferret it already started. */
+  const requestIdOf = (call: CallContext): string => {
+    const requestId = headerValue(call.request, FY_REQUEST_ID_HEADER)?.trim();
+    if (requestId === undefined || requestId === '')
+      throw new ApiError(
+        400,
+        `a start must carry ${FY_REQUEST_ID_HEADER}: without it a retried request starts a second session`,
+        'missing_request_id',
+      );
+    return requestId;
+  };
+
+  /**
+   * A FERRET ASKS FOR A START WITH NO LEAD (docs/pack-mode.md). Always a no here, which carries what the owner's yes would run: the start as it is
+   * held now, by the person who presses, behind the same rights and fences as a start of their own.
+   */
+  const askForTopLevel = async (call: CallContext, own: FerretId, given: Omit<StartRequest, 'by'>): Promise<never> => {
+    topLevelRefusal(given, registry.get(own)?.mode === 'interactive' ? 'interactive' : 'auto');
+    // A login can have fast mode saved as on, and it costs more: where the ferret did not ask for it, the new one starts without, so the question hides no cost.
+    const fast = given.options?.fast === true;
+    const asked = { ...given, options: { ...given.options, mode: 'interactive' as const, fast } };
+    const nameOf = (id: FerretId): string => registry.get(id)?.name ?? 'a ferret';
+    const asker = nameOf(own);
+    const lead = registry.get(own)?.parent;
+    // A ferret held to secure browsing can not step out of it through a start with no lead: what it would hand to a helper goes along.
+    const secure = registry.detailsOf(own)?.options?.secureBrowser === true || asked.options?.secureBrowser === true;
+    const settled = await service.settleStart({
+      ...asked,
+      ...(secure ? { options: { ...asked.options, secureBrowser: true } } : {}),
+      by: 'owner',
+    });
+    if (!settled.ok) return startFailure(settled.error);
+    const project = await projectNameOf(asked.folder);
+    // Answered once it is recorded, as the app's own starts are: the one who pressed does not wait for a program to come up.
+    const held: StartRequest = {
+      ...settled.value.request,
+      prompt: signedBrief(asked.prompt ?? '', asker),
+      detach: true,
+    };
+    call.wouldPass?.({
+      act: TOP_LEVEL_ACT,
+      capability: FLEET_START,
+      longest: 2_000,
+      card: topLevelCard({
+        asked,
+        settled: settled.value,
+        asker,
+        secure,
+        ...(lead === undefined ? {} : { lead: nameOf(lead) }),
+        ...(project === undefined ? {} : { project }),
+      }),
+      run: async yes => {
+        // The owner said yes to the login, the model and the rights that stood on the card: with others it is another question.
+        const now = await service.settleStart(held);
+        if (!now.ok) return jsonResponse({ refused: now.error.reason });
+        if (!cardHolds(settled.value, now.value)) return jsonResponse({ refused: CARD_MOVED, gone: true });
+        // Who wrote it is still a ferret: the fence of the state home is asked as for one, now as it was then.
+        await stateHomeLaunchRefusal(true, stateHomeReach, held.folder);
+        await terminalLaunchRefusal(yes, held, knownLaunchRoots);
+        const linked = mintLinkedAuthority(yes);
+        const gated = await startGate.start(
+          held,
+          launchOriginOf(yes),
+          { principal: principalOf(yes), requestId: requestIdOf(yes), digest: payloadDigest(JSON.stringify(held)) },
+          { ...(linked === undefined ? {} : { linked }) },
+        );
+        await f.needs.gate.audit({
+          event: AUDIT_KINDS['session.opened'],
+          actor: presserOf(yes),
+          outcome: gated.ok ? 'succeeded' : 'failed',
+          ...(gated.ok ? { subject: gated.value.ferret } : {}),
+          detail: { action: 'start', askedBy: own, consent: 'owner-yes' },
+        });
+        if (!gated.ok)
+          return jsonResponse({
+            refused: gated.error.code === 'digest-mismatch' ? 'press it again' : gated.error.reason,
+          });
+        return jsonResponse({
+          told: `It is :${nameOf(gated.value.ferret)}, at the top level. It is not your helper: write to it with send, as to any other ferret.`,
+        });
+      },
+    });
+    throw new ApiError(403, "a ferret starts a top-level ferret only with the owner's yes, each time", TOP_LEVEL_CODE);
+  };
+
   return {
     routes: {
       'POST /v1/ferrets': async call => {
         await ready();
         const text = await call.request.text();
-        const parsed = parseStartBody(parseJson(text));
+        const json = parseJson(text);
+        const parsed = parseStartBody(json);
         const own = callerFerret(call);
+        const topLevel = asksTopLevel(json);
+        if (topLevel && parsed.parent !== undefined)
+          throw new ApiError(400, 'a top-level ferret has no lead: leave the parent out', 'invalid_request');
+        if (topLevel && own === undefined && callerIsAgent(call))
+          throw new ApiError(
+            403,
+            'only the owner, or a ferret with their yes, starts a top-level ferret',
+            'owner_only',
+          );
         // Today's `lineageOf` (G12): a ferret starts only its own helpers. Naming any other parent is refused; naming
         // none is filled from its token below, so a ferret never starts a parent-less ferret. The owner (no ferret on the
         // call) may start under any parent, which must exist, or none.
@@ -131,6 +242,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         // An agent never starts inside the state home (the kernel's name-and-link fence AND its bound-directory identity):
         // 403 there, 503 where the kernel cannot tell. A person is unaffected.
         await stateHomeLaunchRefusal(callerIsAgent(call), stateHomeReach, parsed.folder);
+        if (topLevel && own !== undefined) return await askForTopLevel(call, own, parsed);
         // What counts as a known project: Projects' registered folders plus the managed worktree root. Read at each start;
         // a throw from Projects answers 503 `launch_roots_unavailable` (it cannot classify), never "outside".
         await terminalLaunchRefusal(call, parsed, knownLaunchRoots);
@@ -140,13 +252,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         // already started; the same id with another body is a conflict, never a second ferret. The gate (not this route)
         // reserves the id before anything is spawned and runs one start per id at a time, so a loop's in-process start is
         // held to the same rule and a crash between the pane and the record replays onto the one ferret.
-        const requestId = headerValue(call.request, FY_REQUEST_ID_HEADER)?.trim();
-        if (requestId === undefined || requestId === '')
-          throw new ApiError(
-            400,
-            `a start must carry ${FY_REQUEST_ID_HEADER}: without it a retried request starts a second session`,
-            'missing_request_id',
-          );
+        const requestId = requestIdOf(call);
         // Secure browsing (a helper's inheritance, a project's default) is decided in `FerretsService.start`, which every start
         // passes, so this route says nothing of it.
         const linked = mintLinkedAuthority(call);

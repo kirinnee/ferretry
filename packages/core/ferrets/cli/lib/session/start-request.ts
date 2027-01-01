@@ -40,6 +40,8 @@ export interface StartFlags extends StartNumericFlags {
   readonly prompt?: string;
   /** The ferret to start it under (`--parent`): the owner may name any; a ferret only itself (the daemon decides). */
   readonly parent?: string;
+  /** `fy new --top-level`: no lead. A ferret's start of this kind waits for the owner's yes. */
+  readonly topLevel?: boolean;
   /** The first name to give it (`--teammate`), else the daemon picks a free callsign. */
   readonly teammate?: string;
   /** With `--teammate`: take a free callsign instead of failing on a collision. */
@@ -169,6 +171,7 @@ export function buildStartRequest(flags: StartFlags, environment: SessionEnviron
     ...(flags.agent === undefined ? {} : { runtime: flags.agent }),
     ...(flags.teammate === undefined ? {} : { name: flags.teammate }),
     ...(flags.parent === undefined ? {} : { parent: flags.parent }),
+    ...(flags.topLevel === true ? { topLevel: true as const } : {}),
     ...(flags.harness === undefined ? {} : { harness: flags.harness }),
     ...(flags.login === undefined ? {} : { login: flags.login }),
     ...(flags.pack === undefined ? {} : { pack: flags.pack }),
