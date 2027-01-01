@@ -353,7 +353,7 @@ function moveRefusal(
   if (runtime === own) return 'it is the login the ferret is on';
   if (runtime.harness !== harness) return `it runs ${runtime.harness}, not ${harness}`;
   if (runtime.credential.id === own.credential.id)
-    return `it shares the login ${own.credential.id}, the one that ran out`;
+    return `it shares the login ${own.credential.id}`;
   if (!explicit && providerOf(runtime, facts) !== providerOf(own, facts))
     return `another provider (${providerOf(runtime, facts)}), which only a named target may reach`;
   if (trigger === 'login_ended') {

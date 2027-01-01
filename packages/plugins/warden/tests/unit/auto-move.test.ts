@@ -336,7 +336,7 @@ describe('chooseMoveTarget', () => {
     // Assert
     should(choice).deepEqual({
       kind: 'none',
-      tried: [{ runtime: 'claude-a2', why: 'it shares the login claude-a-login, the one that ran out' }],
+      tried: [{ runtime: 'claude-a2', why: 'it shares the login claude-a-login' }],
     });
   });
 
@@ -355,7 +355,7 @@ describe('chooseMoveTarget', () => {
     // Assert
     should(choice).deepEqual({
       kind: 'none',
-      tried: [{ runtime: 'claude-a2', why: 'it shares the login claude-host, the one that ran out' }],
+      tried: [{ runtime: 'claude-a2', why: 'it shares the login claude-host' }],
     });
   });
 
