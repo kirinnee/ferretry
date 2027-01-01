@@ -13,7 +13,9 @@
 
 import { BottomSheet, Badge, useDialogFocus, useScrimDismiss } from '@ferretry/app/ui';
 import { Fragment, useId, useRef, useState } from 'react';
+import { viewerMoment } from '@ferretry/app';
 import { type ChangelogChange, type ChangelogRelease, releaseDateLabel } from '../lib/changelog.ts';
+import type { PublicVersion } from '../lib/public-versions.ts';
 
 const WHATS_NEW_TITLE = 'What’s new';
 const WHATS_NEW_DESCRIPTION = 'The latest changes to Ferretry, newest first.';
@@ -27,6 +29,8 @@ export interface WhatsNewSheetProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly releases: readonly ChangelogRelease[];
+  /** The public versions of a test build: they stand first, and the releases from before them behind "Show older versions". */
+  readonly versions?: readonly PublicVersion[] | undefined;
   /** Versions this device has not viewed yet. */
   readonly fresh: ReadonlySet<string>;
   readonly presentation: WhatsNewPresentation;
@@ -130,13 +134,42 @@ function ReleaseBlock({ release, fresh }: { readonly release: ChangelogRelease; 
   );
 }
 
-function Body({ releases, fresh }: Pick<WhatsNewSheetProps, 'releases' | 'fresh'>) {
-  const [shown, setShown] = useState(WHATS_NEW_FIRST_PAGE);
+/** One public version: its number, when it came out, and the one line that says what it brought. */
+function VersionBlock({ version, fresh }: { readonly version: PublicVersion; readonly fresh: boolean }) {
+  return (
+    <li className="flex min-w-0 flex-col gap-1" data-whats-new-version={version.number}>
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+        <strong className="font-display text-row font-semibold text-fg">{version.number}</strong>
+        {version.at === undefined ? null : (
+          <time className="text-meta text-faint" dateTime={version.at}>
+            {viewerMoment(version.at)}
+          </time>
+        )}
+        {fresh ? (
+          <Badge tone="accent" data-whats-new-new="">
+            New
+          </Badge>
+        ) : null}
+      </span>
+      <span className="min-w-0 break-words text-cell leading-base text-fg">{version.title}</span>
+    </li>
+  );
+}
+
+function Body({ releases, versions = [], fresh }: Pick<WhatsNewSheetProps, 'releases' | 'versions' | 'fresh'>) {
+  const [shown, setShown] = useState(versions.length === 0 ? WHATS_NEW_FIRST_PAGE : 0);
   const visible = releases.slice(0, shown);
-  const newest = releases[0];
+  const newest = visible[0];
   return (
     <div className="min-h-0 flex-1 overflow-y-auto scroll-thin px-panel pb-4 pt-3" data-whats-new-body="">
-      {releases.length === 0 ? (
+      {versions.length === 0 ? null : (
+        <ul className="m-0 mb-5 flex min-w-0 list-none flex-col gap-4 p-0" aria-label="Versions">
+          {versions.map(version => (
+            <VersionBlock key={version.number} version={version} fresh={fresh.has(version.number)} />
+          ))}
+        </ul>
+      )}
+      {releases.length === 0 ? versions.length > 0 ? null : (
         <p className="m-0 text-cell text-muted" data-whats-new-empty="">
           This build has no release notes.
         </p>
@@ -193,7 +226,7 @@ function CloseButton({ onClose }: { readonly onClose: () => void }) {
   );
 }
 
-function WhatsNewDialog({ open, onClose, releases, fresh }: WhatsNewSheetProps) {
+function WhatsNewDialog({ open, onClose, releases, versions, fresh }: WhatsNewSheetProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
   const { onKeyDown } = useDialogFocus(open, dialogRef, onClose);
@@ -228,13 +261,13 @@ function WhatsNewDialog({ open, onClose, releases, fresh }: WhatsNewSheetProps) 
           </div>
           <CloseButton onClose={onClose} />
         </header>
-        <Body releases={releases} fresh={fresh} />
+        <Body releases={releases} versions={versions} fresh={fresh} />
       </div>
     </div>
   );
 }
 
-function WhatsNewBottomSheet({ open, onClose, releases, fresh }: WhatsNewSheetProps) {
+function WhatsNewBottomSheet({ open, onClose, releases, versions, fresh }: WhatsNewSheetProps) {
   const titleId = useId();
   return (
     <BottomSheet
@@ -257,7 +290,7 @@ function WhatsNewBottomSheet({ open, onClose, releases, fresh }: WhatsNewSheetPr
         </div>
         <CloseButton onClose={onClose} />
       </header>
-      {open ? <Body releases={releases} fresh={fresh} /> : null}
+      {open ? <Body releases={releases} versions={versions} fresh={fresh} /> : null}
     </BottomSheet>
   );
 }

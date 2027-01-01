@@ -52,7 +52,7 @@ export const createNeedsPanel = (client: PluginClient) =>
     const offer = useInstallOffer();
     const paired = useDevicePaired().daemons.map(machine => machine.daemon);
     const daemon = daemonOfClient(client);
-    const need = read.kind === 'ok' ? updatesNeed(read.view) : undefined;
+    const need = read.kind === 'ok' ? updatesNeed(read.view, read.builds) : undefined;
     // What every OTHER place said (this one leaves its own id out): an undefined (not spoken yet, or reading), a line, a failure or a
     // read still out means something may wait, and the offer is not made over it.
     const others = [...useNeedsAnswers()].filter(([id]) => id !== OWN_ID);
@@ -118,7 +118,7 @@ export const createFootPanel = (client: PluginClient) =>
   function UpdatesFootPanel(_props: PanelProps) {
     const read = useUpdatesHomeRead(client);
     if (read.kind !== 'ok') return null;
-    const fact = updatesFact(read.view);
+    const fact = updatesFact(read.view, read.builds);
     return (
       <QuietFact tone={fact.tone} to={settingsOf(client)}>
         {fact.words}

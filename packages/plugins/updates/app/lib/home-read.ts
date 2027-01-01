@@ -6,7 +6,7 @@
  * (only if the read failed or is older than the gap). A read that fails after a good one keeps the
  * good one but says it failed (`newestFailed`); one that never worked is `failed`, never "up to date".
  */
-import { staleAfterGap, useComputerBack } from '@ferretry/app';
+import { staleAfterGap, UpdateDoorSchema, useComputerBack } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useSyncExternalStore } from 'react';
 import {
@@ -15,12 +15,20 @@ import {
   UpdateAvailable,
   UpdateFinished,
 } from '../../contract/index.ts';
+import type { SaidBuilds } from './home-words.ts';
 
 export type UpdatesHomeRead =
   | { readonly kind: 'reading' }
   | { readonly kind: 'failed' }
   /** `checking`: from before the page was left, and its fresh read is still out. `newestFailed`: the read after this one failed, so it is old: the line may stand, "up to date" may not be said. */
-  | { readonly kind: 'ok'; readonly view: DaemonUpdateView; readonly newestFailed?: true; readonly checking?: true };
+  | {
+      readonly kind: 'ok';
+      readonly view: DaemonUpdateView;
+      readonly newestFailed?: true;
+      readonly checking?: true;
+      /** Only on the test build, and a moment after the view: the computer may ask GitHub first. Nothing waits for it. */
+      readonly builds?: SaidBuilds;
+    };
 
 export interface UpdatesHomeStore {
   readonly subscribe: (listener: () => void) => () => void;
@@ -49,6 +57,15 @@ export function createUpdatesHomeStore(client: PluginClient): UpdatesHomeStore {
     held = next;
     for (const listener of [...listeners]) listener();
   };
+  /** The numbers of the public versions, from the update door. A computer that does not say them keeps its words without. */
+  const name = async (turn: number): Promise<void> => {
+    const door = await client.call('GET /v1/update-door', { quiet: true }).then(
+      answer => UpdateDoorSchema.safeParse(answer).data,
+      () => undefined,
+    );
+    if (turn !== newest || !live || held.kind !== 'ok' || door === undefined) return;
+    set({ ...held, builds: { runs: door.runs, newest: door.newest } });
+  };
   const read = async (): Promise<void> => {
     inFlight = true;
     newest += 1;
@@ -59,10 +76,11 @@ export function createUpdatesHomeStore(client: PluginClient): UpdatesHomeStore {
       lastOkAt = Date.now();
       // One more read follows when the link came back meanwhile: this answer left before that, so it is not sure yet.
       if (live) set({ kind: 'ok', view, ...(again ? { checking: true } : {}) });
+      if (live && view.previewBehind !== undefined) void name(turn);
     } catch {
       if (turn !== newest) return;
       if (live && held.kind !== 'ok') set(FAILED);
-      else if (live && held.kind === 'ok') set({ kind: 'ok', view: held.view, newestFailed: true });
+      else if (live && held.kind === 'ok') set({ ...held, newestFailed: true });
     } finally {
       if (turn === newest) {
         inFlight = false;
