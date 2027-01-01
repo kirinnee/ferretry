@@ -1805,7 +1805,8 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   (`letterForLetter`, `contract/work/plan-letters.ts`; on the board's side `ApprovedProse`). It still reads as a page (headings, lists, tables, bold, slanted words), everything else stands by
   its letters, and a code block is always plain code. Links and pictures stay live only where the view names them as its own.
   The page is then looked at where it stands (`ShownWhole`, `packages/app/src/prose/shown-whole.tsx`): Approve takes a press once every sign of the text stands
-  there in its order and every link shows its address. If not, the whole text stands as plain code, and that is what is approved.
+  there in its order and every link shows its address. If the page shows less, the text is taken apart at its empty lines (`app/views/whole-text.tsx`) and each
+  piece is looked at alone: only the piece that shows less stands as plain code, the others stay a page, and Approve waits for all of them.
   **A page of a design also draws, and so do a spec and the plans** (`contract/work/page-parts.ts`, `app/views/detail/page-body.tsx`): every part of Durian Markdown that stands as a
   closed block at the edge of the page (or as tabs and rows that open, from their first line to their last), by the reader that draws every text, and a picture on a line of its own, with its words
   and its path always under it. A design's page draws only a picture of this very version, as an `<img>`, and one that cannot be drawn holds the yes by its name. In a spec and the plans it is a file of the

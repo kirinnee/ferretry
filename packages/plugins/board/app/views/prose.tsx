@@ -5,11 +5,11 @@
  * only where `TaskReferences` (`task-references.tsx`) proved it.
  */
 
-import { AddressesStay, type ProseTerm, ShownWhole, type WhoseWords, WorkProse } from '@ferretry/app';
-import { everySignSeen } from '@ferretry/std';
+import { AddressesStay, type ProseTerm, type WhoseWords, WorkProse } from '@ferretry/app';
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { letterForLetter, pageParts } from '../../contract/index.ts';
 import { marked, PageBody } from './detail/page-body.tsx';
+import { WholeText } from './whole-text.tsx';
 
 /** A function that draws a text: what a section takes so a host can draw it another way. Whoever calls it says whose words they are; `undefined`: nobody knows. */
 export type ProseRenderer = (text: string, by: WhoseWords | undefined) => ReactNode;
@@ -126,9 +126,9 @@ export function ApprovedProse({
   ));
   return (
     <AddressesStay>
-      <ShownWhole onShown={onShown} plain={everySignSeen(text)} written={written}>
+      <WholeText docKey={docKey ?? 'approved'} onShown={onShown} plain={text} terms={terms} written={written}>
         {children === undefined ? drawn : children(drawn)}
-      </ShownWhole>
+      </WholeText>
     </AddressesStay>
   );
 }

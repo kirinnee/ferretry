@@ -4,7 +4,8 @@
  *  - every sign of the text that is no space stands in them, in its order, and
  *  - no sign of it is one that nobody sees (`everySignSeen`), and
  *  - every link shows the address it leads to, and no picture stands there that nobody named.
- * If not, the whole text stands there as plain code, and that is whole by itself. A yes waits for that word (`onShown`).
+ * If not, the whole text stands there as plain code, and that is whole by itself; a view that can take its text apart draws it piece by piece instead
+ * (`pieces`), each with this same look around it. A yes waits for that word (`onShown`).
  *
  * In doubt the answer is no: a text as code is ugly and complete. The look is one walk over the words drawn, again only when they change.
  */
@@ -192,6 +193,7 @@ export function ShownWhole({
   plain,
   live = NOTHING,
   onShown,
+  pieces,
   children,
 }: {
   readonly written: string;
@@ -199,18 +201,22 @@ export function ShownWhole({
   readonly live?: LiveOnPage;
   /** Told whether the whole text stands on the page: `false` while it is still being read. */
   readonly onShown?: ((whole: boolean) => void) | undefined;
+  /** What stands there in place of the code when the page shows less: the same text, each piece of it looked at alone. They say when all of them stand. */
+  readonly pieces?: ReactNode;
   readonly children: ReactNode;
 }): ReactNode {
   const box = useRef<HTMLDivElement | null>(null);
   // The text that was once drawn with less than all of it: it stays code, so nothing jumps back and forth under the reader.
   const [short, setShort] = useState<string | null>(null);
   const asCode = short === written;
+  const apart = asCode && pieces !== undefined;
   const signs = useMemo(() => signsOf(written, live), [written, live]);
   const told = useRef(onShown);
   told.current = onShown;
   const may = useRef(live);
   may.current = live;
   useLayoutEffect(() => {
+    if (apart) return undefined;
     if (asCode) {
       told.current?.(true);
       return undefined;
@@ -246,10 +252,12 @@ export function ShownWhole({
       changes.disconnect();
       sizes?.disconnect();
     };
-  }, [asCode, signs, written]);
+  }, [apart, asCode, signs, written]);
   return (
-    <div data-shown-whole={asCode ? 'code' : 'page'} ref={box}>
-      {asCode ? (
+    <div data-shown-whole={apart ? 'pieces' : asCode ? 'code' : 'page'} ref={box}>
+      {apart ? (
+        pieces
+      ) : asCode ? (
         <pre className="md" style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
           {everySignSeen(plain ?? plainOf(written))}
         </pre>
