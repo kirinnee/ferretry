@@ -88,6 +88,16 @@ describe('a terminal that stands on another computer', () => {
     await host.stop();
   });
 
+  test.each([';;', ' ', '\u200b', ''])(
+    'a computer called %j still marks its terminal as one that stands elsewhere',
+    async on => {
+      const { bridge, host, options } = await subject();
+      expect(await bridge({ on })).toMatchObject({ ok: true, value: { title: 'build, on another computer' } });
+      expect(options.get('@fy_terminal_on')).toBe('another computer');
+      await host.stop();
+    },
+  );
+
   test('without our program beside the daemon it is refused, and nothing is looked for elsewhere', async () => {
     const { bridge, host, tmux } = await subject(null);
     expect(await bridge()).toMatchObject({ ok: false, error: expect.stringContaining('does not stand beside') });

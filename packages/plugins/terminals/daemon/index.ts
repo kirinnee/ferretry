@@ -1008,8 +1008,9 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       if (!(await terminalsOn(ferret))) return err(agentControlRefusal('terminal'));
       const named = SurfaceNameSchema.safeParse(name);
       if (!named.success) return err(named.error.issues[0]?.message ?? 'that is no name for a terminal');
-      // tmux reads a word that ends in one as the end of its command.
-      const on = called.replaceAll(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/[;\s]+$/u, '');
+      // tmux reads a word that ends in one as the end of its command. The mark is never empty: without it this would count as a terminal of this
+      // computer, and a value the owner gives would be taken for one that stays here.
+      const on = called.replaceAll(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/[;\s]+$/u, '') || 'another computer';
       // The client beside this daemon. Only a daemon of a test, which runs from source, has none there and looks on its own PATH.
       const fy =
         (await kernel.hostFacts.launchedClient().catch(() => undefined)) ??
