@@ -44,12 +44,6 @@ export const HYPERMEDIA_ENV = 'FY_HYPERMEDIA';
  * (its own state folder). Unset — a person's own terminal — the hook writes nothing.
  */
 
-/** One section every agent runtime is told, whatever its switches: its id and its exact text. */
-export interface AlwaysOnSection {
-  readonly id: 'tools' | 'settings' | 'notify' | 'board' | 'sub-ferret';
-  readonly text: string;
-}
-
 /**
  * A short fingerprint of a section's text (cyrb53, 14 hex digits): enough to tell that the words changed,
  * never enough to carry them. Pure, so the wrapper's description and the daemon's comparison agree.
