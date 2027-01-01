@@ -6,24 +6,19 @@
  *  - Durian's own `check` (the format's rules: an unclosed fence, a chart with no series, a part past its caps), read
  *    with the options a chat message is read with — no front matter, because a message that starts with `---` is
  *    Markdown the reader sees — so a message is checked as it will be drawn.
- *  - the `fy-render` fences, which Durian sees as plain code: each one is read with the contract's own header, alt,
- *    `svg`, `html` and cap rules, the same ones that decide whether the app draws the block or shows it as code.
+ *  - the fences only the app decides: an `interactive` part, read by the app's own rule, and the words that are never drawn
+ *    (`mermaid`, `fy-render`, a `codewalk`), each with what to write in its place.
  *
- * A path that ends in `.dh.md` (Durian Markdown's own ending) is a FILE, not a message that waits to be sent: no `fy-render` block
- * is drawn there, so each one is a problem, and a file with no part should be a plain `.md`. Every other path is a message.
+ * A path that ends in `.dh.md` (Durian Markdown's own ending) is a FILE, and one with no part should be a plain `.md`. Every other path is a message.
  *
  * Nothing runs this automatically (no hook, no gate on an agent's output): it is a command an agent chooses to run.
- *
- * A DECLARED GAP: the rules that need the app (a `src:` path's grammar, the `task`/`board` reference list, Lottie's
- * layer count, an inline image's raster header) live in the app half, which a CLI half may not import, so a block that
- * passes here can still fall back to a code fence for one of those reasons. The check says what it can prove.
  */
 import { readConfigText } from '@ferretry/std/yaml';
 import { check, type ParseOptions, type Problem, setYamlParser, UNTRUSTED_LIMITS } from 'durian-markdown';
 import { citedReferencesFence, REFERENCE_LIST_LIMITS } from '../../contract/cited-references.ts';
-import { PART_LIMITS, plainFences, writtenText } from '../../contract/durian-fences.ts';
-import { FY_RENDER_LIMITS } from '../../contract/fy-render-caps.ts';
-import { parseFyRenderHeaders, validateHtml, validateSvg } from '../../contract/fy-render.ts';
+import { plainFences, writtenText } from '../../contract/durian-fences.ts';
+import { ownFences, readInteractive } from '../../contract/interactive.ts';
+import { INTERACTIVE_BLOCK_NAME, INTERACTIVE_WORD } from '../../contract/interactive-name.ts';
 import { MEDIA_PREFIXES } from '../../contract/media-addresses.ts';
 
 /** One problem: the 1-based line of the message it is on, how bad it is, and what to do. */
@@ -59,9 +54,6 @@ const overCap = (as: Checked): Finding => ({
   message: `the ${as} is over ${CHECK_LIMITS.maxInputBytes.toLocaleString('en-US')} bytes, so it is ${as === 'file' ? 'too long to check' : 'shown as text'}`,
 });
 
-const FY_RENDER_IN_FILE =
-  'an fy-render block in a file is shown as code; keep it for a chat message or a page (a topic, an agenda item, a design)';
-
 /** The longest a diagnostic's own words may run on a line of the terminal; message text is clipped to this. */
 const MAX_DIAGNOSTIC_CHARACTERS = 200;
 
@@ -84,16 +76,15 @@ export function diagnosticText(text: string): string {
     : `${characters.slice(0, MAX_DIAGNOSTIC_CHARACTERS - 1).join('')}…`;
 }
 
-/** The fence token whose whole info string makes a block ours; any longer info string is plain code. */
-const FY_RENDER_FENCE = 'fy-render';
-
 /**
- * The Durian part the app does NOT draw (`app/hypermedia/held-fences.tsx`): the code walk's notes are set as HTML, so it is shown as the
- * code it is. The guide never teaches it; an agent that writes one anyway is told here. The two halves cannot share the list (a CLI half may not import an app half);
- * `tests/unit/cli/render-check.test.ts` pins the words to the app's own held fences.
+ * The fence words the app draws as the code they are, and what to write in their place. The guide teaches none of them; an agent that writes one
+ * anyway is told here. `codewalk` is a part of Durian's (`app/hypermedia/held-fences.tsx`: its notes are set as HTML), the others are none.
+ * `tests/unit/cli/render-check.test.ts` pins the words to what the app draws.
  */
-const HELD_PART_FENCES: ReadonlyMap<string, string> = new Map([
+const CODE_FENCES: ReadonlyMap<string, string> = new Map([
   ['codewalk', 'show the code in a plain fence with the notes in prose'],
+  ['mermaid', 'write a `graph`, `sequence`, `state`, `class`, `er` or `gantt` fence'],
+  ['fy-render', 'write a `chart`, a picture by its own line, or an `interactive` fence for a script of yours'],
 ]);
 
 /** A fence line, wherever it sits: after quote marks and a list marker, a run of three or more backticks or tildes. */
@@ -117,43 +108,7 @@ const BYTE_ORDER_MARK = '\u{feff}';
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
 
 /**
- * Why the app would show this `fy-render` block as a plain code fence, or `null` when the rules checkable here pass.
- * `source` is the fence body: the header lines, a `---` line, then the payload.
- */
-function fyRenderRefusal(source: string): string | null {
-  const lines = source.split('\n');
-  const boundary = lines.indexOf('---');
-  if (boundary === -1) return 'Missing the exact --- boundary line between headers and payload';
-  const headers = parseFyRenderHeaders(lines.slice(0, boundary));
-  if (typeof headers === 'string') return headers;
-  const payload = lines.slice(boundary + 1).join('\n');
-  if (headers.src !== undefined)
-    return payload.trim() === '' ? null : 'A block with a src header must have an empty payload';
-  switch (headers.type) {
-    case 'html':
-      return validateHtml(payload);
-    case 'svg':
-      return validateSvg(payload);
-    case 'mermaid':
-      return [...payload].length > FY_RENDER_LIMITS.mermaidCharacters
-        ? 'Mermaid payload exceeds 20,000 characters'
-        : null;
-    case 'map':
-      if (byteLength(payload) > FY_RENDER_LIMITS.mapBytes) return 'Map payload exceeds 32 KiB';
-      return payload.trim() === '' ? 'A map block needs a payload describing it' : null;
-    case 'chart':
-      if (byteLength(payload) > FY_RENDER_LIMITS.chartBytes) return 'Chart payload exceeds 64 KiB';
-      return payload.trim() === '' ? 'A chart block needs a payload describing it' : null;
-    default:
-      return null;
-  }
-}
-
-/** A line that opens a step the way a part's own marker does: `@step` first on the line, then a space or the end. */
-const BARE_STEP = /^\s*@step(?:\s|$)/u;
-
-/**
- * What one scan of a message's fences found: the problems of its `fy-render` fences, the held parts, and the 1-based
+ * What one scan of a message's fences found: the problems only the app knows, the held parts, and the 1-based
  * lines each held part spans (Durian reads those as parts and may call them errors the app never raises).
  */
 interface FenceScan {
@@ -161,8 +116,8 @@ interface FenceScan {
   readonly held: readonly { readonly from: number; readonly to: number }[];
 }
 
-/** Every `fy-render` fence of a message, read by the rules above; a fence inside another fence is an example. */
-function scanFences(text: string, as: Checked): FenceScan {
+/** The fences of a message whose word only the app decides; a fence inside another fence is an example. */
+function scanFences(text: string): FenceScan {
   // Durian ends a line at LF, CRLF or a bare CR; so does this scan, with the same line numbers (a CRLF is one break).
   const lines = text.replace(/\r\n?/gu, '\n').split('\n');
   const found: Finding[] = [];
@@ -187,40 +142,20 @@ function scanFences(text: string, as: Checked): FenceScan {
       }
     }
     const first = info.split(/\s+/u)[0];
-    if (first === FY_RENDER_FENCE && as === 'file') {
-      found.push({ line: index + 1, level: 'error', message: FY_RENDER_IN_FILE });
-    } else if (first === FY_RENDER_FENCE && info !== FY_RENDER_FENCE) {
-      found.push({
-        line: index + 1,
-        level: 'warn',
-        message: `the info string "${info}" is not exactly "${FY_RENDER_FENCE}", so this fence is shown as plain code`,
-      });
-    } else if (HELD_PART_FENCES.has(first as string)) {
+    const instead = CODE_FENCES.get(first as string);
+    if (instead !== undefined) {
       // Only a CLOSED part is held: Durian's complaints about the body of a part the app never draws are not the message's
       // problems. An UNCLOSED one keeps every Durian error, the missing closing fence first: that is a broken message.
       if (end < lines.length) held.push({ from: index + 1, to: end + 1 });
       found.push({
         line: index + 1,
         level: 'warn',
-        message: `a ${first} fence is not drawn by the app, so it is shown as plain code; ${HELD_PART_FENCES.get(first as string)}`,
+        message: `a ${first} fence is not drawn by the app, so it is shown as plain code; ${instead}`,
       });
-    } else if (info === FY_RENDER_FENCE && end < lines.length) {
-      const prefix = open.prefix as string;
-      const body = lines
-        .slice(index + 1, end)
-        .map(line => (prefix !== '' && line.startsWith(prefix) ? line.slice(prefix.length) : line));
-      const reason = fyRenderRefusal(body.join('\n'));
-      if (reason !== null)
-        found.push({ line: index + 1, level: 'error', message: `${reason}; the block is shown as a plain code fence` });
-    } else if (first === 'mermaid') {
-      // Mermaid's step marker is a comment, `%% @step <title>`; a bare `@step` is not one, so the diagram is a single frame.
-      for (let at = index + 1; at < end; at += 1)
-        if (BARE_STEP.test(lines[at] as string))
-          found.push({
-            line: at + 1,
-            level: 'warn',
-            message: 'a bare @step is not a step in a mermaid diagram (it stays one frame); write `%% @step <caption>`',
-          });
+    } else if (first === INTERACTIVE_WORD && end < lines.length) {
+      const read = readInteractive(lines.slice(index + 1, end).join('\n'));
+      if (!read.ok)
+        found.push({ line: index + 1, level: 'error', message: `${read.reason}; it is shown as plain code` });
     }
     index = end;
   }
@@ -229,21 +164,20 @@ function scanFences(text: string, as: Checked): FenceScan {
 
 /**
  * What Durian says about what the app reads itself: marks drawn as the words they are (`app/hypermedia/with-references.ts`: a formula, a
- * spark line, a `[[type:name]]`, and a citation of a text with no list; "$5 and $10" is not a problem of a chat message), and the steps
- * of a mermaid diagram, which this file explains in its own words. And a references list is its own text for another agent, so the size
+ * spark line, a `[[type:name]]`, and a citation of a text with no list; "$5 and $10" is not a problem of a chat message). And a references list is its own text for another agent, so the size
  * Durian allows a part's text (400 tokens, some fifteen sources) is not asked of it.
  */
-const UNDRAWN_MARK =
-  /^(?:math|spark): |^\[\[|\bmermaid takes no @step lines|^\[LLM text present\] references |^diff: this diff block has no "@@/u;
+const UNDRAWN_MARK = /^(?:math|spark): |^\[\[|^\[LLM text present\] references |^diff: this diff block has no "@@/u;
 const CITATION = /^references: /u;
 
 /**
- * The text Durian checks: a fence word that is a part to it and plain code to the app is renamed, as the app does, and so is mermaid, which
- * is a part of ours. A `diff` with no `@@` line is a code block to both, and that is what most of them are: it is no problem of a message.
+ * The text Durian checks: a fence word that is a part to it and plain code to the app is renamed, as the app does, and so is the interactive part,
+ * which is ours. A `diff` with no `@@` line is a code block to both, and that is what most of them are: it is no problem of a message.
  */
 function asRead(text: string): { readonly text: string; readonly cited: boolean } {
   const lines = text.replace(/\r\n?/gu, '\n').split('\n');
   const cited = citedReferencesFence(lines);
+  ownFences(lines);
   plainFences(lines, (open, word) => word === 'references' && open !== cited);
   return { text: lines.join('\n'), cited: cited !== undefined };
 }
@@ -262,8 +196,8 @@ function durianFindings(text: string, as: Checked): Finding[] {
     ...(as === 'file' ? { path: 'page.dh.md' } : {}),
     frontMatter: false,
     mediaPrefixes: MEDIA_PREFIXES,
-    limits: { ...UNTRUSTED_LIMITS, ...PART_LIMITS, ...CHECK_LIMITS, ...(read.cited ? REFERENCE_LIST_LIMITS : {}) },
-    blocks: [{ name: 'mermaid' }],
+    limits: { ...UNTRUSTED_LIMITS, ...CHECK_LIMITS, ...(read.cited ? REFERENCE_LIST_LIMITS : {}) },
+    blocks: [{ name: INTERACTIVE_BLOCK_NAME }],
   };
   return check(read.text, options)
     .filter(({ message }) => !UNDRAWN_MARK.test(message) && (read.cited || !CITATION.test(message)))
@@ -272,18 +206,18 @@ function durianFindings(text: string, as: Checked): Finding[] {
 
 /**
  * Every problem of a message, in the order it appears. Pure over its input. A message past the size cap is answered by
- * the size finding alone, before Durian or the `fy-render` scan reads a byte of it: it is shown as text, so nothing
+ * the size finding alone, before Durian or the scan reads a byte of it: it is shown as text, so nothing
  * inside it is a part to check.
  *
  * THE CAP COUNTS THE BYTES AS READ, A BYTE ORDER MARK INCLUDED (a bounded read keeps it: `plugin-host.ts`), and then ONE
  * leading mark is dropped, as the reader of a message drops it, before Durian and the fence scan see the text: with the
- * mark in front, the first line is no fence to the scan and a block that has no alt would pass as "no problems found".
+ * mark in front, the first line is no fence to the scan and a broken part there would pass as "no problems found".
  * A diagnostic's line number is the same either way (the mark is not a line).
  */
 export function checkMessage(read: string, as: Checked = 'message'): readonly Finding[] {
   if (byteLength(read) > CHECK_LIMITS.maxInputBytes) return [overCap(as)];
   const text = read.startsWith(BYTE_ORDER_MARK) ? read.slice(BYTE_ORDER_MARK.length) : read;
-  const { found, held } = scanFences(text, as);
+  const { found, held } = scanFences(text);
   // A CLOSED held part is shown as code and the scan above already says so as a warning: Durian's own errors on its body
   // are about a part the app never draws, so they are not the message's problems.
   const durian = durianFindings(text, as).filter(

@@ -9,7 +9,7 @@ import {
   TOPICS_SWITCH,
   WORK_SWITCH,
 } from '../../../contract/mode-switch.ts';
-import { isCarriedNote, partOfNote } from '@ferretry/core-mailbox/contract';
+import { DRAWING_NOTES, isCarriedNote, partOfNote } from '@ferretry/core-mailbox/contract';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { deviceStanding, ferretStanding, ownerStanding, wardenStanding } from '@ferretry/core-gate/contract/testing';
 import type { CallStanding } from '@ferretry/kernel/contract';
@@ -71,6 +71,11 @@ describe('the three sentences', () => {
       ...Object.values(TOPICS_SWITCH),
     ])
       expect(isCarriedNote(line)).toBe(true);
+  });
+
+  test('the line about old drawings is a note of its own part, so a switch never wipes it out', () => {
+    expect(isCarriedNote(DRAWING_NOTES.old)).toBe(true);
+    expect(partOfNote(DRAWING_NOTES.old)).toBe('Drawings');
   });
 
   test('the old Agenda "on" sentence is still taken off a stored message', () => {

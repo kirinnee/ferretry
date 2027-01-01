@@ -285,7 +285,7 @@ fragment stayed ~0.5-0.7 s, through the first paint (the v4 app: ~0.8 s). So `pa
 same-origin script (it satisfies `script-src 'self'`), is **the first script of every HTML document the build emits**: the
 app (`app/index.html`, ahead of the theme script), the landing page, `get-started/` and the OAuth callback page. The build
 refuses any emitted page that does not start with it, or that has a stylesheet before it (`scripts/get-started-page.ts`;
-the only exemptions are the generated `fy-render` shells, which `_headers` serves sandboxed with an opaque origin, where
+the only exemptions are the generated frame shells, which `_headers` serves sandboxed with an opaque origin, where
 `replaceState` is refused and no link is ever aimed). With `history.replaceState` it strips every fragment on a declared
 `path` screen (`/pair`, `/join`; also under `/app/`) and every pairing-shaped fragment (`#v1;…`) on ANY path, while the
 document is still parsing (~20-45 ms on the same build, before first paint). It keeps listening for the life of the page:

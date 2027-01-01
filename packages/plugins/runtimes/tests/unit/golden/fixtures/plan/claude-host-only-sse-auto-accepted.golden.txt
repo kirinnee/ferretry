@@ -230,7 +230,7 @@
           - chart: YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; `controls` and `let` make sliders that redraw it.
           References are plain text, never links: `:agent @file &F12 ^A3 #T12 +project /skill $skill %terminal:dev %browser:app`.
           Every spec: `fy render guide <part>`. Before sending: `fy render check <file|->`.
-          Chat only, code elsewhere: a fence named exactly fy-render (`type: html|task|board`, `alt: <one line>`, `---`, payload) for your own script or live tasks.'; fi
+          A script of your own, for what no part does: ```interactive with `@html`, `@css`, `@script`.'; fi
             if [ "${FY_PACK:-0}" = 1 ]; then _fy_sections="$_fy_sections"'
 
           Pack mode: hand self-contained parts to sub-ferrets, never to built-in helpers; do small things alone. No page tool? Use browser_open, browser_read. Pick models by the Routing line.

@@ -745,10 +745,9 @@ describe('hypermedia teaching', () => {
     should(teaching).containEql(
       'Explainers are ADHD-friendly: answer first, one idea per line, plain words, bold only the key point, an example per point.',
     );
-    // fy-render draws in the chat alone (docs/fy-render.md "Where a block renders"), so the teaching promises no other place, and names
-    // only what no part of Durian Markdown does.
+    // Every page draws the same parts (docs/hypermedia.md), so the teaching names no place, and a script only for what no part does.
     should(teaching).containEql(
-      'Chat only, code elsewhere: a fence named exactly fy-render (`type: html|task|board`, `alt: <one line>`, `---`, payload) for your own script or live tasks.',
+      'A script of your own, for what no part does: ```interactive with `@html`, `@css`, `@script`.',
     );
     should(teaching).not.containEql('agenda tabs');
     should(teaching).not.containEql('Renders in chat, agenda');

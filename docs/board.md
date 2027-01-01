@@ -818,15 +818,9 @@ fy task patch F12 --file f12.yaml    # one atomic edit; --file - reads stdin; JS
 
 ## How a task reads
 
-Every text a ferret writes on a task — `summary`, `status`, `premise`, `context`, `brief` and `howToTest` — is Markdown,
-drawn by the Board's own small renderer (`taskProse` in `packages/plugins/board/app/views/prose.tsx`): paragraphs, bullet
-and numbered lists, inline `code`, bold, `[text](url)` links and a `&F12` task link. It has **no code-fence reading at
-all** — the lines of a fenced block are read as ordinary lines (a paragraph, joined with spaces, or a list where a
-line starts like a list item), and only an inline `` `span` `` is code — so an `fy-render` fence written in a task is
-never an illustration and never a code block either; it reads as flattened text. The chat's richer reading belongs to Conversation
-([fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)). The reference grammar's proof-before-link gate
-([reference-standard.md](reference-standard.md)) is not run here either: this renderer links every well-formed
-`&B`, `&F`, `&I` or `&C` id to its Board path without asking the daemon.
+Every text a ferret writes on a task — `summary`, `status`, `premise`, `context`, `brief` and `howToTest` — is Durian Markdown,
+drawn by the one Work prose view (`taskProse` in `packages/plugins/board/app/views/prose.tsx`) with every part a chat draws
+([hypermedia.md](hypermedia.md)). A reference is a link only where the board proved it ([reference-standard.md](reference-standard.md)).
 
 **Where it opens.** A press on a task (a row of the Tasks panel, a `&F12` in a chat, a topic, the Board) opens it as a tab of its own beside the
 chat. On a phone, or with no chat on screen, it is its own page (`/d/<daemon>/task/<id>`) with Back, and Back brings the Board at the place it was.
@@ -1814,9 +1808,10 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   The page is then looked at where it stands (`ShownWhole`, `packages/app/src/prose/shown-whole.tsx`): Approve takes a press once every sign of the text stands
   there in its order and every link shows its address. If not, the whole text stands as plain code, and that is what is approved.
   **A page of a design also draws, and so do a spec and the plans** (`contract/work/page-parts.ts`, `app/views/detail/page-body.tsx`): every part of Durian Markdown that stands as a
-  closed block at the edge of the page (or as tabs and rows that open, from their first line to their last), by the reader that draws every text, and (a design's page only) a picture of this very version on a line of its own, only ever as an `<img>`,
-  with its words and its path under it. One that cannot be drawn holds the yes by its name. The source of a drawing stands behind one small sign in its corner (on hover; always on a screen one touches), also while the version waits: no yes waits for a source.
-  A sign nobody sees stands by its number in the drawing and in its source. Only an SVG file that holds more than shapes has its text open while the version waits, because the picture does not show it; afterwards that is folded too. Approve waits for the text and for the pictures of the page on the screen. A text counts as read when its end stayed in sight for a second with nothing around it
+  closed block at the edge of the page (or as tabs and rows that open, from their first line to their last), by the reader that draws every text, and a picture on a line of its own, with its words
+  and its path always under it. A design's page draws only a picture of this very version, as an `<img>`, and one that cannot be drawn holds the yes by its name. In a spec and the plans it is a file of the
+  ferret's (`media:bed.png`, `@shots/bed.png`), read as in every other text; the yes is for the words, so a file that changed or is gone holds nothing, and its place says why it is not shown. The source of a drawing stands behind one small sign in its corner (on hover; always on a screen one touches), also while the version waits: no yes waits for a source.
+  A sign nobody sees stands by its number in the drawing and in its source. Over the folded text of an SVG file that holds more than shapes one line says, while the version waits, that the picture may hold words it does not show; it opens the text, and no yes waits for it. The text of one that cannot be drawn stands open. Approve waits for the text and for the pictures of the page on the screen. A text counts as read when its end stayed in sight for a second with nothing around it
   still on its way: a diagram that is being made says so (`packages/app/src/prose/still-coming.ts`), because it pushes that end down when it comes; after it came, or when the end moved, the second begins anew. Everything
   else stays text.
   The committed answer is the proof Asks needs to write the word on the topic (`autonomy`); it is read back through `topicFields`.

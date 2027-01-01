@@ -259,9 +259,9 @@ const draw = async (text: string) => {
 };
 
 describe('a part of a folder of its own', () => {
-  it('has a row here for each that is drawn', () => {
-    expect(Object.keys(PARTS).sort()).toEqual([...DRAWN_PART_WORDS].sort());
-    expect(Object.keys(CODE).sort()).toEqual([...DRAWN_PART_WORDS].sort());
+  it('has words here only of parts there are (the sample of every part is drawn in `new-parts.test.ts`)', () => {
+    expect(Object.keys(PARTS).filter(name => !DRAWN_PART_WORDS.has(name))).toEqual([]);
+    expect(Object.keys(CODE).sort()).toEqual(Object.keys(PARTS).sort());
   });
 
   for (const [name, { text, shows }] of Object.entries(PARTS)) {
