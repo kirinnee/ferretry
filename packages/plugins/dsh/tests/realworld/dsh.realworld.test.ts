@@ -116,6 +116,27 @@ describe.skipIf(!real)('the real pinned dsh, signed out', () => {
     expect(isolatedEnvironment(h.dsh).DSH_HOME).toBe(h.dsh);
   });
 
+  test('the patch file changes nothing of its sandbox but one list: the folder that may be written too', async () => {
+    const h = await home();
+    const layer = join(h.dsh, 'cordis.patch.yml');
+    const dump = async () =>
+      (await run(isolatedCommand(h.dsh, [...acpArgv(node, entry), '--dump-config']), h.work)).stdout
+        .split('\n')
+        .filter(line => !line.startsWith('# =='));
+    const opened = await dump();
+    const text = await readFile(layer, 'utf8');
+    const without = text.replace(/- id: sandbox-policy\n(?: .*\n)+/u, '');
+    expect(without).not.toBe(text);
+    await writeFile(layer, without);
+    const own = await dump();
+    const list = opened.findIndex(line => line.includes('additionalWritableRoots'));
+    expect(opened.slice(list, list + 2).join('\n')).toContain(join(h.dsh, 'tmp'));
+    expect(opened.filter(line => !own.includes(line)).every(line => /additionalWritableRoots|\/tmp/u.test(line))).toBe(
+      true,
+    );
+    expect(own.filter(line => !opened.includes(line))).toEqual([]);
+  });
+
   test('started as an ACP agent it listens on no port, and signed out it says so instead of reaching a model', async () => {
     const h = await home();
     const [program, ...args] = isolatedCommand(h.dsh, acpArgv(node, entry));

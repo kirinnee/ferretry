@@ -471,7 +471,10 @@ describe('dsh home, transcript and sending', () => {
   test('a link where the temporary folder belongs refuses the start, and no patch file opens it', async () => {
     const f = await fixture();
     f.host.putRootLink('agent-homes', 'f1/tmp');
-    await expect(f.harness.prepareHome(f.spec)).rejects.toThrow();
+    await expect(f.harness.prepareHome(f.spec)).rejects.toMatchObject({
+      name: 'LaunchRefusal',
+      message: `The temporary folder of this ferret is not a plain folder that Ferretry can use: ${f.spec.home}/tmp. Remove it and start the ferret again; it is made anew.`,
+    });
     expect(f.host.rootText('agent-homes', 'f1/cordis.patch.yml')).toBeUndefined();
     await f.host.stop();
   });
@@ -497,7 +500,11 @@ describe('dsh home, transcript and sending', () => {
       // dsh's own sandbox as it is, and the ferret's temporary folder beside the work folder: that one alone, never the home.
       {
         id: 'sandbox-policy',
-        config: { mode: 'workspace-write', additionalWritableRoots: [`${f.spec.home}/tmp`] },
+        config: {
+          mode: "process.env.DSH_PERMISSION_MODE ?? 'workspace-write'",
+          workspaceRoot: 'process.cwd()',
+          additionalWritableRoots: [`${f.spec.home}/tmp`],
+        },
       },
       { insert: [{ id: 'ferretry-shell', name: './ferretry-shell.mjs' }] },
     ]);

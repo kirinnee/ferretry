@@ -72,7 +72,7 @@ test.each([
     const before = await readFile(w.patch, 'utf8');
     await rm(join(w.dsh, 'tmp'), { recursive: true });
     await symlink(target(w), join(w.dsh, 'tmp'));
-    await expect(w.start()).rejects.toThrow();
+    await expect(w.start()).rejects.toThrow(`${join(w.dsh, 'tmp')}. Remove it and start the ferret again`);
     expect(await readFile(w.patch, 'utf8')).toBe(before);
   },
 );
