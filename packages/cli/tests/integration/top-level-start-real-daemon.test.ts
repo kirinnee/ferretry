@@ -8,7 +8,7 @@ import { ASKER, HELPER, LOOPER, OTHER, topLevelWorld, WHY, WORKER } from './supp
 setDefaultTimeout(240_000);
 
 const world = topLevelWorld();
-const { fleet, open, pressed, press, asks, one } = world;
+const { fleet, agendaOf, open, pressed, press, asks, one } = world;
 
 describe('a ferret asks for a top-level ferret', () => {
   it('starts nothing before the yes, shows the whole start, and a press starts it once with no lead', async () => {

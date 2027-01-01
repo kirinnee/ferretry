@@ -90,6 +90,7 @@ export function topLevelWorld(options: { readonly preload?: string } = {}) {
       return daemon;
     },
     fleet,
+    agendaOf,
     open,
     pressed,
     press,
