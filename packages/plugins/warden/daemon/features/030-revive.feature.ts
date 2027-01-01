@@ -2,7 +2,7 @@ import { readCutProgram, readOpenWork } from '../cut-command.ts';
 import { milliseconds } from '@ferretry/std';
 import { type FerretId, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
 import { findAll, QUESTION_TYPES } from '../ask-reads.ts';
-import { harnessOfFerret, reviveGoOn, reviveMoveLogin } from '../revive-move.ts';
+import { harnessOfFerret, reviveGoOn, reviveLoginStruck, reviveMoveLogin } from '../revive-move.ts';
 import { spendHeldReason } from '../lib/revive-spend.ts';
 import { reviveEventsOf, wardenFleetSession } from '../fleet.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
@@ -109,6 +109,7 @@ function register({
     }),
     // A ferret that died on a login the Warden struck off is moved on by itself, not started there again.
     goOn: reviveGoOn({ mover: () => late.autoMove }),
+    loginStruck: reviveLoginStruck({ mover: () => late.autoMove }),
     // The machine's "Auto-resume after restart" switch, Runtimes' to answer (no per-ferret switch exists). Runtimes off, or
     // unable to say, is no: the revive then does nothing, as a hold that cannot be checked is a hold.
     autoResume: async () => await host.runtimes?.()?.autoResume(),

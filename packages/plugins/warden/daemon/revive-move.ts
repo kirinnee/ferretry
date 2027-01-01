@@ -12,7 +12,7 @@ export interface ReviveMoveDeps {
   /** The harness a ferret runs, as its record names it; `undefined` when it cannot be told. */
   harnessOf(sessionId: string): Promise<MoveTargetInput['source']['harness'] | undefined>;
   /** The mover, once it exists. */
-  mover(): Pick<WardenAutoMoveService, 'failover' | 'goOn'> | undefined;
+  mover(): Pick<WardenAutoMoveService, 'failover' | 'goOn' | 'struckNow'> | undefined;
 }
 
 /**
@@ -54,7 +54,7 @@ export function reviveMoveLogin(deps: ReviveMoveDeps): NonNullable<WardenReviveP
 export function reviveGoOn(deps: Pick<ReviveMoveDeps, 'mover'>): NonNullable<WardenRevivePorts['goOn']> {
   return async (view, config, nowMs) => {
     const mover = deps.mover();
-    if (mover === undefined) return { kind: 'not_struck' };
+    if (mover === undefined || typeof mover.goOn !== 'function') return { kind: 'not_struck' };
     try {
       return await mover.goOn(view, config, nowMs);
     } catch (error) {
@@ -75,3 +75,12 @@ export const harnessOfFerret =
     const summary = await get(sessionId as FerretId).catch(() => undefined);
     return summary === undefined ? undefined : family(summary.harness);
   };
+
+/** Whether the login a ferret stands on is struck off now (its wait for another login is no age). Total: unreadable is "no". */
+export function reviveLoginStruck(deps: Pick<ReviveMoveDeps, 'mover'>): NonNullable<WardenRevivePorts['loginStruck']> {
+  return async (view, config, nowMs) => {
+    const mover = deps.mover();
+    if (mover === undefined || typeof mover.struckNow !== 'function') return false;
+    return await mover.struckNow(view, config, nowMs).catch(() => false);
+  };
+}
