@@ -242,8 +242,11 @@ A chat that was not followed has to ask for what came meanwhile, and the reader 
 interactive ferrets on the machine on screen are followed from a quiet moment on, one after the other, over the connection that is open
 anyway (Device Sync, which sends only what is new). Opening one draws what is already there. Up to four places go to the chats opened last
 on this page, the others to the ferrets that moved last: where many ferrets write all the time, the newest alone would push out the chat a
-person comes back to. A reload forgets what was opened. A ferret that works by itself is not followed, nor one that ended, and a person whose browser asks to save data gets nothing ahead
-(`packages/plugins/conversation/app/chat/ready-chats.ts`).
+person comes back to. A reload forgets what was opened. A ferret that works by itself is not followed, nor one that ended, and a person whose
+browser asks to save data gets nothing ahead (`packages/plugins/conversation/app/chat/ready-chats.ts`).
+
+Each new row of a followed chat is a message on the way to the page, and the relay counts messages. So the six are followed only while the page
+is seen: what came stays and is shown at once, and when somebody looks again the same chats are followed again and bring what is new.
 
 ## A new message draws itself alone
 
