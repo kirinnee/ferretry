@@ -30,6 +30,9 @@ export const MAX_IDLE_ENTRIES = 64;
 /** The longest a list grows by `append` before the device asks for it again as a fresh, bounded page. */
 export const MAX_APPEND_ITEMS = 1_000;
 
+/** What an object missed is worked in row by row and told once, when the daemon says it is caught up, or after this long on a slow link. */
+export const CATCH_UP_TELL_MS = 250;
+
 /** The gap reasons one object remembers: the newest. */
 export const MAX_GAPS = 16;
 
