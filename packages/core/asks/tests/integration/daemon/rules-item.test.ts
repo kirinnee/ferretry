@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import should from 'should';
 import { ferretStanding, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import type { FerretId } from '@ferretry/kernel/contract';
@@ -82,6 +83,52 @@ const addThroughCli = async (
 };
 
 describe('the real rules wiring and its chosen item', () => {
+  it('should keep rules waiting after Got it and queue the existing acknowledgement for the ferret', async () => {
+    const half = await asksHalf();
+    try {
+      const mine = ferretStanding(ME);
+      const params = { ferretId: ME };
+      const chosen = await addThroughCli(half, ME, item('Rules awaiting approval'));
+      await half.call(POST, params, { action: 'add', words: 'use plain words' }, mine);
+      const linked = await half.call(POST, params, { action: 'on', item: chosen }, mine);
+      should(linked.status).equal(200, linked.body);
+      const shown = await half.asksV2For('agenda').show(chosen);
+      should([shown?.waiting, shown?.gotIt]).deepEqual(['owner', 'first']);
+      const read = (await half.call('GET /v1/agendas/:id', { id: chosen }, undefined, mine)).json<AgendaRead>();
+      const acknowledged = await half.call(
+        'POST /v1/agendas/:id/answer',
+        { id: chosen },
+        { etag: read.etag, reply: { type: 'got-it' } },
+        ownerStanding('cli'),
+      );
+      should(acknowledged.status).equal(200, acknowledged.body);
+      should((await half.asksV2For('agenda').show(chosen))?.state).equal('answered');
+      const rules = (await half.call(GET, params)).json<{
+        waiting: { id: string }[];
+        inForce: unknown[];
+        agendaItem?: string;
+      }>();
+      should(rules.waiting.map(rule => rule.id)).deepEqual(['R1']);
+      should(rules.inForce).deepEqual([]);
+      should(rules.agendaItem).equal(undefined);
+      // No delivery provider in this rig: the real acknowledgement waits in the outbox the ferret's terminal drains.
+      await half.stop();
+      const db = new Database(half.databasePath(), { readonly: true });
+      try {
+        const rows = db.query('SELECT payload FROM outbox').all() as { payload: string }[];
+        const replies = rows
+          .map(row => JSON.parse(row.payload) as { ferret?: string; text?: string })
+          .filter(row => row.ferret === ME);
+        should(replies).have.length(1);
+        should(replies[0]?.text).containEql(`The owner answered ^${chosen} (Rules awaiting approval): done`);
+      } finally {
+        db.close();
+      }
+    } finally {
+      await half.close();
+    }
+  });
+
   it('should add through fy agenda add, link only an informational own item, suppress duplicates, and close on the owner’s yes', async () => {
     const half = await asksHalf();
     try {

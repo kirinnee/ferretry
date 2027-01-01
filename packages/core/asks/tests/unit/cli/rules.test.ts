@@ -141,9 +141,15 @@ describe('one chosen item for waiting rules', () => {
     await controller.add('use plain words');
     await controller.replace('R1', 'use concrete words');
     expect(out.every(text => text.includes('^A3'))).toBe(true);
+    expect(out.every(text => text.includes('Got it only acknowledges the item; it never approves a rule.'))).toBe(true);
+    expect(
+      out.every(text => text.includes('read `fy agenda rules` and put any still waiting on one open item again.')),
+    ).toBe(true);
     expect(out.at(-1)).toContain('same item');
     const unlinked = rig({ rule: rule(), waiting: [rule()] });
     await unlinked.controller.add('use plain words');
     expect(unlinked.out[0]).toContain('fy agenda rule on <item>');
+    expect(unlinked.out[0]).toContain('open got-it item you raised that asks nothing else');
+    expect(unlinked.out[0]).toContain('Got it only acknowledges the item');
   });
 });
