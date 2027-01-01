@@ -258,14 +258,14 @@ const CARD = {
   leadHears: 'Your helper :wren asked the owner.',
 } as const;
 const START = { effect: 'choose', choice: 'Start' } as const;
-const asksStart = async (w: ReturnType<typeof world>, brief: string, told = 'It is :otis.') => {
+const asksStart = async (w: ReturnType<typeof world>, brief: string, says: object = { told: 'It is :otis.' }) => {
   const request = call('POST', '/v1/ferrets', { topLevel: true, prompt: brief });
   const answer = await w.way.offer(
     {
       request,
       key: START_KEY,
       owner: 'Ferrets',
-      yes: wouldPass(() => jsonResponse({ told }), { act: 'to start a top-level ferret', card: CARD }),
+      yes: wouldPass(() => jsonResponse(says), { act: 'to start a top-level ferret', card: CARD }),
     },
     FERRET,
     jsonResponse({ error: 'only with the owner', code: 'top_level_asks_owner' }, 403),
@@ -286,6 +286,16 @@ test('a door’s own card stands whole: its words, its parts, the reason, the ca
   expect(w.told.map(each => each.text)).toEqual([
     '[ferretry] The owner allowed “start a top-level ferret”. It is :otis.',
   ]);
+});
+
+test('the line for the person who pressed goes to them, in both of two presses, and never to the ferret', async () => {
+  const w = world();
+  await asksStart(w, 'a', { told: 'It is :otis.', did: 'Started: Otis' });
+  expect(await Promise.all([w.press('A1', START), w.press('A1', START)])).toEqual([
+    { did: 'Started: Otis' },
+    { did: 'Started: Otis' },
+  ]);
+  expect(w.told.map(each => each.text).join(' ')).not.toContain('Started: Otis');
 });
 
 test('two presses of Start at once run it once', async () => {

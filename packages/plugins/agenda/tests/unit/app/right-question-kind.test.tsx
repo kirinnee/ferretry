@@ -236,6 +236,23 @@ describe('the card', () => {
     expect(sent).toHaveLength(1);
   });
 
+  it('says what the machine did with the answer, in place of what was sent, when it has a line for it', async () => {
+    mounted = await mount(
+      <RightQuestionCard
+        daemon="made-up"
+        ask={WHOLE.A3 as AskFull}
+        give={async (_ask, _body, onDid) => onDid?.('Started: Wren')}
+        onDone={never}
+        onRefresh={never}
+        tabs={[]}
+      />,
+    );
+    await interact(() =>
+      mounted?.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.click(),
+    );
+    expect(mounted.container.querySelector('[data-right-question-sent]')?.textContent).toBe('Started: Wren');
+  });
+
   it('with its answers at the foot of the window, what was sent stands there too, never behind the words that scroll', async () => {
     const took = { answers: { give: async () => 'sent' } } as never;
     const [card] = await rightQuestionKind('made-up', scripted([GH]).client as never, took).list();
