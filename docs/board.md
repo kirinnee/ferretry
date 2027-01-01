@@ -858,8 +858,9 @@ while it is read never changes the tab under the reader.
 Design, Spec, Plans, Discovery and Result are drawn by one view (`detail/work-document.tsx`), and an agenda item can show the same
 ([agenda.md](agenda.md)). They are made from what the task already holds: nothing is stored twice.
 
-**A document of several pages** (a design) shows one page at a time, with Previous and Next. Where the view is narrow, a phone or the column beside a
-chat, a menu button beside the page's name opens the list of pages as a panel from the left; where it is wide the list is a column. The search above the
+**A document of several pages** (a design) shows one page at a time, with Previous and Next. The text comes first: the list of pages is a
+column only where the text keeps 640 px next to it (a view of 880 px, or of 1160 px while comments stand beside the page). In a narrower view, a phone, half a screen or
+the column beside a chat, a menu button beside the page's name opens the list as a panel from the left. The view's own width decides, never the screen's. The search above the
 list looks through every page and opens the place it found. A link from one page to another ([reference-standard.md](reference-standard.md)) opens it at
 its heading. On the task's own page the open page stands in the address (`?tab=design&page=rain`), so a link, a reload and Back keep it.
 
