@@ -248,14 +248,17 @@ the worker checks:
 3. The worker checks the signature against the words as IT knows them, the address of the page, that the passkey asked for the finger or the
    face, and that no other page framed it. Only then is there a grant, and the grant is the worker's.
 
+- "What it reaches" is one line of 160 signs at most that can all be seen; some emoji hold a hidden one, and the page says so before it asks for
+  the passkey.
+- When two connected computers bear one name, the request and Settings › Machines show the end of each one's id beside it.
 - **The name and "what it reaches" are the worker's**, signed by the owner and checked again each time they are read, so a daemon cannot make a
   test computer out of an office one.
 - **24 hours at most, checked at the worker.** It counts the time by two clocks and takes the earlier.
-- **Two halves keep an unlock from ever being such a yes.** What is signed here begins with words of its own and is longer than 32 bytes, and the
-  page's ordinary passkey prompt signs nothing but exactly 32: that guards every page with this rule. A page from before the rule signs any length, but
-  only with a passkey the daemon can name, and the id of this one never leaves the page: that guards the older pages.
+- **An unlock is never such a yes.** What is signed here begins with words of its own and is longer than 32 bytes, the page's ordinary passkey
+  prompt signs exactly 32 bytes and nothing else, and the id of this passkey never leaves the page.
+- The page offers the passkey a worker took last. When one refuses it, the next press offers every passkey, for that worker may know another.
 - **Where the key stands.** `fyw yes-from` with `sudo` puts it in `/etc/fyw/yes-from`, which only root can change, and that file then
-  counts alone. Without `sudo` it stands beside the worker's own key, and a command that ran there once could add another.
+  counts alone, also when it is empty: `sudo fyw yes-from --remove` leaves it there with no key, and nobody's yes counts. Without `sudo` it stands beside the worker's own key, and a command that ran there once could add another.
 - The signature counter of a passkey is not kept: the number, used once, does that work.
 - Another phone is never added by a yes: it needs a line of its own at the worker.
 - A key belongs to the address of the app it was made at. When that address changes, each worker needs a new line.
@@ -280,7 +283,8 @@ For that ferret **and the ferrets it started**, on that one worker, until its ti
 
 - Words, never a shell line: what stands after `--` is the program and its arguments. A pipe is `-- sh -c '…'`.
 - As the user that runs `fyw`, in that user's home folder, with no input, without the worker's own `FYW_` variables.
-- At most eight at once on a worker, and 4 MiB of output each; what is past that is counted and not sent.
+- At most eight at once on a worker, and 4 MiB of output each; what is past that is counted and not sent. A slow link loses nothing: the end is
+  told when all of it is on its way. Of a command that was stopped, what is not sent any more is counted too.
 - **No stored secret goes there.** A command that holds one (in clear, or as a `${secret:NAME}` place) is refused and names it. Secrets shorter
   than eight letters are not looked for. A stored secret that comes back in the output is hidden.
 - **The output is a stranger's text.** `fy remote run` names the computer, begins each of its lines with `> ` and takes out the signs that move a

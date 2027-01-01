@@ -127,6 +127,11 @@ export function MachinePanel({ client, worker, passkeys = browserPasskeys }: Mac
             Ferrets can ask to run commands here, as the user <span className="font-semibold text-fg">{mine.user}</span>
             .
           </p>
+          {mine.sign === undefined ? null : (
+            <p className="m-0 text-ui text-muted" data-worker-sign="">
+              Another computer has this name too. This one is <span className="font-mono text-fg">…{mine.sign}</span>.
+            </p>
+          )}
           <Reaches client={client} worker={mine} passkeys={passkeys} onKept={() => void read()} />
         </>
       )}

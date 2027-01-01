@@ -17,6 +17,7 @@ export class Run {
   readonly err = new StreamKept();
   end: RunEnd | undefined;
   #because: string | undefined;
+  #stopped = false;
   #command: RemoteCommand | undefined;
   /** Counts what came: output, the end, the time of a read. */
   #news = 0;
@@ -37,6 +38,8 @@ export class Run {
   /** Takes the command that was sent; `settled` hears its end once. */
   runs(command: RemoteCommand, settled: (end: RunEnd) => void): void {
     this.#command = command;
+    // Told to stop while it was being written down.
+    if (this.#stopped) command.stop();
     this.#watch();
     void command.ended.then(ended => {
       this.end = this.#told(ended);
@@ -58,6 +61,7 @@ export class Run {
   stop(because: string): void {
     if (this.end !== undefined) return;
     this.#because ??= because;
+    this.#stopped = true;
     this.#command?.stop();
   }
 
