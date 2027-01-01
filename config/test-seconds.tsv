@@ -7388,6 +7388,7 @@ int	9.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-parts
 int	9.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp-parts-2.visual.test.ts
 int	12.0	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
 int	1.5	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
+int	7.7	packages/plugins/conversation/tests/integration/app/interactive-frame.security.test.ts
 int	2.1	packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts
 int	2.5	packages/plugins/conversation/tests/integration/app/lazy-piece-failure.visual.test.ts
 int	5.5	packages/plugins/conversation/tests/integration/app/mcp-app.mount.test.ts
