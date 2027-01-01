@@ -396,6 +396,21 @@ export class AutoMoveFailures {
     });
   }
 
+  /**
+   * The ferrets listed as waiting at a usage limit (not for a sign-in, not at a spend limit): the sweep reads each of them and takes out the one
+   * that does not stand at a limit any more, so the owner's item never names a ferret that works.
+   */
+  waiting(): Promise<readonly string[]> {
+    return this.queue.run(async () =>
+      Object.entries(await this.store.read())
+        .filter(([id, entry]) => {
+          const row = listedOf(id, entry);
+          return row.kind === 'waiting' && row.trigger !== 'login_ended' && row.trigger !== 'budget_exceeded';
+        })
+        .map(([id]) => id),
+    );
+  }
+
   /** The owner has been asked to approve the move, so the ferret is no longer one the Warden failed: drop it from the list. */
   forget(sessionId: string): Promise<void> {
     return this.queue.run(async () => {
