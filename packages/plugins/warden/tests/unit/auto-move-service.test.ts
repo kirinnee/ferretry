@@ -7130,18 +7130,65 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
     should(r.recorded.brokenRaised.map(raised => raised.more)).deepEqual([undefined, 1, 2]);
   });
 
-  it('should say not struck off, and move nothing, when the logins cannot be read (the revive then goes on as it always did)', async () => {
+  it('should count the ferrets that wait on the login anew at each look (one that was moved on, stopped or deleted is no more in it)', async () => {
+    const two = facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+      credentials: [
+        credential('claude-a-login', { allowAutoMove: true }),
+        credential('claude-b-login', { allowAutoMove: true, usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+        credential('claude-c-login', { allowAutoMove: true, usage: { fiveHour: { usedPercent: 99 }, weekly: {} } }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    const r = subject({ facts: async () => two, landsThenFails: brokenB });
+    r.recorded.agents.set('s1', 'claude-a-wrapper');
+    await r.sweep(NOW, config(), ferrets(['s1']));
+    for (const id of ['s2', 's3']) r.recorded.agents.set(id, 'claude-b-wrapper');
+
+    // First look: two more wait
+    for (const id of ['s2', 's3'])
+      await r.service.goOn(limited(id, 'failed', 'claude-b-wrapper'), config(), NOW + MINUTE);
+    // The next looks: only one of them is still there (the other was moved on by a person); the item is told of the smaller number at the look after the one that saw it
+    r.recorded.agents.set('s3', 'claude-a-wrapper');
+    await r.service.goOn(limited('s2', 'failed', 'claude-b-wrapper'), config(), NOW + 2 * MINUTE);
+    await r.service.goOn(limited('s2', 'failed', 'claude-b-wrapper'), config(), NOW + 3 * MINUTE);
+
+    should(r.recorded.brokenRaised.map(raised => raised.more)).deepEqual([undefined, 1, 2, 1]);
+  });
+
+  it('should read NO login when none is struck off, however many ferrets died (the ledger says it first)', async () => {
+    let reads = 0;
     const r = subject({
       facts: async () => {
-        throw new Error('Logins is away');
+        reads += 1;
+        return fleet();
+      },
+    });
+
+    for (let at = 0; at < 30; at += 1) {
+      await r.service.struckNow(limited(`d${String(at)}`, 'failed', 'claude-a-wrapper'), config(), NOW + at * MINUTE);
+      await r.service.goOn(limited(`d${String(at)}`, 'failed', 'claude-a-wrapper'), config(), NOW + at * MINUTE);
+    }
+
+    should(reads).equal(0);
+  });
+
+  it('should say not struck off, and move nothing, when the logins cannot be read (the revive then goes on as it always did)', async () => {
+    let away = false;
+    const r = subject({
+      facts: async () => {
+        if (away) throw new Error('Logins is away');
+        return fleet();
       },
       landsThenFails: brokenB,
     });
+    await r.sweep(NOW, config(), ferrets(['s1']));
+    away = true;
 
-    const answer = await r.service.goOn(limited('s1', 'failed', 'claude-b-wrapper'), config(), NOW);
+    const answer = await r.service.goOn(limited('s1', 'failed', 'claude-b-wrapper'), config(), NOW + MINUTE);
 
     should(answer).deepEqual({ kind: 'not_struck' });
-    should(r.recorded.moves).deepEqual([]);
+    should((r.recorded.moves as unknown[]).length).equal(1);
   });
 
   it('should say not struck off, and move nothing, for a ferret that died on a login that is fine', async () => {

@@ -607,8 +607,10 @@ export class WardenReviveService {
         // The spacing starts only when a ferret really started: a start that changed since the plan, or a move that was only proposed, spends no slot.
         if (gate === 'one' && outcome.revived) this.cpuOnlyAt = nowMs;
         state = outcome.state;
-        waveActions.push(outcome.action);
-        actions.push(outcome.action);
+        if (outcome.action !== undefined) {
+          waveActions.push(outcome.action);
+          actions.push(outcome.action);
+        }
         if (outcome.revived) {
           done.push(planned.id);
           revived.add(planned.id);
@@ -1063,7 +1065,7 @@ export class WardenReviveService {
     spend: Map<string, Promise<string | undefined>>,
     persist: WardenRevivePersist,
     letThrough = false,
-  ): Promise<{ readonly state: ReviveState; readonly action: WardenAction; readonly revived: boolean }> {
+  ): Promise<{ readonly state: ReviveState; readonly action?: WardenAction; readonly revived: boolean }> {
     const { nowMs } = input;
     const at = isoFromMs(nowMs);
     const cause = causeKey(planned.cause);
@@ -1121,6 +1123,9 @@ export class WardenReviveService {
           },
           revived: false,
         };
+      // One line for the whole wait on a login that did not start: its reason carries an age ("last read 3 min ago") that is new at every look.
+      if (went?.kind === 'held' && state.refused[`${deathKey(planned)}#waits`] !== undefined)
+        return { state, revived: false };
       if (went?.kind === 'held')
         return {
           state: { ...state, refused: { ...state.refused, [`${deathKey(planned)}#waits`]: at } },
