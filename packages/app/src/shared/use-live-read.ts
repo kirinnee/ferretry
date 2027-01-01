@@ -1,11 +1,14 @@
 /**
  * ONE THING OF A MACHINE, READ AND KEPT TRUE while a page shows it: read once, again when the machine says something moved (`event`) and
  * again when the page asks (`reload`, after an answer). A client with no event stream reads on an interval and when the window gets
- * focus, rather than never. A 404 is a thing that is not here; any other failure is a read that failed.
+ * focus, rather than never. A 404 is a thing that is not here; any other failure is a read that failed. What this device keeps of it
+ * stands first (`kept/kept-client.ts`), and an answer that says the same draws nothing again.
  */
 
 import type { EventDef } from '@ferretry/kernel/contract';
 import { useCallback, useEffect, useState } from 'react';
+import { type KeptClient, keptFirst } from '../kept/kept-client.ts';
+import { sameAnswer } from '../kept/same-answer.ts';
 
 export type LiveRead<Value> =
   | { readonly kind: 'reading' }
@@ -23,7 +26,7 @@ const statusOf = (failure: unknown): number | undefined =>
     ? (failure as { status: number }).status
     : undefined;
 
-export function useLiveRead<Client extends object, Value>(
+export function useLiveRead<Client extends KeptClient, Value>(
   client: Client,
   id: string,
   /** The read itself. KEEP IT STABLE (a function of a module): a new function is a new read. */
@@ -38,9 +41,14 @@ export function useLiveRead<Client extends object, Value>(
   useEffect(() => {
     let live = true;
     const settle = (state: LiveRead<Value>): void => {
-      if (live) setHeld({ id, state });
+      if (live) setHeld(held => (held.id === id && sameAnswer(held.state, state) ? held : { id, state }));
     };
-    read(client, id).then(
+    keptFirst(
+      client,
+      from => read(from, id),
+      // Only before the first answer: a page that shows one has nothing to take from what was kept.
+      value => live && setHeld(held => (held.id === id && held.state.kind === 'ready' ? held : { id, state: { kind: 'ready', value } })),
+    ).then(
       value => settle({ kind: 'ready', value }),
       failure => settle(statusOf(failure) === 404 ? { kind: 'gone' } : { kind: 'failed' }),
     );

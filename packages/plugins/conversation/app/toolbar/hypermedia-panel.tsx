@@ -13,7 +13,7 @@
  * looked up again, and what is true is said (`pressMode`). A first reading that failed says so and can be asked for again.
  */
 
-import { controlState, daemonOfClient, useViewPlace } from '@ferretry/app';
+import { controlState, daemonOfClient, keptFirst, useAhead, useViewPlace } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ActionButton, Button, pageLines } from '@ferretry/app/ui';
 import { Shapes } from 'lucide-react';
@@ -70,16 +70,25 @@ function HypermediaSwitch({
 
   /** The look whose answer counts: an older one, or one of a panel that is gone or for another ferret now, is let go. */
   const counts = useRef<symbol | undefined>(undefined);
+  /** A press here was answered: that answer is what the toggle shows. */
+  const pressedHere = useRef(false);
+  const ahead = useAhead();
   const look = useCallback(async () => {
     const mine = Symbol('look');
     counts.current = mine;
-    const value = await readFerretHypermedia(client, ferretId).catch(() => undefined);
-    if (counts.current !== mine) return;
-    if (value === undefined) setFailed(true);
-    else setOn(current => current ?? value);
-  }, [client, ferretId]);
+    const show = (value: boolean): void => {
+      if (counts.current === mine && !pressedHere.current) setOn(value);
+    };
+    // What this device keeps stands first; what a press here was answered wins over both.
+    const value = await keptFirst(client, from => readFerretHypermedia(from, ferretId), show, { ahead }).catch(
+      () => undefined,
+    );
+    if (value !== undefined) show(value);
+    else if (counts.current === mine) setFailed(true);
+  }, [client, ferretId, ahead]);
   useEffect(() => {
     setFailed(false);
+    pressedHere.current = false;
     void look();
     return () => {
       counts.current = undefined;
@@ -105,7 +114,10 @@ function HypermediaSwitch({
         read: async () => plainReading('Hypermedia', await readFerretHypermedia(client, ferretId)),
       });
       const { enabled: stands } = pressed;
-      if (stands !== undefined) setOn(stands);
+      if (stands !== undefined) {
+        pressedHere.current = true;
+        setOn(stands);
+      }
       pageLines.say(about, pressedLine(pressed));
       held.current = false;
       setBusy(false);
