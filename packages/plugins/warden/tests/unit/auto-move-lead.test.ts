@@ -953,10 +953,13 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
     await r.service.goOn(dead, config(), NOW);
     await r.service.goOn(dead, config(), NOW + MINUTE);
 
-    // Assert
+    // Assert: the owner has the login's item; the LEAD is told once, and what is true: the login did not start (never a usage limit)
     should(door1.reports).have.length(0);
-    should(r.told).have.length(0);
     should(r.notices).have.length(0);
+    should(new Set(r.told.map(request => request.causeKey)).size).equal(1);
+    should(r.told[0]).containEql({ ownerFallback: false, leadOnly: true });
+    should(JSON.stringify(r.told[0]?.cause)).containEql('claude-a-wrapper did not start');
+    should(JSON.stringify(r.told[0]?.cause)).not.containEql('usage limit');
   });
 
   it('should raise no stop for a ferret that the Warden moved onto a login that did not start, though the sweep finds it with the limit of its OLD login', async () => {
@@ -973,9 +976,11 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
     // Act
     await r.run([named(NOW + 2 * HOUR)]);
 
-    // Assert: the login's item says it, and nowhere does it say that this login hit a usage limit
+    // Assert: the login's item says it, and nowhere does it say that this login hit a usage limit; its lead is told what is true
     should(door1.reports).have.length(0);
     should(r.notices).have.length(0);
+    should(JSON.stringify(r.told.map(request => request.cause))).not.containEql('usage limit');
+    should(new Set(r.told.map(request => request.causeKey)).size).equal(1);
   });
 
   it('should still raise the stop of a ferret that lived on a login and truly reaches its limit there, though the login refuses new starts: nobody stands still without a word', async () => {
