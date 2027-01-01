@@ -1,5 +1,6 @@
-import { afterEach, describe, it } from 'bun:test';
+import { afterEach, beforeEach, describe, it } from 'bun:test';
 import should from 'should';
+import { forgetStoodPress, STOOD_STILL } from '@ferretry/app';
 import { interact, mount, type Mounted } from '@ferretry/app/testing';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
@@ -9,7 +10,14 @@ import { RulesPanel } from '../../../app/features/asks/rules-panel.tsx';
 import { createItemRulesPanel } from '../../../app/features/asks/item-rules.tsx';
 
 const mounted: Mounted[] = [];
+const stoodStill = STOOD_STILL.ms;
+// An Approve counts at once here; the row about a second tap gives it its time back.
+beforeEach(() => {
+  STOOD_STILL.ms = 0;
+  forgetStoodPress();
+});
 afterEach(async () => {
+  STOOD_STILL.ms = stoodStill;
   for (const each of mounted.splice(0)) await each.unmount();
 });
 const settle = async () => {
@@ -132,6 +140,43 @@ describe('rules on the chosen item', () => {
     should(w.bodies).deepEqual([{ action: 'approve', ids: ['R6', 'R7', 'R8'] }]);
     should(root.querySelectorAll('[data-rules-waiting] [data-rule]')).have.length(1);
     should(root.querySelector('[data-rules-waiting] [data-rule="R9"]')).not.equal(null);
+  });
+
+  it('should take a second tap right after an Approve as no yes to the next rule, nor to all, and say so', async () => {
+    // Arrange
+    const w = await world();
+    const root = await w.show();
+    await press(root, '[data-rule="R6"] button', 'Approve');
+    STOOD_STILL.ms = 60_000;
+    for (const [selector, name] of [
+      ['[data-rule="R7"] button', 'Approve'],
+      ['button', 'Approve all 2'],
+    ] as const) {
+      // Act
+      await press(root, selector, name);
+      // Assert
+      should(root.querySelector('[data-press-said]')?.textContent).equal('Too soon, not sent. Press again.');
+      should(w.bodies).deepEqual([{ action: 'approve', ids: ['R6'] }]);
+    }
+    STOOD_STILL.ms = 0;
+    await press(root, 'button', 'Approve all 2');
+    should(w.bodies).have.length(2);
+    should(root.querySelector('[data-rules-waiting]')).equal(null);
+  });
+
+  it('should send nothing at the first Approve all after a rule came in under it, and all four at the next', async () => {
+    // Arrange
+    const w = await world();
+    const root = await w.show();
+    await interact(() => w.service.act('lead', 'ferret', { action: 'add', words: 'always use metric units' }));
+    await settle();
+    // Act
+    await press(root, 'button', 'Approve all 4');
+    // Assert
+    should(root.querySelector('[data-press-said]')?.textContent).startWith('Not sent: this changed');
+    should(w.bodies).deepEqual([]);
+    await press(root, 'button', 'Approve all 4');
+    should(w.bodies).deepEqual([{ action: 'approve', ids: ['R6', 'R7', 'R8', 'R9'] }]);
   });
 
   it('should refuse words changed since the look and show the new words', async () => {

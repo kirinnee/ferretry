@@ -8,11 +8,15 @@
  * owner's sentence when the page words that refusal (by its code, see `refusalText`), otherwise
  * as the daemon wrote it. The lists are read again whenever the ferret’s asks change.
  *
+ * NO YES TO WORDS NOBODY READ: after an Approve its card leaves and the next one stands where it stood. So an Approve, and the one for all, counts only
+ * when it stood still for half a second and its rule is as it was when it was opened (`SurePresses`); a press that does not count says so.
+ *
  * ONE FERRET'S RULES, never a list over all of them. Without a rule the tab says so in one line. A damaged rules file is said here with what to do,
  * and marked on the tab while the tab is shut (`rules-watch.tsx`).
  *
  * A rule's words are DATA: they are drawn as plain text in a card of their own, never as markup, never as a heading or a second rule.
  */
+import { SurePresses } from '@ferretry/app';
 import { Button, Loading, revealInScroller, Textarea } from '@ferretry/app/ui';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { RULE_MOVED_CODE, RULE_TOO_LONG_CODE, type Rule } from '../../../contract/rules.ts';
@@ -107,6 +111,8 @@ export function RulesBoxes({ client, ferret, item }: RulesBoxesProps) {
   /** The one rule being changed or asked about; the others stay as they are. */
   const [row, setRow] = useState<Row | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  /** The person's own acts that took: the list they read after one is the list they have open, and no change behind their back. */
+  const [acts, setActs] = useState(0);
   /** The sentence of the last refusal, shown with the rule it concerns. */
   const [refusal, setRefusal] = useState<{ readonly id: string; readonly text: string } | undefined>(undefined);
   const wordsId = useId();
@@ -136,6 +142,7 @@ export function RulesBoxes({ client, ferret, item }: RulesBoxesProps) {
       setRefusal(undefined);
       try {
         take(await changeRule(client, ferret, change));
+        setActs(before => before + 1);
         back.current = { id, to: 'row' };
         setRow(undefined);
       } catch (error) {
@@ -211,16 +218,18 @@ export function RulesBoxes({ client, ferret, item }: RulesBoxesProps) {
             {editing || asking ? null : (
               <div className={`flex shrink-0 gap-1 ${waits ? '' : '-ml-[var(--pad-control-x)]'}`} data-rule-acts="">
                 {waits ? (
-                  <Button
-                    aria-describedby={words}
-                    className="min-h-[44px]"
-                    disabled={busy}
-                    onClick={() => void act({ action: 'approve', ids: [rule.id] })}
-                    type="button"
-                    variant="primary"
-                  >
-                    Approve
-                  </Button>
+                  <span className="inline-flex" data-press-of={rule.id} data-press-version={rule.words}>
+                    <Button
+                      aria-describedby={words}
+                      className="min-h-[44px]"
+                      disabled={busy}
+                      onClick={() => void act({ action: 'approve', ids: [rule.id] })}
+                      type="button"
+                      variant="primary"
+                    >
+                      Approve
+                    </Button>
+                  </span>
                 ) : null}
                 <Button
                   aria-describedby={words}
@@ -362,29 +371,37 @@ export function RulesBoxes({ client, ferret, item }: RulesBoxesProps) {
         </p>
       ) : null}
       {waiting.length === 0 ? null : (
-        <section aria-label="New, waits for your yes" className="flex min-w-0 flex-col gap-3" data-rules-waiting="">
-          <div className="flex min-w-0 flex-col gap-1">
-            <h3 className="m-0 text-title font-semibold leading-tight text-fg">New, waits for your yes</h3>
-            <p className="m-0 text-cell leading-base text-muted">
-              The ferret wrote these down itself. You have not confirmed them.
-            </p>
-            {item === undefined ? null : (
-              <p className="m-0 text-cell leading-base text-fg">The “Got it” button does not approve rules.</p>
+        <section aria-label="New, waits for your yes" className="min-w-0" data-rules-waiting="">
+          <SurePresses className="flex flex-col gap-3">
+            <div className="flex min-w-0 flex-col gap-1">
+              <h3 className="m-0 text-title font-semibold leading-tight text-fg">New, waits for your yes</h3>
+              <p className="m-0 text-cell leading-base text-muted">
+                The ferret wrote these down itself. You have not confirmed them.
+              </p>
+              {item === undefined ? null : (
+                <p className="m-0 text-cell leading-base text-fg">The “Got it” button does not approve rules.</p>
+              )}
+            </div>
+            {waiting.length === 1 ? null : (
+              <span
+                className="inline-flex self-start"
+                data-press-of={`${ALL}-${String(acts)}`}
+                data-press-version={waiting.map(rule => rule.id).join(' ')}
+              >
+                <Button
+                  className="min-h-[44px]"
+                  data-rules-approve-all=""
+                  disabled={busy}
+                  onClick={() => void act({ action: 'approve', ids: waiting.map(rule => rule.id) })}
+                  type="button"
+                  variant="outline"
+                >
+                  Approve all {String(waiting.length)}
+                </Button>
+              </span>
             )}
-          </div>
-          {waiting.length === 1 ? null : (
-            <Button
-              className="min-h-[44px] self-start"
-              data-rules-approve-all=""
-              disabled={busy}
-              onClick={() => void act({ action: 'approve', ids: waiting.map(rule => rule.id) })}
-              type="button"
-              variant="outline"
-            >
-              Approve all {String(waiting.length)}
-            </Button>
-          )}
-          <ul className="m-0 flex min-w-0 list-none flex-col gap-3 p-0">{waiting.map(card(true))}</ul>
+            <ul className="m-0 flex min-w-0 list-none flex-col gap-3 p-0">{waiting.map(card(true))}</ul>
+          </SurePresses>
         </section>
       )}
       {inForce.length === 0 ? null : (

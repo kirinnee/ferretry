@@ -3,14 +3,22 @@
  * request id per press, Remove asks once, a refusal is drawn as the daemon wrote it, and a tab without rules or without an answer says so.
  * The client is scripted (the routes are `rule-routes.ts`); the shapes are `contract/rules.ts`.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { forgetStoodPress, STOOD_STILL } from '@ferretry/app';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { RulesClient } from '../../../app/features/asks/rules-api.ts';
 import { RulesPanel } from '../../../app/features/asks/rules-panel.tsx';
 import { pacific, refusalText, shownWords, whoWrote } from '../../../app/features/asks/rules-boxes.tsx';
 
 let mounted: Mounted | undefined;
+const stoodStill = STOOD_STILL.ms;
+// An Approve counts at once here; `item-rules.test.tsx` has the rows about a press by chance.
+beforeEach(() => {
+  STOOD_STILL.ms = 0;
+  forgetStoodPress();
+});
 afterEach(async () => {
+  STOOD_STILL.ms = stoodStill;
   await mounted?.unmount();
   mounted = undefined;
 });

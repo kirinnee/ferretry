@@ -10,6 +10,9 @@ const scene = visualScene({
   shots: 'RULES_ITEM',
 });
 
+/** An Approve counts once it stood still for half a second. */
+const STANDS_MS = 700;
+
 describe('rules on one item', () => {
   it('should show the shared boxes, keep long words whole, fold old rules, and retain Change and Remove after yes at 390 and 1280', async () => {
     await Promise.all(
@@ -66,8 +69,25 @@ describe('rules on one item', () => {
           await settled(page, { within: 15_000 });
           await run.shot(page, `rules-item-${String(width)}-old-open`);
           const row = rules.locator('[data-rule="R7"]');
-          await row.getByRole('button', { name: 'Approve', exact: true }).click();
+          const yes = row.getByRole('button', { name: 'Approve', exact: true });
+          await yes.scrollIntoViewIfNeeded();
+          await page.waitForTimeout(STANDS_MS);
+          const box = await yes.boundingBox();
+          if (box === null) throw new Error('no Approve to press');
+          const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+          await page.mouse.click(...at);
           await rules.locator('[data-rules-in-force] [data-rule="R7"]').waitFor();
+          // R8 stands under the finger now: a second tap at the same place is no yes to it, and says so.
+          const under = await page.evaluate(([x, y]) => {
+            const button = document.elementFromPoint(x, y)?.closest('button');
+            return [button?.closest('[data-rule]')?.getAttribute('data-rule'), button?.textContent?.trim()];
+          }, at);
+          should(under).deepEqual(['R8', 'Approve']);
+          await page.mouse.click(...at);
+          const said = rules.locator('[data-press-said]');
+          await said.waitFor();
+          should(await rules.locator('[data-rules-waiting] [data-rule]').count()).equal(2);
+          await said.waitFor({ state: 'detached' });
           const old = rules.locator('[data-rules-in-force] [data-rule="R7"]');
           should(await old.getByRole('button', { name: 'Approve', exact: true }).count()).equal(0);
           should(await old.getByRole('button', { name: 'Change', exact: true }).count()).equal(1);
