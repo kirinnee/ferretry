@@ -11,7 +11,13 @@ import {
   settle,
   observeStay,
 } from './auto-move-memory.ts';
-import { reportEndedStop, reportLimitStop, settleEndedStops, settleLimitStops } from './auto-move-limit-stop.ts';
+import {
+  reportEndedStop,
+  reportLimitStop,
+  settleEndedStops,
+  settleLimitStopOf,
+  settleLimitStops,
+} from './auto-move-limit-stop.ts';
 import { OfflineRefusedError } from './offline-guard.ts';
 import { APPROVED_WAIT_MINUTES, type ApprovedWait, type ApprovedWaitsFile } from '../../contract/approved-waits.ts';
 import type {
@@ -3157,6 +3163,8 @@ export class WardenAutoMoveService {
       ...(subject.near === undefined || owed.length === 0 ? {} : { stoppedJobs: owed }),
     }));
     const moved = withoutLoginFailed(observeStay(counted, subject.id, target.wrapper, nowMs), target.credential.id);
+    // A ferret cut at its limit that the Warden has now moved on is no stop any more: its line leaves the owner's item at once.
+    await settleLimitStopOf(this.ports.stops, memory, subject.id);
     // A ferret that waited on a login that did not start has gone on, by whichever road (its own look, the owner's Yes, a rotation).
     if (this.waitingOnStruck.size > 0) await this.wentOnFromStruck(subject);
     // A move there worked: the login is no longer left alone, and the owner's item for it closes.
