@@ -378,9 +378,20 @@ const itemAddress = async (title = 'Approve the design: Water the garden'): Prom
   return `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${LEAD_FERRET}/${id}`;
 };
 
-/** Wide, the list of pages stands at the left of the text, and nothing lies over its search box. */
+/**
+ * The list of pages of a design with comments. At 1280 the comments stand beside the text, and the list is behind its button and opens from there. In a
+ * wider window it stands at the left of the text, and nothing lies over its search box.
+ */
 const listAtLeft = async (page: Page, what: string): Promise<void> => {
+  const was = page.viewportSize() ?? { width: 1280, height: 844 };
   const list = page.locator('nav.fy-work-doc__pages');
+  await page.locator('.fy-work-doc[data-comments]').waitFor();
+  expect(await list.isVisible(), `no room for the list beside the comments at ${was.width}, ${what}`).toBe(false);
+  await page.locator('.fy-work-doc__menu').click();
+  await page.getByRole('dialog').locator('input').first().waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 1700, height: was.height });
   await list.waitFor();
   const [names, text] = [await list.boundingBox(), await page.locator('.fy-work-doc__main').boundingBox()];
   expect((names?.x ?? 9_999) + (names?.width ?? 0), `the list is at the left, ${what}`).toBeLessThanOrEqual(
@@ -391,6 +402,7 @@ const listAtLeft = async (page: Page, what: string): Promise<void> => {
     return box.contains(document.elementFromPoint(x + width / 2, y + height / 2));
   });
   expect(free, `its search box is free, ${what}`).toBe(true);
+  await page.setViewportSize(was);
 };
 
 test('in its item the answers stay in sight while the pages are read', async () => {
