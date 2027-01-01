@@ -152,6 +152,8 @@ interface Recorded {
   /** The one message each go-on for a driven ferret typed, by ferret. */
   readonly said: { readonly sessionId: string; readonly message: string; readonly sendId: string }[];
   readonly stoppedFor: string[];
+  /** What was asked of Ferrets before a job was stopped: the ferret, the login, the model. */
+  readonly asked: (readonly [string, string, string])[];
   readonly notices: { sessionId: string; title: string; subject: string; key?: string; facts?: unknown }[];
   /** The owner's item for a login a moved ferret gave no sign of life on: raised (login, wrapper, until) and closed (login). */
   readonly brokenRaised: {
@@ -202,6 +204,8 @@ function subject(
     readonly stopsJobs?: boolean;
     /** From when jobs may be stopped, as the port says it. Left out: the port does not say (always). */
     readonly stopsFrom?: () => Promise<number | undefined>;
+    /** Why the move would be refused whatever runs in the pane; left out, Ferrets cannot be asked. */
+    readonly moveRefusal?: () => Promise<string | undefined>;
     readonly move?: () => Promise<void> | void;
     /** The move LANDS (the ferret is on the new login) and then fails, as the real port answers it: a refusal coded "failed", the pane let go. */
     readonly landsThenFails?: (agent: string) => string | undefined;
@@ -282,6 +286,7 @@ function subject(
     resumeNotes: [],
     said: [],
     stoppedFor: [],
+    asked: [],
     notices: [],
     brokenRaised: [],
     brokenCleared: [],
@@ -324,6 +329,14 @@ function subject(
     blockingJobs: async () => options.jobs?.() ?? [],
     ...(options.stopsJobs === undefined ? {} : { stopsJobs: () => options.stopsJobs === true }),
     ...(options.stopsFrom === undefined ? {} : { stopsJobsFrom: options.stopsFrom }),
+    ...(options.moveRefusal === undefined
+      ? {}
+      : {
+          moveRefusal: async (sessionId: string, agent: string, keep: { readonly model: string }) => {
+            recorded.asked.push([sessionId, agent, keep.model]);
+            return await options.moveRefusal?.();
+          },
+        }),
     stopJobs: async (sessionId, stillMay) => {
       options.beforeStop?.();
       if (!(await stillMay())) return { stopped: [], survivors: [] };
@@ -4087,6 +4100,55 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
     });
     return { ...w, now };
   };
+
+  describe('a move that would be refused whatever runs in the pane', () => {
+    const SENTENCE = 'the conversation is too large to copy to the other Claude account. Nothing was changed.';
+    const asking = (answer: () => Promise<string | undefined>, refuses = true) =>
+      subject({
+        facts: async () => allowedFacts,
+        jobs: () => [job],
+        stopsJobs: true,
+        moveRefusal: answer,
+        move: () => {
+          if (refuses) throw new MovePreflightRefusal({ code: 'unresumable', reason: SENTENCE });
+        },
+      });
+
+    it('should stop no job for it, and say why in the words of the refusal', async () => {
+      const { recorded, ledger, sweep } = asking(async () => SENTENCE);
+      await sweep(NOW, config());
+      should(recorded.asked).deepEqual([]);
+
+      const over = await sweep(at(5), config());
+
+      should(recorded.asked).deepEqual([['s1', 'claude-b-wrapper', 'exact-model']]);
+      should(recorded.stoppedFor).deepEqual([]);
+      should(recorded.events).deepEqual([]);
+      should(ledger().sessions.s1?.stoppedJobs).be.undefined();
+      should(over.actions.at(-1)?.detail).containEql('too large to copy');
+      should(recorded.leads.at(-1)?.cause).containEql({
+        why: { code: 'move_refused', to: 'claude-b-wrapper', reason: SENTENCE, never: true },
+      });
+    });
+
+    it('should stop no job when the question breaks: the move, never forced, decides', async () => {
+      const { recorded, sweep } = asking(async () => {
+        throw new Error('the documents cannot be read');
+      });
+      await sweep(NOW, config());
+      await sweep(at(5), config());
+      should(recorded.stoppedFor).deepEqual([]);
+      should(recorded.moves).deepEqual([]);
+    });
+
+    it('should stop the jobs and move it when nothing stands against the move', async () => {
+      const { recorded, sweep } = asking(async () => undefined, false);
+      await sweep(NOW, config());
+      await sweep(at(5), config());
+      should(recorded.stoppedFor).deepEqual(['s1']);
+      should(recorded.moves).have.length(1);
+    });
+  });
 
   it('should take a move refused while a turn runs for "not now": no line, nobody told, and the wait for the jobs goes on', async () => {
     const { recorded, ledger, sweep, now } = atWork();

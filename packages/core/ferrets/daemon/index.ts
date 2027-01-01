@@ -1039,6 +1039,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     agentJobs: {
       blocking: async ferret => await lateOf(late.moves, 'moves').move.blockingJobs(ferret),
       stop: async (ferret, stillMay) => await lateOf(late.moves, 'moves').move.stopJobs(ferret, stillMay),
+      refusal: async (ferret, runtime, keep) =>
+        await lateOf(late.moves, 'moves').move.refusal(ferret, { agent: runtime, model: keep.model, keep }),
     },
     // What the pane is asking (`FerretsApi.prompt`, U4): the turn watch's record, masked again on the way out.
     promptState: async ferret => {

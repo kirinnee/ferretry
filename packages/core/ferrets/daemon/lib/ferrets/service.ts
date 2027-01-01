@@ -89,8 +89,6 @@ import type {
   FerretPrompt,
   MoveFailure,
   MoveOptions,
-  AgentJob,
-  StoppedAgentJobs,
   ResumeOptions,
   FerretStartedPayload,
   FerretId,
@@ -168,6 +166,7 @@ import type { LaunchGate } from '../session/resume/types.ts';
 import type { SessionId } from '../session-id.ts';
 import type { SessionEffectAdmission } from '../session/effects/types.ts';
 import type { StartAdmission } from './start-admission.ts';
+import type { AgentJobsPort } from '../moves/agent-jobs-port.ts';
 import { SessionMoveError } from '../runtime/mounts/session-move.ts';
 import type { AgentControl, LimitsFile } from '../../../contract/index.ts';
 import { type FerretTokenDirectory, issueToken, type TokenEntry } from '../tokens/tokens.ts';
@@ -423,10 +422,7 @@ export interface FerretsPorts {
   /** The moves module's read of what a move must not change (`FerretsApi.moveKeep`). Unbound: not known. */
   moveKeep?(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   /** The moves module's read of the agent's own background jobs (the Warden's, through its port). Unbound: none. */
-  agentJobs?: {
-    blocking(ferret: FerretId): Promise<readonly AgentJob[]>;
-    stop(ferret: FerretId, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
-  };
+  agentJobs?: AgentJobsPort;
   /**
    * The ferret's private session folder on the internal `sessions` root and its spawn stamp (U2). Unbound, neither
    * is done and a launch goes on as before.
