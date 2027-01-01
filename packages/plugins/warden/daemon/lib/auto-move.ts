@@ -805,6 +805,10 @@ export function parseAutoMoveMemory(value: unknown): AutoMoveMemory | undefined 
 }
 
 /** What is left of a login, in the words a card says it: "37% left", or "no fresh number, last read 25 h ago" for an old reading. */
+/** What is left of a login, in percent, or none when it is not known. */
+export const leftPercentOf = (runtime: FleetRuntimeView, facts: PackFleetFacts): number | undefined =>
+  quotaOfRuntime(runtime, facts).leftPercent;
+
 export function roomWords(runtime: FleetRuntimeView, facts: PackFleetFacts): string {
   const quota = quotaOfRuntime(runtime, facts);
   if (quota.state === 'unknown') {

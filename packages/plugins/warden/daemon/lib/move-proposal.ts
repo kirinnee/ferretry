@@ -68,8 +68,10 @@ export interface LoginChoice {
   readonly room: string;
   /** Set when the Warden would not pick it by itself: it is taken out of automatic moves, or its last move off here just failed. */
   readonly mark?: string;
-  /** The login the Warden would take: first in the list. */
+  /** The login the Warden would take: first in the list, and never one that just failed. */
   readonly best?: true;
+  /** The login with the most left of all on the card ("Most room" is said only where it is true). */
+  readonly mostRoom?: true;
 }
 
 /** The last option of a move card: the ferret stays where it is (a No). */
@@ -225,7 +227,9 @@ export function proposalWords(
     recommendation:
       options === undefined
         ? `Approve, so ${who} carries on from where it stopped on ${clipAtWord(proposal.to, 60)}.`
-        : `Move it to ${clipAtWord(proposal.to, 60)}, the login with the most room.`,
+        : logins?.some(login => login.best === true) === true
+          ? `Move it to ${clipAtWord(proposal.to, 60)}.`
+          : `Pick a login, or leave it here.`,
     howToResolve:
       options === undefined
         ? `Approve to move it now. Reject to leave it on ${clipAtWord(proposal.from, 60)}.`
@@ -277,7 +281,7 @@ const optionsOf = (
   const options = [
     ...shown.map(login => ({
       label: login.wrapper.slice(0, 120),
-      description: [login.best === true ? 'Most room' : undefined, login.room, login.mark]
+      description: [login.mostRoom === true ? 'Most room' : undefined, login.room, login.mark]
         .filter((part): part is string => part !== undefined)
         .join(' · ')
         .slice(0, 240),

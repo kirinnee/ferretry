@@ -12,7 +12,7 @@ const proposal: MoveProposal = {
   episode: 'h1-soft',
 };
 const logins = [
-  { wrapper: 'claude-b-wrapper', room: '90% left', best: true as const },
+  { wrapper: 'claude-b-wrapper', room: '90% left', best: true as const, mostRoom: true as const },
   { wrapper: 'claude-c-wrapper', room: '60% left', mark: 'taken out of automatic moves' },
 ];
 
