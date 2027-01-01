@@ -63,6 +63,15 @@ describe('ferret.changed', () => {
     expect(buzzed[0]?.tag).toContain('f1');
   });
 
+  test('a turn that was announced only when it was over (began and ended at once) rings once for the item it left', async () => {
+    const { store, buzzed, changed } = await world();
+    await raiseAsk(store, 'f1', 'e1', { kind: 'yesno', title: 'Ship it?' });
+    await changed({ ferret: 'f1', state: 'working', previous: 'idle', change: 'state' });
+    await changed({ ferret: 'f1', state: 'idle', previous: 'working', change: 'state' });
+    await changed({ ferret: 'f1', state: 'idle', previous: 'idle', change: 'state' });
+    expect(buzzed.map(each => each.title)).toEqual(['builder is stopped · 1 needs you']);
+  });
+
   test('says how many are waiting, and a ferret Ferrets no longer lists is named by its id', async () => {
     const { store, buzzed, changed } = await world();
     await raiseAsk(store, 'ghost', 'g1', { kind: 'yesno', title: 'First' });

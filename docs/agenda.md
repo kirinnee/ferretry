@@ -728,7 +728,7 @@ when nothing more is expected." It never says it is the ferret's turn to hand th
 so when THEIR message opened a turn and the turn wrote nothing on the agenda (`agenda add|put|edit|done`, `topic new|put`, `task spec`, an ask tool;
 a `notify` is no answer, and it never counts for a question the reply asks; it is a word to the owner, so a turn that ended with nothing else is left alone), the ferret gets ONE `[attention check]` saying so, capped like the other nudges. Who opened the turn comes from
 the send ledger (a "Read the file" pointer names its send or its turn; a turn no send started is read from its turn document). A ferret's,
-a watch's, Agenda's or Ferretry's message, thanks, a bare "yes", a message that only tells it to wait ("Wait for work, please": no question mark, no order), a slash command, an unknown author, a helper, an auto ferret's first
+a watch's, Agenda's or Ferretry's message, thanks, a bare "yes", a message that only tells it to wait ("Wait for work, please": no question mark, no order), a turn that only wrote a rule of theirs down (`agenda rule add`, a short word that it did, and no question in their message), a slash command, an unknown author, a helper, an auto ferret's first
 prompt and a turn that ended on a limit say nothing; an owner's `[re ^A5 …]` keeps its own line above. Gap: Board, Lessons and Voice send in the owner's name, so only their words tell a notice from the owner.
 
 Picking an option on the item (`respond`) answers the item and rests it, waiting on the ferret ([States](#states));

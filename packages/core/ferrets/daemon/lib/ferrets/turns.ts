@@ -106,3 +106,23 @@ export async function turnObserved(
     await write({ ...record, state, stateAt: ports.now() }, record.state, 'state');
   });
 }
+
+/**
+ * A turn began and ended between two looks, so the registry never said `working`: both halves are announced now, in their order, as if it had been
+ * seen (what Conversation's `turn.ended`, the phone's ring for an item and the Board's check act on). Only the end is written, as the new `stateAt`.
+ * A ferret the registry already holds `working` (a launch) has had its first half said. One moved after the look (`at`) is left as it is: that
+ * turn belongs to what ran before.
+ */
+export async function turnPassed(
+  { registry, ports, serial, write }: FerretsCore,
+  ferret: FerretId,
+  at: string,
+): Promise<void> {
+  await serial.run(ferret, async () => {
+    const record = registry.get(ferret);
+    if (record === undefined || (record.state !== 'working' && record.state !== 'idle')) return;
+    if (Date.parse(at) < Date.parse(record.stateAt)) return;
+    if (record.state === 'idle') ports.changed({ ferret, state: 'working', previous: 'idle', change: 'state' });
+    await write({ ...record, state: 'idle', stateAt: ports.now() }, 'working', 'state');
+  });
+}

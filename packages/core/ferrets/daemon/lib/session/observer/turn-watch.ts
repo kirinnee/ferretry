@@ -63,6 +63,12 @@ export interface PacedTurnPorts extends SessionTurnPorts {
    * old pane's.
    */
   agreed?(id: SessionId, state: SessionTurnState, since: string): void;
+  /**
+   * Told when a turn began and ended between two looks: the transcript proves it, no look saw it at work, and the recorded turn is
+   * `your-turn` before and after, so no change says it. Once per turn; two such turns in one wait are told as one. `at` is this look's instant:
+   * a follower moved after it (a launch) must not take it. Absent: a quick turn is told to nobody.
+   */
+  passed?(id: SessionId, at: string): void;
 }
 
 /** The frame identity a look carries: its digest, `absent` for no pane, `undefined` when the runner gave none. */
@@ -99,7 +105,8 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
  * said it drew. Here the tick looks, so a pane whose frame did not change, whose recorded facts did not change and
  * whose look decided nothing waits one tick longer before its next look, up to 10 s; a recorded fact that moves — a
  * recorded turn, a send that recorded `working` — brings it back to 2 s at once, and a redraw is seen at the next
- * look that is due (so a short turn that starts and ends inside a backed-off pane's wait is missed; GAP(observer)).
+ * look that is due. A short turn that starts and ends inside a wait is never SEEN at work, but it is told once at the look
+ * after it, from the transcript ({@link PacedTurnPorts.passed}); GAP(observer): only for a harness whose transcript is read here.
  * A session the tick could not decide (a damaged document) waits the full 10 s, not one tick. A pane that is drawing (a spinner, a
  * clock) changes every frame and is looked at every 2 s, exactly as today's worker throttle did. The two-frame
  * confirmation of an unconfirmed `your-turn` is never slowed: an observation that disagrees with the record is not
@@ -289,10 +296,14 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
       frame: wokenSince ? undefined : frame,
       facts,
     });
-    if (change === undefined) {
+    if (step.passed === true) {
+      try {
+        this.ports.passed?.(session.id, new Date(nowMs).toISOString());
+      } catch {}
+    } else if (change === undefined) {
       this.tellAgreed(session, step.observation, before, nowMs, lookedBeforeMs);
-      return undefined;
     }
+    if (change === undefined) return undefined;
     const recorded = await this.ports.record(session.id, change, this.ports.clock.now());
     // A write that missed (the turn moved under the lock) never sent the hint: forget its bit, so the next look raises it again.
     // The same for the limit mark: a limit that was not written must be seen as new by the next look.
