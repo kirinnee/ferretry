@@ -282,6 +282,15 @@ seconds on a slow phone, message by message, before the last one stood.
 Messages that come close together are drawn together (`packages/plugins/conversation/app/chat/rows-together.ts`): the first at once, those of
 the next tenth of a second in one more draw. What is no plain addition to the log (gone, a lost link, another log) is drawn at once.
 
+## A chat nobody touches asks less
+
+An open chat reads its ferret, what the ferret is stopped on and its sends every three seconds. The first two are told by the ferret's own
+stream: a line of its journal wakes the chat, which reads at once. So after 15 seconds in which nothing moved they are asked every 15
+seconds. The three-second beat is back for 15 seconds after anything that moves, and stays for as long as the stream is down or silent for
+40 seconds, or the ferret, its prompt or its question could not be read. What no journal line tells, the model the tool reports and the mark
+for an older version, can show up to 15 seconds later. The sends stay on every beat: reading them is what makes the machine look whether a
+message arrived.
+
 ## Safe to share
 
 The report contains no session text, no command arguments, no file contents and no secrets. Each item

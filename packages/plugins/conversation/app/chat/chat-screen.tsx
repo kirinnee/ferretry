@@ -232,9 +232,11 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     () => refreshControl.current?.nudge(),
     setDraft,
     ms => {
+      refreshControl.current?.heard();
       heard.current = ms;
       if (endedAt !== undefined && ms - endedAt >= DRAFT_LINGER_MS) setLingered(endedAt);
     },
+    () => refreshControl.current?.lost(),
   );
 
   /**
@@ -282,7 +284,10 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
         if (current) setQuestion(asked === null ? null : pendingQuestionOf(asked));
       })
       .catch(() => {
-        if (current) questionFailed.current = true;
+        if (!current) return;
+        questionFailed.current = true;
+        // It is tried again with the next read of the ferret, so that read may not rest.
+        refreshControl.current?.stir();
       });
     return () => {
       current = false;
