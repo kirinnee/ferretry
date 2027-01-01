@@ -168,6 +168,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
           elsewhere={{
             ...elsewhereOf(open.list.rows, requests.rows, deck.filter, mayBeMore(open.list, requests.list)),
             moves,
+            unsent: open.list.held || open.list.failed,
           }}
           place={deck.place}
           rows={inboxRows(open.list.rows, deck.filter)}

@@ -212,7 +212,7 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   that ferret, never about the inbox. Nothing is said while an item or a Request of that ferret waits, nor while its list is cut or not read. What he skipped is kept for this page load and this ferret only (`lib/ferret-pass.ts`).
 - **A move the owner picked stays in its place** (`lib/moving-items.ts`). The pick on the Warden's "Where should Fern go?" makes the move before it counts as an answer,
   for seconds or a minute. On the device that pressed, the row stands where the question stood as "Moving Fern to spare-login…", with nothing to press, also after a reload, and is in
-  no count and no deck. Then "Your pick is taken: Fern goes to spare-login." for ten seconds (a ferret with background jobs ends them first), or until the same ferret is asked about again; a refusal brings the question back with the
+  no count and no deck. Then "Your pick is taken: Fern goes to spare-login." for ten seconds (a ferret with background jobs ends them first), or until the same ferret is asked about again; a pick that came after another device's is told what counted; a refusal brings the question back with the
   reason. Every other item leaves the list at the press.
 - **Not needed closes the item at the press** (the owner, 2026-12-27: "not needed == dismissed") and
   asks nothing first. One line says "Closed as not needed." with **Undo** for 8 seconds (`lib/not-needed.ts`): at the foot of the next item, right above its message box, so
