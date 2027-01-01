@@ -1,7 +1,9 @@
+import type { JsonValue } from '@ferretry/std';
 import type { SyncRecord, SyncSource, SyncVersion } from '../../../contract/sync.ts';
 import type { SyncGoneFrame, SyncIdleFrame } from '../../session/wire/sync-frames.ts';
 import { type EncodedFrame, encodeFrame, smallFrame } from './frames.ts';
 import {
+  SYNC_CARRIED_MAX_BYTES,
   SYNC_CATCH_UP_MAX_BYTES,
   SYNC_CATCH_UP_MAX_CHANGES,
   SYNC_MAX_PENDING_CHANGES,
@@ -36,6 +38,36 @@ export function skipStale(records: readonly SyncRecord[]): readonly SyncRecord[]
   });
 }
 
+/** One record to send and the bytes its own frame takes once carried. */
+interface Sized {
+  readonly record: SyncRecord;
+  readonly bytes: number;
+}
+
+/**
+ * A run of `append` changes goes as ONE append at the last version, as many as one frame holds: a list that missed a hundred rows is caught up in one
+ * step, not in a hundred, each of which would be a message on the way and a picture drawn. Frames of their own are wider than the one that takes
+ * their place, so a run whose frames fit together fits as one. The versions in between are never sent, as those of a stale `text`.
+ *
+ * `alone`: up to this version each goes by itself. A device that asks again may still receive what was sent to it before; it drops by its
+ * version what comes twice, and a joined change that began below the version it holds by then would put those rows there double.
+ */
+function joinAppends(records: readonly Sized[], alone: SyncVersion | undefined): readonly SyncRecord[] {
+  const single = ({ version }: SyncRecord): boolean =>
+    alone !== undefined && (version.epoch !== alone.epoch || version.seq <= alone.seq);
+  const joined: { record: SyncRecord; items?: JsonValue[]; bytes: number }[] = [];
+  for (const { record, bytes } of records) {
+    const last = joined.at(-1);
+    if (record.change.op !== 'append' || single(record)) joined.push({ record, bytes });
+    else if (last?.items !== undefined && last.bytes + bytes <= SYNC_CARRIED_MAX_BYTES) {
+      for (const item of record.change.items) last.items.push(item);
+      last.record = { version: record.version, change: { op: 'append', items: last.items } };
+      last.bytes += bytes;
+    } else joined.push({ record, items: [...record.change.items], bytes });
+  }
+  return joined.map(({ record }) => record);
+}
+
 /**
  * ONE object followed by ONE socket (§14, "Device Sync"). It resumes from the version the device holds, delivers the
  * object's changes in version order and exactly once, and answers anything it cannot honour with ONE `sync-reset` (the
@@ -62,12 +94,20 @@ export class ObjectFeed {
     private readonly onEnd: () => void,
   ) {}
 
+  /** The last version this feed has told. */
+  get told(): SyncVersion | undefined {
+    return this.#last;
+  }
+
   get ended(): boolean {
     return this.#ended;
   }
 
-  /** Begin from the device's version. Live changes that arrive meanwhile are held and delivered after the catch-up. */
-  start(from: SyncVersion | 'none'): void {
+  /**
+   * Begin from the device's version. Live changes that arrive meanwhile are held and delivered after the catch-up.
+   * `before`: how far this socket was told of the object already (see {@link joinAppends}).
+   */
+  start(from: SyncVersion | 'none', before?: SyncVersion): void {
     try {
       const cancel = this.source.follow(this.id, record => this.#onLive(record));
       // Stopped while the source was still answering: nothing may stay subscribed.
@@ -81,7 +121,7 @@ export class ObjectFeed {
         this.end();
         return;
       }
-      this.#catchUp(from, head);
+      this.#catchUp(from, head, before);
     } catch {
       this.end();
       return;
@@ -118,7 +158,7 @@ export class ObjectFeed {
     cancel?.();
   }
 
-  #catchUp(from: SyncVersion | 'none', head: SyncVersion): void {
+  #catchUp(from: SyncVersion | 'none', head: SyncVersion, before: SyncVersion | undefined): void {
     if (from === 'none') {
       this.#reset();
       return;
@@ -137,24 +177,29 @@ export class ObjectFeed {
       this.#reset();
       return;
     }
-    const frames: EncodedFrame[] = [];
+    const sized: Sized[] = [];
     let bytes = 0;
     for (const record of skipStale(records)) {
-      const frame = encodeFrame({ t: 'sync-change', object: this.id, version: record.version, change: record.change });
+      const frame = this.#frameOf(record);
       if (frame === undefined) {
         this.#reset();
         return;
       }
       bytes += frame.bytes;
-      frames.push(frame);
+      sized.push({ record, bytes: frame.bytes });
     }
-    if (bytes > SYNC_CATCH_UP_MAX_BYTES) {
+    const frames = joinAppends(sized, before).map(record => this.#frameOf(record));
+    if (bytes > SYNC_CATCH_UP_MAX_BYTES || !frames.every(frame => frame !== undefined)) {
       this.#reset();
       return;
     }
     for (const frame of frames) this.out(frame, true);
     this.#last = records[records.length - 1]!.version;
     this.out(smallFrame({ t: 'sync-idle', object: this.id, version: this.#last }), true);
+  }
+
+  #frameOf({ version, change }: SyncRecord): EncodedFrame | undefined {
+    return encodeFrame({ t: 'sync-change', object: this.id, version, change });
   }
 
   #onLive(record: SyncRecord): void {
@@ -173,7 +218,7 @@ export class ObjectFeed {
       this.#resetSafely();
       return;
     }
-    const frame = encodeFrame({ t: 'sync-change', object: this.id, version: record.version, change: record.change });
+    const frame = this.#frameOf(record);
     if (frame === undefined) {
       this.#resetSafely();
       return;
