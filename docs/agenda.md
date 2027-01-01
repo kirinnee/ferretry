@@ -199,7 +199,8 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   first takes that entry out, so an answer given in full screen leaves no step behind and one X is one X; a step that another layer adds (a list of pages where the browser has no close
   watcher) is not ours and does not end full screen. Escape ends full screen first; only a menu, window or list that does NOT hold the item takes it before (the sheet of an item over a page
   is a modal window itself). Nothing is unmounted, so what was typed stays, Approve stays pressable where it stood, and the same line of the text stands on top going in and out (the
-  distance of the text to the top of the sheet is kept in a layout effect: Safari has no scroll anchoring). A tab that is no document has no button, and full screen ends with its item
+  distance of the text to the top of the sheet is kept in a layout effect: Safari has no scroll anchoring); who goes in at the beginning of the text and leaves at its beginning finds the
+  page as it was, with the head and the row of tabs in sight. A tab that is no document has no button, and full screen ends with its item
   (another item never opens full by itself). The connection lines hang below this bar.
 - **`‹ 3 of 8 ›` in the head** goes to the item before and the item after (the owner, 2026-12-27), and so do the left and right arrow keys, never while a person types. The list is the
   one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the
