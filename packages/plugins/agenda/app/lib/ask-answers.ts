@@ -37,7 +37,8 @@ import { dismissNotCounted, type NotCounted, tellNotCounted } from '../shell.ts'
 import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
 import { closedItems } from './closed-items.ts';
-import { MovingItems, pickedMove } from './moving-items.ts';
+import { readAsk } from './ask-find.ts';
+import { MovingItems, pickedBefore, pickedMove } from './moving-items.ts';
 import type { DaemonId } from './machine.ts';
 import { type RoundAsRead, toldOfAnswer, toldOfItemAct, toldOfMore } from './told-reply.ts';
 import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
@@ -261,6 +262,12 @@ export class AgendaAnswers {
       if (request.route === 'more' && refusedShape(failure))
         throw new DaemonResponseError(400, TOO_OLD_FOR_MORE, 'invalid_request');
       if (tooOld(body, failure)) throw new DaemonResponseError(400, TOO_OLD, 'invalid_request');
+      // A move picked on two devices: the first one counts, and the other is told which.
+      if (entry.stays !== undefined && failure instanceof DaemonResponseError && failure.status === 409) {
+        const closed = await readAsk(client, id).catch(() => undefined);
+        const counted = closed === undefined ? undefined : pickedBefore(entry.stays.title, closed);
+        if (counted !== undefined) throw new DaemonResponseError(failure.status, counted, failure.code);
+      }
       if (tooOldForLater(body, failure)) throw new DaemonResponseError(failure.status, TOO_OLD_FOR_LATER, failure.code);
       throw await inWords(
         client,

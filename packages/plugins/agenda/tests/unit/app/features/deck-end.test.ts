@@ -142,6 +142,7 @@ describe('what is open outside the deck', () => {
       'Still open: 1 update. There may be more in the list.',
     );
     expect(elsewhereLine({ ...none, moves: 1 })).toBe('1 move is still being made.');
+    expect(elsewhereLine({ ...none, moves: 1, unsent: true })).toBe('1 move is not sent yet.');
     expect(elsewhereLine({ ...none, needs: 1, moves: 2 })).toBe(
       'Still open: 1 item that needs you. 2 moves are still being made.',
     );

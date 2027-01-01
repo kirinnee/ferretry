@@ -9,6 +9,7 @@ import {
   type MovingItem,
   MovingItems,
   movingWords,
+  pickedBefore,
   pickedMove,
 } from '../../../app/lib/moving-items.ts';
 import { row } from '../../support/app/ask-world.ts';
@@ -50,7 +51,7 @@ describe('a move the owner picked', () => {
   it('says who goes where, that the pick is taken, and what has not been sent', () => {
     expect(movingWords(moving(), 'Fern', true)).toBe('Moving Fern to spare-login…');
     expect(movingWords(moving(), 'Fern', false)).toBe('Not sent yet: move Fern to spare-login.');
-    expect(movingWords(moving(), undefined, true)).toBe('Moving the ferret to spare-login…');
+    expect(movingWords(moving(), undefined, true)).toBe('Moving this ferret to spare-login…');
     expect(movingWords(moving({ pick: 'spare-login and the other 3 ferrets' }), 'Fern', true)).toBe(
       'Moving Fern and the other 3 ferrets to spare-login…',
     );
@@ -69,6 +70,28 @@ describe('a move the owner picked', () => {
     expect(said({ row: { ...card, title: 'Move old-login ferrets to spare-login?' } })).toBe(
       'Your pick is taken: old-login ferrets go to spare-login.',
     );
+  });
+
+  it('says what counted when another device was faster, and nothing of its own when the item does not say a pick', () => {
+    const closed = (choice: string, answeredBy = 'device:phone') =>
+      ({ state: 'answered', answer: { effect: 'choose', choice }, answeredBy }) as const;
+    const said = (...at: Parameters<typeof closed>) => pickedBefore('Where should Fern go?', closed(...at));
+    expect(said('third-login')).toBe('Fern goes to third-login, picked on another device.');
+    expect(said('third-login and the other 3 ferrets')).toBe(
+      'Fern and the other 3 ferrets go to third-login, picked on another device.',
+    );
+    expect(said(LEAVE_HERE)).toBe('Fern stays where it is, picked on another device.');
+    expect(said('third-login', 'host')).toBe('Fern goes to third-login, picked already.');
+    expect(pickedBefore('Move old-login ferrets to spare-login?', closed('third-login'))).toBe(
+      'old-login ferrets go to third-login, picked on another device.',
+    );
+    expect(pickedBefore('Another title', closed('third-login'))).toBe(
+      'This ferret goes to third-login, picked on another device.',
+    );
+    expect(pickedBefore('Where should Fern go?', { state: 'open' })).toBeUndefined();
+    expect(
+      pickedBefore('Where should Fern go?', { state: 'dismissed', answer: { effect: 'dismiss' } }),
+    ).toBeUndefined();
   });
 
   it('stands where the computer’s own order puts it', () => {
