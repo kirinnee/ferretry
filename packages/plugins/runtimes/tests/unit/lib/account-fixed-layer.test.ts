@@ -792,7 +792,7 @@ describe('Pack mode teaching', () => {
       '`zz status --subtree` instead of asking them',
       'Delegate screenshot review to a sub-ferret and keep only its verdict.',
       '`zz stop children',
-      'If interactive, ask the owner: `zz new --top-level --why',
+      'Each is your helper. Top-level only if the owner asks: `zz new --top-level --why',
     ])
       should(teaching).containEql(step);
     for (const code of [
