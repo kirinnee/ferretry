@@ -103,18 +103,17 @@ describe('one Vite build of the renderer entry', () => {
 
   const count = (pattern: RegExp): number => chunks.filter(c => pattern.test(c.code)).length;
 
-  it('holds nothing the package installs for the drawing of a part, in any chunk: a formula alone is read by a library (katex)', () => {
+  it('holds nothing the package installs for the drawing of a part, in any chunk, and of the parts themselves only the small drawing of a formula in a sentence', () => {
     const modules = chunks.flatMap(chunk => Object.keys(chunk.modules));
     expect(modules.some(path => path.includes('/durian-markdown/src/document.ts'))).toBe(true);
     const shipped = NEVER_SHIPPED.filter(name => modules.some(path => path.includes(`/node_modules/${name}/`)));
     expect(shipped).toEqual([]);
-    // Durian's own text diff (and its `diff` 9) is the diff part's: the reading of it is the parser's, and no part's drawing is beside it.
+    // Durian's own text diff (and its `diff` 9) is the diff part's: the reading of it is the parser's, and its drawing is not beside it.
     expect(modules.filter(path => path.endsWith('/durian-markdown/src/core/textdiff.ts'))).toHaveLength(1);
-    expect(
-      modules.filter(path =>
-        /\/durian-markdown\/src\/parts\/(?!references|glossary|kit)[\w-]+\/view\.tsx$/u.test(path),
-      ),
-    ).toEqual([]);
+    const drawn = modules.flatMap(
+      path => /\/durian-markdown\/src\/(parts\/(?!references|glossary|kit)[\w-]+\/view\.tsx)$/u.exec(path)?.[1] ?? [],
+    );
+    expect(drawn).toEqual(['parts/math/view.tsx']);
   });
 
   it('holds the chunk with the pinned Durian VERSION', () => {
