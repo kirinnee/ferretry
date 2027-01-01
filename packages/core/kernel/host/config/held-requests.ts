@@ -107,10 +107,10 @@ export interface HeldRequestAsks {
     reason: 'resolved' | 'cleared',
     meta: { readonly requestId: string },
   ): Promise<{ readonly ended: boolean }>;
-  /** Closes one because it was decided at its own place: the yes or the no, as every page then says it. */
+  /** Closes one because it was decided at its own place: the yes or the no, as every page then says it. `note` is why it closed, kept with it. */
   close?(
     ref: string,
-    input: { readonly reason: 'approved' | 'refused' | 'withdrawn' },
+    input: { readonly reason: 'approved' | 'refused' | 'withdrawn' | 'source-gone'; readonly note?: string },
     meta: { readonly requestId: string },
   ): Promise<void>;
   /** Hears the owner's answer to what the kernel raised, before it is recorded: a refusal leaves the item open and is what the owner is told. */
