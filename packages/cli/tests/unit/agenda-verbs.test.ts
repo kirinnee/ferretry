@@ -143,12 +143,17 @@ describe('fy agenda item verbs', () => {
   });
 
   it('agenda ls and history read this ferret’s board, not the owner’s roll-up', async () => {
-    for (const verb of ['ls', 'history']) {
+    // The list asks for the Agenda's own number beside it; this stand-in has none, and the command is as good.
+    for (const [verb, beside] of [
+      ['ls', ['GET /v1/ferrets/f1/agenda?count=open']],
+      ['history', []],
+    ] as const) {
       const { world: w, transport, io } = world();
       should(await runFy(['agenda', verb], w)).equal(0);
       should(io.stderr()).equal('');
       should(transport.sent.map(request => `${request.method} ${request.path}`)).deepEqual([
         'GET /v1/ferrets/f1/agenda',
+        ...beside,
       ]);
     }
   });

@@ -7,7 +7,7 @@ import {
 } from '@ferretry/core-asks/contract';
 import { documentYaml, lostWordsIn, readConfigText } from '@ferretry/std/yaml';
 import { parseAnswer } from './answer.ts';
-import type { IAgendaBriefInput, IAgendaGateway, IAgendaOutput } from './ports.ts';
+import type { IAgendaBriefInput, IAgendaGateway, IAgendaOutput, OpenCount } from './ports.ts';
 import { agendaReference, parseAgendaReference } from './reference.ts';
 import {
   renderAgendaHistory,
@@ -46,7 +46,8 @@ export class AsksController {
 
   async list(options: AgendaCommandOptions): Promise<void> {
     const snapshot = await this.gateway.snapshot(this.#target(options));
-    this.#report(snapshot, options, () => renderAgendaList(snapshot, new Date(this.now()).toISOString()));
+    const open = await this.#openBeside(options);
+    this.#report(snapshot, options, () => renderAgendaList(snapshot, new Date(this.now()).toISOString(), open));
   }
 
   /** Prints one item, open or resolved; read-only, so a mistyped verb can never raise anything. */
@@ -220,9 +221,14 @@ export class AsksController {
     throw new Error('no session id — run inside a session or pass --session <id>');
   }
 
+  /** The Agenda's own number for the words of a command; `--json` prints the board alone and asks for none. */
+  async #openBeside(options: AgendaCommandOptions): Promise<OpenCount | undefined> {
+    return options.json === true ? undefined : await this.gateway.openCount(this.#target(options));
+  }
+
   /** What an act did, with what stands open after it as the Agenda counts it. */
   async #acted(verb: string, id: AgendaId, snapshot: AgendaListSnapshot, options: AgendaCommandOptions): Promise<void> {
-    const open = options.json === true ? undefined : await this.gateway.openCount(this.#target(options));
+    const open = await this.#openBeside(options);
     this.#report(snapshot, options, () => renderAgendaMutation(verb, agendaReference(id), snapshot, open));
   }
 

@@ -875,7 +875,7 @@ clock in a to-test item's head (never a button in the answer row), and on a phon
 list, `snoozePicks`, for both; Custom… asks for the time on a sheet); on the command line `fy agenda snooze <id> --for 4h | --until 17:00`, and
 `fy agenda unsnooze <id>` brings it back now (outside a ferret's own terminal both take `--session <ferret>`, as `done` and `dismiss` do).
 Both are the owner's alone, and set the same time a Later in the app sets.
-What these commands, `done` and `dismiss` say last is how many items of that ferret stand open and how many are put off, counted over the rows the
+What these commands, `done` and `dismiss` say last, and `fy agenda ls` first, is how many items of that ferret stand open and how many are put off, counted over the rows the
 Agenda lists (`GET /v1/ferrets/:ferretId/agenda?count=open`); a notice that only tells is in neither number. A number that cannot be read is left out.
 Every time the app shows (until when an item sleeps, its history, an answer) is on the reader's own clock with the zone named, the same clock a
 Later is picked on (`viewer-time.ts` in the app). The page of an item that sleeps has **Bring back now**, as the menu of its row does.

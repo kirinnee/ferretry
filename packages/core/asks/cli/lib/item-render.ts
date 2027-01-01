@@ -262,19 +262,29 @@ function parseErrorWarning(snapshot: AgendaListSnapshot): string | undefined {
   return `Warning: ${entries} on this agenda could not be read; the list below may be incomplete.`;
 }
 
-/** The line under an empty list: the items a ferret raised itself are read by fy agenda all, with Topics on or off. */
-const EMPTY_LIST_POINTER = 'Items you raised yourself are listed by fy agenda all.';
+/** The line under the list: the items a ferret raised itself are read by fy agenda all, with Topics on or off. */
+const OWN_ITEMS_POINTER = 'Items you raised yourself are listed by fy agenda all.';
 
-/** The open agenda as a human reads it. */
-export function renderAgendaList(snapshot: AgendaListSnapshot, now?: string): string {
+/** How many items stand open in a ferret, and how many are put off: the Agenda's own number, never the board's `count`. */
+const openWords = (open: OpenCount, ferret: string): string =>
+  `${pluralItems(open.open)} in ${ferret}${open.putOff === 0 ? '' : `, ${open.putOff} put off`}`;
+
+/** The open agenda as a human reads it, under the Agenda's own number (left out when it could not be read). */
+export function renderAgendaList(snapshot: AgendaListSnapshot, now?: string, open?: OpenCount): string {
   const warning = parseErrorWarning(snapshot);
   const preamble = warning === undefined ? [] : [warning];
   // The list is the board's snapshot: an item a ferret raised on its own (on a topic or none) stands in agenda all, not here.
-  if (snapshot.items.length === 0) return [...preamble, 'Nothing on the agenda.', EMPTY_LIST_POINTER].join('\n');
+  // So "nothing" is said only when the Agenda has nothing either.
+  if (snapshot.items.length === 0) {
+    const some = open !== undefined && open.open + open.putOff > 0;
+    const said = some ? openWords(open, snapshot.sessionId) : 'Nothing on the agenda.';
+    return [...preamble, said, OWN_ITEMS_POINTER].join('\n');
+  }
 
-  const header = `${pluralItems(snapshot.count)} in ${snapshot.sessionId} — oldest first`;
+  const head = open === undefined ? `Open items in ${snapshot.sessionId}` : openWords(open, snapshot.sessionId);
+  const header = `${head} — oldest first`;
   const body = [...snapshot.items].sort(oldestFirst).flatMap(item => itemLines(item, now));
-  return [...preamble, header, ...body].join('\n');
+  return [...preamble, header, ...body, OWN_ITEMS_POINTER].join('\n');
 }
 
 /** One item as `agenda show` prints it: the open item's full brief, or the line its resolution left. */
@@ -327,11 +337,8 @@ export function renderAgendaMutation(
   raised?: AgendaId,
 ): string {
   const subject = reference === undefined ? verb : `${verb} ${reference}`;
-  const putOff = open === undefined || open.putOff === 0 ? '' : `, ${open.putOff} put off`;
   const line =
-    open === undefined
-      ? `${subject} in ${snapshot.sessionId}`
-      : `${subject} — ${pluralItems(open.open)} in ${snapshot.sessionId}${putOff}`;
+    open === undefined ? `${subject} in ${snapshot.sessionId}` : `${subject} — ${openWords(open, snapshot.sessionId)}`;
   return [
     line,
     ...(snapshot.notes ?? []).map(note => `Note: ${note}`),

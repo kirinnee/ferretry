@@ -31,10 +31,31 @@ describe('attention listing', () => {
 
   it('should head the listing with a singular count for one item', () => {
     // Act
-    const actual = renderAgendaList(snapshot([humanItem('A1', 'approve the deploy')]));
+    const board = snapshot([humanItem('A1', 'approve the deploy')]);
+    const one = renderAgendaList(board, undefined, { open: 1, putOff: 0 });
+    // The number is the Agenda's: the items written there stand in no board.
+    const more = renderAgendaList(board, undefined, { open: 3, putOff: 1 });
+    const unread = renderAgendaList(board);
 
     // Assert
-    should(row(actual, 0)).equal(`1 open item in ${SESSION} — oldest first`);
+    should(row(one, 0)).equal(`1 open item in ${SESSION} — oldest first`);
+    should(row(more, 0)).equal(`3 open items in ${SESSION}, 1 put off — oldest first`);
+    should(row(unread, 0)).equal(`Open items in ${SESSION} — oldest first`);
+    for (const list of [one, more, unread])
+      should(list.split('\n').at(-1)).equal('Items you raised yourself are listed by fy agenda all.');
+  });
+
+  it('should not say "nothing" over an empty board while the Agenda has items', () => {
+    // Act
+    const open = renderAgendaList(snapshot([]), undefined, { open: 1, putOff: 0 });
+    const putOff = renderAgendaList(snapshot([]), undefined, { open: 0, putOff: 1 });
+    const none = renderAgendaList(snapshot([]), undefined, { open: 0, putOff: 0 });
+
+    // Assert
+    const pointer = 'Items you raised yourself are listed by fy agenda all.';
+    should(open).equal(`1 open item in ${SESSION}\n${pointer}`);
+    should(putOff).equal(`0 open items in ${SESSION}, 1 put off\n${pointer}`);
+    should(none).equal(`Nothing on the agenda.\n${pointer}`);
   });
 
   it('should render an item as its reference, source and subject', () => {

@@ -86,11 +86,12 @@ describe('asks controller reads', () => {
 
   it('should emit the protocol snapshot under --json for both reads', async () => {
     // Arrange
-    const { controller, out } = build(SESSION);
+    const { controller, gateway, out } = build(SESSION);
 
     // Act
     await controller.list({ json: true });
     await controller.history({ json: true });
+    should(gateway.counted).deepEqual([]);
 
     // Assert
     should(JSON.parse(String(out.messages[0]))).deepEqual(JSON.parse(JSON.stringify(board)));

@@ -77,7 +77,7 @@ export class RouteAgendaGateway implements IAgendaGateway {
     );
   }
 
-  /** Read after an act that is done: whatever goes wrong here is a number that is left out, never a failure of the act. */
+  /** Read beside a list or after an act that is done: whatever goes wrong here is a number that is left out, never a failure of the command. */
   async openCount(ferretId: string): Promise<OpenCount | undefined> {
     if (isMachineAgendaId(ferretId)) return undefined;
     const answer = await this.client

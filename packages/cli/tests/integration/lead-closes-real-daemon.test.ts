@@ -174,6 +174,7 @@ it('the owner puts an item off until its time and brings it back; its ferret may
   expect(said).toContain('snoozed until');
   // The number behind every act is the Agenda's: the other item stands open, this one is put off.
   expect(said).toContain('1 open item in fx-sage, 1 put off');
+  expect(await ran('owner', 'agenda', 'ls', '--session', 'fx-sage')).toContain('1 open item in fx-sage, 1 put off\n');
   const until = Date.parse(sleeps() ?? '');
   expect(until).toBeGreaterThanOrEqual(before + 4 * 3_600_000 - 60_000);
   expect(until).toBeLessThanOrEqual(Date.now() + 4 * 3_600_000 + 60_000);
