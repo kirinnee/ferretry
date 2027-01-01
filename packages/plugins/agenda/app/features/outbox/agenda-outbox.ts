@@ -60,7 +60,7 @@ export interface AgendaOutboxEntry {
   /** The item's title, for a line about an answer whose item is in no list any more. */
   readonly title?: string;
   readonly request: AgendaOutboxRequest;
-  /** The row of an item that stays in its list until the machine has answered (`moving-cards.ts`). */
+  /** The row of an item that stays in its list until the machine has answered (`moving-items.ts`). */
   readonly stays?: AskRow;
   /** What a ferret will be told of it, worked out at the press from the item as it was read: drawn in that ferret's chat (`device-replies.ts`). */
   readonly told?: ToldReply;

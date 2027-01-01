@@ -32,6 +32,8 @@ export interface Elsewhere {
   readonly needs: number;
   /** The read of the list was cut: more may wait behind it. */
   readonly cut: boolean;
+  /** Moves of a ferret the owner picked that the computer is still making (`moving-items.ts`): one that fails asks again. */
+  readonly moves?: number;
 }
 
 /** A deck that holds the whole place. */
@@ -78,7 +80,11 @@ export const mayBeMore = (items: Read, requests: Read): boolean =>
   [items, requests].some(read => typeof read.next === 'string' || read.failed || read.held || !read.complete);
 
 const nothingOpen = (elsewhere: Elsewhere): boolean =>
-  elsewhere.requests === 0 && elsewhere.updates === 0 && elsewhere.needs === 0 && !elsewhere.cut;
+  elsewhere.requests === 0 &&
+  elsewhere.updates === 0 &&
+  elsewhere.needs === 0 &&
+  !elsewhere.cut &&
+  (elsewhere.moves ?? 0) === 0;
 
 export interface EndCounts<Row extends Counted> {
   /** The ids skipped in this pass that are still open, in the order the deck showed them. */
@@ -148,7 +154,10 @@ export const elsewhereLine = (elsewhere: Elsewhere): string | null => {
   ].filter((part): part is string => part !== null);
   const open = parts.length === 0 ? null : `Still open: ${parts.join(' and ')}.`;
   const more = elsewhere.cut ? 'There may be more in the list.' : null;
-  return open === null ? more : more === null ? open : `${open} ${more}`;
+  const moves = elsewhere.moves ?? 0;
+  const moving = moves === 0 ? null : `${plural(moves, 'move is', 'moves are')} still being made.`;
+  const said = [open, moving, more].filter((part): part is string => part !== null);
+  return said.length === 0 ? null : said.join(' ');
 };
 /** "3 are put off. The next comes back at 4:00 PM today." in this device's own time. */
 export const putOffLine = ({ count, next }: PutOff, now: Date): string => {

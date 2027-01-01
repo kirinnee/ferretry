@@ -6,11 +6,11 @@ import {
   inPlace,
   LEAVE_HERE,
   MOVED_MS,
-  type MovingCard,
-  MovingCards,
+  type MovingItem,
+  MovingItems,
   movingWords,
   pickedMove,
-} from '../../../app/lib/moving-cards.ts';
+} from '../../../app/lib/moving-items.ts';
 import { row } from '../../support/app/ask-world.ts';
 
 const card = row(4, {
@@ -25,7 +25,7 @@ const act = (choice: string) =>
     route: 'act',
     body: { action: 'resolve', id: 'A4', response: { kind: 'multiple-choice', choice } },
   }) as const;
-const moving = (over: Partial<MovingCard> = {}): MovingCard => ({
+const moving = (over: Partial<MovingItem> = {}): MovingItem => ({
   daemonId: 'd',
   row: card,
   pick: 'spare-login',
@@ -33,8 +33,8 @@ const moving = (over: Partial<MovingCard> = {}): MovingCard => ({
   ...over,
 });
 
-describe('a move he picked', () => {
-  it('is only the pick of a login on the Warden’s own card', () => {
+describe('a move the owner picked', () => {
+  it('is only the pick of a login in the Warden’s own question', () => {
     expect(pickedMove(card, act('spare-login'))).toBe('spare-login');
     expect(pickedMove(card, act(LEAVE_HERE))).toBeUndefined();
     expect(pickedMove({ ...card, raiser: 'f1', raisedBy: 'agent' }, act('spare-login'))).toBeUndefined();
@@ -47,9 +47,8 @@ describe('a move he picked', () => {
     expect(/const OTHERS_TOO = '([^']+)'/u.exec(source)?.[1]).toBe(' and the other ');
   });
 
-  it('says who goes where, what was done, and what has not been sent', () => {
+  it('says who goes where, that the pick is taken, and what has not been sent', () => {
     expect(movingWords(moving(), 'Fern', true)).toBe('Moving Fern to spare-login…');
-    expect(movingWords(moving({ done: true }), 'Fern', true)).toBe('Moved Fern to spare-login.');
     expect(movingWords(moving(), 'Fern', false)).toBe('Not sent yet: move Fern to spare-login.');
     expect(movingWords(moving(), undefined, true)).toBe('Moving the ferret to spare-login…');
     expect(movingWords(moving({ pick: 'spare-login and the other 3 ferrets' }), 'Fern', true)).toBe(
@@ -58,6 +57,17 @@ describe('a move he picked', () => {
     const all = { ...card, title: 'Move old-login ferrets to spare-login?' };
     expect(movingWords(moving({ row: all, pick: 'third-login' }), 'Fern', true)).toBe(
       'Moving old-login ferrets to third-login…',
+    );
+  });
+
+  it('says of a yes only what is true in every case: a ferret may end its jobs first, and the others follow later', () => {
+    const said = (over: Partial<MovingItem> = {}) => movingWords(moving({ done: true, ...over }), 'Fern', true);
+    expect(said()).toBe('Your pick is taken: Fern goes to spare-login.');
+    expect(said({ pick: 'spare-login and the other 3 ferrets' })).toBe(
+      'Your pick is taken: Fern and the other 3 ferrets go to spare-login.',
+    );
+    expect(said({ row: { ...card, title: 'Move old-login ferrets to spare-login?' } })).toBe(
+      'Your pick is taken: old-login ferrets go to spare-login.',
     );
   });
 
@@ -73,7 +83,7 @@ describe('a move he picked', () => {
     let out: readonly AgendaOutboxStanding[] = [];
     let changed: () => void = () => undefined;
     const timers: { run: () => void; ms: number }[] = [];
-    const cards = new MovingCards(
+    const cards = new MovingItems(
       {
         snapshot: () => out,
         subscribe: listener => {
