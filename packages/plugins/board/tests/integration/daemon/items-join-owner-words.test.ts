@@ -241,9 +241,10 @@ describe('a word of the owner counts for no other work after a join (the Board r
           by('host'),
         ),
       line: async (id: string, words: string) => await topics.addWords('asks', id as never, words, by('host')),
-      join: async (into: string, from: string, same = false) =>
+      /** Items of two ferrets are joined by the owner alone. */
+      join: async (into: string, from: string, same = false, who = FERRET) =>
         await topics.joinItems(
-          FERRET,
+          who,
           into as never,
           {
             from: [from as never],
@@ -251,7 +252,7 @@ describe('a word of the owner counts for no other work after a join (the Board r
             ...(same ? { same: true } : {}),
           } as never,
         ),
-      undo: async (id: string) => await topics.unjoinItem(FERRET, id as never),
+      undo: async (id: string, who = FERRET) => await topics.unjoinItem(who, id as never),
     };
   };
 
@@ -336,7 +337,7 @@ describe('a word of the owner counts for no other work after a join (the Board r
         const { etag } = await t.read(from);
 
         // An answer from a page of before the join.
-        expect(await t.join(into, from, true)).toMatchObject({ joined: [from] });
+        expect(await t.join(into, from, true, who === BELOW ? 'host' : FERRET)).toMatchObject({ joined: [from] });
         await topics.answerAgenda(
           'asks',
           from as never,
@@ -376,14 +377,14 @@ describe('a word of the owner counts for no other work after a join (the Board r
         (await requireThread(new AsksThreads(t.asks), { kind: 'ferret', ferret } as BoardCaller, item))?.topic?.id;
       expect(await carried(below, from)).toBe(there);
 
-      expect(await t.join(into, from)).toMatchObject({ open: [from] });
+      expect(await t.join(into, from, false, 'host')).toMatchObject({ open: [from] });
       expect((await t.read(from)).topic).toBe(here as never);
       // What the owner said on that topic was said to the lead above: a new task of the ferret below stands on none.
       expect(await carried(below, from)).toBeUndefined();
       // The topic's own lead goes on as before.
       expect(await carried(FERRET, into)).toBe(here);
 
-      await t.undo(from);
+      await t.undo(from, 'host');
       expect(await carried(below, from)).toBe(there);
     });
   }, 60_000);

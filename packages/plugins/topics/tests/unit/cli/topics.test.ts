@@ -604,20 +604,16 @@ test('topic YAML carries answered autonomy and pins, and old topics stay unanswe
 describe('--new and --reason on fy topic new', () => {
   const NEAR = { 'f.yaml': TOPIC_FILE };
 
-  test('--new without a reason is refused by name, and nothing is sent', async () => {
-    const r = run(NEAR);
-    expect(await r.verb('topic new', [], { file: 'f.yaml', new: true })).toBe(1);
-    expect(r.err.join('')).toContain('--new needs --reason "<why this is a different topic>"');
-    expect(r.calls).toEqual([]);
-  });
-
-  test('--reason without --new is refused, and a blank reason is no reason', async () => {
-    const r = run(NEAR);
-    expect(await r.verb('topic new', [], { file: 'f.yaml', reason: 'because' })).toBe(1);
-    expect(r.err.join('')).toContain('--reason goes with --new');
-    expect(await r.verb('topic new', [], { file: 'f.yaml', new: true, reason: '   ' })).toBe(1);
-    expect(r.err.join('')).toContain('--new needs --reason');
-    expect(r.calls).toEqual([]);
+  test('--new needs no reason, and a blank one is none', async () => {
+    for (const reason of [undefined, '   ']) {
+      const r = run(NEAR);
+      expect(
+        await r.verb('topic new', [], { file: 'f.yaml', new: true, ...(reason === undefined ? {} : { reason }) }),
+      ).toBe(0);
+      expect(r.calls.map(call => call.route)).toEqual(['POST /v1/topics']);
+      expect(r.calls[0]?.init?.body).toMatchObject({ newItem: {} });
+      expect(JSON.stringify(r.calls[0]?.init?.body)).not.toContain('reason');
+    }
   });
 
   test('--new with a reason sends it, trimmed, as the newItem the daemon shows on the topic', async () => {

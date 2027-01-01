@@ -147,24 +147,17 @@ describe('the start text, with the real CLI and a real daemon', () => {
     expect(all.out).toContain('Pick the post wood');
     expect(all.out).toContain('Three jobs on the fence');
 
-    // One thing, one item, always whole: rewrite it from show --yaml; a rewrite that names nothing unchanged is refused and says the command.
+    // One thing, one item, always whole: rewrite it from show --yaml; what the rewrite left as it was is told after it is written.
     const shown = await fy('fx-lead', ['agenda', 'show', first, '--yaml']);
     expect(shown.code).toBe(0);
     const rewritten = shown.out.replace('Two woods are in the shop.', 'The shop has only two woods left.');
     expect(rewritten).not.toBe(shown.out);
-    const bare = await fy('fx-lead', ['agenda', 'put', first, '--file', await file('c2.yaml', rewritten)]);
-    expect(bare.code).not.toBe(0);
-    expect(bare.out + bare.err).toContain('--still-true');
-    const put = await fy('fx-lead', [
-      'agenda',
-      'put',
-      first,
-      '--file',
-      await file('c3.yaml', rewritten),
-      '--still-true',
-      'options,recommendation',
-    ]);
+    const put = await fy('fx-lead', ['agenda', 'put', first, '--file', await file('c2.yaml', rewritten)]);
     expect([put.code, put.err]).toEqual([0, '']);
+    expect(put.out).toContain('Left as before:');
+    expect((await fy('fx-lead', ['agenda', 'show', first, '--yaml'])).out).toContain(
+      'The shop has only two woods left.',
+    );
 
     // His answer is the next round: the choice is answered, the ferret writes the Got it by the same put.
     const etag = /^etag: (\S+)/mu.exec((await fy('fx-lead', ['agenda', 'show', third, '--yaml'])).out)?.[1] ?? '';
@@ -227,7 +220,7 @@ describe('the start text, with the real CLI and a real daemon', () => {
     console.log(transcript.join('\n\n'));
   });
 
-  it('an item made the old way: put is refused naming the parts and the command, and that command as printed writes it', async () => {
+  it('an item made the old way: a put that changes one part of it is written', async () => {
     const made = await daemon.fy('fx-lead', [
       'topic',
       'new',
@@ -255,20 +248,11 @@ describe('the start text, with the real CLI and a real daemon', () => {
     const changed = shown.out.replace('Waiting for his pick.', 'Still waiting; the venue is booked.');
     expect(changed).not.toBe(shown.out);
     const path = await file('o2.yaml', changed);
-    const refused = await daemon.fy('fx-lead', ['topic', 'agenda', 'put', id, '--file', path]);
-    const words = refused.out + refused.err;
-    console.log(`old-way put refused: exit ${refused.code}\n${words}`);
-    expect(refused.code).not.toBe(0);
-    expect(words).toContain('Not written:');
-    // The refusal prints the command: typed as it stands (its file in place of "--file f"), it writes the item.
-    const printed = /`(fy agenda doc put [^\s`]+ --file f --still-true [^\s`]+)`/u.exec(words)?.[1] ?? '';
-    expect(printed).not.toBe('');
-    const again = await daemon.fy(
-      'fx-lead',
-      printed.replace('fy ', '').replace('--file f', `--file ${path}`).split(' '),
-    );
-    expect([again.code, again.err]).toEqual([0, '']);
-    expect(again.out).toContain(`${id} written`);
+    const written = await daemon.fy('fx-lead', ['topic', 'agenda', 'put', id, '--file', path]);
+    expect([written.code, written.err]).toEqual([0, '']);
+    expect(written.out).toContain(`${id} written`);
+    const after = await daemon.fy('fx-lead', ['topic', 'agenda', 'show', id, '--yaml']);
+    expect(after.out).toContain('Still waiting; the venue is booked.');
   });
 
   it('tells a ferret with no topic of its own how to make one', async () => {

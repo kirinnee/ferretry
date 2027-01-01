@@ -207,4 +207,39 @@ describe('the real rules wiring and its chosen item', () => {
       await half.close();
     }
   });
+
+  it('should give the open item back for the very same words, and a new one once its rules are approved', async () => {
+    const half = await asksHalf();
+    try {
+      const mine = ferretStanding(ME);
+      const params = { ferretId: ME };
+      const act = (body: unknown, standing = mine) => half.call(POST, params, body, standing);
+      const first = await addThroughCli(half, ME, item('Rules to review'));
+      await act({ action: 'add', words: 'use plain words' });
+      should((await act({ action: 'on', item: first })).status).equal(200);
+
+      // Still open: the same file again names the item the rules stand on, and they stay there.
+      const again = await addThroughCli(half, ME, item('Rules to review'));
+      should(again).equal(first);
+      const still = await act({ action: 'on', item: again });
+      should(still.status).equal(200, still.body);
+      should(still.json<{ agendaItem: string }>().agendaItem).equal(first);
+
+      await act({ action: 'approve', ids: ['R1'] }, ownerStanding('cli'));
+      should((await half.asksV2For('agenda').show(first))?.closeReason).equal('approved');
+
+      // An item that only tells was never a question: the same words are not refused as answered, and the next rules get an item of their own.
+      const second = await addThroughCli(half, ME, item('Rules to review'));
+      should(second).not.equal(first);
+      await act({ action: 'add', words: 'use metric units' });
+      const linked = await act({ action: 'on', item: second });
+      should(linked.status).equal(200, linked.body);
+      should(linked.json<{ agendaItem: string }>().agendaItem).equal(second);
+      should((await half.asksV2For('agenda').show(second))?.state).equal('open');
+      const read = (await half.call(GET, params)).json<{ inForce: { id: string }[]; waiting: { id: string }[] }>();
+      should([read.inForce, read.waiting].map(rules => rules.map(rule => rule.id))).deepEqual([['R1'], ['R2']]);
+    } finally {
+      await half.close();
+    }
+  });
 });
