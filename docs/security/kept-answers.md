@@ -24,12 +24,15 @@ by the machine, and their route is `noStore`: that text stays in the page's memo
 something is judged by the machine by what is true then. A press sends what the person chose, not what was kept.
 
 **Not every page does it.** What a machine says about itself also says what may be changed there, and its settings forms begin with those
-values: an old one would look like a change somebody forgot to save. So that view is asked for at each press, and so are the accounts.
+values: an old one would look like a change somebody forgot to save. So that view is asked for at each press, and so are the accounts, and
+so are the profiles and their parts on their own pages: a form that began with old words would write them over newer ones. What is left of a
+quota is asked for too, for the pages pick a login by it.
 
 **It goes** in the same step as the held reads: when the machine is unpaired, forgotten, removed or paired again, when it refuses this
 device or is not the machine paired, and when the standing of a plugin there changes. One answer goes alone when the machine says that this
 device may not read it or that the thing is gone, and when something at its address was changed from here: a read of that address that was
-under way beside the change is not kept either. A read that fails for another reason leaves the old answer on the screen, and the page says that it could
+under way beside the change is not kept either. (An address asked with a question behind it, like `?names=1`, is another answer: the change
+does not take it along, and the page that made the change asks for it anew.) A read that fails for another reason leaves the old answer on the screen, and the page says that it could
 not be read again.
 
 **Bounded per machine** (`packages/app/src/kept/kept-answers.ts`): 256 answers and 8 million characters in the page, the longest unread go

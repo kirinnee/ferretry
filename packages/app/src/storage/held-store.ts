@@ -3,7 +3,8 @@
  * the daemon has said anything (`peekHeld`), and `heldRead` can then ask only "has it changed?".
  *
  * WHAT IS AT REST, AND WHAT IS NOT. Only reads a manifest route opts into with `keep: true` and {@link keepsRoute}
- * allows reach this store (a GET, not `noStore`, not under a secret-bearing prefix). Each lives as ONE sealed row:
+ * allows reach this store as held reads (a GET, not `noStore`, not under a secret-bearing prefix), and beside them, under names of their
+ * own, the last answers a page shows at the press (`kept/kept-answers.ts`, by the rule in `kept/kept-rule.ts`). Each lives as ONE sealed row:
  * `{ etag, body }` as JSON under AES-GCM with this daemon's non-extractable key, additional data = daemon id + read key.
  * The route and its parameters are not in the clear: a row's id is a hash of them (the daemon id is: it is in the rows, the meta and the key row).
  *

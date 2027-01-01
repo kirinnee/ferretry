@@ -9,7 +9,6 @@
  *   - none, with a sentence: Usage is on and the read failed. The picker still works and says quota is missing.
  */
 
-import { isNotKept } from '@ferretry/app';
 import { type UsageAccountView, UsageFeedViewSchema } from '@ferretry/plugin-usage/contract';
 import { type RuntimesClient, callFailure } from './client.ts';
 
@@ -36,7 +35,6 @@ export const readUsageRows = async (client: RuntimesClient): Promise<UsageRows> 
   try {
     answer = await client.call(USAGE_FEED_ROUTE);
   } catch (failure) {
-    if (isNotKept(failure)) throw failure;
     const detail = callFailure(failure);
     if (detail?.code === PLUGIN_OFF) return NO_USAGE;
     const why = typeof detail?.message === 'string' && detail.message !== '' ? ` (${detail.message})` : '';
