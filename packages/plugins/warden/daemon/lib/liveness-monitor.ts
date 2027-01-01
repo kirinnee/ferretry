@@ -460,7 +460,9 @@ export class WardenLivenessMonitor {
       let previous = this.tracks.get(target.id);
       if (watch?.at !== undefined) this.watchedEpisodes.set(target.id, watch.at);
       else if (this.watchedEpisodes.delete(target.id)) {
+        // Its hang is over and its track begins anew: what was seen before is forgotten, so no silence is measured from before this look either.
         previous = undefined;
+        this.firstLookAt.set(target.id, nowMs);
         this.delivered.delete(target.id);
         this.receipts.delete(target.id);
         this.silent.delete(target.id);
