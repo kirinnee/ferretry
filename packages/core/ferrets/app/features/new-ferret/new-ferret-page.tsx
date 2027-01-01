@@ -1,5 +1,5 @@
 import { plainWords } from '@ferretry/std';
-import { PanelSlot, useSlotHasPanels, useSlotHasUsablePanels } from '@ferretry/app';
+import { keptFirst, PanelSlot, useSlotHasPanels, useSlotHasUsablePanels } from '@ferretry/app';
 import {
   type ChosenFerretAccount,
   type ContinuePick,
@@ -37,7 +37,7 @@ import {
 import { MoreOptions } from './more-options.tsx';
 import { startsOnWords } from './starts-on-words.ts';
 import { openForm, useKeptForm } from './use-kept-form.ts';
-import { type FolderRead, LOADING_FOLDERS, readRecentFolders } from './recent-folders.ts';
+import { type FolderRead, LOADING_FOLDERS, readRecentFolders, type RecentFolder } from './recent-folders.ts';
 import { type AccountSlotProps, ShellAccountSlot } from './shell-account-slot.tsx';
 
 /** The runtime a first run makes for Claude Code — the example a person can actually type. */
@@ -341,19 +341,18 @@ export function NewFerretPage({
   // The Folder box's catalogue: one read of the daemon's ferrets. A failure is a status, never a throw.
   useEffect(() => {
     let live = true;
-    readRecentFolders(client).then(
-      recent => {
-        if (live) setFolders({ status: 'ready', folders: recent, error: null });
-      },
-      (caught: unknown) => {
-        if (live)
-          setFolders(current => ({
-            status: 'error',
-            folders: current.folders,
-            error: caught instanceof Error && caught.message !== '' ? caught.message : null,
-          }));
-      },
-    );
+    const show = (recent: readonly RecentFolder[]): void => {
+      if (live) setFolders({ status: 'ready', folders: recent, error: null });
+    };
+    // The folders this device kept stand in the box at the press; the machine's own replace them.
+    keptFirst(client, readRecentFolders, show).then(show, (caught: unknown) => {
+      if (live)
+        setFolders(current => ({
+          status: 'error',
+          folders: current.folders,
+          error: caught instanceof Error && caught.message !== '' ? caught.message : null,
+        }));
+    });
     return () => {
       live = false;
     };

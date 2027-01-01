@@ -1240,6 +1240,11 @@ export class DaemonBoardStore {
     return this.#reads.read(what, anew, () => this.#port.designOf(machine, id, version));
   }
 
+  /** The design of a task as this device last read it, or `null`: no request is made for it. */
+  async peekDesign(machine: DaemonConnection, id: TaskId): Promise<DesignView | null> {
+    return (await this.#port.peekDesign?.(machine, id)) ?? null;
+  }
+
   /** One page or picture of a task's design. */
   designPart(machine: DaemonConnection, id: TaskId, sha: string): Promise<DesignPart> {
     return this.#port.designPart(machine, id, sha);

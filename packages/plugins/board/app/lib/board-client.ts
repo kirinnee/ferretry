@@ -16,6 +16,7 @@
  */
 
 import { type AskListSnapshot, AskListSnapshotSchema } from '@ferretry/core-asks/contract/v2';
+import { andKeep, fromKept, keptFirst } from '@ferretry/app';
 import type { ReadPress } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { heldRead, holdRead, isGrantRefusal, peekHeld, type HeldReadClient } from '@ferretry/kernel/manifest';
@@ -169,6 +170,8 @@ export interface BoardPort {
    * else the one in force, else the newest. A design that cannot be read THROWS its sentence: it is never "no design".
    */
   designOf(daemon: DaemonConnection, id: TaskId, version?: number): Promise<DesignView | null>;
+  /** The design this device last read of a task, with no request; `null` when it holds none. */
+  peekDesign?(daemon: DaemonConnection, id: TaskId): Promise<DesignView | null>;
   /** One page or picture of a task's design, by the checksum its version names it with. */
   designPart(daemon: DaemonConnection, id: TaskId, sha: string): Promise<DesignPart>;
   /** The owner's yes to the version of a design they read (`POST .../design/approve`); the refusal comes back as a value. */
@@ -379,6 +382,18 @@ const keepNames = async (client: BoardClient, projects: KeptProjectNames): Promi
 const FIND = 'GET /v1/board/find';
 const COUNTS = 'GET /v1/board/counts';
 
+const designFrom = async (from: BoardClient, id: TaskId, version?: number): Promise<DesignView | null> => {
+  const answer = await read<unknown>(
+    from,
+    'GET /v1/board/tasks/:taskId/design',
+    { params: { taskId: id }, ...(version === undefined ? {} : { query: { version: String(version) } }) },
+    // A daemon from before designs has no such route: its tasks have none.
+    true,
+  );
+  if (answer === null) return null;
+  return readable(DesignStateAnswerSchema.safeParse(answer), 'a design').design;
+};
+
 export const clientBoardPort = (client: BoardClient): BoardPort => ({
   find: async (_daemon, query, unit, cursor, press) =>
     readable(
@@ -514,28 +529,29 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
     }
   },
   approveSpec: async (_daemon, id, version) => await approveSpec(client, id, version),
-  designOf: async (_daemon, id, version) => {
-    const answer = await read<unknown>(
-      client,
-      'GET /v1/board/tasks/:taskId/design',
-      { params: { taskId: id }, ...(version === undefined ? {} : { query: { version: String(version) } }) },
-      // A daemon from before designs has no such route: its tasks have none.
-      true,
-    );
-    if (answer === null) return null;
-    return readable(DesignStateAnswerSchema.safeParse(answer), 'a design').design;
+  designOf: async (_daemon, id, version) => await designFrom(andKeep(client), id, version),
+  peekDesign: async (_daemon, id) => {
+    const kept = fromKept(client);
+    return kept === undefined ? null : await designFrom(kept, id).catch(() => null);
   },
+  // The checksum names the text: what this device keeps under it is that page, and the machine is not asked for it again.
   designPart: async (_daemon, id, sha) =>
-    readable(
-      DesignPartSchema.safeParse(
-        await read<unknown>(
-          client,
-          'GET /v1/board/tasks/:taskId/design/parts/:sha',
-          { params: { taskId: id, sha } },
-          false,
+    await keptFirst(
+      client,
+      async from =>
+        readable(
+          DesignPartSchema.safeParse(
+            await read<unknown>(
+              from,
+              'GET /v1/board/tasks/:taskId/design/parts/:sha',
+              { params: { taskId: id, sha } },
+              false,
+            ),
+          ),
+          'a page',
         ),
-      ),
-      'a page',
+      () => undefined,
+      { ahead: true },
     ),
   approveDesign: async (_daemon, id, version) =>
     await write(
