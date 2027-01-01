@@ -357,6 +357,12 @@ export class SyncStore {
     return this.#entries.get(id)?.view;
   }
 
+  /** Does somebody who follows this object still wait for what the machine has of it now? What is held already may be on screen. */
+  awaited(id: string): boolean {
+    const entry = this.#entries.get(id);
+    return entry !== undefined && entry.followers > 0 && ['loading', 'stale'].includes(entry.view.status);
+  }
+
   connection(): Connection {
     return this.#connection;
   }
