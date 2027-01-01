@@ -42,6 +42,12 @@ export interface PacedTurnPorts extends SessionTurnPorts {
    */
   questionOpen?(id: SessionId): Promise<boolean>;
   /**
+   * The UNIX second each of these sessions' panes last drew, from one question for all of them. Asked once a tick, and only
+   * when a quiet pane would be left alone in it. A session it does not name (no such pane, no answer, an answer that came too
+   * late) keeps its wait; it never throws and never holds a tick up for long. Absent: every quiet pane waits its time.
+   */
+  drewAt?(ids: readonly SessionId[]): Promise<ReadonlyMap<SessionId, number> | undefined>;
+  /**
    * Told of a session a tick could not decide, so the host can say so; the tick goes on with the next one. A failure
    * {@link failureKey} names is told ONCE, until its key changes or the session records a turn again.
    */
@@ -104,8 +110,9 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
  * WHAT IS NEW: IDLE BACK-OFF. Today a quiet pane cost nothing on the main thread because its worker slept until tmux
  * said it drew. Here the tick looks, so a pane whose frame did not change, whose recorded facts did not change and
  * whose look decided nothing waits one tick longer before its next look, up to 10 s; a recorded fact that moves — a
- * recorded turn, a send that recorded `working` — brings it back to 2 s at once, and a redraw is seen at the next
- * look that is due. A short turn that starts and ends inside a wait is never SEEN at work, but it is told once at the look
+ * recorded turn, a send that recorded `working` — brings it back to 2 s at once. So does a pane that DREW since its last
+ * look, when the host can say so for all panes in one question ({@link PacedTurnPorts.drewAt}): a ferret that stood quiet and asks
+ * is looked at on the next tick. Where nobody can say, a redraw is seen at the next look that is due. A short turn that starts and ends inside a wait is never SEEN at work, but it is told once at the look
  * after it, from the transcript ({@link PacedTurnPorts.passed}); GAP(observer): only for a harness whose transcript is read here.
  * A session the tick could not decide (a damaged document) waits the full 10 s, not one tick. A pane that is drawing (a spinner, a
  * clock) changes every frame and is looked at every 2 s, exactly as today's worker throttle did. The two-frame
@@ -147,11 +154,12 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
 
   async tick(): Promise<TurnWatchReport> {
     const sessions = await this.ports.sessions();
+    const drew = await this.drewAmong(sessions);
     const changed = new Map<SessionId, TurnStateChange>();
     const failures = new Map<SessionId, string>();
     for (const session of sessions) {
       try {
-        const change = await this.watch(session);
+        const change = await this.watch(session, drew.has(session.id));
         if (change !== undefined) changed.set(session.id, change);
       } catch (error) {
         failures.set(session.id, message(error));
@@ -167,6 +175,35 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
     for (const id of this.told.keys()) if (!roster.has(id)) this.told.delete(id);
     for (const id of this.wakes.keys()) if (!roster.has(id)) this.wakes.delete(id);
     return { changed, failures };
+  }
+
+  /** Whether this tick would leave the session's pane alone: it is live, nothing recorded about it moved, and its look is not due. */
+  private waits(session: TurnWatchSession, nowMs: number): boolean {
+    const pace = this.paces.get(session.id);
+    return (
+      isTurnStatus(session.state.status) &&
+      pace !== undefined &&
+      pace.facts === factsKey(session.state) &&
+      nowMs < pace.dueMs
+    );
+  }
+
+  /**
+   * The waiting sessions whose pane drew at or after the SECOND of its last look. The times are whole seconds, so a pane that
+   * drew in the very second it was looked at counts too: it is looked at once more, and never missed.
+   */
+  private async drewAmong(sessions: readonly TurnWatchSession[]): Promise<ReadonlySet<SessionId>> {
+    const nowMs = Date.parse(this.ports.clock.now());
+    const waiting = sessions.filter(session => this.waits(session, nowMs)).map(session => session.id);
+    if (this.ports.drewAt === undefined || waiting.length === 0) return new Set();
+    const times = await this.ports.drewAt(waiting).catch(() => undefined);
+    return new Set(
+      waiting.filter(id => {
+        const drewAt = times?.get(id);
+        const lookedMs = this.lookedAt.get(id);
+        return drewAt !== undefined && lookedMs !== undefined && drewAt >= Math.floor(lookedMs / 1_000);
+      }),
+    );
   }
 
   /**
@@ -253,13 +290,13 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
     } catch {}
   }
 
-  private async watch(session: TurnWatchSession): Promise<TurnStateChange | undefined> {
+  private async watch(session: TurnWatchSession, drew: boolean): Promise<TurnStateChange | undefined> {
     const live = isTurnStatus(session.state.status);
     const nowMs = Date.parse(this.ports.clock.now());
     const facts = factsKey(session.state);
     const pace = this.paces.get(session.id);
-    // Not due yet, and nothing recorded about it moved: this tick leaves it alone.
-    if (live && pace !== undefined && pace.facts === facts && nowMs < pace.dueMs) return undefined;
+    // Not due yet, nothing recorded about it moved and its pane did not draw: this tick leaves it alone.
+    if (!drew && this.waits(session, nowMs)) return undefined;
     const woken = this.wakes.get(session.id);
     let look: TurnLook | undefined;
     if (live) {
