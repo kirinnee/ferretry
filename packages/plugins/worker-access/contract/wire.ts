@@ -1,6 +1,6 @@
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { PairedDeviceIdSchema } from '@ferretry/plugin-access/contract';
-import { REACHES_MAX, WHY_MAX, YES_MAX_MINUTES } from '@ferretry/plugin-remotes/contract';
+import { REACHES_MAX, WHY_MAX, YES_ALLOWS, YES_MAX_MINUTES } from '@ferretry/plugin-remotes/contract';
 import { z } from 'zod';
 
 /**
@@ -28,6 +28,8 @@ export const READ_WAIT_MAX_MS = 10_000;
 const MinutesSchema = z.number().int().min(1).max(YES_MAX_MINUTES);
 const Sentence = z.string().min(1).max(600);
 const Ms = z.number().int().min(0);
+/** What a yes allows, in the order it is shown and signed. */
+const AllowsSchema = z.array(z.enum(YES_ALLOWS)).min(1);
 
 /** A worker as a person and a ferret are told of it. Its own words but for `name`: `reaches` is the person's line, kept there. */
 export const WorkerCardSchema = z.strictObject({
@@ -38,6 +40,8 @@ export const WorkerCardSchema = z.strictObject({
   itself: z.string(),
   user: z.string(),
   reaches: z.string(),
+  /** What a yes there allows today. A card written down before there was a list is one for commands. */
+  can: AllowsSchema.default(['run']),
   /** The end of its id, when another connected computer bears one of its two names. */
   sign: z.string().max(8).optional(),
 });
@@ -93,6 +97,20 @@ export const RunAnswerSchema = z.discriminatedUnion('kind', [
   RefusedSchema,
 ]);
 export type RunAnswer = z.infer<typeof RunAnswerSchema>;
+
+/** A live terminal there. It is opened for the ferret here, under a name its own terminal tools know. */
+export const TerminalRequestSchema = z.strictObject({
+  worker: z.string().min(1).max(128),
+  name: z.string().min(1).max(64),
+  dir: z.string().min(1).optional(),
+});
+export type TerminalRequest = z.infer<typeof TerminalRequestSchema>;
+
+export const TerminalAnswerSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('opened'), name: z.string(), title: z.string(), worker: z.string() }),
+  RefusedSchema,
+]);
+export type TerminalAnswer = z.infer<typeof TerminalAnswerSchema>;
 
 /** How a run is over. `refused`: nothing ran. `lost`: what it did is not known, and it is never sent again. */
 export const RunEndSchema = z.discriminatedUnion('kind', [
@@ -168,6 +186,7 @@ export const GrantRowSchema = z.strictObject({
   worker: PairedDeviceIdSchema,
   workerName: z.string(),
   why: z.string(),
+  allows: AllowsSchema,
   since: Ms,
   until: Ms,
 });
@@ -200,7 +219,14 @@ export type PressAnswer = z.infer<typeof PressAnswerSchema>;
 
 export const AnswerRequestSchema = z.discriminatedUnion('say', [
   z.strictObject({ say: z.literal('no') }),
-  z.strictObject({ say: z.literal('yes'), press: OnceSchema, minutes: MinutesSchema, proof: ProofSchema }),
+  z.strictObject({
+    say: z.literal('yes'),
+    press: OnceSchema,
+    minutes: MinutesSchema,
+    proof: ProofSchema,
+    /** What the card said and the signature covers; absent, it was commands alone. */
+    allows: AllowsSchema.optional(),
+  }),
 ]);
 export type AnswerRequest = z.infer<typeof AnswerRequestSchema>;
 
@@ -239,6 +265,18 @@ export const CommandLineSchema = z.discriminatedUnion('line', [
     command: z.array(z.string()),
     dir: z.string().optional(),
   }),
+  /** A live terminal, before it is opened. What is typed in it is not written down. */
+  z.strictObject({
+    format: z.literal(1),
+    line: z.literal('opened'),
+    run: OnceSchema,
+    at: Ms,
+    ferret: FerretIdSchema,
+    ferretName: z.string(),
+    grant: FerretIdSchema,
+    terminal: z.string(),
+    dir: z.string().optional(),
+  }),
   z.strictObject({ format: z.literal(1), line: z.literal('over'), run: OnceSchema, at: Ms, end: RunEndSchema }),
 ]);
 export type CommandLine = z.infer<typeof CommandLineSchema>;
@@ -248,7 +286,10 @@ export const CommandRowSchema = z.strictObject({
   at: Ms,
   ferret: FerretIdSchema,
   ferretName: z.string(),
+  /** Empty for a live terminal. */
   command: z.array(z.string()),
+  /** The name of a live terminal. */
+  terminal: z.string().optional(),
   dir: z.string().optional(),
   /** Absent: no end was written (it still runs, or the daemon stopped while it ran). */
   end: RunEndSchema.optional(),
