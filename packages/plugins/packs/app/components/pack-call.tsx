@@ -128,7 +128,7 @@ function Brief({ call }: { readonly call: PackStartCall }) {
   if (call.brief === '') return null;
   return (
     <Fold label="Brief" preview={firstLine(call.brief)}>
-      <WorkProse text={call.brief} />
+      <WorkProse by="ferret" text={call.brief} />
     </Fold>
   );
 }
@@ -145,7 +145,7 @@ function WaitResult({ helper, outcome }: { readonly helper: string; readonly out
         <p className="fy-pack-muted fy-pack-line">It reported no result.</p>
       ) : (
         <WrittenBy ferret={helper}>
-          <WorkProse className="fy-pack-result-body" text={outcome.summary} />
+          <WorkProse by="ferret" className="fy-pack-result-body" text={outcome.summary} />
         </WrittenBy>
       )}
       {outcome.note === undefined ? null : <p className="fy-pack-muted fy-pack-line">{outcome.note}</p>}

@@ -42,6 +42,11 @@ describe('a folder that is good', () => {
     expect(found.faults).toEqual([]);
     expect(found.pages[0]?.title).toBe('Yes');
   });
+  test('a page that draws in Mermaid is said with what to write instead, and the folder is good', () => {
+    const found = read({ 'a.md': '# A\n\n```mermaid\nA-->B\n```\n', 'b.md': '# B\n\nNo `mermaid` here.\n' });
+    expect(found.faults).toEqual([]);
+    expect(found.warnings).toEqual(['a.md: Mermaid shows as code here. Write it as graph, sequence, state or chart.']);
+  });
   test('a long page and other files are said, not refused', () => {
     const found = read({ 'a.md': `# A\n${'x'.repeat(60 * 1024)}`, 'notes.txt': 5, 'old.csv': 5 });
     expect(found.faults).toEqual([]);

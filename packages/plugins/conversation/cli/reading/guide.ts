@@ -14,7 +14,7 @@ const RENDER_GUIDE_HEADING = '## Guide for agents';
 
 /**
  * Every topic `fy render guide <topic>` answers, in the order the overview lists them: the parts the app draws, the
- * human/LLM text, the references, the parts in a file and the files a text shows first, then what only a chat message draws (`fy-render`).
+ * human/LLM text, the references, the parts in a file, the files a text shows and the part that runs a script.
  * The `codewalk`, which the app shows as code, is no topic.
  */
 export const RENDER_GUIDE_TOPICS = [
@@ -37,11 +37,7 @@ export const RENDER_GUIDE_TOPICS = [
   'audio',
   'pdf',
   'map',
-  'svg',
-  'html',
-  'lottie',
-  'task',
-  'board',
+  'interactive',
 ] as const;
 
 /** The topics `fy render guide` accepts. */
@@ -49,7 +45,7 @@ type RenderGuideTopic = (typeof RENDER_GUIDE_TOPICS)[number];
 
 /**
  * Which `###` section answers a topic. `image`, `video`, `audio`, `pdf` and `map` share `media`: they name bytes the same
- * way, and the doc keeps one section for the four; `task` and `board` share `task`, which names tasks.
+ * way, and the doc keeps one section for the four.
  */
 const SECTION_FOR_TOPIC: Record<RenderGuideTopic, string> = {
   terminal: 'terminal',
@@ -66,22 +62,19 @@ const SECTION_FOR_TOPIC: Record<RenderGuideTopic, string> = {
   chart: 'chart',
   references: 'references',
   files: 'files',
-  svg: 'svg',
-  html: 'html',
+  interactive: 'interactive',
   map: 'media',
   image: 'media',
   video: 'media',
   audio: 'media',
   pdf: 'media',
-  lottie: 'lottie',
-  task: 'task',
-  board: 'task',
 };
 
-/** The other containers: `human` answers for `llm` (one section holds what the two are for), `tabs` for `accordion`. */
+/** The other containers: `human` answers for `llm` (one section holds what the two are for), `tabs` for `accordion` and `columns`. */
 const CONTAINER_NAMES: ReadonlyMap<string, string> = new Map([
   ['llm', 'human'],
   ['accordion', 'tabs'],
+  ['columns', 'tabs'],
 ]);
 
 /** The section that answers `topic`, or `undefined` when `fy render guide` refuses it. */

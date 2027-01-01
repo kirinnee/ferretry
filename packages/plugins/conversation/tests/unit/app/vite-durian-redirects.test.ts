@@ -71,7 +71,7 @@ function graph(entries: readonly string[]) {
 }
 
 const ENGINE = /^(?:engine\/|core\/(?:scene|stage|stage-part|stage-(?!budget)[\w-]+)\.ts$)/u;
-const FIRST = ['glossary', 'references'];
+const FIRST = ['glossary', 'math', 'references', 'spark'];
 const LATE = LATE_PARTS;
 /** The parts of the package `files` hold beside `drawn`, by their folder; not the plain limits every one of them states. */
 const otherParts = (files: readonly string[], drawn: readonly string[]): string[] =>
@@ -212,8 +212,12 @@ describe('partList', () => {
       expect(exported.length).toBeGreaterThan(0);
       for (const each of exported)
         expect(theirs).toMatch(new RegExp(`export (?:const|\\{[^}]*\\b)\\s*${each}\\b`, 'u'));
-      for (const { from } of importsOf(ours)) expect(fileOf(join(dirname(file), from)), from).toBeDefined();
+      for (const { from } of importsOf(ours))
+        expect(fileOf(from.startsWith('/') ? from : join(dirname(file), from)), from).toBeDefined();
     }
+    // No formula is read but through our rule for dollar signs.
+    const registry = partList(join(src, 'parts/generated/registry.ts')) ?? '';
+    expect(registry).toContain('[glossaryInline, onlyFormulas(mathInline), referencesInline, sparkInline]');
     expect(partList(join(src, 'parts/generated/limits.ts'))).toBeNull();
     expect(partList('/elsewhere/registry.ts')).toBeNull();
   });
@@ -230,6 +234,8 @@ describe('drawnStyles', () => {
   ];
   const more = ['hold.css (scoped)', 'parts/kit/kit.css (scoped)', 'parts/glossary/style.css (scoped)'];
   const last = [
+    'parts/math/style.css (scoped)',
+    'parts/spark/style.css (scoped)',
     'parts/references/style.css (scoped)',
     'parts/gallery/style.css (scoped)',
     "dh.css (the package's own rules)",
@@ -252,7 +258,7 @@ describe('drawnStyles', () => {
 
   it('makes the stylesheet that comes late of the sheets of those parts alone', () => {
     const late = LATE.map(name => `parts/${name}/style.css (scoped)`).filter(name => !all.includes(name));
-    const css = `${sheet(all)}\n${sheet(late)}\n${mark('parts/spark/style.css (scoped)')}\n.atlas{a:b}`;
+    const css = `${sheet(all)}\n${sheet(late)}\n${mark('codewalk.css (scoped)')}\n.atlas{a:b}`;
     const drawn = drawnStyles(css, 'late');
     expect(drawn.match(/\.x\{/gu)).toHaveLength(late.length);
     expect(drawn).not.toContain('atlas');
@@ -260,10 +266,13 @@ describe('drawnStyles', () => {
     expect(() => drawnStyles(sheet(all), 'late')).toThrow('missing sheets [parts/audio/style.css (scoped)');
   });
 
-  it('refuses a sheet it was never told about, and one that is gone', () => {
-    expect(() => drawnStyles(`${sheet(all)}\n${mark('brand-new.css (scoped)')}\n`)).toThrow(
-      'new sheets [brand-new.css (scoped)]',
-    );
+  it('holds a sheet that a release adds, and refuses a stylesheet that one is gone from', () => {
+    const more = `${sheet(all)}\n${mark('brand-new.css (scoped)')}\n.new{a:b}\n${mark('codewalk.css (scoped)')}\n.walk{a:b}`;
+    expect(drawnStyles(more)).toContain('.new{a:b}');
+    expect(drawnStyles(more)).not.toContain('.walk');
+    expect(
+      drawnStyles(`${more}\n${sheet(LATE.map(name => `parts/${name}/style.css (scoped)`))}`, 'late'),
+    ).not.toContain('.new');
     expect(() => drawnStyles(sheet(all.slice(1)))).toThrow('missing sheets [theme.css (scoped)]');
   });
 });

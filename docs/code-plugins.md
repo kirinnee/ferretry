@@ -386,7 +386,7 @@ anywhere yet"). `packages/app/src/hooks/wired.ts` is the one list.
 | overlay, layout | home machine only                                      | yes         | see the home machine contract                                                      |
 
 A plugin's text change never changes what is stored or copied (a copy of the drawing puts the original on the clipboard), is never
-applied to approval text, never reaches code, a link's address or a part (`fy-render` included), and is never run on a message still
+applied to approval text, never reaches code, a link's address or a part, and is never run on a message still
 arriving or on a row nobody has scrolled to. A message or notice a plugin changed carries ONE line under its prose, drawn by the app ("Changed by notes", "Changed by notes and emoji", "Changed by notes and 2 more"), never inside a sentence; it is named only for a plugin that really changed a run, is not part of copied text, and takes no room while nothing changed.
 
 ## Declared gaps

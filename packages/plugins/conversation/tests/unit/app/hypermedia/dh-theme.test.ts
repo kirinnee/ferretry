@@ -83,7 +83,7 @@ describe('dh-theme.css names every colour Durian defines', () => {
   });
 
   it('finds the package tokens it is checking', () => {
-    expect(sheets).toHaveLength(48);
+    expect(sheets).toHaveLength(49);
     expect(tokens.length).toBeGreaterThan(40);
     expect(tokens).toContain('--acc');
     expect(tokens).toContain('--term');

@@ -6,3 +6,5 @@
 import 'durian-markdown/styles.css';
 // After the package's own sheet, so the theme (`dh-theme.css`) is the later word wherever specificity ties.
 import './dh-theme.css';
+// Where an open card of a part stands on the page. Not the theme's: it reads the page's measures (`--fy-foot-over`).
+import './cards-in-sight.css';

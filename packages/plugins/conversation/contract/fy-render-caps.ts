@@ -16,7 +16,7 @@
  */
 
 /**
- * Every cap in one place, so the renderer, the tests and `docs/fy-render.md`
+ * Every cap in one place, so the reader and the tests
  * cannot drift into quoting three different numbers for the same limit.
  */
 export const FY_RENDER_LIMITS = {

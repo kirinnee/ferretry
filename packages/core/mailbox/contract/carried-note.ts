@@ -21,11 +21,16 @@ export const TOPICS_NOTES = {
   on: 'Topics are now ON for you. The topics part of your instructions holds again, from this message on.',
   off: 'Topics are OFF for you. This stands over the topics part of your instructions: make no new topic (`fy topic new` is refused); your open topics stay. Passwords, codes and approvals go as before.',
 } as const;
+/** A ferret that drew in its chat in a language that is no longer drawn: told once, with the next message it gets anyway. */
+export const DRAWING_NOTES = {
+  old: 'Mermaid and fy-render are no longer drawn: what you wrote shows as code in your chat. From now on write graph, sequence, state or chart, or interactive for a script of your own (`fy render guide`).',
+} as const;
 const EARLIER: readonly string[] = [];
-const PARTS: readonly { readonly part: string; readonly notes: Readonly<Record<'on' | 'off', string>> }[] = [
+const PARTS: readonly { readonly part: string; readonly notes: Readonly<Record<string, string>> }[] = [
   { part: 'Agenda', notes: AGENDA_NOTES },
   { part: 'Work', notes: WORK_NOTES },
   { part: 'Topics', notes: TOPICS_NOTES },
+  { part: 'Drawings', notes: DRAWING_NOTES },
 ];
 const NOTES: readonly string[] = [...PARTS.flatMap(({ notes }) => Object.values(notes)), ...EARLIER];
 

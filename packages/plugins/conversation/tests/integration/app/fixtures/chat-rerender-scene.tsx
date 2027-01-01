@@ -3,7 +3,7 @@
  * `conversationEntries`, over a log whose window SLIDES — the newest `WINDOW` records of the session,
  * as the daemon's 200-tail does — so every appended message pushes the oldest one off the top.
  *
- * The session holds one assistant message with an interactive `html` block (a tab strip whose choice
+ * The session holds one assistant message with an interactive part (a tab strip whose choice
  * lives inside the iframe) and a run of tool calls (a tool group). `window.__appendMessages(n)` lands
  * `n` new messages. Nothing here reads a network.
  *
@@ -32,9 +32,7 @@ const DAEMON = 'daemon-rerender';
 const SESSION = 'mvrerend-5e7d0b1e';
 
 /**
- * THE CHAT'S OWN REFERENCE SURFACE, as `session-chat-page.tsx` provides it. In 5.0 the `fy-render` fence is
- * Conversation's, handed to Markdown through this surface (`fyRenderFences`); a bare `Transcript` draws the block as an
- * ordinary code fence, so there would be no frame to interact with.
+ * THE CHAT'S OWN REFERENCE SURFACE, as `session-chat-page.tsx` provides it.
  */
 const surface = chatReferenceSurface({ daemonId: DAEMON, ferretId: SESSION });
 
@@ -76,10 +74,8 @@ const AGENDA_PAGE = [
 const AGENDA_MESSAGE = [
   'Here is the three-day agenda. Pick a day:',
   '',
-  '```fy-render',
-  'type: html',
-  'alt: A three-day agenda with tabs',
-  '---',
+  '```interactive title="A three-day agenda"',
+  '@html',
   ...AGENDA_PAGE,
   '```',
 ];

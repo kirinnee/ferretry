@@ -10,10 +10,9 @@ import {
 import { MEDIA_PREFIXES } from '../../contract/media-addresses.ts';
 import { undrawnCharts } from './chart-limits.ts';
 import { configureDurian } from './durian.ts';
-import { type SettledFences, settleFences } from './fence-boundaries.ts';
-import type { DrawableFyRenderBodiesMap } from './fy-render-data.ts';
-import { drawableBodies, fyRenderParseBlock } from './fy-render-parse.ts';
+import { settleFences } from './fence-boundaries.ts';
 import { heldFenceParseBlocks, holdFences, wordContainer } from './held-fence-parse.ts';
+import { interactiveParseBlock } from './interactive-parse.ts';
 import { LITERAL_CODE_PARSE_INLINES, mayHoldLiteralCode } from './literal-code-match.ts';
 import {
   exceedsDocumentBudget,
@@ -22,16 +21,13 @@ import {
   exceedsPreParseLimits,
   READ_LIMITS,
 } from './limits.ts';
-import { mermaidParseBlock } from './mermaid-parse.ts';
 import { type GlossaryWord, WORD_LIMITS } from './prose-words.ts';
 import { fileUrlPolicy, hypermediaUrlPolicy } from './url-policy.ts';
 import { withReferences } from './with-references.ts';
 
-/** One message, read: the document Durian made of it, and the `fy-render` bodies CommonMark found closed in it. */
+/** One message, read: the document Durian made of it. */
 export interface ReadMessage {
   readonly doc: Document;
-  /** The bodies the code slot may draw as blocks ({@link drawableBodies}). */
-  readonly drawable: DrawableFyRenderBodiesMap;
 }
 
 /**
@@ -40,10 +36,7 @@ export interface ReadMessage {
  * message's own, so its heading ids never collide with another message's. A pure function of its input: the same
  * text and prefix always give the same result.
  *
- * EVERY FENCE'S BOUNDARIES ARE DECIDED BEFORE DURIAN SPLITS THE MESSAGE (`settleFences`): by CommonMark, from
- * micromark's tokens, once. A fence still arriving, or one Durian and CommonMark would end in different places, makes the
- * message plain code from that fence on, so nothing at or after it draws and a partial body is never run; a block draws
- * only where its parsed fence has a real closing delimiter. Durian is given that one decision, not asked again.
+ * A FENCE THAT IS STILL OPEN IS CODE TO THE END OF THE TEXT (`settleFences`), so nothing at or after it is drawn and half a part never runs.
  *
  * THIS MODULE RUNS IN THE DURIAN WORKER (`durian-worker.ts`) AND NOWHERE ELSE IN THE PRODUCT: nothing on the page's main
  * thread reads a message with Durian (`tests/unit/app/hypermedia/durian-main-thread.test.ts` holds the import graph to
@@ -77,8 +70,8 @@ export function readMessage(
   if (!file && exceedsPreParseLimits(source)) return null;
   configureDurian();
   const settled = settleFences(source, arriving);
-  const cited = holdFences(settled.text);
-  const uncited = holdFences(settled.text, false);
+  const cited = holdFences(settled);
+  const uncited = holdFences(settled, false);
   // A list of references and a word list both add to the document what the message does not hold (a card for every mark), so a document
   // over its budget is read once more without them: they never cost a message its drawing.
   const readings = [
@@ -89,8 +82,7 @@ export function readMessage(
   for (const reading of readings) {
     const doc = readDocument(reading.text, reading.words, settled, idPrefix, parser, file);
     if (doc === null) return null;
-    if (!exceedsDocumentBudget(doc, source) && !hasUnreadReferences(doc.blocks))
-      return { doc, drawable: drawableBodies(settled) };
+    if (!exceedsDocumentBudget(doc, source) && !hasUnreadReferences(doc.blocks)) return { doc };
   }
   return null;
 }
@@ -141,7 +133,7 @@ const mayBeMisread = (word: string): boolean =>
 function misreadParts(blocks: readonly Read[], undrawn: (block: Block) => boolean): readonly number[] {
   return blocks.flatMap(block => {
     if (block.type === 'human') return misreadParts(block.body as readonly Read[], undrawn);
-    if (block.type === 'tabs' || block.type === 'accordion')
+    if (block.type === 'tabs' || block.type === 'accordion' || block.type === 'columns')
       return (block.items ?? []).flatMap(item => misreadParts(item.body, undrawn));
     const refused = block.type === 'error' && mayBeMisread(block.part ?? '');
     const wrong =
@@ -171,7 +163,7 @@ function withoutMisread(text: string, doc: Document): string | null {
 function readDocument(
   text: string,
   words: readonly GlossaryWord[],
-  settled: SettledFences,
+  settled: string,
   idPrefix: string,
   parser: typeof parse,
   file: boolean,
@@ -179,7 +171,7 @@ function readDocument(
 ): Document | null {
   if (exceedsParserBudget(text)) return null;
   const doc = parser(text, {
-    blocks: [fyRenderParseBlock(settled), mermaidParseBlock(text), ...heldFenceParseBlocks(text)],
+    blocks: [interactiveParseBlock(text), ...heldFenceParseBlocks(text)],
     frontMatter: false,
     idPrefix,
     // A MESSAGE IS TEXT NOBODY REVIEWED: Durian's `UNTRUSTED_LIMITS` (smaller YAML and animation caps), never its default `LIMITS`,
@@ -194,7 +186,7 @@ function readDocument(
   });
   const less = again > 0 ? withoutMisread(text, doc) : null;
   if (less !== null) return readDocument(less, words, settled, idPrefix, parser, file, again - 1);
-  return withReferences(holdsRenamed(text, settled.text) ? writtenBack(doc) : doc);
+  return withReferences(holdsRenamed(text, settled) ? writtenBack(doc) : doc);
 }
 
 /** Whether a references list came out empty: Durian could not read what our reader could, so its source must be shown instead. */
