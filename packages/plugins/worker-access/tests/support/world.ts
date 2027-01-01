@@ -74,6 +74,7 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
   const stands: Record<string, FerretStands> = {};
   const state = {
     yes: { kind: 'ok', leftMs: 4 * HOUR } as Awaited<ReturnType<WorkerAccessPorts['commands']['yes']>>,
+    yesWaits: undefined as Promise<void> | undefined,
     logFails: false,
     vaultFails: false,
     beforeSend: () => undefined as unknown,
@@ -126,6 +127,7 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
       },
       yes: async (to, yes) => {
         yeses.push({ to, ...yes });
+        await state.yesWaits;
         return state.yes;
       },
       reaches: async () => ({ kind: 'ok' }),

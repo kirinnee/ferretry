@@ -1,5 +1,12 @@
 import { everySignSeen } from '@ferretry/std';
-import type { AskAnswer } from './wire.ts';
+import type { AskAnswer, WorkerCard } from './wire.ts';
+
+/** A computer as a person is told of it: by its name, and by the end of its id too when another one bears that name. */
+export const calledOf = ({ name, sign }: Pick<WorkerCard, 'name' | 'sign'>): string =>
+  sign === undefined ? name : `${name} (…${sign})`;
+/** What a ferret types for it. */
+export const typedFor = ({ id, name, sign }: Pick<WorkerCard, 'id' | 'name' | 'sign'>): string =>
+  sign === undefined ? name : id;
 
 /** `12:40 AM`, by the clock and place of the computer that prints it. */
 export const clockTime = (ms: number): string =>
@@ -8,9 +15,9 @@ export const clockTime = (ms: number): string =>
 /** What a ferret is told when it asked. */
 export function askTold(answer: AskAnswer): string {
   if (answer.kind === 'refused') return answer.sentence;
-  const { name } = answer.worker;
+  const name = calledOf(answer.worker);
   return answer.kind === 'may'
-    ? `You may run commands on ${name} until ${clockTime(answer.until)}. fy remote run ${name} -- <command>`
+    ? `You may run commands on ${name} until ${clockTime(answer.until)}. fy remote run ${typedFor(answer.worker)} -- <command>`
     : `The owner is asked whether you may run commands on ${name}. You are told when they have answered: go on with other work, or end your turn.`;
 }
 

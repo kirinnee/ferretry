@@ -1,8 +1,9 @@
 import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import {
-  REACHES_MAX,
+  isReachesLine,
+  REACHES_REFUSED,
   readYesKey,
   type SignedWords,
   signedChallenge,
@@ -20,8 +21,8 @@ import { KeyFileError, WORKER_BIN } from '../key-file.ts';
  * WHOSE YES THIS WORKER TAKES, and the check of it. The worker asks nobody for this: it has the public half of the owner's passkey, from
  * the line the owner ran here, and lets commands in on nothing else.
  *
- * Keys that root put in {@link SYSTEM_DIRECTORY} are the only ones that count when there are any. Otherwise they are the user's own
- * file, which a command this worker once ran could rewrite; docs/remotes.md says so, and what ends it (a second user).
+ * ROOT'S FILE in {@link SYSTEM_DIRECTORY}, ONCE IT IS THERE, COUNTS ALONE, ALSO WHEN IT IS EMPTY: what root closed is closed. Without one it is
+ * the user's own file, which a command this worker once ran could rewrite; docs/remotes.md says so, and what ends it (a second user).
  */
 
 const SYSTEM_DIRECTORY = `/etc/${WORKER_BIN}`;
@@ -42,7 +43,7 @@ const KeptReachesShape = z.strictObject({
   name: z.string(),
   user: z.string(),
   before: z.string(),
-  reaches: z.string().max(REACHES_MAX),
+  reaches: z.string().refine(isReachesLine),
   proof: ProofShape,
 });
 
@@ -66,17 +67,38 @@ export interface KeyPlaces {
   /** The worker's own directory. */
   readonly directory: string;
   readonly system?: string;
+  /** Who runs this. */
   readonly uid?: number | undefined;
+  /** Whose file in the system's place counts. */
+  readonly root?: number;
 }
 
+/** Root's file, when it is there. */
+const rootsKeys = ({ system = SYSTEM_DIRECTORY, root = 0 }: KeyPlaces): readonly YesKey[] | undefined =>
+  keysIn(join(system, KEYS_FILE), root);
+
 /** The keys whose yes counts here, read afresh: one taken away counts no more from that moment. */
-export function yesKeys({
-  directory,
-  system = SYSTEM_DIRECTORY,
-  uid = process.getuid?.(),
-}: KeyPlaces): readonly YesKey[] {
-  const fromRoot = keysIn(join(system, KEYS_FILE), 0);
-  return fromRoot !== undefined && fromRoot.length > 0 ? fromRoot : (keysIn(join(directory, KEYS_FILE), uid) ?? []);
+export function yesKeys(places: KeyPlaces): readonly YesKey[] {
+  const { directory, uid = process.getuid?.() } = places;
+  return rootsKeys(places) ?? keysIn(join(directory, KEYS_FILE), uid) ?? [];
+}
+
+/** The file this user changes. Refused beside root's file: a change of the user's own would be said to count, and would not. */
+export function keysToChange(places: KeyPlaces, line: string): { readonly path: string; readonly asRoot: boolean } {
+  const { directory, system = SYSTEM_DIRECTORY, uid = process.getuid?.(), root = 0 } = places;
+  const roots = join(system, KEYS_FILE);
+  if (uid === root) return { path: roots, asRoot: true };
+  if (rootsKeys(places) !== undefined)
+    throw new KeyFileError(
+      `Only root says whose yes counts on this computer (${roots}). Nothing was changed. Run it with sudo: sudo ${WORKER_BIN} yes-from ${line}`,
+    );
+  return { path: join(directory, KEYS_FILE), asRoot: false };
+}
+
+/** The keys are public; only who may WRITE them matters, and the system's file must be readable by the worker's user. */
+function writeKeys(path: string, keys: readonly YesKey[], asRoot: boolean): void {
+  mkdirSync(dirname(path), { recursive: true, mode: asRoot ? 0o755 : 0o700 });
+  writeWhole(path, keys.map(one => `${yesKeyText(one)}\n`).join(''), asRoot ? 0o644 : 0o600);
 }
 
 function writeWhole(path: string, text: string, mode: number): void {
@@ -88,35 +110,33 @@ function writeWhole(path: string, text: string, mode: number): void {
 }
 
 /** Adds a key. Run by root it goes to the system's place, where no command of this worker can reach it. Answers the file. */
-export function addYesKey(
-  key: YesKey,
-  { directory, system = SYSTEM_DIRECTORY, uid = process.getuid?.() }: KeyPlaces,
-): string {
-  const place = uid === 0 ? system : directory;
-  const path = join(place, KEYS_FILE);
-  const known = keysIn(path, uid) ?? [];
+export function addYesKey(key: YesKey, places: KeyPlaces): string {
   const text = yesKeyText(key);
+  const { path, asRoot } = keysToChange(places, text);
+  const known = keysIn(path, places.uid ?? process.getuid?.()) ?? [];
   if (known.some(one => yesKeyText(one) === text)) return path;
   if (known.length >= YES_KEYS_MAX)
     throw new KeyFileError(
       `${YES_KEYS_MAX} passkeys can say yes here already. Take them away first: ${WORKER_BIN} yes-from --remove.`,
     );
-  // The keys are public; only who may WRITE them matters, and the system's file must be readable by the worker's user.
-  mkdirSync(place, { recursive: true, mode: uid === 0 ? 0o755 : 0o700 });
-  writeWhole(path, [...known, key].map(one => `${yesKeyText(one)}\n`).join(''), uid === 0 ? 0o644 : 0o600);
+  writeKeys(path, [...known, key], asRoot);
   return path;
 }
 
-/** Takes every key away: nobody's yes counts here until a new line is run. Answers the file, or `undefined` when there was none. */
-export function removeYesKeys({
-  directory,
-  system = SYSTEM_DIRECTORY,
-  uid = process.getuid?.(),
-}: KeyPlaces): string | undefined {
-  const path = join(uid === 0 ? system : directory, KEYS_FILE);
-  if (keysIn(path, uid) === undefined) return undefined;
+/** Takes every key away: nobody's yes counts here until a new line is run. Answers what a person is told. Root's file stays, empty, and so decides. */
+export function removeYesKeys(places: KeyPlaces): string {
+  const { path, asRoot } = keysToChange(places, '--remove');
+  if (asRoot) {
+    writeKeys(path, [], true);
+    return [
+      "Nobody's yes counts on this computer now, and what ran on one ends.",
+      `${path} stays, empty: from now on only a line that is run with sudo counts here.`,
+      `To let each user's own file count again: sudo rm ${path}`,
+    ].join('\n');
+  }
+  if (keysIn(path, places.uid ?? process.getuid?.()) === undefined) return 'Nobody could say yes here.';
   rmSync(path, { force: true });
-  return path;
+  return `Taken back: ${path} is gone, and what ran on such a yes ends now.`;
 }
 
 export interface OwnersYesPorts {
@@ -211,6 +231,7 @@ export class OwnersYes {
 
   /** Keeps a new line of words, with its signature. */
   async change(press: string, next: string, proof: YesProof): Promise<Verdict<object>> {
+    if (!isReachesLine(next)) return { ok: false, sentence: REACHES_REFUSED };
     const number = this.#take(press);
     if (number === undefined) return { ok: false, sentence: NUMBER_GONE };
     const before = await this.reaches();

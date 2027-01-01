@@ -124,11 +124,25 @@ export function commandWorker() {
   });
   const link = () => {
     const [daemonEnd, workerEnd] = pipePair();
+    // A link that takes nothing for a while, as a slow one does.
+    const wakes = new Set<() => void>();
+    const goes = { shut: false, write: workerEnd.write };
+    Object.assign(workerEnd, {
+      write: (bytes: Uint8Array) => (goes.shut ? 0 : goes.write(bytes)),
+      onWritable: (heard: () => void) => {
+        wakes.add(heard);
+        return () => wakes.delete(heard);
+      },
+    });
+    const hold = (shut: boolean): void => {
+      goes.shut = shut;
+      if (!shut) for (const wake of [...wakes]) wake();
+    };
     const heard: CommandWorkerFrame[] = [];
     const frames = new FrameLink<CommandWorkerFrame, CommandHostFrame>(daemonEnd, CommandWorkerFrameSchema);
     frames.onFrame(frame => heard.push(frame));
     const stop = server.serve(workerEnd);
-    return { heard, raw: daemonEnd as ByteLink, tell: (frame: CommandHostFrame) => frames.send(frame), stop };
+    return { heard, hold, raw: daemonEnd as ByteLink, tell: (frame: CommandHostFrame) => frames.send(frame), stop };
   };
   /** Moves both clocks (or one) and lets what was due run. */
   const pass = async (ms: number, which: 'both' | 'wall' = 'both') => {

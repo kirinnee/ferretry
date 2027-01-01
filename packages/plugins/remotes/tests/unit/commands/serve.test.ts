@@ -178,6 +178,53 @@ describe('the worker’s end of the commands', () => {
     expect(link.heard.at(-1)).toMatchObject({ t: 'refused', ch: 20, sentence: expect.stringContaining('zero byte') });
   });
 
+  const PRINTED = 1_600_000;
+  const printed = (frames: readonly { t: string }[]): number =>
+    frames.reduce(
+      (sum, frame) => sum + (frame.t === 'out' ? Buffer.from((frame as { b64: string }).b64, 'base64').length : 0),
+      0,
+    );
+
+  test('a slow link loses nothing: the end is told when all that was printed is on its way', async () => {
+    const { link, started, pass } = await allowed();
+    link.tell(runFrame());
+    await settle();
+    link.hold(true);
+    started[0]?.say(1, new Uint8Array(PRINTED));
+    started[0]?.exit({ code: 0 });
+    for (let second = 0; second < 30; second += 1) await pass(1_000);
+    expect(link.heard.some(frame => frame.t === 'ended')).toBe(false);
+    link.hold(false);
+    for (let second = 0; second < 3; second += 1) await pass(1_000);
+    expect(printed(link.heard)).toBe(PRINTED);
+    expect(link.heard.at(-1)).toMatchObject({ t: 'ended', code: 0, dropped: 0 });
+  });
+
+  test.each([
+    ['stopped', { t: 'stop', ch: 1 }],
+    ['ended with its yes', { t: 'over', ferret: 'f1' }],
+  ] as const)(
+    'a command that was %s is not waited for on a slow link: what is not sent any more is counted',
+    async (_how, told) => {
+      const { link, started, pass } = await allowed();
+      link.tell(runFrame());
+      await settle();
+      link.hold(true);
+      started[0]?.say(1, new Uint8Array(PRINTED));
+      await settle();
+      link.tell(told);
+      await settle();
+      // No second is waited for: the next look at the link is enough.
+      await pass(20);
+      link.hold(false);
+      await settle();
+      const end = link.heard.at(-1) as { t: string; dropped: number };
+      expect(end.t).toBe('ended');
+      expect(end.dropped).toBeGreaterThan(0);
+      expect(printed(link.heard) + end.dropped).toBe(PRINTED);
+    },
+  );
+
   test('bytes that are no frame of this lane end it', async () => {
     const { link, server } = await allowed();
     link.tell(runFrame());
