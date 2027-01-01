@@ -677,6 +677,18 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
     expect(queries).toHaveLength(1);
   });
 
+  test('the last kept row, written again behind a new one, stands there once, also when the live rows have come', async () => {
+    const { history, answers } = asked();
+    history.accept(kept(['a', 'b']));
+    const again = { ...row('b'), version: { epoch: 1, seq: 'd'.charCodeAt(0) } };
+    await answers[0]?.give({ ...page([]), rows: [row('c'), again, row('e')] });
+    expect(drawn(history)).toEqual(['a', 'b', 'c', 'e']);
+    const rows = [row('a'), row('b'), row('c'), row('e')];
+    history.accept({ ...live(['e']), value: JsonValueSchema.parse(rows) });
+    expect(drawn(history)).toEqual(['a', 'b', 'c', 'e']);
+    expect(history.get().holes.size).toBe(0);
+  });
+
   test('a chat with nothing new stays as it was, by one ask', async () => {
     const { history, queries, answers } = asked();
     history.accept(kept(['a', 'b']));
