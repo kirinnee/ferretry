@@ -6,8 +6,8 @@ describe('conversation manifest', () => {
   test('declares every route of the conversation mounts, each with a full descriptor', () => {
     // Today's 38, the composer's reference menus (lead decision Q6), and the ferret's hypermedia switch
     // (GET /v1/ferrets/:ferretId/hypermedia) as the 40th, less the twelve send, queue and composer routes the Mailbox serves,
-    // plus the fork and current log-row reads, minus the exclusive old page route.
-    expect(routes).toHaveLength(36);
+    // plus the fork and current log-row reads, minus the exclusive old page route and the three that saved a drawn picture.
+    expect(routes).toHaveLength(33);
     expect(manifest.actions.sockets).toHaveLength(1);
     for (const route of routes) {
       expect(['operator', 'authenticated']).toContain(route.minimum);

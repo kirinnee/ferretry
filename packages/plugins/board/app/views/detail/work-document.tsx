@@ -39,10 +39,11 @@ import {
 import { formatTaskRef, letterForLetter } from '../../../contract/index.ts';
 import type { DocPlace } from '../../hooks/use-doc-place.ts';
 import { useEndSeen } from '../../hooks/use-end-seen.ts';
+import { useFootOver } from '../../hooks/use-foot-over.ts';
 import { knownLink, pageOfLink, readingOrder } from '../../lib/doc-pages.ts';
 import type { PagePictures } from '../../hooks/use-page-pictures.ts';
 import { Prose } from './board-detail-sections.tsx';
-import { NO_PICTURES, PageBody } from './page-body.tsx';
+import { PageBody } from './page-body.tsx';
 import { ChangedLines } from './changed-lines.tsx';
 import { PageList } from './page-list.tsx';
 import { RunningTitle } from './running-title.tsx';
@@ -233,6 +234,7 @@ export function WorkDocument({
   }, []);
   const end = useRef<HTMLSpanElement>(null);
   const buttons = useRef<HTMLDivElement>(null);
+  useFootOver(buttons, actions !== undefined);
   const surface = useReferenceSurface();
   const opening = useRef(go);
   opening.current = go;
@@ -410,7 +412,7 @@ export function WorkDocument({
                     Reading {plainWords(shown.title)}…
                   </p>
                 ) : pageHref === undefined && !inParts ? (
-                  <Prose docKey={docKey} text={written} {...(terms === undefined ? {} : { terms })} />
+                  <Prose by="ferret" docKey={docKey} text={written} {...(terms === undefined ? {} : { terms })} />
                 ) : (
                   // A page is a document of its own, not a message: read like a file (no limits of a chat message, its relative links kept).
                   <ReferenceSurfaceProvider surface={linked}>
@@ -425,13 +427,14 @@ export function WorkDocument({
                             setStands(now.whole ? docKey : null);
                             setLost({ of: docKey, pictures: { missing: now.missing, broken: now.broken } });
                           }}
-                          pictures={pictures ?? NO_PICTURES}
+                          pictures={pictures}
                           terms={terms}
                           waits={state === 'waits' || pictures === undefined}
                         />
                       ) : (
                         looked(
                           <WorkProse
+                            by="ferret"
                             className="fy-seg"
                             docKey={docKey}
                             fileKey={`page:${docKey}`}

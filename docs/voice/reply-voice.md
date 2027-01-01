@@ -306,8 +306,8 @@ are for the eyes are **described** and left on screen.
 
 **It walks the screen's own tree.** The reply is parsed by `remark-parse` + `remark-gfm` — the same pair `components/markdown.tsx`
 draws from — so what the screen shows as code, a table, a quote or a diagram is what the voice describes, **at every depth**: a
-`~~~fy-render` block inside a quote says its `alt`, and four-space-indented code, or a fence inside a list item, is "Code block, N
-lines" — never read. A fence is a diagram exactly when the renderer says so (`fy-render` and nothing after the language).
+part (`~~~graph`) inside a quote is said by its kind and title, and four-space-indented code, or a fence inside a list item, is "Code block, N
+lines" — never read. A fence is a diagram exactly when the renderer says so (`opensDrawnFence` in `packages/std/drawn-parts.ts`).
 
 | In the reply                          | Said as                                                                                                                                     |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -318,7 +318,7 @@ lines" — never read. A fence is a diagram exactly when the renderer says so (`
 | Inline code                           | Short word-like code is read ("use dictation"); a path as its file name; a hash or UUID as "a commit" / "an ID"; otherwise "a code snippet" |
 | Code block (fenced or indented)       | "Code block, 14 lines of TypeScript. It's on screen." — never the code                                                                      |
 | Table                                 | "A table with 4 rows. Columns: name, status, cost."                                                                                         |
-| `fy-render` block                     | Its required `alt`: "A diagram: login flow from browser to daemon." (a broken block is a code block)                                        |
+| A part (`graph`, `chart`, `video`, …) | Its kind and its title: "A graph: Who waters what." A part with no title says its kind                                                      |
 | Image                                 | "An image: {alt}"                                                                                                                           |
 | `@file`, `:agent`, `&F12`, `^A3`      | "file.ts", "ferret dev", "task F12", "agenda item A3" — the one reference grammar, not a second one                                         |
 | Commit hashes, UUIDs                  | "a commit", "an ID"; numbers and versions ("4.277.0") are read as they are                                                                  |

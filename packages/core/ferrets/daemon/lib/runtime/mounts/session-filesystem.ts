@@ -427,7 +427,7 @@ export async function readFileAsPerson(
 }
 
 /**
- * ONE FILE OF THE FERRET'S MEDIA FOLDER, AS RAW BYTES, IN PIECES (`docs/fy-render.md` rule 11, `docs/grants.md`).
+ * ONE FILE OF THE FERRET'S MEDIA FOLDER, AS RAW BYTES, IN PIECES (`docs/hypermedia.md`, `docs/grants.md`).
  *
  * The read is `fs/file?scope=media`'s — the media folder's own pinned walk, the same gates, the same agent fence, the
  * same `filesystem` _use_ grant — with a cap of {@link MAX_MEDIA_BYTES} instead of one mebibyte and the bytes sent as

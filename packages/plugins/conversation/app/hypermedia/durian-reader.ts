@@ -365,7 +365,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     if (message.kind === 'read')
       finish({
         kind: 'rich',
-        read: { doc: message.doc, drawable: new Map(message.drawable) },
+        read: { doc: message.doc },
         source: current.source,
         prefix: idPrefixOf(current.source),
       });

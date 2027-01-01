@@ -2,6 +2,7 @@
  * A DESIGN'S FOLDER, READ (pure): the pages (`<id>.md`), what they are called, their order and groups (`pages.yaml`, which may be left out), and
  * the pictures they show. Every fault is named with its file and line, all of them in one answer: a ferret mends the folder once, not ten times.
  */
+import { oldDrawingsLine } from '@ferretry/std/drawn-parts';
 import { readConfigText } from '@ferretry/std/yaml';
 import { z } from 'zod';
 import {
@@ -196,6 +197,8 @@ export const readDesignFolder = (
       if (text.trim() === '') faults.push(`${path}: the page is empty`);
       if (bytes > LONG_PAGE_BYTES)
         warnings.push(`${path}: ${String(Math.ceil(bytes / 1024))} KB is long for one page: two are easier to read`);
+      const old = oldDrawingsLine([text]);
+      if (old !== undefined) warnings.push(`${path}: ${old}`);
       found.set(id, { file: path, lines: wordLines(text), text });
     }
   }

@@ -355,7 +355,14 @@ function ReadyTopic({
       </section>
       {/* The one shared control (also on the ask page), after everything above it so its arrival moves nothing. Keyed on the topic's
           etag: it moves on EVERY rewrite (a status tab alone too), so the control looks again and a diff already open closes. */}
-      <ChangesSince compare={diffBlocks} id={id} reads={versions} subject={`topic:${id}`} version={topic.etag} />
+      <ChangesSince
+        by="ferret"
+        compare={diffBlocks}
+        id={id}
+        reads={versions}
+        subject={`topic:${id}`}
+        version={topic.etag}
+      />
     </TopicFrame>
   );
 }

@@ -14,12 +14,13 @@ import {
 import { ReferencesPart } from 'durian-markdown/react/parts';
 import { heavyOnTap } from '../features/tap-to-load/tap-to-load.tsx';
 import { HypermediaHeading } from './demoted-heading.tsx';
-import { FY_RENDER_COMPONENT_BLOCK, FY_RENDER_SLOTS } from './fy-render-host.tsx';
 import { HELD_COMPONENT_BLOCKS } from './held-fences.tsx';
+import { INTERACTIVE_COMPONENT_BLOCK } from './interactive-part.tsx';
 import { LateAnimation, LateChart, LateDiagram, LatePart } from './late-part.tsx';
 import { HumanSegment, UndrawnPart, withLlmText } from './llm-text.tsx';
 import { MERGE_CARD_COMPONENT_BLOCK } from './merge-card-block.tsx';
-import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
+import { HYPERMEDIA_SLOTS } from './slots.tsx';
+import { TASK_BOX_COMPONENT_BLOCK } from './task-box-block.tsx';
 
 /**
  * THE PARTS A MESSAGE DRAWS, and the policy each one is drawn under (r12 H4). `durian-markdown/react/strict` is the
@@ -36,10 +37,11 @@ import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
  *   animation                                         Durian's own, in a chunk of its own (`late-animation.tsx`), drawn near the screen and
  *                                                     while the page has time for it (`drawing-room.ts`); one its engine refuses is
  *                                                     the code it is.
- *   mermaid                                           OURS, a host block (`mermaid-slot.tsx`): Durian has no such part since 0.7.0.
+ *   interactive                                       ours, a host block (`interactive-part.tsx`): the one part whose author's code runs, in a frame of its
+ *                                                     own; the code it is in a stranger's text and in what a person typed.
  *   references                                        Durian's own list, only where the text cites it (`contract/cited-references.ts`).
  *   the words of `DRAWN_PART_WORDS`                   Durian's own, in a chunk they share (`late-part.tsx`), where the fence reads as
- *   (`contract/durian-fences.ts`)                     the part with no mistake; else the code block it is.
+ *   (`@ferretry/std/drawn-parts`)                     the part with no mistake; else the code block it is.
  *   state, class, er                                  Durian's own, in a chunk of their own (`late-diagram.tsx`), drawn near the screen and while
  *                                                     the page has time for it; one that cannot be laid out is the code it is.
  *   codewalk                                          NOT drawn: its notes are set as HTML (`src/ui/parts.tsx`), which a
@@ -108,16 +110,16 @@ export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   codewalk: UndrawnPart,
 };
 
-/** The host blocks a message is drawn with: `fy-render`, mermaid, and the parts held as code. Module-level: Durian keys its settings on the identity of this array. */
+/** The host blocks a message is drawn with: the interactive part, a card for a pull request, a live task, and the parts held as code. Module-level: Durian keys its settings on the identity of this array. */
 export const HYPERMEDIA_COMPONENT_BLOCKS = [
-  FY_RENDER_COMPONENT_BLOCK,
+  INTERACTIVE_COMPONENT_BLOCK,
   MERGE_CARD_COMPONENT_BLOCK,
-  MERMAID_COMPONENT_BLOCK,
+  TASK_BOX_COMPONENT_BLOCK,
   ...HELD_COMPONENT_BLOCKS,
 ] as const;
 
-/** The slots a message is drawn with: the `fy-render` ones, plus the heading. Module-level, like every slot object (Durian keys its settings on the identity of this and `HYPERMEDIA_PARTS`). */
+/** The slots a message is drawn with: ours, plus the heading. Module-level, like every slot object (Durian keys its settings on the identity of this and `HYPERMEDIA_PARTS`). */
 export const HYPERMEDIA_PART_SLOTS: Slots = {
-  ...FY_RENDER_SLOTS,
+  ...HYPERMEDIA_SLOTS,
   Heading: HypermediaHeading,
 };

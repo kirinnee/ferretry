@@ -1,5 +1,5 @@
 /**
- * A THREE-MEGABYTE CLIP PLAYS, AND SEEKS, IN A REAL BROWSER (docs/fy-render.md rule 11).
+ * A THREE-MEGABYTE CLIP PLAYS, AND SEEKS, IN A REAL BROWSER (docs/hypermedia.md, "A file of a ferret's own").
  *
  * One phone, light: a 3 MiB recording shows a player (not the row), is read in Range requests, plays, and SEEKS; no console error
  * and nothing scrolls sideways. (The video case needs the ffmpeg Playwright ships, which the test servers do not have: it returned
@@ -168,15 +168,19 @@ const open = async (
   return { tab, close: async () => await context.close() };
 };
 
-/** Waits for the player (or the row) the block settles on. */
-const settled = async (tab: Page): Promise<'player' | 'row'> => {
-  await tab.waitForSelector(
-    '[data-fy-render-media="audio"], [data-fy-render-media="video"], [data-fy-render-fallback]',
+/** The player's own element, once it holds the file: a file this size is asked for when the reader presses Play, and never before. */
+const settled = async (tab: Page): Promise<void> => {
+  const play = tab.locator('.dh-doc [data-dh-slot="play"]').first();
+  await play.waitFor({ timeout: 30_000 });
+  expect(requests).toEqual([]);
+  await play.click();
+  await tab.waitForFunction(
+    () => (document.querySelector('.dh-doc audio') as HTMLAudioElement | null)?.src.startsWith('blob:'),
+    null,
     {
       timeout: 30_000,
     },
   );
-  return (await tab.$('[data-fy-render-fallback]')) === null ? 'player' : 'row';
 };
 
 /** Loads the player's whole file, seeks, plays, and reports what the browser did. */
@@ -188,20 +192,27 @@ const playAndSeek = async (tab: Page, selector: string) =>
         const timer = setTimeout(() => reject(new Error(`no ${name} within ${ms} ms`)), ms);
         media.addEventListener(name, () => (clearTimeout(timer), resolve()), { once: true });
       });
+    /** Where it is once it has played on by more than 0.3 s: by its own place, never by our clock, for a busy machine starts it late. */
+    const playedOn = async (from: number, ms = 20_000): Promise<number> => {
+      for (const end = performance.now() + ms; media.currentTime <= from + 0.3 && performance.now() < end; )
+        await new Promise(resolve => setTimeout(resolve, 50));
+      return media.currentTime;
+    };
     if (media.readyState < 1) await once('loadedmetadata');
     const duration = media.duration;
     const target = Math.floor(duration / 2);
     media.muted = true;
     await media.play();
     const startedAt = media.currentTime;
-    await new Promise(resolve => setTimeout(resolve, 600));
-    const advanced = media.currentTime - startedAt;
+    const advanced = (await playedOn(startedAt)) - startedAt;
+    // Seeked while it stands: a busy machine reads the place late, and a recording that plays has gone on by then.
+    media.pause();
     const seeked = once('seeked');
     media.currentTime = target;
     await seeked;
     const landed = media.currentTime;
-    await new Promise(resolve => setTimeout(resolve, 600));
-    const after = media.currentTime;
+    await media.play();
+    const after = await playedOn(landed);
     const seekable = media.seekable.length > 0 ? media.seekable.end(media.seekable.length - 1) : 0;
     media.pause();
     return { advanced, after, duration, error: media.error?.code ?? null, landed, seekable, target };
@@ -216,8 +227,8 @@ describe('a media file over the JSON read, in a real browser', () => {
     tab.on('pageerror', error => errors.push(error.message));
     try {
       expect(files.get('song.wav')?.byteLength).toBeGreaterThanOrEqual(THREE_MIB);
-      expect(await settled(tab)).toBe('player');
-      const read = await playAndSeek(tab, '[data-fy-render-media="audio"]');
+      await settled(tab);
+      const read = await playAndSeek(tab, '.dh-doc audio');
       expect(read.error).toBeNull();
       expect(read.duration).toBeGreaterThan(90);
       expect(read.advanced).toBeGreaterThan(0.3);

@@ -28,6 +28,7 @@ import { err, ok } from '@ferretry/std';
 import { CONVERSATION_STATE, ConversationPort, QUEUE_BLOB_STATE } from '../../../contract/index.ts';
 import { ClientConversationGateway } from '../../../cli/lib/gateway.ts';
 import daemon from '../../../daemon/index.ts';
+import { OldDrawings } from '../../../daemon/turns/lib/old-drawings.ts';
 import { StateSendLedger } from '../../../daemon/delivery/adapters/index.ts';
 import { StateQueueStore } from '../../../daemon/queue/adapters/index.ts';
 import { askDeliveryOf } from '../../../daemon/delivery/adapters/ask-delivery.ts';
@@ -37,6 +38,8 @@ import { toldBeside } from '../../../../../core/asks/daemon/lib/topics/standing-
 import { asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
 import {
   AGENDA_NOTES,
+  DRAWING_NOTES,
+  carriedNoteId,
   parseHandoffPointer,
   queuedPayloadInstruction,
   turnInstruction,
@@ -381,6 +384,39 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
         await w.api().send(F1, { kind: 'agenda', delivery: 'with-next' }, { message: AGENDA_NOTES.off, sendId: 'm4' }),
         'nobody else may leave one',
       ).toMatchObject({ ok: false });
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('the line about old drawings goes once, beside a switch of another part, and never a second time, by a program that started again either', async () => {
+    const w = await conversation();
+    try {
+      const note = () =>
+        w
+          .agenda()
+          .send(
+            F1,
+            { kind: 'agenda', delivery: 'with-next' },
+            { message: DRAWING_NOTES.old, sendId: carriedNoteId('old-drawings', F1) },
+          );
+      // Each is what a program that just started holds: it remembers nothing of the one before it.
+      const started = () =>
+        new OldDrawings({
+          tail: async () => [{ kind: 'message', role: 'assistant', text: '```mermaid\nA-->B\n```' }],
+          leave: async () => (await note()).ok,
+          warn: words => expect(words).toBe(''),
+        });
+      await started().look(F1);
+      await w.agenda().send(F1, { kind: 'agenda', delivery: 'with-next' }, { message: AGENDA_NOTES.off, sendId: 'm1' });
+      const typed = () => w.ferrets.documents.map(entry => entry.document).join('\n');
+      await w.api().send(F1, { kind: 'owner' }, { message: 'the next one', sendId: 'next' });
+      expect(typed()).toContain(DRAWING_NOTES.old);
+      expect(typed()).toContain(AGENDA_NOTES.off);
+      expect(await note(), 'left again').toMatchObject({ ok: true });
+      await started().look(F1);
+      await w.api().send(F1, { kind: 'owner' }, { message: 'one more', sendId: 'more' });
+      expect(typed().split(DRAWING_NOTES.old)).toHaveLength(2);
     } finally {
       await w.host.stop();
     }

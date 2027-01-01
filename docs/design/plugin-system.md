@@ -28,7 +28,8 @@ schedule problem and not a design gap — `fy-render` already ran the experiment
 the result.**
 
 `docs/fy-render.md:588-604` is the measurement, and it is the single most important input to this
-document:
+document (that page went with the blocks it described: `git show 42de43b030:docs/fy-render.md`; what an
+author's script can still do in a frame stands in [hypermedia.md](../hypermedia.md#what-the-frame-does-not-close)):
 
 > Three independent probes established that a browser-only boundary does not exist: in the required
 > opaque-origin `sandbox="allow-scripts"` frame, hostile script performed a real self-navigation that
