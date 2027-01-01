@@ -85,6 +85,7 @@ const HealthEnvelopeSchema = z.object({
 });
 
 export const INVENTORY_ROUTE = 'GET /v1/plugins';
+const EARLY_ROUTE = 'GET /v1/ferrets/:ferretId/conversation-rows';
 export const HEALTH_ROUTE = 'GET /v1/health';
 /** Gate's grants read (`GET /v1/grants`): authenticated, not capability-gated, behind the unlock. */
 const GRANTS_PATH = '/v1/grants';
@@ -1233,7 +1234,23 @@ export class DaemonClient {
     // Every write, a background one too: its sender knows that it failed and tries again (the chat's outbox), and one that hung
     // could not be taken back. And a read a person pressed for.
     const atOnce = requestOrigin(method) !== 'background' || (!background && init.quiet === false);
+    const ahead =
+      route === EARLY_ROUTE && !this.#earlyOver && this.#provisional && this.#inventory !== undefined && !this.#stopped && !this.#refused
+        ? this.#transport.request({
+            method,
+            path: fillPath(path, init.params),
+            ...(init.query === undefined ? {} : { query: init.query }),
+            ...(headers === undefined ? {} : { headers }),
+            ...(init.signal === undefined ? {} : { signal: init.signal }),
+          })
+        : undefined;
+    if (ahead !== undefined) {
+      this.#earlyOver = true;
+      performance.mark('fy-early-asked');
+      void ahead.then(() => performance.mark('fy-early-answered'), () => undefined);
+    }
     await this.#admit(caller, owner, route, init.introduces, atOnce, background && !atOnce);
+    let first = ahead;
     // The outbox tries again by its own clock, up to once a second: a dial each time would spend the relay's count for this page.
     if (atOnce && background && this.#away)
       throw new DaemonCallError(0, CARRIER_OUTAGE_CODE, CARRIER_OUTAGE_SENTENCE, undefined, true, undefined, 'unsent');
@@ -1266,8 +1283,17 @@ export class DaemonClient {
     const key = unasked ? backoffKey(request) : undefined;
     const held = key === undefined ? undefined : this.#backoff.held(key);
     if (held !== undefined) return held;
-    const send = (): Promise<TransportAnswer> =>
-      read && !pressed ? this.#places.run(route, () => this.#sent(request), init.signal) : this.#sent(request);
+    const send = async (): Promise<TransportAnswer> => {
+      const held = first;
+      first = undefined;
+      if (held !== undefined) {
+        const answer = await held.catch(() => undefined);
+        if (answer !== undefined) return await this.#sent(request, Promise.resolve(answer));
+      }
+      return read && !pressed
+        ? await this.#places.run(route, () => this.#sent(request), init.signal)
+        : await this.#sent(request);
+    };
     const exempt = this.#surfaces.some(surface =>
       surface.manifest.actions?.routes?.some(def => def.key === route && def.unlockExempt === true),
     );
@@ -1350,7 +1376,11 @@ export class DaemonClient {
   }
 
   /** One request, its answer told to the grants cache under the generation it was sent in. */
-  async #sent(request: Parameters<DaemonTransport['request']>[0]): Promise<TransportAnswer> {
+  #earlyOver = false;
+  async #sent(
+    request: Parameters<DaemonTransport['request']>[0],
+    early?: Promise<TransportAnswer>,
+  ): Promise<TransportAnswer> {
     // Once this machine has refused this device (`4403`) nothing more is dialled on this client: a call that captured
     // the client before the refusal gets the same answer without asking the daemon again.
     if (this.#refused) throw deviceRefused();
@@ -1358,7 +1388,7 @@ export class DaemonClient {
     let answer: TransportAnswer;
     let asked: Promise<TransportAnswer> | undefined;
     try {
-      asked = this.#transport.request(request);
+      asked = early ?? this.#transport.request(request);
       this.#underway.add(asked);
       answer = await asked;
     } catch (error) {
