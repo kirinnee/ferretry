@@ -319,7 +319,8 @@ describe('what ends it', () => {
 
   test('the owner, and the ferret is told', async () => {
     const given = await ended(({ access, host }) => access.endFor(OFFICE, WILLOW, host));
-    expect(given.over).toEqual([`${OFFICE} ${WILLOW}`]);
+    // At once, and again when the paper goes.
+    expect(given.over).toEqual([`${OFFICE} ${WILLOW}`, `${OFFICE} ${WILLOW}`]);
     expect(given.told).toMatchObject([{ ferret: WILLOW, text: expect.stringContaining('The owner ended it.') }]);
     expect(given.security.at(-1)).toMatchObject({
       event: 'worker.commands-ended',
@@ -357,8 +358,42 @@ describe('what ends it', () => {
     say();
     expect(await ending).toBe(true);
     expect(await answered).toMatchObject({ kind: 'allowed' });
-    expect(given.over).toEqual([`${OFFICE} ${WILLOW}`]);
+    expect(given.over).toEqual([`${OFFICE} ${WILLOW}`, `${OFFICE} ${WILLOW}`]);
     expect((await given.run(OTHER)).answer).toMatchObject({ kind: 'running' });
+  });
+
+  test('a command that started while End waited its turn ends with it, also when the first word found no link', async () => {
+    const given = await started();
+    await given.allow();
+    const { say, answered } = await slowYes(given, OTHER);
+    const ending = given.access.endFor(OFFICE, WILLOW, given.host);
+    // The computer links again and asks who may still run here: the paper still names this one.
+    expect(given.grantsOn(OFFICE)).toContain(WILLOW);
+    const between = given.run();
+    await settle();
+    expect(given.sent).toHaveLength(1);
+    const before = given.over.length;
+    say();
+    expect(await ending).toBe(true);
+    await answered;
+    expect(given.over.slice(before)).toEqual([`${OFFICE} ${WILLOW}`]);
+    expect(given.grantsOn(OFFICE)).not.toContain(WILLOW);
+    given.sent[0]?.end({ kind: 'ended', code: null, signal: 'SIGTERM', dropped: 0 });
+    await between;
+    await settle();
+    expect(given.access.runs.all()[0]?.end).toMatchObject({ because: 'The owner ended it.' });
+  });
+
+  test('a second yes whose answer was lost after End is ended too: the worker may hold it', async () => {
+    const given = await started();
+    await given.allow();
+    const { say, answered } = await slowYes(given);
+    const ending = given.access.endFor(OFFICE, WILLOW, given.host);
+    given.state.yes = { kind: 'lost', sentence: 'No answer came.' };
+    say();
+    expect(await answered).toMatchObject({ kind: 'refused' });
+    expect(await ending).toBe(true);
+    expect(given.over).toEqual([`${OFFICE} ${WILLOW}`, `${OFFICE} ${WILLOW}`]);
   });
 
   test('End, pressed while a second yes for the same ferret is on its way, ends that one too', async () => {
