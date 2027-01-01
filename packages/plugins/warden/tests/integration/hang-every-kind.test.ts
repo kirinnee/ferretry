@@ -28,7 +28,7 @@ const SCREENS = {
 type Kind = keyof typeof SCREENS;
 const SAYS: Readonly<Record<Kind, string>> = {
   frozen: 'does not answer',
-  command: 'is stuck in a command',
+  command: 'has written nothing for a long while, and a command it started is still running',
   thinking: 'has been thinking for a long while',
 };
 
