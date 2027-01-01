@@ -4,7 +4,7 @@ import { ASKER, HELPER, MODELS, OTHER, topLevelWorld } from './support/top-level
 
 /**
  * A question for a top-level ferret that waits (docs/pack-mode.md), through the real `fy` on a real daemon: what it asks for changes, or the ferret that
- * asked ends. The daemon looks at its waiting questions every second here, not every thirty. The rest is in `top-level-start-real-daemon.test.ts`.
+ * asked ends. The daemon looks at its waiting questions every three seconds here, not every thirty. The rest is in `top-level-start-real-daemon.test.ts`.
  */
 setDefaultTimeout(240_000);
 
