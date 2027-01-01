@@ -4,15 +4,14 @@
  *
  * One total on top (each login that tells us counts the same), one bar for each type of plan, one row for each login. It reads once
  * when the page opens, after a person's press of "Check now", when the computer says a login changed, and when the list it holds is
- * {@link LIST_OLD_MS} old while the page is open: no new route, nothing stored. Nothing is added
+ * 15 minutes old while the page is open (`useListOfNow`): no new route, nothing stored. Nothing is added
  * across computers (the same account can be signed in on two of them), so another computer's Status is its own page.
  */
 import {
   type BackgroundRead,
   daemonSettingsHref,
-  isOfNow,
   type RereadClient,
-  useAnswersSince,
+  useListOfNow,
   useReread,
   whenEvent,
 } from '@ferretry/app';
@@ -50,12 +49,6 @@ import { analyticsErrorMessage } from '../analytics/analytics-response-view.tsx'
 
 /** The daemon's burn points are percents of an Ultra week, which is ten credits. */
 const POINTS_PER_CREDIT = 10;
-
-/** An open page reads its list again when it is this old: the computer reads each login's number about as often. */
-export const LIST_OLD_MS = 15 * 60_000;
-
-/** An open page whose read failed tries again by itself after this long. */
-export const TRY_AGAIN_MS = 60_000;
 
 /** A page with no event feed hears nothing. */
 const NO_EVENTS: RereadClient = {};
@@ -159,7 +152,7 @@ type Read =
   | { readonly status: 'reading' }
   /** `leftAt` is when the read LEFT, which is what decides whether it is of now (`isOfNow`). */
   | { readonly status: 'answered'; readonly list: LoginList; readonly leftAt: number }
-  | { readonly status: 'failed' };
+  | { readonly status: 'failed'; readonly at: number };
 
 export interface StatusSectionProps {
   readonly connection: DaemonConnection;
@@ -179,8 +172,6 @@ export interface StatusSectionProps {
 export function StatusSection(props: StatusSectionProps) {
   const { connection, request, checkLogin, readBurn, now, timeZone } = props;
   const [read, setRead] = useState<Read>({ status: 'reading' });
-  /** When the page's last read by itself failed; `undefined` after one that answered. */
-  const [failedAt, setFailedAt] = useState<number | undefined>(undefined);
   const [burn, setBurn] = useState<LoginBurn | undefined>(undefined);
   const [said, setSaid] = useState<ReactNode>(undefined);
   const daemonId = connection.daemonId;
@@ -188,15 +179,10 @@ export function StatusSection(props: StatusSectionProps) {
   useEffect(() => {
     let live = true;
     setRead({ status: 'reading' });
-    setFailedAt(undefined);
     const leftAt = now().getTime();
     request(connection).then(
       list => live && setRead({ status: 'answered', list, leftAt }),
-      () => {
-        if (!live) return;
-        setRead({ status: 'failed' });
-        setFailedAt(now().getTime());
-      },
+      () => live && setRead({ status: 'failed', at: now().getTime() }),
     );
     return () => {
       live = false;
@@ -218,39 +204,17 @@ export function StatusSection(props: StatusSectionProps) {
     };
   }, [daemonId, readBurn]);
 
-  // The words "Read 2 min ago" move on by themselves.
-  const [tick, setTick] = useState(() => now().getTime());
-  useEffect(() => {
-    const every = setInterval(() => setTick(now().getTime()), 30_000);
-    return () => clearInterval(every);
-  }, [now]);
-
   // An app left open does not keep an old number: when the tab is shown again, when the computer comes back, and when the list itself is
-  // old, it is read again. The old list stays on screen meanwhile, with its time on it. A read that failed is tried again a minute later.
-  const since = useAnswersSince(() => now().getTime());
-  const answeredAt = read.status === 'answered' ? read.leftAt : undefined;
-  const old = answeredAt !== undefined && tick - answeredAt >= LIST_OLD_MS;
-  const failed = read.status === 'failed';
-  const again = failedAt !== undefined && tick - failedAt >= TRY_AGAIN_MS;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a read that is not of now is asked for once more
-  useEffect(() => {
-    // The minute after a failure holds only while nothing new happened: the computer back, or the tab shown again, reads at once.
-    if (failedAt !== undefined && !again && isOfNow(failedAt, since)) return;
-    if (answeredAt === undefined ? !failed : isOfNow(answeredAt, since) && !old) return;
-    let live = true;
-    const leftAt = now().getTime();
-    request(connection).then(
-      list => {
-        if (!live) return;
-        setRead({ status: 'answered', list, leftAt });
-        setFailedAt(undefined);
-      },
-      () => live && setFailedAt(now().getTime()),
-    );
-    return () => {
-      live = false;
-    };
-  }, [since, answeredAt, old, failed, again]);
+  // old, it is read again, and the words "Read 2 min ago" move on by themselves (`useListOfNow`: the one rule Logins' pages keep too).
+  useListOfNow(
+    read.status === 'answered' ? { readAt: read.leftAt } : read.status === 'failed' ? { failedAt: read.at } : {},
+    async call => {
+      const leftAt = now().getTime();
+      const list = await request(connection, call);
+      if (!call.signal.aborted) setRead({ status: 'answered', list, leftAt });
+    },
+    () => now().getTime(),
+  );
 
   // A login signed in, renewed or switched somewhere else is drawn as it is now. A read that left earlier never replaces a later one.
   useReread(props.events ?? NO_EVENTS, [whenEvent(LoginChanged)], async call => {
@@ -324,7 +288,7 @@ export function StatusSection(props: StatusSectionProps) {
       readAgo={
         together.total.oldestReadAt === undefined
           ? undefined
-          : readAgoWords(together.total.oldestReadAt, Math.max(tick, now().getTime()))
+          : readAgoWords(together.total.oldestReadAt, now().getTime())
       }
       rows={together.rows}
       said={said}

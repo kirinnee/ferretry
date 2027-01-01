@@ -101,7 +101,12 @@ function UsageBars({ login, now }: { readonly login: LoginView; readonly now: nu
           </span>
           <span className={METER_WORDS}>
             {usage.words}
-            {usage.resets === null ? '' : ` · ${usage.resets}`}
+            {usage.resets === null ? null : (
+              <>
+                {' '}
+                <span className="whitespace-nowrap">{`· ${usage.resets}`}</span>
+              </>
+            )}
           </span>
         </div>
       ))}
@@ -712,7 +717,7 @@ export function SignInsTab(props: SignInsTabProps) {
 function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browser }: SignInsTabProps) {
   // The logins whose page, or a box of whose card, is open now: a background read never takes one of them away.
   const holding = useRef<ReadonlySet<string>>(new Set());
-  const [state, reload, settle] = useLoginReads(client, holding);
+  const [state, reload, settle] = useLoginReads(client, holding, now);
   // What waited was answered in the Requests window: the logins are read again.
   const answers = useContext(LoginAnswers);
   useEffect(() => {

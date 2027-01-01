@@ -63,9 +63,10 @@ When somebody is watching, when a login is new, and on one steady round. Never i
   it holds ends.
 - **Status says an old number's age on its own row** once it is over an hour old (`Read 3 h ago`), and offers Check now for it. Where the
   key has run out it offers none, since a press could bring nothing: the row says `Read 1 day ago, read again when a ferret uses it`. A login
-  that is used up says `Used up, refills …`, and its age is not the page's "Read … ago". An open page reads its list again when a login
-  changes and when the list is 15 minutes old; a read that fails is tried again a minute later, and at once when the
-  computer comes back or the tab is shown again.
+  that is used up says `Used up, refills …`, and its age is not the page's "Read … ago". An open page (Status, the list of logins,
+  a login's own page) reads its list again when a login changes and, by one rule for all of them (`useListOfNow`), when the list is 15 minutes
+  old; a read that fails is tried again a minute later, and at once when the computer comes back or the tab is shown again. Such a read
+  brings numbers and never touches what a person is typing, and the ages on the page go on by themselves.
 - A quota, balance or key-info endpoint answers about the account. Nothing here sends a prompt.
 
 ## In which order

@@ -8,13 +8,12 @@ import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { useState } from 'react';
 import { act, type ReactTestRenderer } from 'react-test-renderer';
 import manifest from '../../../../manifest.ts';
-import {
-  LIST_OLD_MS,
-  TRY_AGAIN_MS,
-  StatusSection,
-  type StatusSectionProps,
-} from '../../../../app/features/status/status-section.tsx';
+import { StatusSection, type StatusSectionProps } from '../../../../app/features/status/status-section.tsx';
 import { daemonConnection } from '../support/shell.ts';
+
+/** How old an open page lets its list grow, and how long it waits after a read that failed. */
+const LIST_OLD_MS = 15 * 60_000;
+const TRY_AGAIN_MS = 60_000;
 
 /** Invented computers and logins only. */
 const NOW = Date.parse('2026-11-01T18:00:00.000Z');
