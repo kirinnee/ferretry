@@ -78,10 +78,10 @@ describe('a ferret needs a tool', () => {
   });
 
   test('a refusal of the agenda is passed on in its own sentence', async () => {
-    const w = needWorld({ raised: { refused: 'that ferret already has the most open asks it may (20)' } });
+    const w = needWorld({ raised: { refused: 'that ferret already has the most open asks it may (200)' } });
     await w.service.add(addRequest({ project: 'office-infra' }));
     expect(await w.need.need('f1', { tool: 'aws', why: 'x' })).toEqual({
-      refused: 'that ferret already has the most open asks it may (20)',
+      refused: 'that ferret already has the most open asks it may (200)',
     });
   });
 
