@@ -221,12 +221,10 @@ describe('Add machine', () => {
     expect(install.textContent).toStartWith("fyw register 'https://pwa.example.test/pair#");
     expect(must(document.body.querySelector('[role="timer"]'), 'the timer').textContent).toBe('2:00');
     expect(document.body.querySelector('[role="timer"]')?.getAttribute('aria-live')).toBe('off');
-    // Nobody said whose yes it takes yet: there is no line for commands, and what else there is stands folded.
+    // Nothing here asks about commands (no shell around this page), so the dialog does not point at a question that is not there.
     const keep = must(document.body.querySelector('[data-machine-keep]'), 'what keeps it connected');
-    expect(keep.querySelector('p')?.textContent).toBe(
-      'First answer the question about commands below. Then your line stands here.',
-    );
-    expect(keep.querySelector('details')?.open).toBe(false);
+    expect(keep.textContent).not.toContain('question about commands');
+    expect(keep.querySelector('details')?.open).toBe(true);
     // The QR is drawn here and its name never says what it encodes.
     expect(document.body.querySelector('[data-machine-qr]')?.getAttribute('aria-label')).toBe(
       'Code for the new machine',
@@ -245,14 +243,26 @@ describe('Add machine', () => {
     await view.unmount();
   });
 
-  test('the line that keeps it connected is for commands once a yes is known, and never for a browser', async () => {
-    const view = await mount(<KeepConnected takesYes />);
-    expect(document.body.querySelector('[data-machine-keep] > p')?.textContent).toBe(
-      'Then keep it connected with fyw install --offer terminal.',
-    );
-    const own = [...document.body.querySelectorAll('details li')].find(line => line.textContent?.includes('browser'));
-    expect(own?.textContent).toContain('Pages then open on that computer without asking you.');
-    await view.unmount();
+  test('the line that keeps it connected: after the question about commands, for commands; the rest is folded and says what it means', async () => {
+    const said = async (commands: 'yes' | 'asked' | 'not-here') => {
+      const view = await mount(<KeepConnected commands={commands} />);
+      const keep = must(document.body.querySelector('[data-machine-keep]'), 'what keeps it connected');
+      const lines = [...keep.querySelectorAll('li')].map(line => line.textContent ?? '');
+      const answer = [keep.querySelector('p')?.textContent, keep.querySelector('details')?.open, lines] as const;
+      await view.unmount();
+      return answer;
+    };
+    const rest = [
+      'Android phones and emulators there: fyw install --offer android',
+      'Your own browser profiles there: fyw install --offer browser. Pages then open on that computer without asking you.',
+    ];
+    expect(await said('asked')).toEqual([
+      'First answer the question about commands below. Then your line stands here.',
+      false,
+      rest,
+    ]);
+    expect(await said('yes')).toEqual(['Then keep it connected with fyw install --offer terminal.', false, rest]);
+    expect(await said('not-here')).toEqual(['Then keep it connected with the line for what it is for.', true, rest]);
   });
 
   test('leaving the tab with a code on screen turns the code off too', async () => {

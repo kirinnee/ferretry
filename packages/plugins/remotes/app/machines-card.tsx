@@ -1,4 +1,14 @@
-import { Badge, Button, cn, localQr, PanelSlot, SettingGroup, SettingRow, viewerTime } from '@ferretry/app';
+import {
+  Badge,
+  Button,
+  cn,
+  localQr,
+  PanelSlot,
+  SettingGroup,
+  SettingRow,
+  useSlotHasUsablePanels,
+  viewerTime,
+} from '@ferretry/app';
 import { browserClipboardWriter, CopyButton, Dialog } from '@ferretry/app/ui';
 import {
   invitationRedeemableByAnotherDevice,
@@ -181,6 +191,7 @@ interface AddMachineDialogProps {
  */
 function AddMachineDialog({ daemon, invite, nowMs, onDone }: AddMachineDialogProps) {
   const [yesFrom, setYesFrom] = useState<string | undefined>(undefined);
+  const asked = useSlotHasUsablePanels(daemon ?? '', ADD_MACHINE_SLOT);
   // Each new code begins with its plain line.
   const pairing = invite?.pairingId;
   // biome-ignore lint/correctness/useExhaustiveDependencies: another code is the whole reason to begin anew
@@ -224,7 +235,7 @@ function AddMachineDialog({ daemon, invite, nowMs, onDone }: AddMachineDialogPro
             touch
           />
         </div>
-        <KeepConnected takesYes={yesFrom !== undefined} />
+        <KeepConnected commands={yesFrom !== undefined ? 'yes' : asked ? 'asked' : 'not-here'} />
         {daemon === undefined ? null : (
           <PanelSlot
             daemon={daemon}
