@@ -432,36 +432,31 @@ profile (`selectedComponents`); instructions need no harness-specific form, so t
 
 ### Instructions that changed since the launch
 
-A harness reads its instruction file (`CLAUDE.md`, `AGENTS.md`) once, at launch, and neither Claude Code nor Codex can re-read
-it mid-conversation. So a rule Ferretry tightens would otherwise reach a long-running ferret only when it
-restarted. The four sections every agent gets (the tools, the settings rules, the Notify rule and the Board rules
-([board.md](board.md#the-board-rules)), `ALWAYS_ON_SECTIONS` in `@ferretry/fleet`) depend on nothing but the binary's name. Each launch now records
-a fingerprint of each one (`digest`, `instructionDigest`) beside its size.
+A harness reads its instruction file (`CLAUDE.md`, `AGENTS.md`) once, at launch, and neither Claude Code nor Codex can read it again in the
+middle of a conversation. So a rule Ferretry rewords in an update would reach a long-running ferret only when it restarts. Instead the ferret is
+told, once for each change, with the next message it gets anyway:
 
-When the owner next writes to a ferret, the daemon compares those fingerprints with the words every agent
-is told now (`packages/daemon/src/lib/session/launch/instruction-refresh.ts`). For each section that
-changed, it queues the new words once as a replacement for the matching part of the system prompt. The note
-opens with a plain sentence ("Ferretry changed part of the instructions you were started with…"), never a
-bracketed tag: who sent it and what it is about are metadata. Once the note is durably queued, the launch record marks those sections as told,
-so the next message queues nothing. The Instructions row then shows the new sizes.
+> From Ferretry, not from the owner: Ferretry changed some of its own rules since you read them. Before you go on, read the new words once: `fy instructions --text changed`. They replace the old ones.
 
-- **The owner's message triggers it and goes out exactly as typed.** The note is its own message in the
-  ferret's durable queue, right behind the owner's, under the id `instructions-<digest>` (made from the
-  note's words, so the same note is never queued twice). Its `by` is `{ kind: 'ferretry', feature:
-'Instructions', sections: [...] }`: the app's sender chip, and the names of the sections it restates
-  (`Tools`, `Settings`, `Notify`, `Board`, `Sub-ferret`), so the app can draw it as one compact row. It is
-  queued as the person's (`human`), so an interactive session receives it too, where a daemon notice would
-  go to the board instead; the owner's send only makes it durable and never waits on it. With the queue
-  switched off it falls back to the agenda outbox, under the key `instructions~<digest>`
-  ([agenda.md](agenda.md#delivery)). Only an owner's message triggers it: a release must not start a turn for every ferret on the
-  machine, and a teammate's message never does. If the note cannot be queued it is not marked as told, so
-  the next owner message offers it again.
-- **A record with no fingerprint** (launched before they were kept) compares sizes. A session with no
-  record at all is told nothing, because nothing says what it has.
+- **What is compared.** Ferretry's own rules: the sections of Runtimes (tools, settings, browser, Hypermedia, Pack mode, a helper's reporting:
+  `rulesNow` of `own-rules.ts`) and every plugin's instruction file (Notify, the Board rules, the agenda, …), as a launch would say them now to this ferret
+  (its role and harness, and the switches its own launch recorded). Only a section the ferret **has** is compared: one without Pack mode hears nothing
+  of Pack mode. **Never compared:** a person's own words (profile items, Lessons, the Writing prompt) and what was added for one ferret alone (Pack's routing line).
+- **Against what.** Each launch records a fingerprint of these sections beside their size (`digest` in `launch-record.json`; never the words). A record
+  from before fingerprints were kept compares sizes. Pack's size then held the routing line too, so a ferret with both is told once of Pack mode whether or not its
+  words changed. A ferret with no record is told nothing, because nothing says what it has.
+- **When.** Conversation looks once at every living ferret after each start of the program (`rules.feature.ts`): only an update changes the words. Every start in
+  which no rule changed leaves nothing. A section turned on or off is no change of words and is not told here.
+- **How it goes.** As [a note that goes with the next message](message-delivery.md#a-note-that-goes-with-the-next-message): no turn starts, nobody is woken,
+  the line stands under no slash or shell command, and the app takes it off the sender's bubble. One line, whatever number of sections changed; of two that wait only the newest goes.
+- **The words** come from `fy instructions --text changed`, for the ferret whose credential asks (anybody else gets one sentence). It prints each changed section whole, by its name, and last that
+  these words replace the same parts of its instructions, while what the owner said and the work already done stay as they are. Asked again it prints the same, so a squeezed conversation can read them again.
+- **Once.** Only that reading moves the record on (`told.read`): a line that was left, or that landed and was not followed, is not counted as read, so its sections are in
+  the next reading too. Words that go and come back are two changes.
+- **A restart** reads the rules as they are and records them anew. A line that still waited from before it goes with the next message all the same, and the command then says that nothing changed.
 - **Agenda mode** holds from the ferret's next message on ([agenda.md](agenda.md#agenda-mode-is-a-switch)).
-- **The other per-ferret sections** (Hypermedia, Pack mode, Learning) still change only at a restart. They depend
-  on switches and on the routing prompt. The Settings row's "Running with older settings — Restart to apply"
-  still covers every change, because the wrapper that carries all the sections is part of its digest.
+- **Declared gaps:** a section that is new, or that is gone, is not told to a ferret that runs; whether the ferret follows the line is its own doing; a line that could not be left is tried at
+  the next start of the program.
 
 ## Questions an ACP agent asks while one waits
 
@@ -498,9 +493,8 @@ thing that can apply something, and the daemon says WHICH in words. There are ex
 
 **Never a reason: Ferretry's own instructions.** A Ferretry build rewording its prompt, adding or dropping a section, or a
 switch the live note already delivers does NOT mark a ferret, and neither does the harness's `fixed-layer` (Ferretry's
-tools and words): after an update of Ferretry no ferret shows the mark. No live note is made in 5.0 (`InstructionRefresh` is
-defined and nothing constructs it): every section, the always-on and the per-ferret ones (Hypermedia, Pack mode), reaches a
-running ferret at its next launch (Restart CLI) for any reason, and **Info › Runtime › Settings** still says "Running with older settings —
+tools and words): after an update of Ferretry no ferret shows the mark. A running ferret is told of the new words with its next message
+([above](#instructions-that-changed-since-the-launch)), and **Info › Runtime › Settings** still says "Running with older settings —
 Restart to apply" for every launch difference (it is a read on its own, not a mark).
 
 ### What "outdated" means

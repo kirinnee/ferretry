@@ -118,6 +118,19 @@ describe("Ferretry's own rules as launch parts", () => {
     expect(routed.find(part => part.id === ownRuleId('pack'))?.text).toBe(`${pack}\nRouting: use fast models only`);
   });
 
+  it('say the same words now for a ferret that runs, from the switches it was launched with, and never the routing line', async () => {
+    for (const [who, switches] of [
+      [{ role: 'lead', mode: 'interactive' }, { FY_PACK: '1', FY_HYPERMEDIA: '1' }],
+      [{ role: 'lead', mode: 'interactive' }, { FY_PACK: '0', FY_HYPERMEDIA: '0', FY_BROWSER_STEALTH: '1' }],
+      [{ role: 'helper', mode: 'auto' }, { FY_PACK: '1' }],
+    ] as const)
+      expect(await ownRuleParts(FY).rulesNow?.({ ...who, switches })).toEqual(await ask(who, env(switches)));
+    const spec = { role: 'lead' } as unknown as Spec;
+    const routed = await ownRuleParts(FY).after?.(spec, [env({ FY_PACK: '1', [PACK_ROUTING_ENV]: 'Routing: small' })]);
+    const pack = routed?.find(part => part.kind === 'instruction' && part.id === ownRuleId('pack'));
+    expect(pack).toMatchObject({ text: `${FERRET_SECTIONS(FY)[1]?.text}\nRouting: small`, rule: FERRET_SECTIONS(FY)[1]?.text });
+  });
+
   it('read the switches the way the pane does: the last env part wins', async () => {
     const parts = await ask({ mode: 'auto' }, env({ FY_PACK: '0' }), env({ FY_PACK: '1' }));
 
