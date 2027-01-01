@@ -339,7 +339,11 @@ describe('an idle Claude login that holds its renewal token', () => {
         explanation: 'The access token has expired. It renews itself the next time it is used.',
         lastCheckInconclusive: false,
       },
-      usage: { fiveHour: { usedPercent: 18 }, weekly: { usedPercent: 40 } },
+      usage: {
+        at: '2026-12-19T11:00:00.000Z',
+        fiveHour: { usedPercent: 18, resetsAt: '2026-12-19T14:00:00.000Z' },
+        weekly: { usedPercent: 99, resetsAt: '2026-12-22T14:00:00.000Z' },
+      },
       renewal: { nextAt: '2026-12-19T19:50:00.000Z', last: { at: '2026-12-19T19:50:00.000Z', result: 'needs_you' } },
     });
 
@@ -354,6 +358,11 @@ describe('an idle Claude login that holds its renewal token', () => {
     expect(idle).toContain('Resting. It renews itself when a ferret uses it.');
     expect(idle).not.toContain('Needs you to sign in');
     expect(idle).not.toContain('Refresh due');
+    // Its last number, with its age; the five hours refilled since, so their old number is not said.
+    expect(idle).toContain('99% used');
+    expect(idle).toContain('Read 9 hours ago');
+    expect(idle).toContain('refilled since, as far as we know');
+    expect(idle).not.toContain('18% used');
     expect(card('claude-idle')?.querySelector('[data-status-shape="refresh_due"]')).toBeNull();
     expect(card('claude-idle')?.querySelector('[data-login-renewal="needs_you"]')).toBeNull();
     expect(card('codex-due')?.textContent ?? '').toContain('Refresh due');
