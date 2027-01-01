@@ -57,6 +57,8 @@ export function world(
     readonly refuseWords?: boolean;
     /** What is sent to the ferret stays in Mailbox's own queue, for this reason, and is never typed. */
     readonly queueWaits?: 'busy' | 'unreadable';
+    /** A second ferret of the same lead, `f2`, at work as the first one is. */
+    readonly second?: true;
     /** Long work the ferret declared, until this instant. */
     readonly workingUntil?: string;
     /** How Terminals and Browsers answer for the ferret: a person watching one of its terminals, browser pages it holds, or a read that fails. */
@@ -91,6 +93,10 @@ export function world(
   });
   // Both are mid-turn with nothing asked of anyone; the model last wrote long ago.
   ferrets.setPrompt(ferretId('f1'), { turnState: 'working' });
+  if (options.second === true) {
+    ferrets.add({ id: ferretId('f2'), mode: 'auto', state: 'working', parent: ferretId('boss') });
+    ferrets.setPrompt(ferretId('f2'), { turnState: 'working' });
+  }
   ferrets.setPrompt(ferretId('boss'), {
     turnState: options.chats === undefined && options.rests === undefined ? 'working' : 'your-turn',
   });
@@ -187,6 +193,7 @@ export function world(
       { kind: 'message', role: 'assistant', text: 'working', timestamp: at as never },
     ]);
   modelWrote('f1', '2026-12-18T17:00:00.000Z');
+  if (options.second === true) modelWrote('f2', '2026-12-18T17:00:00.000Z');
   modelWrote('boss', '2026-12-18T17:00:00.000Z');
   const pressed: string[] = [];
   const asked: unknown[] = [];

@@ -95,6 +95,34 @@ describe('a ferret that hangs, in whatever way', () => {
     should(await w.buzzes()).equal(1);
   });
 
+  it.each([
+    ['while the first item stands: one alert for both', false, 1],
+    ['after the owner put the first away: an alert of its own', true, 2],
+  ] as const)('should be two items when a second one hangs a few minutes later, %s', async (_what, putAway, alerts) => {
+    const w = world({ chats: true, config: quiet, refuseWords: true, second: true });
+    const still = (pane: string) => ({ pane, paneHash: pane, subprocessAlive: false });
+    w.panes.samples.f2 = still('reading the files');
+    let second = 0;
+    const until = async (items: number): Promise<void> => {
+      for (let look = 0; look < 180 && (await w.everItems()).length < items; look += 1) {
+        // The second one works five minutes longer than the first.
+        if (second === 300) w.panes.samples.f2 = still('waiting');
+        await w.pass(30);
+        second += 30;
+        if (second % 300 === 0) await w.sweep();
+      }
+      should(await w.everItems()).have.length(items);
+    };
+    await until(1);
+    should(await w.buzzes()).equal(1);
+    const came = second;
+    if (putAway) await w.gotIt();
+    await until(2);
+    should(second - came).be.within(30, 600);
+    should(await w.items()).have.length(putAway ? 1 : 2);
+    should(await w.buzzes()).equal(alerts);
+  });
+
   it.each(['command', 'thinking'] as const)(
     'should go to the owner at once, as ONE item, where nobody leads it: %s',
     async kind => {
