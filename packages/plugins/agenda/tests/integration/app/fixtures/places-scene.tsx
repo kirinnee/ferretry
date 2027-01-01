@@ -42,6 +42,8 @@ const cut = params.get('cut') === '1';
 const stale = params.get('stale') === '1';
 /** `?answered=1`: under Done, items that he, a lead, the Warden and a ferret with no name answered, in a topic with a long name. */
 const answered = params.get('answered') === '1';
+/** `?moving=1`: the owner has picked where a ferret shall go, and the machine is still making the move. */
+const moving = params.get('moving') === '1';
 /** How many times each agenda has been read: the first read draws the button, a later one is the tap's. */
 const reads = new Map<string, number>();
 
@@ -542,12 +544,22 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
   );
 };
 
+const MOVE_ASK = row(90, {
+  type: 'choice',
+  title: 'Where should Fern go?',
+  from: undefined,
+  raisedBy: 'daemon',
+  raiser: 'warden',
+});
+
 const client = {
   call: async (
     route: string,
     init?: { query?: Record<string, string>; params?: Record<string, string>; body?: unknown },
   ) =>
-    route === 'POST /v1/agenda/notices'
+    moving && route === 'POST /v1/machine/agenda'
+      ? await new Promise(() => undefined)
+      : route === 'POST /v1/agenda/notices'
       ? actOn(init?.body as Parameters<typeof actOn>[0])
       : answerFor(route, init?.query, init?.params?.id),
   conditional: async (route: string, _params: unknown, init?: { query?: Record<string, string> }) => ({
@@ -574,6 +586,12 @@ const runtime = {
   clearPort: { clientFor: () => undefined },
   refresh: () => void store.refresh('fy_daemon_scene' as never, client as never),
 } as unknown as AgendaRuntime;
+
+if (moving)
+  await runtime.answers.post('fy_daemon_scene' as never, MOVE_ASK as never, {
+    route: 'act',
+    body: { action: 'resolve', id: 'A90', response: { kind: 'multiple-choice', choice: 'spare-login' } },
+  });
 
 const wide = params.get('wide');
 if (wide === 'readable' || wide === 'balanced') deviceControls().setDeviceControls({ chatWidth: wide });

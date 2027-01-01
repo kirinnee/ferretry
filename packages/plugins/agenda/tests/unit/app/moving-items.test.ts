@@ -82,6 +82,10 @@ describe('a move the owner picked', () => {
     );
     expect(said(LEAVE_HERE)).toBe('Fern stays where it is, picked on another device.');
     expect(said('third-login', 'host')).toBe('Fern goes to third-login, picked already.');
+    // The same pick as its own may be its own first try, whose answer was lost.
+    expect(pickedBefore('Where should Fern go?', closed('third-login'), 'third-login')).toBe(
+      'Fern goes to third-login, picked already.',
+    );
     expect(pickedBefore('Move old-login ferrets to spare-login?', closed('third-login'))).toBe(
       'old-login ferrets go to third-login, picked on another device.',
     );

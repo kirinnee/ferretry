@@ -210,6 +210,13 @@ describe('the one list', () => {
     await spin();
     await skipTheOnlyCard(root);
     expect(root.querySelector('[data-deck-elsewhere]')?.textContent).toBe('1 move is still being made.');
+    // Without the machine nobody knows that it is being made: the same words as its row in the list.
+    world.daemon.pagesFor = () => {
+      throw new Error('down');
+    };
+    await interact(() => world.changed());
+    await spin();
+    expect(root.querySelector('[data-deck-elsewhere]')?.textContent).toBe('1 move is not sent yet.');
   });
 
   it('with nothing open outside the deck and a whole read the end says nothing about other lists', async () => {
