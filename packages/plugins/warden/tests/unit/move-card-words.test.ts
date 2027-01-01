@@ -3,6 +3,7 @@ import should from 'should';
 import {
   LEAVE_HERE,
   type MoveProposal,
+  askedInTheHour as askedHour,
   askedSoftly,
   pickOf,
   bareEpisode,
@@ -152,5 +153,55 @@ describe('the switch for the other ferrets of the login', () => {
     );
 
     should(ended.options?.map(option => option.label)).deepEqual(['claude-b-wrapper', 'claude-c-wrapper', LEAVE_HERE]);
+  });
+});
+
+describe('a card never holds more lines than Asks takes', () => {
+  const many = Array.from({ length: 14 }, (_, at) => ({
+    wrapper: `claude-${String(at)}-wrapper`,
+    room: '50% left',
+    ...(at === 0 ? { best: true as const } : {}),
+  }));
+
+  it('should keep the two fixed lines and fill the rest with logins, the best first, and say how many are left out and where they are', () => {
+    const words = proposalWords(proposal, 'Willow', 'it hit its limit', undefined, 3, undefined, undefined, many);
+
+    should(words.options).have.length(12);
+    should(words.options?.at(-1)?.label).equal(LEAVE_HERE);
+    should(words.options?.[0]?.label).equal('claude-0-wrapper');
+    should(words.options?.at(-2)?.label).equal('claude-0-wrapper and the other 3 ferrets');
+    should(
+      words.options?.filter(option => option.label.startsWith('claude-') && !option.label.includes(' and ')).length,
+    ).equal(10);
+    should((words.details ?? []).join('\n')).containEql('4 more logins are on the Move page.');
+  });
+
+  it('should hold twelve lines with no other ferrets too, and say nothing of the Move page when none is left out', () => {
+    const twelve = proposalWords(
+      proposal,
+      'Willow',
+      'it hit its limit',
+      undefined,
+      0,
+      undefined,
+      undefined,
+      many.slice(0, 11),
+    );
+    const all = proposalWords(proposal, 'Willow', 'it hit its limit', undefined, 0, undefined, undefined, many);
+
+    should(twelve.options).have.length(12);
+    should((twelve.details ?? []).join('\n')).not.containEql('Move page');
+    should(all.options).have.length(12);
+    should((all.details ?? []).join('\n')).containEql('3 more logins are on the Move page.');
+  });
+});
+
+describe('the ending of a card that came back after a failure in the first hour', () => {
+  it('should be read as the hour question it is, and keep the Yes under the bare episode', () => {
+    const again = { ...proposal, episode: 'h1-hour-f1' };
+
+    should(askedHour(proposalKey(again))).equal(true);
+    should(bareEpisode('h1-hour-f1')).equal('h1-hour');
+    should(bareEpisode('h1-hour-soft-f2-w3')).equal('h1-hour-w3');
   });
 });

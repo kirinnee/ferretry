@@ -38,6 +38,7 @@ import type { AutoMoveSessionMemory } from './lib/auto-move.ts';
 import type { OldNotice } from './lib/old-notices.ts';
 import {
   LEAVE_HERE,
+  pickOf,
   type MoveProposal,
   type MoveProposalWords,
   proposalKey,
@@ -427,7 +428,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
           yes =
             isOwner(answer.by) &&
             (answer.answer.effect === 'approve' || (picked !== undefined && picked !== LEAVE_HERE));
-          if (yes && picked !== undefined) chose = picked;
+          if (yes && picked !== undefined) chose = pickOf(picked).login;
         } else if (full.answeredBy !== undefined && full.answer !== undefined) {
           const stored = full.answer as { readonly effect?: unknown; readonly choice?: unknown };
           const effect = stored.effect;
@@ -437,7 +438,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
           rejected = isOwner(full.answeredBy) && (effect === 'reject' || effect === 'dismiss' || picked === LEAVE_HERE);
           if (rejected) rejectedAt = full.closedAt;
           yes = isOwner(full.answeredBy) && (effect === 'approve' || (picked !== undefined && picked !== LEAVE_HERE));
-          if (yes && picked !== undefined) chose = picked;
+          if (yes && picked !== undefined) chose = pickOf(picked).login;
         } else if (
           full.closeReason !== 'source-gone' &&
           full.closeReason !== 'withdrawn' &&
