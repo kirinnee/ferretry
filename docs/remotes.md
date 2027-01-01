@@ -282,6 +282,7 @@ For that ferret **and the ferrets it started**, on that one worker, until its ti
 **daemon's word**: a daemon that was taken over can use a yes that runs, and cannot make one, lengthen one, or move one to another computer.
 
 - The daemon asks at **every** command whether the yes still stands, by the worker's device id, and the worker asks again.
+- **The button says for how long**: `Allow for 4 hours with passkey`, first the time the ferret asked for, then the one you choose.
 - One question waits for each ferret and worker. After a No it is not asked again for ten minutes.
 - **It ends** with its time, with End in the app, with the ferret's chosen end (not with a crash, a restart or a move to another login),
   when the phone it came from or the worker is removed, and when the worker's program starts again. Ended while the worker was away, it ends there
