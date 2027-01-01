@@ -1410,15 +1410,24 @@ export class WardenAutoMoveService {
               : undefined;
           return await this.nearNoRoom(subject, memory, nowMs, config, terminal?.credential.id, notMarked, begins);
         }
-        const detail = `Not moved although ${because}: no login could take it. ${triedLine(ranked.tried)} ${stayPutWords(subject, config, nowMs)}`;
+        const triedAll = [
+          ...ranked.tried,
+          ...ranked.ready
+            .filter(runtime => loginFailedNow(memory, runtime.credential.id, nowMs))
+            .map(runtime => ({
+              runtime: runtime.wrapper,
+              why: `a ferret moved there gave no sign of life, left alone until ${pacificOf((instantMs(memory.loginFailed?.[runtime.credential.id]?.at ?? '') ?? nowMs) + HOUR_MS)}`,
+            })),
+        ];
+        const detail = `Not moved although ${because}: no login could take it. ${triedLine(triedAll)} ${stayPutWords(subject, config, nowMs)}`;
         const cause: LeadCause = {
           kind: 'cannot_move',
           from: subject.agent,
           because,
-          why: { code: 'no_login', tried: triedLine(ranked.tried) },
+          why: { code: 'no_login', tried: triedLine(triedAll) },
           ...resetFacts(subject, config, nowMs),
         };
-        return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config, ranked.tried);
+        return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config, triedAll);
       }
       // A pause of the ASK (the minute, the hour) must never turn a move between two MARKED logins into a question for the owner:
       // the number is only too old because nobody may ask for it just now. In the minute nothing is said and nothing changes (the
@@ -2845,8 +2854,14 @@ export class WardenAutoMoveService {
       // its new turn could not be typed") also for a move that DID happen. Read before anything is taken back.
       const standsOn = await this.ports.agentOf(subject.id).catch(() => undefined);
       // Where it stands could not be read after the pane was let go: that is "not known", never "did not land", so the login is left alone as if it had.
+      // A TYPED refusal from BEFORE the pane was let go is never a landing, wherever the ferret stands (a person may have moved it
+      // there); for every other error where it stands decides.
       const landedNow =
-        standsOn === undefined ? error instanceof MovePreflightRefusal && error.paneLetGo : standsOn === target.wrapper;
+        error instanceof MovePreflightRefusal && !error.paneLetGo
+          ? false
+          : standsOn === undefined
+            ? error instanceof MovePreflightRefusal
+            : standsOn === target.wrapper;
       if (yes?.resume !== undefined && nothingMoved(error) && !landedNow) await this.markMaking(subject.id, undefined);
       const own = nothingMoved(error) && !landedNow ? withoutMove(counting, subject.id, isoFromMs(nowMs)) : counting;
       const start = ownEntryOn(await this.load(), own, subject.id);
@@ -2888,14 +2903,29 @@ export class WardenAutoMoveService {
         : retryableMoveRefusal(error)
           ? retryLater(start, subject, nowMs, config, approved ? target.wrapper : undefined)
           : withSession(start, subject.id, entry => ({ ...entry, held: autoMoveHoldKey(subject, 'failed') }));
-      // That login is no target of the Warden's own moves for an hour, for every ferret (a person may still pick it).
-      if (landedNow) next = withLoginFailed(next, target.credential.id, clipAtWord(failureMessage(error), 160), nowMs);
+      // That login is no target of the Warden's own moves for an hour, for every ferret (a person may still pick it) — but ONLY when
+      // the ferret's program ENDED there. The move's refusal is the same for a start that is only slow, a turn not handed over and
+      // typing on hold: a ferret that lives there strikes nothing off, and nothing is said of it.
+      // ONLY a program that PROVED ended at its start (the move's own code for it) strikes a login off: a slow start, a turn that
+      // could not be typed into a live pane, typing on hold and anything not known are all other codes and strike nothing off.
+      const ended = error instanceof MovePreflightRefusal && error.refusal.code === 'ended_at_start';
+      const struck = landedNow && ended;
+      if (struck) next = withLoginFailed(next, target.credential.id, clipAtWord(failureMessage(error), 160), nowMs);
+      if (landedNow && !struck)
+        this.ports.journal.record('fleet.warden_move_landed_alive', {
+          sessionId: subject.id,
+          from: subject.agent,
+          to: target.wrapper,
+          code: error instanceof MovePreflightRefusal ? error.refusal.code : 'error',
+        });
       // Unknown (the logins could not be read) is not "none left": it says nothing and the next sweep rotates on.
-      const another = rotate ? await this.hasUntried(subject, config, failedTargets(next, subject)) : false;
+      const another = rotate ? await this.hasUntried(subject, config, failedTargets(next, subject), next, nowMs) : false;
       // Refused for good (the conversation cannot be resumed on another login): the harness's own sentence, whole, is the reason.
       const never = moveNeverSucceeds(error);
-      const detail = landedNow
-        ? `${target.wrapper} did not start: the ferret was moved there from ${subject.agent} and stands on ${standsOn ?? 'it'} now, and does not work. The Warden sends no ferret to ${target.wrapper} for an hour. (${failureMessage(error)})`
+      const detail = struck
+        ? `${target.wrapper} gave no sign of life at its start: the ferret was moved there from ${subject.agent}${standsOn === undefined ? '' : ` and stands on ${standsOn} now`}. The Warden sends no ferret to ${target.wrapper} for an hour. (${failureMessage(error)})`
+        : landedNow
+          ? `${subject.id} stands on ${target.wrapper} now and was not handed its turn (${failureMessage(error)}). A word to it lets it go on. Nothing is struck off.`
         : never
           ? failureMessage(error)
           : `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${failureMessage(error)}.${another === false ? '' : ' The Warden will try another login.'}`;
@@ -3082,6 +3112,8 @@ export class WardenAutoMoveService {
     subject: AutoMoveSubject,
     config: WardenConfig,
     failed: readonly string[],
+    memory: AutoMoveMemory,
+    nowMs: number,
   ): Promise<boolean | undefined> {
     const facts = await this.ports.facts().catch(() => undefined);
     if (facts === undefined) return undefined;
@@ -3092,7 +3124,7 @@ export class WardenAutoMoveService {
       minHeadroomPercent: config.autoMove.minHeadroomPercent,
       ...(subject.trigger === 'login_ended' ? { trigger: subject.trigger } : {}),
     });
-    return ready.some(runtime => !hasFailed(failed, runtime));
+    return ready.some(runtime => !hasFailed(failed, runtime) && !loginFailedNow(memory, runtime.credential.id, nowMs));
   }
 
   /**
