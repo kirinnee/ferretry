@@ -58,7 +58,10 @@ class SyncHandler implements SocketHandler {
   readonly #waiting = new Map<string, { readonly source: SyncSource; readonly from: SyncVersion | 'none' }>();
   /** Objects a source was asked to be ready for and has not answered: each once, and at most {@link SYNC_MAX_OBJECTS}, however often objects are asked for and dropped. */
   readonly #asked = new Set<string>();
-  /** How far this socket was told of each object it let go: what was sent may still be on its way when it is asked for again. */
+  /**
+   * How far this socket was told of each object it let go: what was sent may still be on its way when it is asked for again. It knows
+   * nothing of another socket of the same page: a page that moves to a new one hears nothing more from the old one before it asks there.
+   */
   readonly #told = new Map<string, SyncVersion>();
   readonly #queue: Outgoing[] = [];
   #queued = 0;

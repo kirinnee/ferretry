@@ -790,7 +790,6 @@ export class SessionTransport implements DaemonTransport {
               });
               session = next.session;
               next.socket.accepted?.();
-              old?.closeStream(NORMAL_CLOSE, MOVED);
               listeners.onOpen?.();
               carries = true;
               for (const frame of held.splice(0)) onData(frame);
