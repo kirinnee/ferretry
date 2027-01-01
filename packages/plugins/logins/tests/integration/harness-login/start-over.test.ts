@@ -240,16 +240,17 @@ describe('starting a Codex sign-in over, for real', () => {
   });
 
   it('should end a sign-in whose window closed, and free the port its child held', async () => {
-    // Arrange — a window of a fraction of a second, fired by the test rather than waited out.
+    // Arrange — a window far longer than the test, closed by the test. A short one also runs out by itself: on a full computer the child had no port by then.
+    const windowMinutes = 7;
     const { binary, callback } = await fakeCodex();
     const driven = drivenTimer();
-    const subject = service(binary, callback, 0.01, driven.timer);
+    const subject = service(binary, callback, windowMinutes, driven.timer);
     const started = await subject.start({ loginId: 'team' as LoginId, method: 'link' }, BROWSER);
     await settledOnto(subject, started.flowId);
     const port = await learn(callback);
 
     // Act
-    driven.fire(0.01 * 60_000);
+    driven.fire(windowMinutes * 60_000);
     const ended = await subject.status(started.flowId);
 
     // Assert
