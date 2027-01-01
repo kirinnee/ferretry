@@ -50,6 +50,8 @@ export interface FailedFacts {
   readonly looked?: string;
   /** The move was refused for good (the conversation cannot be resumed on another login): no command to switch it is offered. */
   readonly never?: true;
+  /** The move LANDED: the ferret stands on its new login and was not handed its turn, so "it stays where it is" would be untrue. */
+  readonly landed?: true;
 }
 
 const KINDS: readonly FailedKind[] = ['waiting', 'failed'];
@@ -69,6 +71,7 @@ export const entryOf = (agent: string, detail: string, facts: FailedFacts | unde
   facts?.trigger ?? '',
   facts?.looked ?? '',
   facts?.never === true ? 'never' : '',
+  facts?.landed === true ? 'landed' : '',
 ];
 
 type Resumes = 'yes' | 'no' | 'unknown';
@@ -88,6 +91,8 @@ interface FailedRow {
   readonly looked: string;
   /** Refused for good: the one reason is the harness's own sentence, and no switch command is shown. */
   readonly never?: true;
+  /** Moved and standing on its new login without its turn. */
+  readonly landed?: true;
   readonly midTurn: boolean;
   readonly candidate?: string;
   /** The ferret could not be read this time: it is shown as it was stored. */
@@ -111,6 +116,7 @@ const listedOf = (
     trigger: entry[6] ?? '',
     looked: entry[7] ?? '',
     ...(entry[8] === 'never' ? { never: true as const } : {}),
+    ...(entry[9] === 'landed' ? { landed: true as const } : {}),
   };
 };
 
@@ -193,12 +199,15 @@ function autoMoveFailedWords(
   // A list with even one ferret that waits is a list of waiting ferrets: "could not switch" is for a list where ALL failed.
   const failed = rows.every(row => row.kind === 'failed');
   const only = rows[0];
-  const ending = failed ? 'could not switch logins' : 'is waiting for its login';
+  const landed = failed && rows.every(row => row.landed === true);
+  const ending = landed ? 'was moved and has not started' : failed ? 'could not switch logins' : 'is waiting for its login';
   const title =
     count === 1 && only !== undefined
       ? `${clipAtWord(ferretInTitle(only.name), AGENDA_PUSH_TITLE_LENGTH - ending.length - 1)} ${ending}`
-      : failed
-        ? `${count} ferrets could not switch logins`
+      : landed
+        ? `${count} ferrets were moved and have not started`
+        : failed
+          ? `${count} ferrets could not switch logins`
         : `${count} ferrets are waiting for a login`;
   const ahead = (row: FailedRow): number | undefined =>
     row.resetAtMs !== undefined && row.resetAtMs > nowMs ? row.resetAtMs : undefined;
@@ -210,8 +219,10 @@ function autoMoveFailedWords(
   if (failed) {
     const switchable = rows.some(row => row.candidate !== undefined && !row.midTurn && row.never !== true);
     const turn = rows.some(row => row.midTurn && row.never !== true);
-    why =
-      count === 1 && only?.never === true
+    why = landed
+      ? // It DID switch: nothing "stays where it is", and nothing here is waited for.
+        `${count === 1 ? 'It was moved' : 'They were moved'} and stand${count === 1 ? 's' : ''} on ${count === 1 ? 'its' : 'their'} new login${count === 1 ? '' : 's'} now. The reason${count === 1 ? ' is' : 's are'} below.`
+      : count === 1 && only?.never === true
         ? // An ended login has no limit to reset: it waits to be signed in again.
           `It stays where it is until ${only.trigger === 'login_ended' ? 'its login is signed in again' : `its limit resets${ahead(only) === undefined ? '' : ` (${timed(only)})`}`}. This chat cannot move to another login. The reason is below.`
         : rows.every(row => row.never === true)
