@@ -378,7 +378,8 @@ export function RulesBoxes({ client, ferret, item }: RulesBoxesProps) {
       ) : null}
       {waiting.length === 0 ? null : (
         <section aria-label="New, waits for your yes" className="min-w-0" data-rules-waiting="">
-          <SurePresses className="flex flex-col gap-3">
+          {/* Every button here stands at the left, so "Too soon" stands there too: in the middle of a wide page nobody sees it. */}
+          <SurePresses className="flex flex-col gap-3 [&>[data-press-said]]:ml-0">
             <div className="flex min-w-0 flex-col gap-1">
               <h3 className="m-0 text-title font-semibold leading-tight text-fg">New, waits for your yes</h3>
               <p className="m-0 text-cell leading-base text-muted">

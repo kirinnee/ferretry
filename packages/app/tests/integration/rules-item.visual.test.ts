@@ -86,6 +86,8 @@ describe('rules on one item', () => {
           await page.mouse.click(...at);
           const said = rules.locator('[data-press-said]');
           await said.waitFor({ timeout: 3_000 });
+          const note = await said.boundingBox();
+          should(note?.x).be.within(0, box.x + box.width);
           should(await rules.locator('[data-rules-waiting] [data-rule]').count()).equal(2);
           await said.waitFor({ state: 'detached' });
           const old = rules.locator('[data-rules-in-force] [data-rule="R7"]');
