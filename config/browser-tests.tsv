@@ -43,3 +43,4 @@
 2026-12-31	109	324	621	tabs-row.visual.test.ts, two tests more (1280 and 390): only a real Chrome says that a row of sixteen pages really scrolls sideways, that an arrow stands only at an end with more beyond it, that the chosen page is in sight and that opening an item moves no box around the row. About 12 s on a server, 609 + 12
 2027-01-01	110	315	627	The chosen-item rules boxes need a real browser to measure long text, native folding and shared controls at 390 and 1280; unit tests cover decisions and cross-page updates.
 2027-01-01	110	316	627	The real item-slot boxes require Chrome to measure long words, native folding, Change/Save visibility and approval-label/action separation at390 and1280; unit tests cover decisions and cross-page updates.
+2027-01-01	111	316	628	full-screen-answer.visual.test.ts cut in two (full-screen-line.visual.test.ts) for the 30 s limit: one GitHub run measured 31 s. No test and no check added; one more start of Chrome, about 1 s.
