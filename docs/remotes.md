@@ -24,7 +24,7 @@ logs it and sends the worker one sentence in the welcome `notes`, which the work
 1,000,000, or one for a capability the hello did not offer, is refused.
 
 **Capabilities** are `android`, `ios`, `ipados`, `watchos`, `browser` (`REMOTE_CAPABILITIES`). A hello that offers any other
-name, repeats one, is malformed, names another protocol or carries a field it does not know is refused **with one sentence**:
+name (but `terminal`, [commands](#commands-on-a-worker)), repeats one, is malformed, names another protocol or carries a field it does not know is refused **with one sentence**:
 the link closes `4400` and the close reason is the sentence (a close discards what is still queued, so a separate message
 would never arrive). A binary frame before the hello and no hello inside the deadline (`4408`) close it too. Nothing about a
 worker is kept until its hello is accepted.
@@ -82,6 +82,7 @@ one class that runs at both ends, so the daemon's reader and the worker's writer
 u32 big-endian N (2 ≤ N ≤ 1 + 32 KiB), u8 lane id, then N - 1 bytes of that lane's stream
 lane 1  phones      the capability channel's own frames
 lane 2  processes   the channels' own frames
+lane 3  commands    the commands' own frames, and only with a worker that offered them
 ```
 
 - **A lane is a byte stream, not messages.** A lane frame is a slice of it, cut anywhere; the reader on the lane (the capability
@@ -218,6 +219,93 @@ kind 2  picture  worker → daemon only: u8 idLength, the phone id, u32 serial, 
 is not a JPEG: the channel ends and the link closes `4400` (`badChannel`). It holds at most one frame's bytes while one arrives, and joins a
 frame once, when whole. Remotes lends other plugins the links' lanes through `RemotesPort` (who is linked, each link's `lane('phones')`, what it
 offered); **one plugin reads the lane** (Devices today).
+
+## Commands on a worker
+
+A ferret can run commands on a worker, for work this machine cannot reach itself (another network, another system). The plugin
+`worker-access` owns who may and what is written down; `remotes` owns the link and the worker's half (`agent/commands/`).
+
+```
+fy remote mine                                    which computers, what each reaches, whether I may
+fy remote ask office-box --for 4h --why "…"       one question to the owner (the tool remote_ask does the same)
+fy remote run office-box -- uname -a              after the yes; --dir, --keep, --out <file>, --json
+fy remote read <run>  ·  fy remote stop <run>
+```
+
+**Nothing is on by itself.** A worker takes commands only when it was started with `--offer terminal` (`fyw install --offer
+browser,terminal`) AND it knows whose yes to take. Without the second it does not offer them and its log says what to do.
+
+### The worker checks the owner's yes itself
+
+The daemon cannot open a worker. The page makes a passkey **for worker computers only**, and its public half goes to the worker as a word the
+person carries there (`fyw yes-from fyk1_…`, or `--yes-from` in the install line). The word passed through a clipboard, so `fyw` shows a short
+form of it, the page shows the same, and a person compares them once; with nobody at a terminal nothing is kept. Each Allow is then a signature
+the worker checks:
+
+1. The press asks the worker for a number. It is used once and lives five minutes.
+2. The page signs, in one passkey prompt: the worker's id, its name, its user, what it reaches, the ferret, the minutes, the ferret's sentence
+   and the number. When the worker says something else of itself than the page shows, nothing is signed and the page reads it again.
+3. The worker checks the signature against the words as IT knows them, the address of the page, that the passkey asked for the finger or the
+   face, and that no other page framed it. Only then is there a grant, and the grant is the worker's.
+
+- **The name and "what it reaches" are the worker's**, signed by the owner and checked again each time they are read, so a daemon cannot make a
+  test computer out of an office one.
+- **24 hours at most, checked at the worker.** It counts the time by two clocks and takes the earlier.
+- **Two halves keep an unlock from ever being such a yes.** What is signed here begins with words of its own and is longer than 32 bytes, and the
+  page's ordinary passkey prompt signs nothing but exactly 32: that guards every page with this rule. A page from before the rule signs any length, but
+  only with a passkey the daemon can name, and the id of this one never leaves the page: that guards the older pages.
+- **Where the key stands.** `fyw yes-from` with `sudo` puts it in `/etc/fyw/yes-from`, which only root can change, and that file then
+  counts alone. Without `sudo` it stands beside the worker's own key, and a command that ran there once could add another.
+- The signature counter of a passkey is not kept: the number, used once, does that work.
+- A key belongs to the address of the app it was made at. When that address changes, each worker needs a new line.
+
+### What a yes is worth
+
+For that ferret **and the ferrets it started**, on that one worker, until its time is over. Which ferret a command comes from is the
+**daemon's word**: a daemon that was taken over can use a yes that runs, and cannot make one, lengthen one, or move one to another computer.
+
+- The daemon asks at **every** command whether the yes still stands, by the worker's device id, and the worker asks again.
+- One question waits for each ferret and worker. After a No it is not asked again for ten minutes.
+- **It ends** with its time, with End in the app, with the ferret's chosen end (not with a crash, a restart or a move to another login),
+  when the phone it came from or the worker is removed, and when the worker's program starts again. Ended while the worker was away, it ends there
+  at the next link, for the daemon names then whose grants still run.
+- **Its end ends what runs there:** the process groups and everything that carries the mark the worker put into their environment, first
+  asked, after five seconds killed. A second small process (`fyw __keep`) does it when the worker itself is killed hard.
+- **Not found:** a program that left its group AND emptied its environment, and work given to a service that was already running (a service
+  manager, a container engine, a scheduler, ssh to a further computer). **Found and not ours to end:** what became another user with `sudo`; it is said.
+- What one command changed there (files, settings, a login item) stays. The request says so.
+
+### A command
+
+- Words, never a shell line: what stands after `--` is the program and its arguments. A pipe is `-- sh -c '…'`.
+- As the user that runs `fyw`, in that user's home folder, with no input, without the worker's own `FYW_` variables.
+- At most eight at once on a worker, and 4 MiB of output each; what is past that is counted and not sent.
+- **No stored secret goes there.** A command that holds one (in clear, or as a `${secret:NAME}` place) is refused and names it. Secrets shorter
+  than eight letters are not looked for. A stored secret that comes back in the output is hidden.
+- **The output is a stranger's text.** `fy remote run` names the computer, begins each of its lines with `> ` and takes out the signs that move a
+  cursor. Only `--out` and `--json` give it raw.
+- The exit code is the command's own. `125`: nothing ran. `255`: not known. `--json` says whose it is in `codeIs`.
+- `fy` ended softly ends the command. When `fy` is gone without a word, the command is stopped 30 seconds after its last read came, unless it was
+  started with `--keep`.
+- **Never run twice.** Each run has an id of its own and a worker runs an id once. A link that is lost ends what runs, and nothing is sent
+  again: the ferret hears that it is not known.
+
+### On the wire
+
+Lane 3 of the link, a line of JSON for each frame (`contract/command-wire.ts`), in the sealed session of the two computers, so the relay sees
+sizes and times and no word of it. Commands go **over the relay only**: a worker that is linked another way is listed as such and sent nothing. A
+frame that was changed, left out or sent twice ends the session, and what ran there ends with it.
+
+`terminal` stands in the hello's `capabilities`, with `commands: {user, reaches, can}` beside it. An older daemon refuses the unknown name
+(`4400`); the worker then links without it, says so, and offers it again at the next link. An older worker never offers it. `GET
+/v1/remotes` does not name it, so an open page of before is not stopped by a word it does not know.
+
+### What is written down
+
+Each command, whole, in the plugin's own private list (`commands/<worker>.jsonl`, 4 MiB for each worker, the oldest go first) **before** it leaves;
+one that cannot be written down is not sent. What looks like a key or a password is hidden there; one that looks like an ordinary word is not,
+and the page says so. Its end is a second line. The person reads them under the computer in Settings › Machines; no ferret reads the list. The
+[security log](audit.md) gets the yes, the No, the end with the number of commands, and a change of "what it reaches".
 
 ## Phone screens: the Devices plugin
 
@@ -386,6 +474,13 @@ fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all
   yet put the browser program beside it. In a source checkout the program is Node over the source entry (a wrapper named by `FYW_BROWSER_PROGRAM`).
 - **A real window on Linux needs the user's own display.** The worker has no private X server: a `window` or stealth launch on a Linux
   worker with no `DISPLAY` refuses in a sentence, and headless works anywhere.
+- **Commands: what is not done.** No terminal a person or a ferret types into and no browser over this yes: a command has no input. Safari and
+  phones are read, not pressed: whether each offers the right passkey was seen in Chrome only. On macOS there is no `/proc`, so an end finds
+  the process groups and not what left them. The worker and its commands run as one user, so a command can read the worker's own key file; a second
+  user for them is the next step.
+- **With the machine's own token** a program on the daemon's computer can start a ferret under any other one and so use a yes that runs, and can
+  press No. It can never press Allow: that is the passkey's.
+- **A Ferretry update restarts the daemon, and with it the links**: what runs on a worker then ends. `--keep` does not change that.
 - **Link activity is not an audit line.** A worker has `worker.registered` and `worker.revoked`; a reconnect is not an event, and a
   flapping worker would flood the bounded log.
 - **Not exercised on a real service manager.** The unit and the LaunchAgent are rendered and driven through ports in tests; `systemctl --user`
