@@ -99,11 +99,12 @@
   background: var(--bg);
 }
 /* Where "Nothing more from ..." stands between the talk and the box, the line takes that row's place for its few seconds: it touches no word of the talk.
-   Those words are still heard. A row with something to press in it keeps its place. */
-.fy-chat-answers__sent:has(+ [data-ferret-end='nothing']:not(:has(button))) > [data-agenda-answered] {
+   Those words are still heard. A row with something to press in it keeps its place, and so does this line when it says what was refused: that can be
+   longer than one row, and would lie on the box. */
+.fy-chat-answers__sent:has(+ [data-ferret-end='nothing']:not(:has(button))) > [data-agenda-answered][role='status'] {
   top: 0;
   bottom: auto;
 }
-.fy-chat-answers__sent + [data-ferret-end='nothing']:not(:has(button)) > span {
+.fy-chat-answers__sent:has(> [role='status']) + [data-ferret-end='nothing']:not(:has(button)) {
   opacity: 0;
 }
