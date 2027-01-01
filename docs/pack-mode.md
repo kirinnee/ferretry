@@ -137,7 +137,6 @@ Pack mode: hand self-contained parts to sub-ferrets, never to built-in helpers; 
 4. `fy wait <id>` prints its result; check it, then combine. Done ends a helper; to go on: `fy resume <id> "<message>"`. Label sends: `--kind blocker|action|fyi` (fyi rarely).
 Check children with `fy status --subtree` instead of asking them. Delegate screenshot review to a sub-ferret and keep only its verdict.
 Stop unneeded sub-ferrets: `fy stop children <your id> --yes`.
-Work of its own, not yours? If interactive, ask the owner: `fy new --top-level --why <why> …`.
 ```
 
 The Pack section then ends with the **whole routing prompt** ([The routing prompt](#the-routing-prompt)) as
@@ -448,8 +447,9 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
 ## A start with the owner's yes
 
 `fy new --top-level --why "<one sentence>" …` (`topLevel: true` on `POST /v1/ferrets`) asks for a new **interactive** ferret
-with **no lead**. From the owner it is an ordinary start. Only an interactive ferret may ask; one that works by itself is told to ask its lead
-(`403 ask_lead`). From a ferret nothing runs: the daemon answers `403 top_level_asks_owner`, holds the
+with **no lead**. What a ferret starts is its helper, and nothing it is taught names this start: the help of `fy new` alone says what
+`--top-level` and `--why` do. From the owner it is an ordinary start. Only an interactive ferret may ask; one that works by itself is told
+to ask its lead (`403 ask_lead`). From a ferret nothing runs: the daemon answers `403 top_level_asks_owner`, holds the
 start, and the command raises **one Request** for it, by the same way every refused call takes ([bypass.md](bypass.md)).
 
 - **The Request** says who asks (and whose helper it is), the project, the folder, the login, the model and the **rights** the new
