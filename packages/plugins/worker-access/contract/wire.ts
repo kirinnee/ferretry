@@ -98,6 +98,20 @@ export const RunAnswerSchema = z.discriminatedUnion('kind', [
 ]);
 export type RunAnswer = z.infer<typeof RunAnswerSchema>;
 
+/** A live terminal there. It is opened for the ferret here, under a name its own terminal tools know. */
+export const TerminalRequestSchema = z.strictObject({
+  worker: z.string().min(1).max(128),
+  name: z.string().min(1).max(64),
+  dir: z.string().min(1).optional(),
+});
+export type TerminalRequest = z.infer<typeof TerminalRequestSchema>;
+
+export const TerminalAnswerSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('opened'), name: z.string(), title: z.string(), worker: z.string() }),
+  RefusedSchema,
+]);
+export type TerminalAnswer = z.infer<typeof TerminalAnswerSchema>;
+
 /** How a run is over. `refused`: nothing ran. `lost`: what it did is not known, and it is never sent again. */
 export const RunEndSchema = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -239,7 +253,7 @@ export type ReachesAnswer = z.infer<typeof ReachesAnswerSchema>;
 /** One command as it is written down: a line before it leaves, and a line at its end. */
 export const CommandLineSchema = z.discriminatedUnion('line', [
   z.strictObject({
-    format: z.literal(1),
+    format: z.literal(2),
     line: z.literal('sent'),
     run: OnceSchema,
     at: Ms,
@@ -251,7 +265,19 @@ export const CommandLineSchema = z.discriminatedUnion('line', [
     command: z.array(z.string()),
     dir: z.string().optional(),
   }),
-  z.strictObject({ format: z.literal(1), line: z.literal('over'), run: OnceSchema, at: Ms, end: RunEndSchema }),
+  /** A live terminal, before it is opened. What is typed in it is not written down. */
+  z.strictObject({
+    format: z.literal(2),
+    line: z.literal('opened'),
+    run: OnceSchema,
+    at: Ms,
+    ferret: FerretIdSchema,
+    ferretName: z.string(),
+    grant: FerretIdSchema,
+    terminal: z.string(),
+    dir: z.string().optional(),
+  }),
+  z.strictObject({ format: z.literal(2), line: z.literal('over'), run: OnceSchema, at: Ms, end: RunEndSchema }),
 ]);
 export type CommandLine = z.infer<typeof CommandLineSchema>;
 
@@ -260,7 +286,10 @@ export const CommandRowSchema = z.strictObject({
   at: Ms,
   ferret: FerretIdSchema,
   ferretName: z.string(),
+  /** Empty for a live terminal. */
   command: z.array(z.string()),
+  /** The name of a live terminal. */
+  terminal: z.string().optional(),
   dir: z.string().optional(),
   /** Absent: no end was written (it still runs, or the daemon stopped while it ran). */
   end: RunEndSchema.optional(),

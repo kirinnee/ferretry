@@ -9,6 +9,8 @@ import {
   type RemoteCommandEvents,
   type RemoteCommandsApi,
   type RemoteCommandSpec,
+  type RemoteTerminal,
+  type RemoteTerminalSpec,
   type WorkerSaid,
 } from '../../contract/index.ts';
 import {
@@ -18,6 +20,8 @@ import {
   CommandWorkerFrameSchema,
   commandWordsRefusal,
   MAX_COMMANDS,
+  MAX_TERMINALS,
+  TERMINAL_INPUT_MAX_BYTES,
 } from '../../contract/command-wire.ts';
 import type { LiveWorker, WorkerRegistry } from './registry.ts';
 
@@ -27,6 +31,7 @@ const ANSWER_DEADLINE_MS = 10_000;
 const COMES_BACK_MS = 90_000;
 
 interface Live {
+  readonly what: 'run' | 'terminal';
   readonly events: RemoteCommandEvents;
   readonly done: (end: RemoteCommandEnd) => void;
   cancelDeadline: () => void;
@@ -40,6 +45,14 @@ const handle = (ended: Promise<RemoteCommandEnd>, stop: () => void = () => undef
   ended,
   stop,
 });
+
+/** A terminal that never was: what is typed goes nowhere. */
+const typed = (command: RemoteCommand): RemoteTerminal => ({
+  ...command,
+  write: () => undefined,
+  resize: () => undefined,
+});
+const inBounds = (size: number): number => Math.min(1_000, Math.max(1, Math.trunc(size) || 1));
 
 /**
  * One link's commands lane. THE WORKER IS A STRANGER HERE: what it sends is read by a strict shape, counted, and taken only for
@@ -97,15 +110,71 @@ class LinkCommands {
   run(spec: RemoteCommandSpec, events: RemoteCommandEvents, allowed: () => boolean): RemoteCommand {
     const words = commandWordsRefusal(spec.argv, spec.dir);
     if (words !== undefined) return handle(Promise.resolve(refused(words)));
-    if (this.#live.size >= MAX_COMMANDS)
-      return handle(Promise.resolve(refused(`${MAX_COMMANDS} commands run there already. Wait until one has ended.`)));
+    const { id, ferret, argv, dir } = spec;
+    return this.#start('run', events, allowed, ch => ({
+      t: 'run',
+      ch,
+      id,
+      ferret,
+      argv: [...argv],
+      ...(dir === undefined ? {} : { dir }),
+    }));
+  }
+
+  terminal(spec: RemoteTerminalSpec, events: RemoteCommandEvents, allowed: () => boolean): RemoteTerminal {
+    const { id, ferret, dir } = spec;
+    const sized = (cols: number, rows: number) => ({ cols: inBounds(cols), rows: inBounds(rows) });
+    // An older worker knows no such frame, and one it does not know ends the whole link.
+    if (!this.worker.commands.can.includes('terminal'))
+      return typed(handle(Promise.resolve(refused('The worker there takes no terminals yet.'))));
+    const words = commandWordsRefusal(['shell'], dir);
+    if (words !== undefined) return typed(handle(Promise.resolve(refused(words))));
+    let at: number | undefined;
+    // The worker has nothing to type into before it says `started`: until then it waits here, in its order.
+    let waiting: (() => void)[] | undefined = [];
+    const started = (): void => {
+      const all = waiting ?? [];
+      waiting = undefined;
+      for (const send of all) send();
+      events.started?.();
+    };
+    const sendIn = (frame: (ch: number) => CommandHostFrame): void => {
+      const send = (): void => void (at !== undefined && this.#live.has(at) && this.#frames.send(frame(at)));
+      if (waiting === undefined) send();
+      else waiting.push(send);
+    };
+    const running = this.#start('terminal', { ...events, started }, allowed, ch => {
+      at = ch;
+      return { t: 'open', ch, id, ferret, ...sized(spec.cols, spec.rows), ...(dir === undefined ? {} : { dir }) };
+    });
+    return {
+      ...running,
+      write: bytes => {
+        for (let from = 0; from < bytes.length; from += TERMINAL_INPUT_MAX_BYTES) {
+          const b64 = Buffer.from(bytes.subarray(from, from + TERMINAL_INPUT_MAX_BYTES)).toString('base64');
+          sendIn(ch => ({ t: 'in', ch, b64 }));
+        }
+      },
+      resize: (cols, rows) => sendIn(ch => ({ t: 'size', ch, ...sized(cols, rows) })),
+    };
+  }
+
+  #start(
+    what: Live['what'],
+    events: RemoteCommandEvents,
+    allowed: () => boolean,
+    frame: (ch: number) => CommandHostFrame,
+  ): RemoteCommand {
+    const [most, called] = what === 'run' ? [MAX_COMMANDS, 'commands'] : [MAX_TERMINALS, 'terminals'];
+    if ([...this.#live.values()].filter(live => live.what === what).length >= most)
+      return handle(Promise.resolve(refused(`${most} ${called} run there already. Wait until one has ended.`)));
     if (this.#over) return handle(Promise.resolve(refused('That computer is not connected.')));
     // The last word, with no await between it and the write.
-    if (!allowed()) return handle(Promise.resolve(refused('Nothing allows commands there any more.')));
+    if (!allowed()) return handle(Promise.resolve(refused(`Nothing allows ${called} there any more.`)));
     const ch = this.#next++;
     const stop = (): void => void (this.#live.has(ch) && this.#frames.send({ t: 'stop', ch }));
     const ended = new Promise<RemoteCommandEnd>(done => {
-      const live: Live = { events, done, started: false, bytes: 0, cancelDeadline: () => undefined };
+      const live: Live = { what, events, done, started: false, bytes: 0, cancelDeadline: () => undefined };
       this.#live.set(ch, live);
       live.cancelDeadline = this.clock.after(milliseconds(ANSWER_DEADLINE_MS), () => {
         // Not one word about it: it may run or not. It is stopped in case it does, and its channel stays ours until the worker answers.
@@ -116,14 +185,7 @@ class LinkCommands {
           sentence: 'That computer did not answer in time, so it is not known whether the command ran.',
         });
       });
-      this.#frames.send({
-        t: 'run',
-        ch,
-        id: spec.id,
-        ferret: spec.ferret,
-        argv: [...spec.argv],
-        ...(spec.dir === undefined ? {} : { dir: spec.dir }),
-      });
+      this.#frames.send(frame(ch));
     });
     return handle(ended, stop);
   }
@@ -147,7 +209,8 @@ class LinkCommands {
     if (frame.t === 'out') {
       const bytes = new Uint8Array(Buffer.from(frame.b64, 'base64'));
       live.bytes += bytes.length;
-      if (live.started && live.bytes <= COMMAND_OUTPUT_MAX_BYTES) live.events.output(frame.fd, bytes);
+      if (live.started && (live.what === 'terminal' || live.bytes <= COMMAND_OUTPUT_MAX_BYTES))
+        live.events.output(frame.fd, bytes);
       else this.#fault();
       return;
     }
@@ -273,6 +336,18 @@ export class RemoteCommands implements RemoteCommandsApi {
   run(worker: string, spec: RemoteCommandSpec, events: RemoteCommandEvents, allowed: () => boolean): RemoteCommand {
     const link = this.#links.get(worker);
     return link === undefined ? handle(Promise.resolve(refused(this.#away(worker)))) : link.run(spec, events, allowed);
+  }
+
+  terminal(
+    worker: string,
+    spec: RemoteTerminalSpec,
+    events: RemoteCommandEvents,
+    allowed: () => boolean,
+  ): RemoteTerminal {
+    return (
+      this.#links.get(worker)?.terminal(spec, events, allowed) ??
+      typed(handle(Promise.resolve(refused(this.#away(worker)))))
+    );
   }
 
   over(worker: string, ferret: string): boolean {

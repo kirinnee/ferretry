@@ -1,4 +1,4 @@
-import type { TerminalSize } from '../../../contract/index.ts';
+import type { SurfaceOpener, TerminalSize } from '../../../contract/index.ts';
 import type { TerminalRecord, TerminalRuntimePort } from '../../lib/terminal/contracts.ts';
 import type { LoginShellPort } from '../../lib/terminal/login-shell.ts';
 import { NO_OWN_KILL, type OwnKillPath } from '../../lib/terminal/own-kill-path.ts';
@@ -31,6 +31,10 @@ const OPENED_BY_OPTION = '@fy_terminal_opened_by';
 /** The terminal's human name (`dev`), on the pane for the same reason as its owner: it lives exactly
  *  as long as the shell it names, and survives a daemon restart. */
 const NAME_OPTION = '@fy_terminal_name';
+/** The computer a {@link BridgePane} stands on. */
+const ON_OPTION = '@fy_terminal_on';
+/** The shell runs this in place of itself. */
+const ENDS_AT_ONCE = 'exec true';
 const SEPARATOR = '\t';
 
 export class TerminalRuntimeError extends Error {
@@ -166,6 +170,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       `#{${ROOT_OPTION}}`,
       `#{${OPENED_BY_OPTION}}`,
       `#{${NAME_OPTION}}`,
+      `#{${ON_OPTION}}`,
       '#{session_activity}',
       '#{window_width}',
       '#{window_height}',
@@ -192,6 +197,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
         root = '',
         openedBy = '',
         name = '',
+        on = '',
         activity = '',
         cols = '',
         rows = '',
@@ -230,6 +236,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
         rows: Math.max(1, Math.trunc(number(rows, 30))),
         ...(opener === undefined ? {} : { openedBy: opener }),
         ...(name === '' ? {} : { name }),
+        ...(on === '' ? {} : { on }),
         ...(/^%(?:0|[1-9][0-9]*)$/u.test(paneId) ? { paneId } : {}),
         ...(command === '' ? {} : { foreground: command }),
       };
@@ -255,22 +262,28 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
     return records;
   }
 
+  /** What a shell of this computer opens with. */
+  private async shellEnvironment(openedBy: SurfaceOpener | undefined): Promise<Readonly<Record<string, string>>> {
+    // The proxy's environment first, so the snapshot with the marked secrets is the LAST thing waited on before tmux is
+    // asked: a secret limit saved while the forwarder starts still counts (docs/secrets.md › In every terminal).
+    const agent = openedBy?.by === 'agent' ? await this.agentEnvironment() : {};
+    const folder = openedBy?.by === 'agent' ? await this.ownKill.ask() : undefined;
+    const base = { ...(await this.environment()), ...agent };
+    // The two bash functions ride in the pane's environment: the login shell below is started by tmux itself, with no /bin/sh in between.
+    return { ...this.ownKill.into(folder, base), ...this.ownKill.functions(folder) };
+  }
+
   async create(input: Parameters<TerminalRuntimePort['create']>[0]): Promise<TerminalRecord> {
     const createdAtMs = this.now();
     const tmuxSession = terminalTmuxSessionName(input.ownerId, input.id);
-    const shell = await this.loginShell.shell();
+    const { bridge } = input;
+    const command = bridge?.argv ?? [await this.loginShell.shell(), '-l'];
     // The credential's opener determines caps and exemptions, even when the target is another session.
     const argv =
       input.openedBy?.by === 'agent' && this.limits !== undefined
-        ? await this.limits.command(input.openedBy.sessionId, [shell, '-l'], { terminal: true })
-        : ((await this.limits?.personCommand?.([shell, '-l'])) ?? [shell, '-l']);
-    // The proxy's environment first, so the snapshot with the marked secrets is the LAST thing waited on before tmux is
-    // asked: a secret limit saved while the forwarder starts still counts (docs/secrets.md › In every terminal).
-    const agent = input.openedBy?.by === 'agent' ? await this.agentEnvironment() : {};
-    const folder = input.openedBy?.by === 'agent' ? await this.ownKill.ask() : undefined;
-    const base = { ...(await this.environment()), ...agent };
-    // The two bash functions ride in the pane's environment: the login shell below is started by tmux itself, with no /bin/sh in between.
-    const environment = { ...this.ownKill.into(folder, base), ...this.ownKill.functions(folder) };
+        ? await this.limits.command(input.openedBy.sessionId, command, { terminal: true })
+        : ((await this.limits?.personCommand?.(command)) ?? command);
+    const environment = bridge?.environment ?? (await this.shellEnvironment(input.openedBy));
     const result = await this.tmux.execute([
       'new-session',
       '-d',
@@ -325,6 +338,24 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
         ? []
         : [';', 'set-option', '-t', tmuxSession, OPENED_BY_OPTION, encodeTerminalOpener(input.openedBy)]),
       ...(input.name === undefined ? [] : [';', 'set-option', '-t', tmuxSession, NAME_OPTION, input.name]),
+      // A person who joins this session with their own tmux could open a second window in it. It would be a shell of THIS computer under the
+      // name of another, so what such a window starts ends at once.
+      ...(bridge === undefined
+        ? []
+        : [
+            ';',
+            'set-option',
+            '-t',
+            tmuxSession,
+            ON_OPTION,
+            bridge.on,
+            ';',
+            'set-option',
+            '-t',
+            tmuxSession,
+            'default-command',
+            ENDS_AT_ONCE,
+          ]),
       ';',
       'set-window-option',
       '-t',
@@ -349,6 +380,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       ...input.size,
       ...(input.openedBy === undefined ? {} : { openedBy: input.openedBy }),
       ...(input.name === undefined ? {} : { name: input.name }),
+      ...(bridge === undefined ? {} : { on: bridge.on }),
     };
   }
 
