@@ -57,6 +57,11 @@ const RulesFileSchema = z.strictObject({
   /** The number the last rule got: the next is one more, so an id is never used twice even when its rule is gone from the history. */
   last: z.number().int().nonnegative(),
   rules: z.array(RuleSchema).max(RULES_IN_FORCE_MAX + RULES_ENDED_KEPT),
+  /** The one item this ferret chose to show its rules on; absent means none. */
+  agendaItem: z
+    .string()
+    .regex(/^A[1-9][0-9]*$/u)
+    .optional(),
 });
 export type RulesFile = z.infer<typeof RulesFileSchema>;
 
@@ -86,6 +91,7 @@ export const RuleActionSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('add'), words: z.string().max(4_000) }),
   z.strictObject({ action: z.literal('replace'), id: RuleIdSchema, words: z.string().max(4_000) }),
   z.strictObject({ action: z.literal('drop'), id: RuleIdSchema }),
+  z.strictObject({ action: z.literal('on'), item: z.string().regex(/^A[1-9][0-9]*$/u) }),
   /** The owner's yes to the rules that were on their screen, by number: a rule's words never change under its number. All of them, or none. */
   z.strictObject({ action: z.literal('approve'), ids: z.array(RuleIdSchema).min(1).max(RULES_IN_FORCE_MAX) }),
 ]);
@@ -95,6 +101,8 @@ export type RuleAction = z.infer<typeof RuleActionSchema>;
 export const RulesReadSchema = z.strictObject({
   inForce: z.array(RuleSchema),
   waiting: z.array(RuleSchema),
+  /** Only present while the chosen item is open and belongs to this ferret. */
+  agendaItem: z.string().optional(),
   ended: z.array(RuleSchema).optional(),
   /** Set when the file is damaged: the sentence. The rules are then read as none. */
   damaged: z.string().optional(),
@@ -108,5 +116,6 @@ export const RulesDoneSchema = z.strictObject({
   same: z.literal(true).optional(),
   inForce: z.array(RuleSchema),
   waiting: z.array(RuleSchema),
+  agendaItem: z.string().optional(),
 });
 export type RulesDone = z.infer<typeof RulesDoneSchema>;

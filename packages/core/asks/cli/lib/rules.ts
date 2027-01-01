@@ -34,6 +34,10 @@ const line = (rule: Rule): string =>
 /** The two lines `add` ends with: the comparison happens now, by the ferret, with no model in the daemon. */
 const COMPARE =
   "Same subject as an older one? `fy agenda rule replace <id> - <<'EOF'`, the words, `EOF`; two that clash and it is not clear which wins: ask on the agenda.";
+const SHOW = (item?: string): string =>
+  item === undefined
+    ? 'Show your waiting rules on ONE open item you raised: `fy agenda rule on <item>`. Put a second rule on that same item.'
+    : `Your waiting rules are shown on ^${item}. Keep a second rule on that same item.`;
 const HOLDS = 'It is kept for this session; your helpers do not see it: tell them.';
 /** What stands under a rule that waits: nothing a ferret writes down holds as the owner's before their yes. */
 const WAITS =
@@ -80,6 +84,7 @@ export class RulesController {
         ...listed(done),
         COMPARE,
         HOLDS,
+        ...(done.waiting.length === 0 ? [] : [SHOW(done.agendaItem)]),
         '',
       ].join('\n'),
     );
@@ -95,8 +100,16 @@ export class RulesController {
           : `${fresh.id} is written down for ${fresh.replaces}, which holds until the owner's yes.`,
         ...(fresh.approvedAt === undefined ? [WAITS] : []),
         ...listed(done),
+        ...(done.waiting.length === 0 ? [] : [SHOW(done.agendaItem)]),
         '',
       ].join('\n'),
+    );
+  }
+
+  async on(item: string): Promise<void> {
+    const done = await this.send({ action: 'on', item: item.replace(/^[!^]/u, '') });
+    this.io.out(
+      [`Your rules are shown on ^${done.agendaItem ?? item}. Keep a second rule on that same item.`, ''].join('\n'),
     );
   }
 

@@ -20,7 +20,7 @@ const FormatOne = z.looseObject({
  * notes get none and wait.
  */
 export const ownersWordsAreApproved = (old: unknown): unknown => {
-  const body = FormatOne.parse(old);
+  const { agendaItem: _unknownLink, ...body } = FormatOne.parse(old);
   return {
     ...body,
     rules: body.rules.map(rule =>

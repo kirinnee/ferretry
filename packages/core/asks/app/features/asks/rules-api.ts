@@ -33,6 +33,7 @@ const RulesSchema = z.looseObject({
   inForce: z.array(z.unknown()),
   waiting: z.array(z.unknown()),
   damaged: z.string().optional(),
+  agendaItem: z.string().optional(),
 });
 
 /** The rules that wait for the owner's yes and those in force, and how many rows this app could not read; or the daemon's sentence when the rules file is damaged. */
@@ -41,6 +42,7 @@ export interface RulesNow {
   readonly inForce: readonly RuleRow[];
   readonly unreadable: number;
   readonly damaged: string | undefined;
+  readonly agendaItem?: string;
 }
 
 function nowOf(raw: unknown): RulesNow {
@@ -54,7 +56,13 @@ function nowOf(raw: unknown): RulesNow {
     });
   const waiting = rowsOf(body.waiting);
   const inForce = rowsOf(body.inForce);
-  return { waiting, inForce, unreadable, damaged: body.damaged };
+  return {
+    waiting,
+    inForce,
+    unreadable,
+    damaged: body.damaged,
+    ...(body.agendaItem === undefined ? {} : { agendaItem: body.agendaItem }),
+  };
 }
 
 /**

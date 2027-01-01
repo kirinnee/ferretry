@@ -25,6 +25,12 @@ export default manifestFragment({
       args: [RULE_ID, WORDS],
       options: [],
     }),
+    verb('agenda rule on <item>', {
+      withPlugin: 'agenda',
+      summary: 'show your rules on one open item you raised yourself',
+      args: [{ name: 'item', help: 'your open item, like A3' }],
+      options: [],
+    }),
     verb('agenda rule drop <id>', {
       withPlugin: 'agenda',
       summary: 'the rule no longer holds: it leaves what you read again, and the owner can still see that it ended',

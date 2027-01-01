@@ -28,6 +28,7 @@ describe('the rules file, format 1 to 2', () => {
       undefined,
     ]);
     expect(fresh.rules.map(({ approvedAt: _yes, ...rest }) => rest)).toEqual(old.rules as never);
+    expect(fresh).not.toHaveProperty('agendaItem');
     expect(AsksRulesFile.schema?.safeParse(fresh).success).toBe(true);
   });
 

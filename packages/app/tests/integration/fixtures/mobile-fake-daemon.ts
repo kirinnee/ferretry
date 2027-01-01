@@ -3,6 +3,7 @@
  * purpose a little long, because a phone's width is judged against real-looking text, not "Item 1".
  */
 import type { TransportAnswer, TransportRequest } from '../../../src/client/transport.ts';
+import { itemRuleRoutes } from './item-rules.ts';
 import { json } from '../../unit/client/fixtures.ts';
 
 const grants = {
@@ -1053,14 +1054,16 @@ const ruleRow = (index: number) => ({
 });
 const ruleRows = (count: number) => Array.from({ length: count }, (_, index) => ruleRow(index));
 const ruleRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
-  RULES === ''
-    ? {}
-    : {
-        'GET /v1/ferrets/zoe/agenda-rules': () =>
-          RULES === 'damaged'
-            ? { inForce: [], waiting: [], damaged: 'the rules file could not be read' }
-            : { inForce: ruleRows(Number(RULES)).slice(0, 12), waiting: ruleRows(Number(RULES)).slice(12) },
-      };
+  RULES === 'item'
+    ? itemRuleRoutes()
+    : RULES === ''
+      ? {}
+      : {
+          'GET /v1/ferrets/zoe/agenda-rules': () =>
+            RULES === 'damaged'
+              ? { inForce: [], waiting: [], damaged: 'the rules file could not be read' }
+              : { inForce: ruleRows(Number(RULES)).slice(0, 12), waiting: ruleRows(Number(RULES)).slice(12) },
+        };
 const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> => {
   if (CARD_KIND === '') return ruleRoutes();
   if (CARD_KIND.startsWith('tonight')) return tonightRoutes();

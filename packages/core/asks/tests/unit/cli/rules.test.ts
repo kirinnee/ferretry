@@ -128,3 +128,22 @@ describe('fy agenda rule add | replace | drop, and fy agenda rules', () => {
     expect(out.join('')).not.toContain('Rules in force');
   });
 });
+
+describe('one chosen item for waiting rules', () => {
+  test('on sends only the chosen id; add and replace keep directing a second rule to the same item', async () => {
+    const { controller, calls, out } = rig(
+      { agendaItem: 'A3' },
+      { rule: rule(), waiting: [rule()], agendaItem: 'A3' },
+      { rule: rule({ id: 'R2' }), waiting: [rule({ id: 'R2' })], agendaItem: 'A3' },
+    );
+    await controller.on('^A3');
+    expect(calls[0]?.request?.body).toEqual({ action: 'on', item: 'A3' });
+    await controller.add('use plain words');
+    await controller.replace('R1', 'use concrete words');
+    expect(out.every(text => text.includes('^A3'))).toBe(true);
+    expect(out.at(-1)).toContain('same item');
+    const unlinked = rig({ rule: rule(), waiting: [rule()] });
+    await unlinked.controller.add('use plain words');
+    expect(unlinked.out[0]).toContain('fy agenda rule on <item>');
+  });
+});

@@ -6,7 +6,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { RulesClient } from '../../../app/features/asks/rules-api.ts';
-import { pacific, refusalText, RulesPanel, shownWords, whoWrote } from '../../../app/features/asks/rules-panel.tsx';
+import { RulesPanel } from '../../../app/features/asks/rules-panel.tsx';
+import { pacific, refusalText, shownWords, whoWrote } from '../../../app/features/asks/rules-boxes.tsx';
 
 let mounted: Mounted | undefined;
 afterEach(async () => {
