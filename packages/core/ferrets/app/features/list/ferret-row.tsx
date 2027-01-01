@@ -47,7 +47,7 @@ export interface FerretRowProps {
   readonly groupPath?: string;
   /** The tag the list is held to: the row draws it first. */
   readonly onlyTag?: string | null;
-  /** The title of the ferret this row is nested under: the row says it is that one's helper, in words (the indent alone is easy to miss). */
+  /** The title of the ferret that started this one, whether the row is nested under it or not: the row says whose helper it is, in words. */
   readonly helperOf?: string;
   /** Open items waiting on the owner (`ferrets.needs-you`): a bold name, a count and the ask. Absent: none. */
   readonly needsYou?: FerretNeedsYou;
