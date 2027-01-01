@@ -2436,7 +2436,7 @@ and items and are not kept twice. A ferret writes it down so that it is read aga
 - **Routes:** `GET|POST /v1/ferrets/:ferretId/agenda-rules` (add, replace, drop as one action body, applied once per request id). A ferret
   reads and changes its own; the owner reads any ferret's, removes and changes; another ferret is refused; the owner adds nothing.
 - **Where the owner sees them:** Rules, a tab of the ferret's side panel (`ferret.side`, Asks' panel `rules`), opened at "+" like Terminal and Browser; no entry in the
-  Options menu or on an item, no sheet, nothing above the message box. One card a rule: the sentence large, its number, time and writer small under it, Change and Remove on their
+  Options menu or on an item, no sheet, nothing above the message box. Each rule stands in a box of its own: the sentence large, its number, time and writer small under it, Change and Remove on their
   own row at every width. One ferret's rules only, never a list over all. Without a rule the tab says so. A damaged file, or a rule the app cannot read, is said in the tab, and
   the tab then stands among the ferret's tabs with the mark of an error although nobody opened it (`rules-watch.tsx`, `useWorkspaceTabMark`).
 - **Truth, not permission.** A rule gives no permission: no gate, approval, grant, spend limit or automatic start reads it. Every rule carries
