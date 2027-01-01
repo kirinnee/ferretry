@@ -12,7 +12,7 @@ export const RENDER_GUIDE_SECTION = `
 
 ### overview
 
-A message is Durian Markdown (\`dh.md\` and \`dmd\` mean the same): Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. It is drawn the same everywhere: chat, an agenda item, a topic, a task, a design, a file. A part is a fence named for it: \`terminal\`, \`filetree\`, \`editor\`, \`tierlist\`, \`alignment\`, \`graph\`, \`sequence\`, \`state\`, \`chart\`, \`animation\`, \`interactive\`. Prose parts are containers, a line \`:::tabs\`, \`:::accordion\` or \`:::columns\` closed by a line \`:::\`. A line \`:::human\` closed by a line \`:::\` is text for people, and \`:::llm\` after a part is the text another agent reads. Any other fence (\`ts\`, \`sh\`, a \`diff\` with no \`@@\` line) is plain code — and so is a \`codewalk\`, which the app does not draw. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source, so check that it drew.
+A message is Durian Markdown (\`dh.md\` and \`dmd\` mean the same): Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. It is drawn the same everywhere: chat, an agenda item, a topic, a task, a design, a file. A part is a fence named for it: \`terminal\`, \`filetree\`, \`editor\`, \`codewalk\`, \`tierlist\`, \`alignment\`, \`graph\`, \`sequence\`, \`state\`, \`chart\`, \`animation\`, \`interactive\`. Prose parts are containers, a line \`:::tabs\`, \`:::accordion\` or \`:::columns\` closed by a line \`:::\`. A line \`:::human\` closed by a line \`:::\` is text for people, and \`:::llm\` after a part is the text another agent reads. Any other fence (\`ts\`, \`sh\`, a \`diff\` with no \`@@\` line) is plain code. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source, so check that it drew.
 
 A picture is Markdown's own: \`![what it shows](media:bed.png)\`, a file of your own (see \`### media\`). Durian Markdown has more parts than are taught here, and all of them draw: \`gantt\`, \`timeline\`, \`sankey\`, \`stats\`, \`trace\`, \`math\`, \`class\`, \`er\`, \`gallery\`, \`map\`.
 
@@ -64,6 +64,23 @@ export function greet(name: string) {
 @@ src/greet.ts
 -  return 'Hi ' + name;
 +  return 'Hi ' + name + '!';
+\`\`\`
+
+### codewalk
+
+One piece of code, explained step by step: the reader goes from step to step, and the lines a step is about stand out. Write the code yourself with \`@file <path>\`, before the first step: a step that names a file which is not in the fence makes the whole walk plain code, and so does a word the walk would not show: a title or anything else behind the word \`codewalk\`, a line before the first \`@file\`, words behind a path, a file no step shows. \`@step <path>#L<from>-L<to>\` is a step, and the lines under it are its note; \`focus=<line>\` marks one line of it. Steps whose lines touch move into one another, and a walk with code that stands in no step shows that code in a fold. Keep a step to about 25 lines, and give every step a note:
+
+\`\`\`codewalk
+@file src/greet.ts
+export function greet(name: string) {
+  const clean = name.trim();
+  if (clean === '') return 'Hi there!';
+  return 'Hi ' + clean + '!';
+}
+@step src/greet.ts#L1-L2
+The spaces around the name go first.
+@step src/greet.ts#L2-L5 focus=3
+Nobody is greeted by an empty name.
 \`\`\`
 
 ### chart

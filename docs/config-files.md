@@ -1018,7 +1018,10 @@ nothing for 16 minutes is no thought, and under a running work clock the command
 stuck. The Warden first looks at what the command does (its processor time, its output) after 15 minutes, or after 30 for one known to run long: a
 build, a test run, a server. Until that look neither flag is raised, but the quiet time counts from the last thing that really moved. So a
 command that does nothing is told after about 20 minutes, a build that does nothing after about 30, and one that works is not told. One that
-worked and then died is told at the next look, half an hour to an hour after the last one, with its true quiet minutes. Where
+worked and then died is told at the next look, half an hour to an hour after the last one, with its true quiet minutes. A program that does
+nothing, or prints the same lines again and again, is told to nobody while its ferret works on beside it (its model wrote in the last 20 minutes).
+Should the ferret stop and wait for it, its lead is told of a program that does nothing as above, and of one that prints the same lines at the
+next look, up to an hour later. Where
 the command's own clock cannot tell, because it starts anew all the time, a ferret quiet for an hour longer than that is called a long
 think after all; a shell at rest that only the harness's footer names changes nothing.
 

@@ -54,26 +54,6 @@ export function withLlmText<B extends WithLlm>(Part: ComponentType<{ block: B }>
 }
 
 /**
- * A part this build does not draw (`codewalk`: it writes its notes as HTML, which the page's Trusted Types policy would
- * refuse). It is shown as the text an LLM reads for it, as Durian's own fallback does, EXCEPT that an author's `:::llm`
- * text is not poured in as if it were the part: it is the disclosure beside it, like every other part's.
- */
-export function UndrawnPart({ block }: { readonly block: WithLlm }): ReactElement {
-  const text = attachedText(block);
-  const generated = text === null ? block.llm : null;
-  return (
-    <>
-      {generated === null || generated === '' ? null : (
-        <pre className="dh-fallback" data-dh-missing={block.type}>
-          <code>{generated}</code>
-        </pre>
-      )}
-      {text === null ? null : <LlmOnlyText text={text} />}
-    </>
-  );
-}
-
-/**
  * A `:::human` segment: its body is drawn whatever the LLM is given. `llm=none` means "an LLM needs nothing here", never
  * "a person sees nothing", and Durian's own fallback for a part we do not name would have drawn that empty.
  */

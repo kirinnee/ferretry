@@ -33,6 +33,31 @@ describe("LoginBrokenNotices: the owner's one item for a login a moved ferret ga
     should(raised[0]?.request.ping).equal(undefined);
   });
 
+  it('should name the ferret that was moved there and say that it has stopped (it is never said to "not work")', async () => {
+    const { raised, notices } = world();
+
+    await notices.raise('claude-b-login', 'claude-b-wrapper', NOW + HOUR, 'Leola');
+
+    const request = raised[0]?.request;
+    should(request?.why).containEql('Leola was moved to claude-b-wrapper');
+    should(request?.context).containEql('Leola has stopped');
+    should(request?.context).not.containEql('does not work');
+  });
+
+  it('should say apart who was moved there and how many more ended on it and wait (they were not all moved there after it)', async () => {
+    const { raised, notices } = world();
+
+    await notices.raise('claude-b-login', 'claude-b-wrapper', NOW + HOUR, 'Leola', 2);
+
+    const request = raised[0]?.request;
+    should(request?.why).containEql(
+      'Leola was moved to claude-b-wrapper by the Warden and gave no sign of life at its start.',
+    );
+    should(request?.why).containEql('2 more that ended on it wait too.');
+    should(request?.why).not.containEql('Leola and 2 more');
+    should(request?.context).containEql('Leola has stopped, and 2 more wait; the Warden moves them on');
+  });
+
   it('should be the same item for the same login and another for another login, and close by its ref', async () => {
     const { raised, resolved, notices } = world();
 

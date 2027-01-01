@@ -4,7 +4,6 @@
  * and exits 1 on any error, 0 otherwise.
  */
 import { describe, expect, test } from 'bun:test';
-import { holdFences } from '../../../app/hypermedia/held-fence-parse.ts';
 import { MESSAGE_LIMITS } from '../../../app/hypermedia/limits.ts';
 import { checkMessage, findingLine } from '../../../cli/reading/check.ts';
 import { UNTRUSTED_LIMITS } from 'durian-markdown';
@@ -135,51 +134,47 @@ describe('fy render check: words the app draws as the code they are', () => {
 });
 
 describe('fy render check: parts the app does not draw, and the parts it does', () => {
-  test('a codewalk fence is a warning: the app shows it as code', () => {
-    for (const word of ['codewalk']) {
-      const text = `Intro\n\n${FENCE}${word}\nkind: bar\n${FENCE}\n`;
-      // The app really holds this fence as code (the two halves agree on the words).
-      expect(holdFences(text)).not.toBe(text);
-      const found = checkMessage(text).filter(each => each.message.includes(`a ${word} fence`));
-      expect(found).toHaveLength(1);
-      expect(found[0]).toMatchObject({ line: 3, level: 'warn' });
-      expect(found[0]?.message).toContain('shown as plain code');
+  const WALK = ['@file a.ts', 'let a = 1;', '@step a.ts#L1', 'It is one.', '@step a.ts', 'It stays one.'];
+  const walkOf = (body: readonly string[]): string => [`${FENCE}codewalk`, ...body, FENCE].join('\n');
+
+  test('a codewalk with its files in the fence is fine', () => {
+    expect(checkMessage(walkOf(WALK))).toEqual([]);
+  });
+
+  test('a codewalk that names a file it does not hold is an error on the line of that step, in a tab too: the app shows it as code', () => {
+    const gone = walkOf(WALK.map(line => line.replace('@step a.ts#L1', '@step b.ts#L1')));
+    expect(checkMessage(gone)).toMatchObject([{ line: 4, level: 'error' }]);
+    expect(checkMessage(gone)[0]?.message).toContain('@file');
+    const inTab = [':::tabs', '#### A', gone, '#### B', 'x', ':::'].join('\n');
+    expect(checkMessage(inTab)).toMatchObject([{ line: 6, level: 'error' }]);
+  });
+
+  test('a codewalk with words nobody would see is one error, on the line of those words: the app shows it as code', () => {
+    const [file = '', ...rest] = WALK;
+    expect(checkMessage(walkOf(WALK).replace('codewalk', 'codewalk title="Careful"'))).toMatchObject([
+      { line: 1, level: 'error' },
+    ]);
+    for (const [body, line] of [
+      [['', 'Careful.', file, ...rest], 3],
+      [[`${file} careful`, ...rest], 2],
+      [WALK.with(2, '@step a.ts#L1 Careful.'), 4],
+      [['@file b.ts', 'drop();', ...WALK], 2],
+    ] as const) {
+      const found = checkMessage(walkOf(body));
+      expect(found).toMatchObject([{ line, level: 'error' }]);
+      expect(found[0]?.message).toContain('it is shown as plain code');
     }
   });
 
-  test('a closed codewalk fence makes the CLI exit 0 with the warning: the app shows it as code, never as a failure', async () => {
-    for (const word of ['codewalk']) {
-      const { check, out } = harness({ 'held.md': `Intro\n\n${FENCE}${word}\nkind: bar\n${FENCE}\n` });
-      expect(await check(['held.md'])).toBe(0);
-      const printed = out.join('');
-      expect(printed).toContain(`line 3: warning: a ${word} fence is not drawn by the app`);
-      expect(printed).not.toMatch(/^line \d+: (?!warning)/mu);
+  test('a codewalk with no step, and one that is never closed, are errors: the CLI exits 1', async () => {
+    for (const [text, says] of [
+      [walkOf(['kind: bar']), 'codewalk has no @step'],
+      [walkOf(WALK).slice(0, -FENCE.length), 'a code fence is never closed'],
+    ] as const) {
+      const { check, out } = harness({ 'walk.md': text });
+      expect(await check(['walk.md'])).toBe(1);
+      expect(out.join('')).toContain(says);
     }
-  });
-
-  test('an UNCLOSED codewalk fence keeps the missing-closing-fence error: the CLI exits 1', async () => {
-    // Only a closed held part is suppressed; a fence with no closing delimiter is a broken message whatever its word is.
-    for (const word of ['codewalk']) {
-      const { check, out } = harness({ 'open.md': `Intro\n\n${FENCE}${word}\nkind: bar\n` });
-      expect(await check(['open.md'])).toBe(1);
-      const printed = out.join('');
-      expect(printed).toContain('a code fence is never closed');
-      expect(printed).toContain(`line 3: warning: a ${word} fence is not drawn by the app`);
-    }
-    // The same fence, closed, is the warning alone.
-    const closed = harness({ 'closed.md': `Intro\n\n${FENCE}codewalk\nkind: bar\n${FENCE}\n` });
-    expect(await closed.check(['closed.md'])).toBe(0);
-  });
-
-  test('a held fence does not hide a real error elsewhere in the message', async () => {
-    const text = `${FENCE}codewalk\nkind: bar\n${FENCE}\n\n${FENCE}interactive\nx\n${FENCE}\n`;
-    const { check } = harness({ 'both.md': text });
-    expect(await check(['both.md'])).toBe(1);
-  });
-
-  test('a codewalk fence inside a tab is found too, on its own line', () => {
-    const text = [':::tabs', '#### A', `${FENCE}codewalk`, 'kind: bar', FENCE, '#### B', 'x', ':::'].join('\n');
-    expect(checkMessage(text).filter(each => each.message.includes('a codewalk fence'))).toMatchObject([{ line: 3 }]);
   });
 });
 

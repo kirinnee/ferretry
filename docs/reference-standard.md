@@ -635,9 +635,9 @@ Rules:
    one is read decoded, a declared GAP until the parser hands over literal code.)
 7. In the chat's hypermedia reading, code is the one code component of
    `packages/plugins/conversation/app/hypermedia/slots.tsx`, so rules 1 to 6 hold for a span and a fence there, and
-   for a ` ```codewalk ` fence, which is held as code
+   for a ` ```codewalk ` fence that is not drawn, which is code
    ([hypermedia.md](hypermedia.md)). A reference is **not** read inside a
-   part Durian draws as a part (a terminal, a file tree, an editor, a tier list, an animation): that text belongs to
+   part Durian draws as a part (a terminal, a file tree, an editor, a code walk, a tier list, an animation): that text belongs to
    the part, not to the prose around it, and a sigil there stays the text it was written as. It is read in prose
    (paragraphs, headings, quotes, callouts, lists, table cells) including the bodies of tabs, accordions and
    `:::human` containers.

@@ -6,7 +6,6 @@
  */
 const Undrawn = (): null => null;
 
-export const CodeWalkPart = Undrawn;
 export const ChartPart = Undrawn;
 export const AnimationPart = Undrawn;
 export const DiagramPart = Undrawn;
