@@ -136,8 +136,9 @@ export function rootSettingsFolder(roots: Pick<RootsPort, 'root'>): SettingsFold
   return {
     path,
     isPrivate: async () => {
-      await managed.makeDirectory(path, { mode: 0o700 });
-      return (await managed.checkPrivateChain(path)).ok;
+      // The folder as the root itself spells it, as `rootGhShimFolder` does.
+      await managed.makeDirectory(base.value, { mode: 0o700 });
+      return (await managed.checkPrivateChain(base.value)).ok;
     },
     read: async name => {
       const file = await managed.lstat(at(name));

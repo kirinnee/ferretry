@@ -48,4 +48,21 @@ describe('the settings that close a push to a linked repository', () => {
     expect(pushed.exitCode).not.toBe(0);
     expect(pushed.stderr.toString()).toContain(`/dev/null/start-this-ferret-in-the-own-folder-of/${REPO}`);
   });
+
+  it('a ferret that runs in the project gets the account in its own file, and loses it there when the link goes', async () => {
+    const file = join(daemon.home, `state/git-accounts/agent-homes/gh/ferret-${LEAD.id}.gitconfig`);
+    const read = () => (existsSync(file) ? readFileSync(file, 'utf8') : '');
+    const until = async (word: string) => {
+      for (const end = Date.now() + 20_000; !read().includes(word) && Date.now() < end; ) await Bun.sleep(100);
+      expect(read()).toContain(word);
+    };
+    await until('@users.noreply.github.com"');
+    const who = /email = "([^"]+)"/u.exec(read())?.[1] ?? '';
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const [project] = (JSON.parse((await daemon.call('GET', '/v1/projects')).text) as { projects: { id: string }[] })
+      .projects;
+    expect((await daemon.call('PUT', `/v1/projects/${project?.id ?? ''}/accounts`, { accounts: [] })).status).toBe(200);
+    await until('git-refuse-to-sign');
+    expect(read()).toContain(`email = "${who}"`);
+  });
 });
