@@ -27,7 +27,7 @@ import {
   type RuntimeStartSource,
 } from '../../../../contract/index.ts';
 import type { RuntimeModelCatalog } from '../../../../contract/view/runtime-control.ts';
-import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
+import { FakeHarness, FakeRunner, FakeRunnerFailure } from '../../../../contract/testing/index.ts';
 import { INTERRUPTED_LAUNCH_JOB } from '../../../../daemon/modules/interrupted-launches.ts';
 import { ferretId } from '../../../../contract/testing/index.ts';
 import { loginTimeline } from '../../../../daemon/lib/ferrets/launch-evidence.ts';
@@ -959,5 +959,49 @@ describe('a move that must keep the model and the effort (MoveOptions.keep), ove
     const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } }, warden);
     const moved = await via(ctx, { model: SONNET }, { model: SONNET });
     expect(moved?.ok).toBe(true);
+  });
+});
+
+describe('a move whose new program does not take its turn: only an END at its start has its own code', () => {
+  const codeOf = async (
+    arrange: (runner: FakeRunner) => void,
+  ): Promise<{ status: number; code: string; error: string }> => {
+    const { h, runner, id } = await boot();
+    arrange(runner);
+    const answer = await move(h, id, {});
+    const body = answer.json<{ code: string; error: string }>();
+    await h.stop();
+    return { status: answer.status, code: body.code, error: body.error };
+  };
+  /** The new pane takes no turn: the runner says `why` at every try, and the program ends before the last one (or not). */
+  const refusing = (why: 'busy' | 'exited', ending: boolean) => (runner: FakeRunner) => {
+    runner.deliver = async handle => {
+      if (ending) await runner.stop(handle);
+      throw new FakeRunnerFailure({ kind: 'not_ready', why });
+    };
+  };
+
+  test('a program that ended after 3 s (the runner said busy at the last try) and one the runner called exited: the code is ended_at_start', async () => {
+    const late = await codeOf(refusing('busy', true));
+    const gone = await codeOf(refusing('exited', true));
+
+    expect(late.code).toBe('session_move_ended_at_start');
+    expect(gone.code).toBe('session_move_ended_at_start');
+  });
+
+  test('a program that lives and is only slow (busy at every try) keeps the ordinary code: nothing says it ended', async () => {
+    const slow = await codeOf(refusing('busy', false));
+
+    expect(slow.code).not.toBe('session_move_ended_at_start');
+    expect(slow.error).toContain('could not be typed into its pane');
+  });
+
+  test('a runner that cannot tell whether the pane is there proves nothing: not known is not ended', async () => {
+    const unknown = await codeOf(runner => {
+      runner.canTell = false;
+      refusing('busy', true)(runner);
+    });
+
+    expect(unknown.code).not.toBe('session_move_ended_at_start');
   });
 });

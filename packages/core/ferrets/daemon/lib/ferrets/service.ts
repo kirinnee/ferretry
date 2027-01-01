@@ -855,6 +855,12 @@ export class FerretsService
   /** Who hears a pane being let go, and why (a feature subscribes; see `stop-listeners.ts`). */
   readonly stopListeners = new StopListeners();
   private readonly stopFirst = new StopFirst();
+  /** Ferrets whose last relaunch failed because the new program ENDED at its start (read once by the move). */
+  private readonly endedAtStartOf = new Set<FerretId>();
+  /** Whether the last relaunch of `ferret` failed because its new program ended at its start; reading clears it. */
+  endedAtStart(ferret: FerretId): boolean {
+    return this.endedAtStartOf.delete(ferret);
+  }
   /** Ferrets whose unsent first message is being handed over at this moment. */
   private readonly handing = new Set<FerretId>();
   async withWorktreeMove<T>(folder: string, move: () => Promise<T>): Promise<T> {
@@ -3446,6 +3452,13 @@ export class FerretsService
    * a bounded number of times ({@link typePointer}, today's revive); one that never takes it leaves the ferret running with
    * its turn counted and its document on disk, and the next revive takes the next number. The failure is said, never quoted.
    */
+  /** PROVED ended: the runner said `exited`, or asked by the ferret's name its pane is gone or holds only a dead program. Not known is no. */
+  private async programEnded(runner: Runner, ferret: FerretId, error: unknown): Promise<boolean> {
+    const failure = runnerDeliveryFailure(error);
+    if (failure?.kind === 'not_ready' && failure.why === 'exited') return true;
+    return (await runner.paneOf?.(ferret).catch(() => undefined)) === 'gone';
+  }
+
   private async deliverTurn(
     ferret: FerretId,
     runner: Runner,
@@ -3471,6 +3484,17 @@ export class FerretsService
       if (handle !== undefined && mayHaveTyped(error))
         tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
       if (error instanceof CalledOffByStop) return failed('failed', STOPPED_BEFORE_TYPED);
+      // Whether its new program ENDED, asked anew here whatever the runner's own word was (a Claude that ends after 3 s is reported
+      // as 'busy' at the last try). A person's Stop in these seconds also leaves no pane and is no end at its start.
+      this.endedAtStartOf.delete(ferret);
+      // Only while the record still holds the SAME pane it typed into: another is somebody else's start, and says nothing of this one.
+      if (
+        !this.stopFirst.stopping(ferret) &&
+        this.registry.get(ferret)?.handle === handle &&
+        (await this.programEnded(runner, ferret, error)) &&
+        !this.stopFirst.stopping(ferret)
+      )
+        this.endedAtStartOf.add(ferret);
       return failed(
         'failed',
         'the ferret was relaunched, but its new turn could not be typed into its pane; stop and resume it to hand it a turn again',
