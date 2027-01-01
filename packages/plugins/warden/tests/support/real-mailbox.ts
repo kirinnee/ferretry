@@ -1,13 +1,27 @@
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type { FerretHarness, FerretId, TranscriptEntry } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import { ConversationPort, type ConversationApi } from '@ferretry/plugin-conversation/contract';
-import conversationDaemon from '@ferretry/plugin-conversation/daemon';
 import type { Instant } from '@ferretry/std';
 import { err } from '@ferretry/std';
 import mailboxDaemon from '../../../../core/mailbox/daemon/index.ts';
-import { wardenStandIn } from '../../../conversation/tests/support/warden-plugin.ts';
+import conversationDaemon from '../../../conversation/daemon/index.ts';
+
+/** The plugin that asks: it has the Warden's own id, so Mailbox answers it as the Warden. */
+const asksAsWarden = implementDaemon(
+  definePlugin({
+    id: 'warden',
+    title: 'Warden (fake)',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    needs: { conversation: ConversationPort },
+  }),
+  { build: () => ({}) },
+);
 
 /**
  * THE REAL MAILBOX before a lead at work whose screen never shows what was typed into it: the letter is typed once and nothing proves it,
@@ -46,7 +60,7 @@ export async function realMailbox(start: string) {
   ferrets.add({ id: boss, state: 'working', mode: 'interactive' });
   const clock = fixedClock(start);
   const host = await testHost({
-    plugins: [mailboxDaemon, conversationDaemon, wardenStandIn],
+    plugins: [mailboxDaemon, conversationDaemon, asksAsWarden],
     fakes: { ferrets, asks: new StubAsksV2() },
     clock,
   });

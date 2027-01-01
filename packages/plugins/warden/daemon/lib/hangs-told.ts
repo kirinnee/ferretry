@@ -39,7 +39,10 @@ interface HangMark {
   readonly wroteAt: string;
   /** The command that ran under it then. Seen again, also after a restart, it is no life. */
   readonly command: string;
-  /** When the owner's item of this hang buzzed; `quiet`: it was written without, beside another one's alert. Empty: there is none yet. */
+  /**
+   * When the owner's item of this hang buzzed; `quiet`: it was written without, beside another one's alert, or the sweep's own item was the
+   * alert. Empty: there is none yet.
+   */
   readonly rang: string;
 }
 
@@ -76,11 +79,14 @@ export function hangIsOver(mark: Omit<HangMark, 'by' | 'rang'>, now: HangSigns, 
     (instantMs(at) ?? -Infinity) > (instantMs(before) ?? Infinity);
   // The harness shows its own clock while a command runs, also a stuck one: under the very command of the mark only tokens are life.
   const isSameCommand = now.command !== undefined && now.command === mark.command;
+  // That command only ended: that it was seen running until then is no life, and neither is the clock that ran beside it.
+  const hasEnded = now.command === undefined && mark.command !== '';
+  const clockFrom = hasEnded && since(now.commandAt, mark.at) ? (now.commandAt as string) : mark.at;
   return (
     (now.launch !== undefined && mark.launch !== '' && now.launch !== mark.launch) ||
     since(now.wroteAt, mark.wroteAt === '' ? mark.at : mark.wroteAt) ||
-    since(isSameCommand ? now.tokensAt : now.countedAt, mark.at) ||
-    (!isSameCommand && since(now.commandAt, mark.at)) ||
+    (isSameCommand ? since(now.tokensAt, mark.at) : since(now.countedAt, clockFrom)) ||
+    (!isSameCommand && !hasEnded && since(now.commandAt, mark.at)) ||
     (now.turn !== undefined && turnBefore !== undefined && now.turn !== turnBefore)
   );
 }
@@ -123,12 +129,22 @@ export class HangsTold {
       if (before === undefined)
         return {
           ...marks,
-          [ferret]: [this.ports.nowIso(), by, signs.launch ?? '', signs.wroteAt ?? '', signs.command ?? ''],
+          [ferret]: [
+            this.ports.nowIso(),
+            by,
+            signs.launch ?? '',
+            signs.wroteAt ?? '',
+            signs.command ?? '',
+            by === 'seen' ? QUIET : '',
+          ],
         };
       const { at, by: first, launch, wroteAt, command, rang } = readMark(before);
-      return first === 'told' || by === 'seen'
+      // The sweep's own item is the alert of this hang: the one that takes its place later has none.
+      const alerted = by === 'seen' && rang === '' ? QUIET : rang;
+      const next = first === 'told' ? first : by;
+      return next === first && alerted === rang
         ? marks
-        : { ...marks, [ferret]: [at, by, launch, wroteAt, command, rang] };
+        : { ...marks, [ferret]: [at, next, launch, wroteAt, command, alerted] };
     });
   }
 

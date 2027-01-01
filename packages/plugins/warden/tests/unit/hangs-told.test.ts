@@ -78,9 +78,9 @@ describe('the mark of a hang that was told', () => {
         async buzzes => buzzes,
         () => made,
       );
-    await m.told.mark('kid', 'seen');
-    should([await item(m.told, false), await item()]).eql([true, true]);
     await m.told.mark('kid');
+    should([await item(m.told, false), await item()]).eql([true, true]);
+    await m.told.mark('kid', 'seen');
     m.pass(60);
     should([await item(), await item(m.again()), await m.again().told('kid')]).eql([false, false, true]);
     m.stands.set('kid', false);
@@ -96,6 +96,23 @@ describe('the mark of a hang that was told', () => {
       ),
     ).be.rejected();
     should(await item()).be.false();
+  });
+
+  it('should not alert for the item that takes the place of the sweep’s own, which did, also over a restart', async () => {
+    for (const order of [['seen'], ['seen', 'told'], ['told', 'seen']] as const) {
+      const m = marks();
+      for (const by of order) await m.told.mark('kid', by);
+      const again = m.again();
+      await again.mark('kid');
+      should(
+        await again.item(
+          'kid',
+          async buzzes => buzzes,
+          () => true,
+        ),
+      ).be.false();
+      should(await again.told('kid')).be.true();
+    }
   });
 
   it('should be one alert for ten ferrets that hang together, and one more for an item that comes after ten minutes', async () => {
@@ -145,7 +162,15 @@ describe('the mark of a hang that was told', () => {
     // A command that ran already when it was marked is no life, whenever it is seen again; another one is.
     const runs = (command: string | undefined, seen: number) => over({ commandAt: at(seen), command });
     should([runs('pid:7', -1), runs('pid:8', -20)]).eql([false, false]);
-    should([runs('pid:8', -1), runs(undefined, -1)]).eql([true, true]);
+    should(runs('pid:8', -1)).be.true();
+    // That it ended after it was marked is no life either; nor is the clock that ran until then. One that rises after it is.
+    should([runs(undefined, -1), over({ commandAt: at(-3), countedAt: at(-3) })]).eql([false, false]);
+    should([over({ commandAt: at(-3), countedAt: at(-2) }), over({ commandAt: at(-3), wroteAt: at(-2) })]).eql([
+      true,
+      true,
+    ]);
+    // With none under it then, any command seen since is one.
+    should(over({ commandAt: at(-1) }, undefined, { ...mark, command: '' })).be.true();
     // Under that same command the harness's clock goes on by itself; only tokens are life. Once it ended, the clock counts again.
     should(over({ command: 'pid:7', commandAt: at(-1), countedAt: at(-1) })).be.false();
     should(over({ command: 'pid:7', commandAt: at(-1), countedAt: at(-1), tokensAt: at(-1) })).be.true();
@@ -266,6 +291,12 @@ describe('the teller and a hang that was told', () => {
     // The next step goes to the leads' posts; "did nothing to it" is never newer than that.
     should(r.latest.map(each => each.message.includes('pressed Escape'))).eql([true, false]);
     should(r.latest).have.length(2);
+    // Whoever gets none of it read by a lead in its time: the same item as for the first step, with its alert, and it says why it is theirs.
+    for (const { notice } of r.latest) {
+      should(notice.ping).be.true();
+      should(notice.why).containEql('no lead has helped it');
+      should(notice.why).not.containEql('no live autonomous lead');
+    }
 
     r.m.stands.set('kid', false);
     await r.m.told.look();

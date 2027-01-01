@@ -359,6 +359,11 @@ export function world(
     items: async () => (await findAll(asks, { state: ['open'] })).map(ask => ask.title),
     /** Everything that ever was on it, closed or not. */
     everItems: async () => (await findAll(asks, { state: [...ASK_STATES] })).map(ask => ask.title),
+    /** All that stands on the open items. */
+    itemSays: async () =>
+      JSON.stringify(
+        await Promise.all((await findAll(asks, { state: ['open'] })).map(async ask => await asks.show(ask.id))),
+      ),
     /** How many items buzzed the phone, closed ones too. */
     buzzes: async () =>
       (await findAll(asks, { state: [...ASK_STATES] })).filter(ask => ask.urgency >= NOTICE_BUZZ_URGENCY).length,
@@ -372,7 +377,7 @@ export function world(
     leadEnds: async () => {
       const boss = await ferrets.get(ferretId('boss'));
       const at = new Date(fake.clock.nowMs()).toISOString() as never;
-      if (boss !== undefined) ferrets.add({ ...boss, state: 'finished', stateAt: at, finishedAt: at });
+      if (boss !== undefined) ferrets.add({ ...boss, state: 'stopped', stateAt: at, finishedAt: at });
     },
     /** The owner puts away every item that is open. */
     gotIt: async () => {

@@ -141,6 +141,8 @@ describe('one ferret that hangs is one case', () => {
       should(await w.everItems()).have.length(1);
       should(await w.buzzes()).equal(1);
       should(mailbox.typed).have.length(1);
+      // It says what the Warden did last, not what stood in the letter of an hour ago.
+      should(await w.itemSays()).containEql('pressed Escape');
     }
   });
 

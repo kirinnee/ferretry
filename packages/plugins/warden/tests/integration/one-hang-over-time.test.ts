@@ -74,6 +74,25 @@ describe('one hang over a longer time', () => {
         should(await w.items()).have.length(1);
         should(await w.buzzes()).equal(1);
       });
+
+      it('should not alert again where nobody leads, when the item about the Escape takes the place of the first', async () => {
+        const w = world({ lead: false, config: quiet, machine: LOAD, refuseWords: true });
+        await freezes(w);
+        await watch(w, 30);
+        if (restart) w.restart();
+        await watch(w, 40);
+        w.machine.hold = CALM;
+        // A sweep at every look: the first item goes in one and the next comes after it.
+        for (let look = 0; look < 60; look += 1) {
+          await w.pass(30);
+          await w.sweep();
+          should((await w.items()).length).be.belowOrEqual(1);
+        }
+        should(w.pressed).eql(['f1']);
+        should(await w.items()).have.length(1);
+        should(await w.itemSays()).containEql('pressed Escape');
+        should(await w.buzzes()).equal(1);
+      });
     },
   );
 

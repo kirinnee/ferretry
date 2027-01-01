@@ -640,8 +640,7 @@ export class WardenLeadTeller {
         ...memory,
         ...Object.fromEntries(waiting.map(([key, record]) => [key, { ...record, payload }])),
       });
-    const { sessionId, sourceRef, subject, why, message } = payload;
-    await this.ports.hangs?.latest({ sessionId, sourceRef, subject, why }, message);
+    await this.ports.hangs?.latest(unreadNotice(payload), payload.message);
   }
 
   /**
