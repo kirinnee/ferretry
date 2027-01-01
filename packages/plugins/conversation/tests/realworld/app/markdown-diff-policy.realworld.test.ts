@@ -71,11 +71,20 @@ const LIVE = `(() => {
   return found;
 })()`;
 
+const BUTTONS = "[...document.querySelectorAll('[data-md-diff] .dh-cell button')].filter(each => !each.disabled)";
+
 const press = `(() => {
-  const all = [...document.querySelectorAll('[data-md-diff] .dh-cell button')].filter(each => !each.disabled);
+  const all = ${BUTTONS};
   for (const each of all) each.click();
   return all.length;
 })()`;
+
+/** Looks until as many are there, for five seconds at most: on a crowded machine a while that is long enough today is too short tomorrow. */
+const reached = async (look: () => Promise<number>, many: number): Promise<number> => {
+  let here = await look();
+  for (const end = Date.now() + 5000; here < many && Date.now() < end; here = await look()) await Bun.sleep(50);
+  return here;
+};
 
 /** An address without the place in the page: that part is never asked of a host. */
 const askedOf = (address: string): string => address.replace(/#.*$/u, '');
@@ -209,12 +218,13 @@ describe('a changed file of a stranger, in Durian’s own diff viewer', () => {
             )) as number;
           await openViewer(page, scene.origin(), foreign);
           const mine = FIXTURES.filter((_each, index) => index % PAGES === part);
-          const linked: { name: string; text: string; held: number }[] = [];
+          const linked: { name: string; text: string; held: number; buttons: number }[] = [];
           for (const { name, text } of mine) {
             const ms = await draw(text);
             slow.push({ name, ms: Math.round(ms) });
             await page.waitForTimeout(150);
-            pressed += (await page.evaluate(press)) as number;
+            const buttons = (await page.evaluate(press)) as number;
+            pressed += buttons;
             await page.waitForTimeout(150);
             const seen = (await page.evaluate(TAKE_SEEN)) as Seen;
             const live = (await page.evaluate(LIVE)) as string[];
@@ -223,23 +233,21 @@ describe('a changed file of a stranger, in Durian’s own diff viewer', () => {
             foreign.length = 0;
             opened.length = 0;
             const held = await page.locator('[data-md-diff] a[href]').count();
-            if (held > 0) linked.push({ name, text, held });
+            if (held > 0) linked.push({ name, text, held, buttons });
           }
           // What the last button opened is there by now; and from here on a page may open, but for a link that was pressed.
           await page.waitForTimeout(500);
           if (opened.length > 0) faults.push(`${mine.at(-1)?.name}: opened: ${opened.join(' | ')}`);
           opened.length = 0;
           const pressedTo = new Set<string>();
-          for (const { name, text, held } of linked) {
+          for (const { name, text, held, buttons } of linked) {
             await draw(text);
             await page.waitForTimeout(150);
+            await reached(async () => (await page.evaluate(`${BUTTONS}.length`)) as number, buttons);
             // A link may stand there only after a button: a tab, a slide, a folded part.
             await page.evaluate(press);
             await page.waitForTimeout(150);
-            const shown = () => page.locator('[data-md-diff] a[href]').count();
-            let here = await shown();
-            for (const end = Date.now() + 5000; here < held && Date.now() < end; here = await shown())
-              await page.waitForTimeout(50);
+            const here = await reached(() => page.locator('[data-md-diff] a[href]').count(), held);
             if (here < held) faults.push(`${name}: ${held - here} of ${held} links are not there to be pressed`);
             const at = page.url();
             const to = await pressLinks(page).catch(() => []);
