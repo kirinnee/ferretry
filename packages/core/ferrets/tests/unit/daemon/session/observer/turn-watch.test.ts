@@ -46,6 +46,8 @@ function fleet(
   /** The second each pane last drew, and who was asked about in each asking; `undefined`: the host cannot say. */
   let drew: Map<SessionId, number> | 'silent' | 'broken' | undefined;
   const drewAsked: (readonly SessionId[])[] = [];
+  /** The next answer which panes drew waits for this. */
+  let answerGate: Promise<void> | undefined;
   const broken = new Set<SessionId>();
   /** A session whose writer throws a failure carrying this key (a damaged document, named by its damage). */
   const damaged = new Map<SessionId, string>();
@@ -84,6 +86,9 @@ function fleet(
     },
     drewAt: async ids => {
       drewAsked.push(ids);
+      const waiting = answerGate;
+      answerGate = undefined;
+      await waiting;
       if (drew === 'broken') throw new Error('nobody can say who drew');
       return drew === 'silent' ? undefined : drew;
     },
@@ -116,6 +121,12 @@ function fleet(
       panes.set(id, evidence);
       if (!(drew instanceof Map)) drew = new Map();
       drew.set(id, Math.floor((nowMs + afterMs) / 1_000));
+    },
+    /** Holds the next answer which panes drew until the answer is called. */
+    holdNextAnswer: () => {
+      let release = () => {};
+      answerGate = new Promise<void>(resolve => (release = resolve));
+      return () => release();
     },
     drewIs: (next: 'silent' | 'broken') => {
       drew = next;
@@ -264,6 +275,34 @@ describe('PacedTurnWatcher', () => {
     should(report.changed.get(id)).containEql({ from: 'your-turn', to: 'needs-input' });
     should(subject.looked).deepEqual([id]);
     should(subject.looked).not.containEql(other);
+  });
+
+  it('should look at every pane that is due before it asks who drew, so a slow answer holds none of them up', async () => {
+    // Arrange: one draws all the time and is due each tick, one stands quiet.
+    const subject = fleet(['busy-1', 'quiet-1']);
+    const [busy, quiet] = [subject.id('busy-1'), subject.id('quiet-1')];
+    const quietLooks = () => subject.looked.filter(id => id === quiet).length;
+    const drawing = async (index: number) => {
+      subject.panes.set(busy, DRAWING(index));
+      await subject.tick();
+    };
+    for (let index = 0; index < 20; index += 1) await drawing(index);
+    // To just after a look at the quiet one, so the next tick leaves it waiting.
+    for (let looks = quietLooks(), index = 20; quietLooks() === looks; index += 1) await drawing(index);
+    const release = subject.holdNextAnswer();
+    const before = subject.looked.length;
+    const asked = subject.drewAsked.length;
+
+    // Act: the answer does not come yet.
+    subject.panes.set(busy, DRAWING(99));
+    const ticking = subject.tick();
+    for (let turn = 0; turn < 50 && subject.drewAsked.length === asked; turn += 1) await Promise.resolve();
+
+    // Assert
+    should(subject.drewAsked.slice(asked)).deepEqual([[quiet]]);
+    should(subject.looked.slice(before)).deepEqual([busy]);
+    release();
+    await ticking;
   });
 
   it('should count a pane that drew in the very second of its last look', async () => {
