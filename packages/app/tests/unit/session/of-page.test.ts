@@ -1,16 +1,22 @@
 import { describe, expect, test } from 'bun:test';
-import { isOfPage } from '../../../src/session/of-page.ts';
+import { waitedForOn } from '../../../src/session/of-page.ts';
 
-describe('a request is about what the page on screen shows', () => {
-  test('when it names the same thing as the address of the page', () => {
-    expect(isOfPage('/v1/ferrets/f1/conversation-rows', '/d/home/ferrets/f1/chat')).toBe(true);
-    expect(isOfPage('/v1/ferrets/f1', '/app/d/home/ferrets/f1/chat')).toBe(true);
+describe('what a page waits for', () => {
+  test('the page of a ferret waits for the requests about that ferret', () => {
+    for (const address of ['/d/home/ferrets/f1/chat', '/app/d/home/ferrets/f1/chat', '/d/home/ferrets/f1/terminals/t2']) {
+      const waited = waitedForOn(address, 'home');
+      expect(waited?.('/v1/ferrets/f1/conversation-rows')).toBe(true);
+      expect(waited?.('/v1/ferrets/f1')).toBe(true);
+      expect(waited?.('/v1/ferrets/f2/prompt')).toBe(false);
+      expect(waited?.('/v1/ferrets')).toBe(false);
+      expect(waited?.('/v1/board/f1')).toBe(false);
+    }
   });
-  test('and not when it names another thing, a list, or the same id of another kind', () => {
-    expect(isOfPage('/v1/ferrets/f2/prompt', '/d/home/ferrets/f1/chat')).toBe(false);
-    expect(isOfPage('/v1/ferrets', '/d/home/ferrets/f1/chat')).toBe(false);
-    expect(isOfPage('/v1/board/f1', '/d/home/ferrets/f1/chat')).toBe(false);
-    expect(isOfPage('/v1/ferrets/f1/prompt', '/d/home/ferrets')).toBe(false);
-    expect(isOfPage('/v1/ferrets/f1/prompt', '/')).toBe(false);
+  test('every other page waits for nothing by name, so nothing is held back for it', () => {
+    for (const address of ['/', '/settings', '/d/home', '/d/home/agenda', '/d/home/ferrets', '/d/home/task/F12', '/d/home/topic/T3'])
+      expect(waitedForOn(address, 'home')).toBeUndefined();
+  });
+  test('the page of a ferret on another machine keeps nothing back on this one', () => {
+    expect(waitedForOn('/d/other/ferrets/f1/chat', 'home')).toBeUndefined();
   });
 });
