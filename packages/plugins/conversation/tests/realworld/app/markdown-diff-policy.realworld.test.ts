@@ -236,7 +236,10 @@ describe('a changed file of a stranger, in Durian’s own diff viewer', () => {
             // A link may stand there only after a button: a tab, a slide, a folded part.
             await page.evaluate(press);
             await page.waitForTimeout(150);
-            const here = await page.locator('[data-md-diff] a[href]').count();
+            const shown = () => page.locator('[data-md-diff] a[href]').count();
+            let here = await shown();
+            for (const end = Date.now() + 5000; here < held && Date.now() < end; here = await shown())
+              await page.waitForTimeout(50);
             if (here < held) faults.push(`${name}: ${held - here} of ${held} links are not there to be pressed`);
             const at = page.url();
             const to = await pressLinks(page).catch(() => []);
