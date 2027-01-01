@@ -469,6 +469,35 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
     }
   });
 
+  test('a start that has not read every ferret yet tells those that are there and looks again; each has its one line, and a record that can never be read keeps it from nobody', async () => {
+    const told: string[] = [];
+    let complete = false;
+    const w = await conversation(ferrets => {
+      const list = ferrets.list.bind(ferrets);
+      Object.assign(ferrets, {
+        list: async (query: Parameters<typeof list>[0]) => (await list(query)).filter(({ id }) => complete || id !== F2),
+        rosterComplete: async () => complete,
+        tellChangedRules: async (ferret: FerretId, leave: (change: string) => Promise<boolean>) => {
+          if (await leave('one')) told.push(ferret);
+        },
+      });
+    });
+    try {
+      await expect(w.host.runJob('changed-rules')).rejects.toThrow('not every ferret is read yet');
+      await w.advance(1_000, 1_000);
+      expect(told).toEqual([F1]);
+      complete = true;
+      await w.host.runJob('changed-rules');
+      expect(told).toEqual([F1, F1, F2]);
+      for (const ferret of [F1, F2])
+        await w.api().send(ferret, { kind: 'owner' }, { message: 'the next one', sendId: `next-${ferret}` });
+      const typed = w.ferrets.documents.map(entry => entry.document).join('\n');
+      expect(typed.split(RULES_NOTES.changed)).toHaveLength(3);
+    } finally {
+      await w.host.stop();
+    }
+  });
+
   test('ten ferrets at rest lose their Git account: no turn starts; each next message carries it once, beside a switch; back before that, it is never read', async () => {
     const ten = Array.from({ length: 10 }, (_, n) => ferretId(`t${String(n)}`));
     const w = await conversation(ferrets => {

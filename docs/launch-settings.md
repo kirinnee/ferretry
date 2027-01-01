@@ -442,20 +442,23 @@ told, once for each change, with the next message it gets anyway:
   `rulesNow` of `own-rules.ts`) and every plugin's instruction file (Notify, the Board rules, the agenda, …), as a launch would say them now to this ferret
   (its role and harness, and the switches its own launch recorded). Only a section the ferret **has** is compared: one without Pack mode hears nothing
   of Pack mode. **Never compared:** a person's own words (profile items, Lessons, the Writing prompt) and what was added for one ferret alone (Pack's routing line).
-- **Against what.** Each launch records a fingerprint of these sections beside their size (`digest` in `launch-record.json`; never the words). A record
-  from before fingerprints were kept compares sizes. Pack's size then held the routing line too, so a ferret with both is told once of Pack mode whether or not its
+- **Against what.** Which sections a ferret has is its `launch-record.json`. Which words it read is a fingerprint per section, never the words, that each launch keeps beside it
+  (`rules-read.json`, tied to the launch by its instant). A launch that kept none (one by a version from before this, also after a way back to one) is compared by the
+  sizes in its record. Pack's size there holds the routing line too, so a ferret with both is told once of Pack mode whether or not its
   words changed. A ferret with no record is told nothing, because nothing says what it has.
 - **When.** Conversation looks once at every living ferret after each start of the program (`rules.feature.ts`): only an update changes the words. Every start in
-  which no rule changed leaves nothing. A section turned on or off is no change of words and is not told here.
+  which no rule changed leaves nothing. On a slow computer the program serves before every ferret is read: those that are there are told, and the look runs again until
+  all are. A section turned on or off is no change of words and is not told here.
 - **How it goes.** As [a note that goes with the next message](message-delivery.md#a-note-that-goes-with-the-next-message): no turn starts, nobody is woken,
   the line stands under no slash or shell command, and the app takes it off the sender's bubble. One line, whatever number of sections changed; of two that wait only the newest goes.
 - **The words** come from `fy instructions --text changed`, for the ferret whose credential asks (anybody else gets one sentence). It prints each changed section whole, by its name, and last that
-  these words replace the same parts of its instructions, while what the owner said and the work already done stay as they are. Asked again it prints the same, so a squeezed conversation can read them again.
+  these words replace the same parts of its instructions, while what the owner said and the work already done stay as they are. Asked again it prints the same, so a squeezed conversation can read them again;
+  it prints them also when the reading cannot be written down, and they are then told once more.
 - **Once.** Only that reading moves the record on (`told.read`): a line that was left, or that landed and was not followed, is not counted as read, so its sections are in
   the next reading too. Words that go and come back are two changes.
 - **A restart** reads the rules as they are and records them anew. A line that still waited from before it goes with the next message all the same, and the command then says that nothing changed.
 - **Agenda mode** holds from the ferret's next message on ([agenda.md](agenda.md#agenda-mode-is-a-switch)).
-- **Declared gaps:** a section that is new, or that is gone, is not told to a ferret that runs; whether the ferret follows the line is its own doing; a line that could not be left is tried at
+- **Declared gaps:** words of the very same length are not seen where only sizes are known; a section that is new, or that is gone, is not told to a ferret that runs; whether the ferret follows the line is its own doing; a line that could not be left is tried at
   the next start of the program.
 
 ## Questions an ACP agent asks while one waits

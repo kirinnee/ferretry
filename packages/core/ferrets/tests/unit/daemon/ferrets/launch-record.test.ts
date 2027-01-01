@@ -13,7 +13,6 @@ import {
 } from '../../../../contract/testing/index.ts';
 import { launchRecordOf } from '../../../../daemon/lib/ferrets/launch-record.ts';
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
-import { instructionDigest } from '../../../../daemon/lib/session/peers/fleet.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { NO_ASKS } from '../../../support/no-asks.ts';
@@ -32,7 +31,6 @@ describe('launchRecordOf', () => {
         { kind: 'skill', name: 'demo-skill', path: fenced('/work/skills/demo') },
         { kind: 'skill', name: 'no-path' },
         { kind: 'instruction', id: 'extra', text: 'abc' },
-        { kind: 'instruction', id: 'own', text: 'rule\nadded', rule: 'rule' },
         { kind: 'compact', at: 100 },
         { kind: 'env', env: { A: 'b' } },
       ],
@@ -41,7 +39,7 @@ describe('launchRecordOf', () => {
     });
     expect(record.at).toBe(T0);
     expect(record.entries).toEqual([
-      { kind: 'instruction', name: 'board', bytes: 8, digest: instructionDigest('rules é') },
+      { kind: 'instruction', name: 'board', bytes: 8 },
       {
         kind: 'mcp',
         name: 'demo-server',
@@ -49,9 +47,7 @@ describe('launchRecordOf', () => {
       },
       { kind: 'skill', name: 'demo-skill', source: '/work/skills/demo', bytes: null },
       { kind: 'skill', name: 'no-path', bytes: null },
-      // A person's words have no fingerprint; one of Ferretry's own has that of its fixed words.
       { kind: 'instruction', name: 'extra', bytes: 3 },
-      { kind: 'instruction', name: 'own', bytes: 10, digest: instructionDigest('rule') },
       { kind: 'instruction-file', name: 'CLAUDE.md', source: 'CLAUDE.md', bytes: 1200 },
       { kind: 'brief', name: 'Assigned task', bytes: 16 },
     ]);

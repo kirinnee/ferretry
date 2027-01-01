@@ -10,7 +10,7 @@ export default fragment({
       minimum: 'authenticated',
       caller: 'any',
       noStore: true,
-      audit: { skip: 'a read of Ferretry’s own instruction text: it changes nothing' },
+      audit: { skip: 'a read of Ferretry’s own instruction text: it changes nothing but, for `changed`, the note that this ferret has read it' },
       guard: { none: 'Ferretry’s own instruction text for one part; never a value' },
     }),
   ],

@@ -2138,7 +2138,7 @@
     },
     {
       "audit": {
-        "skip": "a read of Ferretry’s own instruction text: it changes nothing"
+        "skip": "a read of Ferretry’s own instruction text: it changes nothing but, for `changed`, the note that this ferret has read it"
       },
       "caller": "any",
       "guard": {
