@@ -15,6 +15,7 @@ const rule = (css: string, selector: string): string => {
 const page = read('app/features/agenda/ask-page.css');
 const list = read('app/features/agenda/ask-list.css');
 const item = read('app/features/agenda/item/item-parts.css');
+const answeredLine = read('app/components/answered-line.css');
 const overlay = read('../../app/src/styles/overlay-screen.css');
 
 describe('an answer button', () => {
@@ -43,6 +44,27 @@ describe('the line that says what is asked', () => {
     expect(page).toContain('\n.fy-ask-foot {\n  --ask-dock-gutter: var(--ask-inset);');
     expect(page.match(/--ask-inset: /gu)).toHaveLength(2);
     expect(page.match(/\.fy-ask-sheet,\s+\.fy-ask-foot \{\s+--ask-inset: /gu)).toHaveLength(2);
+  });
+});
+
+describe('the line over the message box of a chat', () => {
+  it('has no height of its own, and stands in the row that says nothing more waits, not on the talk', () => {
+    expect(rule(answeredLine, '.fy-chat-answers__sent')).toContain('height: 0;');
+    const nothing = "[data-ferret-end='nothing']:not(:has(button))";
+    const there = rule(answeredLine, `.fy-chat-answers__sent:has(+ ${nothing}) > [data-agenda-answered]`);
+    expect(there).toContain('top: 0;');
+    expect(there).toContain('bottom: auto;');
+    expect(rule(answeredLine, `.fy-chat-answers__sent + ${nothing} > span`)).toContain('opacity: 0;');
+  });
+});
+
+describe('full screen', () => {
+  it('draws no line about the answer before it and keeps it to be heard; what was refused stays', () => {
+    const answered = ".fy-ask-parts[data-full-inside] > [data-agenda-answered][role='status']";
+    expect(rule(item, answered)).toContain('clip-path: inset(50%);');
+    expect(rule(item, answered)).not.toContain('display: none');
+    expect(rule(item, `${answered} > .kt-btn`)).toContain('display: none;');
+    expect(item).not.toContain("[data-agenda-answered][role='alert']");
   });
 });
 
