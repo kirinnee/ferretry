@@ -274,6 +274,14 @@ describe('fy agenda all', () => {
     expect(both.indexOf('A9  approve')).toBeGreaterThan(both.indexOf('Old-kind items (no topic):'));
   });
 
+  test('more than twenty notices still open: the page reads the list, shows its first twelve and counts the others', async () => {
+    const many = Array.from({ length: 23 }, (_, at) => humanItem(`A${at + 1}`, `the ${at + 1}. boat is in`));
+    const page = await agendaAll(world([], snapshot(many, { sessionId: ME })).client, options());
+    expect(page).toContain('the 1. boat is in');
+    expect(page).toContain('Not shown: 11 old-kind items. `fy agenda ls` lists them.');
+    expect(page).not.toContain('Your old-kind board was not read');
+  });
+
   test('says so when the machine\u2019s list of questions was cut, and says nothing when it was not', async () => {
     const sentence = 'The owner has more open questions than this page could look through';
     const cutPage = await agendaAll(world([], snapshot([], { sessionId: ME }), {}, [], true).client, options());

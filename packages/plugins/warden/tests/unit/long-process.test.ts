@@ -155,6 +155,53 @@ describe('LongProcessService', () => {
       await service.look({ id: 'a' }, sample(minute, 1000), T0 + minute * MIN, false);
     expect(calls).toBe(2);
   });
+  it.each([
+    ['wrote a moment ago: nobody is told', 1, []],
+    ['wrote 19 minutes ago: nobody is told', 19, []],
+    ['wrote 20 minutes ago, so it waits for the loop: told at that look', 20, [45]],
+    ['wrote by a clock one minute ahead: nobody is told', -1, []],
+    ['wrote by a clock two minutes ahead, which proves nothing: told at that look', -2, [45]],
+  ] as const)('a loop beside a ferret whose model %s', async (_what, quiet, minutes) => {
+    const told: number[] = [];
+    const why: string[] = [];
+    let now = 0;
+    const service = new LongProcessService({
+      tell: async () => {
+        told.push(now);
+        return true;
+      },
+      noteState: (what, detail) => void (what === 'warden: long-process word' && why.push(detail.why)),
+    });
+    for (const minute of [0, 15, 45, 105]) {
+      now = minute;
+      const at = new Date(T0 + (minute - quiet) * MIN).toISOString();
+      await service.look(
+        { id: 'a', mode: 'auto' },
+        { ...sample(minute, 1000), model: { at } },
+        T0 + minute * MIN,
+        false,
+      );
+    }
+    expect(told).toEqual([...minutes]);
+    // The silence is explained in the journal, once for each look that would have told.
+    expect(why).toEqual(minutes.length === 0 ? ['the ferret works on', 'the ferret works on'] : []);
+  });
+  it('a loop is told at the next look once its ferret has stopped working', async () => {
+    const told: number[] = [];
+    let now = 0;
+    const service = new LongProcessService({
+      tell: async () => {
+        told.push(now);
+        return true;
+      },
+    });
+    for (const minute of [0, 15, 45, 105, 165]) {
+      now = minute;
+      const model = { at: new Date(T0 + Math.min(minute, 44) * MIN).toISOString() };
+      await service.look({ id: 'a', mode: 'auto' }, { ...sample(minute, 1000), model }, T0 + minute * MIN, false);
+    }
+    expect(told).toEqual([105]);
+  });
   it('real work holds the nudge back; no command forgets', async () => {
     const service = new LongProcessService({ tell: async () => true });
     await service.look({ id: 'b' }, { subprocessKey: 'pid:1', pane: 'a', treeCpuMs: 0 }, T0, false);

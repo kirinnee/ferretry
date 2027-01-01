@@ -8,6 +8,16 @@ export function describeClear(result: AgendaClearAgentsResult): string {
   return `${plural(result.cleared, 'open ask', 'open asks')} on ${plural(result.ferrets, 'agent ferret', 'agent ferrets')}`;
 }
 
+/** One group for each ferret: a ferret with many asks comes from the daemon in several (`lib/rollup.ts`), in the order they are printed in. */
+export function oneGroupEach(sessions: AgendaOpenPage['sessions']): AgendaOpenPage['sessions'] {
+  const groups = new Map<string, AgendaOpenPage['sessions'][number]>();
+  for (const group of sessions) {
+    const before = groups.get(group.sessionId);
+    groups.set(group.sessionId, before === undefined ? group : { ...before, items: [...before.items, ...group.items] });
+  }
+  return [...groups.values()];
+}
+
 /** The open agenda as a human reads it: each ferret, then its asks, newest facts first as Asks gave them. */
 export function renderOpen(page: AgendaOpenPage): string {
   if (page.sessions.length === 0) return 'Nothing is waiting on you.';

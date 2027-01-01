@@ -1,6 +1,5 @@
 import {
   AgendaActionRequestSchema,
-  AgendaListSnapshotSchema,
   AgendaReadItemSchema,
   AskDocumentReadSchema,
   AskDocumentSchema,
@@ -13,6 +12,7 @@ import {
   type AskDocument,
   type AskDocumentRead,
 } from '@ferretry/core-asks/contract';
+import { AgendaListReadSchema } from '@ferretry/core-asks/contract/list-read';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import type { DocumentPutResult, IAgendaGateway } from './ports.ts';
@@ -46,7 +46,7 @@ export class RouteAgendaGateway implements IAgendaGateway {
     const answer = isMachineAgendaId(ferretId)
       ? await this.client.call('GET /v1/machine/agenda')
       : await this.client.call('GET /v1/ferrets/:ferretId/agenda', { params: { ferretId } });
-    return AgendaListSnapshotSchema.parse(answer);
+    return AgendaListReadSchema.parse(answer);
   }
 
   async readItem(ferretId: string, id: string): Promise<AgendaReadItem> {
@@ -107,7 +107,7 @@ export class RouteAgendaGateway implements IAgendaGateway {
     const result = await callOnce(send, () => this.snapshot(ferretId), {
       pause: this.pause ?? (async () => undefined),
     });
-    if (result.kind === 'done') return AgendaListSnapshotSchema.parse(result.answer);
+    if (result.kind === 'done') return AgendaListReadSchema.parse(result.answer);
     // An answer the daemon did not keep (too big) is still a success: the board it names is the answer.
     if (result.kind === 'may-have-applied') this.said(MAY_HAVE_APPLIED_WORDS);
     return result.reconciled;

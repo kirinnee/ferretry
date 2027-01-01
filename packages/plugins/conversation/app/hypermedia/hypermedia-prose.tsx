@@ -34,7 +34,7 @@ import { withIdPrefix } from './with-id-prefix.ts';
  *  - ONE ID PER MESSAGE. Heading ids carry a prefix made for this message, so two messages with the same heading never
  *    share a DOM id (and a `#anchor` link in a message reaches its own heading).
  *  - A PART DRAWN ONLY IF WE NAME IT. Only the parts in `HYPERMEDIA_PARTS` (`parts.tsx`) have a component here, each
- *    under our policy (an `interactive` part runs in a frame of its own, a `codewalk` is held as the code it is), so a part we have not reviewed
+ *    under our policy (an `interactive` part runs in a frame of its own), so a part we have not reviewed
  *    shows its content and runs nothing.
  *  - A FILE OF THE FERRET'S (`media:` or `@path`, in a picture or a part) is read by the surface's own reader and by nothing else (`use-media.ts`);
  *    a picture of the outside web is never asked for.
