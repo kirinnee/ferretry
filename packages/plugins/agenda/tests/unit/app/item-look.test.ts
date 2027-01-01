@@ -48,13 +48,17 @@ describe('the line that says what is asked', () => {
 });
 
 describe('the line over the message box of a chat', () => {
-  it('has no height of its own, and stands in the row that says nothing more waits, not on the talk', () => {
+  it('has no height of its own, and stands in the row that says nothing more waits, not on the talk; what was refused stays over that row', () => {
     expect(rule(answeredLine, '.fy-chat-answers__sent')).toContain('height: 0;');
     const nothing = "[data-ferret-end='nothing']:not(:has(button))";
-    const there = rule(answeredLine, `.fy-chat-answers__sent:has(+ ${nothing}) > [data-agenda-answered]`);
+    const there = rule(
+      answeredLine,
+      `.fy-chat-answers__sent:has(+ ${nothing}) > [data-agenda-answered][role='status']`,
+    );
     expect(there).toContain('top: 0;');
     expect(there).toContain('bottom: auto;');
-    expect(rule(answeredLine, `.fy-chat-answers__sent + ${nothing} > span`)).toContain('opacity: 0;');
+    expect(rule(answeredLine, `.fy-chat-answers__sent:has(> [role='status']) + ${nothing}`)).toContain('opacity: 0;');
+    expect(answeredLine).not.toContain(`+ ${nothing}) > [data-agenda-answered] {`);
   });
 });
 
