@@ -15,12 +15,18 @@ import {
 import { AgendaListReadSchema } from '@ferretry/core-asks/contract/list-read';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
-import type { DocumentPutResult, IAgendaGateway } from './ports.ts';
+import type { DocumentPutResult, IAgendaGateway, OpenCount } from './ports.ts';
 
 const PutAnswerSchema = z.strictObject({
   etag: z.string(),
   changed: z.boolean(),
   warnings: z.array(z.string()).optional(),
+});
+
+/** An older daemon answers the question with the whole board: that is no count. */
+const OpenCountSchema = z.strictObject({
+  open: z.number().int().nonnegative(),
+  putOff: z.number().int().nonnegative(),
 });
 
 /**
@@ -69,6 +75,15 @@ export class RouteAgendaGateway implements IAgendaGateway {
         ? this.client.call('POST /v1/machine/agenda', { body, headers })
         : this.client.call('POST /v1/ferrets/:ferretId/agenda', { params: { ferretId }, body, headers }),
     );
+  }
+
+  /** Read after an act that is done: whatever goes wrong here is a number that is left out, never a failure of the act. */
+  async openCount(ferretId: string): Promise<OpenCount | undefined> {
+    if (isMachineAgendaId(ferretId)) return undefined;
+    const answer = await this.client
+      .call('GET /v1/ferrets/:ferretId/agenda', { params: { ferretId }, query: { count: 'open' } })
+      .catch(() => undefined);
+    return OpenCountSchema.safeParse(answer).data;
   }
 
   async readDocument(ferretId: string, id: string): Promise<AskDocumentRead> {

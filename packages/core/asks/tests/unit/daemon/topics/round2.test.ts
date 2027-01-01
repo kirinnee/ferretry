@@ -11,6 +11,7 @@ import {
   oneOffProducerKey,
 } from '../../../../contract/v2/index.ts';
 import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
+import { openCount } from '../../../../daemon/lib/routes/open-count.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { asksArchivable } from '../../../../daemon/lib/retention/index.ts';
 import { withTopics } from '../../../../daemon/lib/retention/topics-archivable.ts';
@@ -349,6 +350,18 @@ describe('an agenda round is open, answering, then answered (class A)', () => {
       expect(await readAgenda(made.id)).toMatchObject({ state: 'answered' });
     }
     rig.leads.delete(LEAD);
+  });
+
+  test('an item written on the Agenda is in the number a command says after an act, open or put off; the topic it stands on is not', async () => {
+    const asks = rig.service().view('asks');
+    const counted = async () => await openCount(query => asks.find(query), LEAD, true);
+    const before = await counted();
+    const topic = await makeTopic();
+    expect(await counted()).toEqual(before);
+    const made = await makeAgenda(topic.id, [{ action: CHOICE, after: 'Out.' }]);
+    expect(await counted()).toEqual({ ...before, open: before.open + 1 });
+    await asks.snooze(made.id as never, { until: FAR as never }, { requestId: 'count-off', by: 'host' });
+    expect(await counted()).toEqual({ ...before, putOff: before.putOff + 1 });
   });
 
   test('the plain verb waits while an answer is being applied, as a Later does', async () => {

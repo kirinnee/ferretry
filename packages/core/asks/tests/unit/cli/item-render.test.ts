@@ -431,7 +431,7 @@ describe('attention history', () => {
 describe('attention confirmations', () => {
   it('should report a mutation with the reference and what is still waiting', () => {
     // Act
-    const actual = renderAgendaMutation('resolved', '^A3', snapshot([humanItem('A1', 'x')]));
+    const actual = renderAgendaMutation('resolved', '^A3', snapshot([]), { open: 1, putOff: 0 });
 
     // Assert
     should(actual).equal(`resolved ^A3 — 1 open item in ${SESSION}`);
@@ -439,18 +439,31 @@ describe('attention confirmations', () => {
 
   it('should report a mutation that names no reference', () => {
     // Act
-    const actual = renderAgendaMutation('attention recorded', undefined, snapshot([]));
+    const actual = renderAgendaMutation('attention recorded', undefined, snapshot([]), { open: 0, putOff: 2 });
 
     // Assert
-    should(actual).equal(`attention recorded — 0 open items in ${SESSION}`);
+    should(actual).equal(`attention recorded — 0 open items in ${SESSION}, 2 put off`);
+  });
+
+  it('should leave the number out when it could not be read, whatever the board holds', () => {
+    // Act
+    const actual = renderAgendaMutation('dismissed', '^A3', snapshot([humanItem('A1', 'x')]), undefined);
+
+    // Assert
+    should(actual).equal(`dismissed ^A3 in ${SESSION}`);
   });
 
   it('should print what the daemon noted about the raise, line by line', () => {
     // Act
-    const actual = renderAgendaMutation('attention ^A2 recorded', undefined, {
-      ...snapshot([humanItem('A2', 'x')]),
-      notes: ['&F12 is asking already; this was raised without the card'],
-    });
+    const actual = renderAgendaMutation(
+      'attention ^A2 recorded',
+      undefined,
+      {
+        ...snapshot([humanItem('A2', 'x')]),
+        notes: ['&F12 is asking already; this was raised without the card'],
+      },
+      { open: 1, putOff: 0 },
+    );
 
     // Assert
     should(actual.split('\n')).deepEqual([
@@ -461,12 +474,13 @@ describe('attention confirmations', () => {
 
   it('should warn when the raise reached no device, and say nothing when one was enrolled', () => {
     // Arrange
+    const ONE = { open: 1, putOff: 0 };
     const nobody = { ...snapshot([humanItem('A1', 'x')]), enrolled: 0 };
     const somebody = { ...snapshot([humanItem('A1', 'x')]), enrolled: 2 };
 
     // Act
-    const warned = renderAgendaMutation('attention ^A1 recorded', undefined, nobody, 'A1');
-    const quiet = renderAgendaMutation('attention ^A1 recorded', undefined, somebody, 'A1');
+    const warned = renderAgendaMutation('attention ^A1 recorded', undefined, nobody, ONE, 'A1');
+    const quiet = renderAgendaMutation('attention ^A1 recorded', undefined, somebody, ONE, 'A1');
 
     // Assert
     should(warned.split('\n')[1]).startWith('Warning: no device will be notified (0 enrolled).');
@@ -483,7 +497,7 @@ describe('writing advice', () => {
     };
 
     // Act
-    const actual = renderAgendaMutation('attention A4 recorded', undefined, warned, 'A4');
+    const actual = renderAgendaMutation('attention A4 recorded', undefined, warned, { open: 0, putOff: 0 }, 'A4');
 
     // Assert
     should(actual.split('\n')).deepEqual([
@@ -499,7 +513,7 @@ describe('writing advice', () => {
     const warned = { ...snapshot([]), warnings: ['summary is long'] };
 
     // Act
-    const actual = renderAgendaMutation('attention recorded', undefined, warned);
+    const actual = renderAgendaMutation('attention recorded', undefined, warned, undefined);
 
     // Assert
     should(actual).containEql('withdraw it with `agenda dismiss <id>`');

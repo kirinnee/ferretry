@@ -71,6 +71,7 @@ import {
 } from '../background-raise.ts';
 import type { SubFerretDirectory } from '../sub-ferret/index.ts';
 import { parseBody } from './body.ts';
+import { openCount } from './open-count.ts';
 import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
 import { NOT_ABOVE } from '../topics/closing-items.ts';
 import { type Cover, coverOf, type FerretReach, onBoard, projectedRow } from './visibility.ts';
@@ -577,6 +578,13 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
 
   const list: RouteHandler = guarded(async call => {
     const ferret = pathFerret(call);
+    // `?count=open`: the number alone, for what a command says after an act. A ferret that may not read this board reads an empty one.
+    if (queryValue(call.request, 'count') === 'open')
+      return jsonResponse(
+        (await mayRead(ctx, call, ferret))
+          ? await openCount(query => asks.find(query), ferret, ferretOf(call) !== undefined)
+          : { open: 0, putOff: 0 },
+      );
     const build = async (): Promise<ApiResponse> =>
       jsonResponse(servedList(call, listedBoard(await snapshotFor(call, ferret))));
     // A ferret reads a board cut by whose asks it may see (lineage), which no store version names: only the owner's and a

@@ -118,7 +118,9 @@ describe('asks controller resolve and dismiss', () => {
         },
       },
     ]);
-    should(out.messages[0]).equal(`resolved ^A1 — 0 open items in ${SESSION}`);
+    // The board the act gave back is empty; one item written on the Agenda is still open, and that is the number.
+    should(out.messages[0]).equal(`resolved ^A1 — 1 open item in ${SESSION}`);
+    should(gateway.counted).deepEqual([SESSION]);
   });
 
   it('should send --reason as the note and say the question was withdrawn when a ferret closes it unanswered', async () => {
@@ -201,7 +203,7 @@ describe('asks controller resolve and dismiss', () => {
 
     // Assert
     should(gateway.applied[0]?.request).deepEqual({ action: 'dismiss', id: 'A1', note: 'no longer relevant' });
-    should(out.messages[0]).equal(`dismissed ^A1 — 0 open items in ${SESSION}`);
+    should(out.messages[0]).equal(`dismissed ^A1 — 1 open item in ${SESSION}`);
   });
 
   it('should dismiss without a note', async () => {

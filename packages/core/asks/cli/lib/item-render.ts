@@ -19,6 +19,7 @@ import {
   unswipedChoices,
 } from '@ferretry/core-asks/contract';
 import { describeAnswer } from './answer.ts';
+import type { OpenCount } from './ports.ts';
 import { agendaOrdinal, agendaReference } from './reference.ts';
 
 /** Widest a field is printed at before it is elided. */
@@ -314,15 +315,23 @@ export function renderAgendaHistory(snapshot: AgendaListSnapshot): string {
   return [...preamble, header, ...[...snapshot.resolved].sort(newestFirst).map(resolutionLine)].join('\n');
 }
 
-/** Confirmation for a mutation: what happened, and what is still waiting. */
+/**
+ * Confirmation for a mutation: what happened, and what stands open after it. The number is the Agenda's own (`openCount`), never the board's
+ * `count`, which leaves out the items written on the Agenda; one that could not be read is left out.
+ */
 export function renderAgendaMutation(
   verb: string,
   reference: string | undefined,
   snapshot: AgendaListSnapshot,
+  open: OpenCount | undefined,
   raised?: AgendaId,
 ): string {
   const subject = reference === undefined ? verb : `${verb} ${reference}`;
-  const line = `${subject} — ${pluralItems(snapshot.count)} in ${snapshot.sessionId}`;
+  const putOff = open === undefined || open.putOff === 0 ? '' : `, ${open.putOff} put off`;
+  const line =
+    open === undefined
+      ? `${subject} in ${snapshot.sessionId}`
+      : `${subject} — ${pluralItems(open.open)} in ${snapshot.sessionId}${putOff}`;
   return [
     line,
     ...(snapshot.notes ?? []).map(note => `Note: ${note}`),

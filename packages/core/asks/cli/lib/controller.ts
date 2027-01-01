@@ -1,5 +1,6 @@
 import {
   isAgendaHeader,
+  type AgendaId,
   type AgendaListSnapshot,
   AskDocumentSchema,
   MAX_DOCUMENT_FILE_BYTES,
@@ -167,7 +168,7 @@ export class AsksController {
     });
     const closed = snapshot.resolved.find(item => item.id === id);
     const verb = closed !== undefined && wasWithdrawn(closed) ? 'withdrew the unanswered question' : 'resolved';
-    this.#report(snapshot, options, () => renderAgendaMutation(verb, agendaReference(id), snapshot));
+    await this.#acted(verb, id, snapshot, options);
   }
 
   /** The owner puts an item away for a while (`--for 4h`) or until a time (`--until 17:00`); it comes back fresh. */
@@ -183,16 +184,14 @@ export class AsksController {
         ? parseNeededBy(at ?? '', this.now(), '--until')
         : parseNeededBy(`in ${span}`, this.now(), '--for');
     const snapshot = await this.gateway.apply(this.#target(options), { action: 'snooze', id, until });
-    this.#report(snapshot, options, () =>
-      renderAgendaMutation(`snoozed until ${until}`, agendaReference(id), snapshot),
-    );
+    await this.#acted(`snoozed until ${until}`, id, snapshot, options);
   }
 
   /** The owner brings a parked item (snoozed, or replied to) back to their list now. */
   async unsnooze(reference: string, options: AgendaCommandOptions): Promise<void> {
     const id = parseAgendaReference(reference);
     const snapshot = await this.gateway.apply(this.#target(options), { action: 'unsnooze', id });
-    this.#report(snapshot, options, () => renderAgendaMutation('back on the list', agendaReference(id), snapshot));
+    await this.#acted('back on the list', id, snapshot, options);
   }
 
   async dismiss(reference: string, options: AgendaResolveOptions): Promise<void> {
@@ -203,7 +202,7 @@ export class AsksController {
       id,
       ...(note === undefined ? {} : { note }),
     });
-    this.#report(snapshot, options, () => renderAgendaMutation('dismissed', agendaReference(id), snapshot));
+    await this.#acted('dismissed', id, snapshot, options);
   }
 
   /** A file a flag names (`-` is standard input). */
@@ -219,6 +218,12 @@ export class AsksController {
     const own = this.ownSessionId?.trim() ?? '';
     if (own !== '') return own;
     throw new Error('no session id — run inside a session or pass --session <id>');
+  }
+
+  /** What an act did, with what stands open after it as the Agenda counts it. */
+  async #acted(verb: string, id: AgendaId, snapshot: AgendaListSnapshot, options: AgendaCommandOptions): Promise<void> {
+    const open = options.json === true ? undefined : await this.gateway.openCount(this.#target(options));
+    this.#report(snapshot, options, () => renderAgendaMutation(verb, agendaReference(id), snapshot, open));
   }
 
   #report(snapshot: AgendaListSnapshot, options: AgendaCommandOptions, human: () => string): void {

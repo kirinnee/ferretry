@@ -167,14 +167,20 @@ it('the owner puts an item off until its time and brings it back; its ferret may
   const sleeps = () =>
     stored<{ until: string | null }>(`SELECT snoozed_until AS until FROM asks WHERE id = ${mine.slice(1)}`)[0]?.until;
   const before = Date.now();
+  const other = itemIn(
+    await ran('fx-sage', 'agenda', 'add', '--file', await file('hinge.yaml', asks('Hinge of the gate'))),
+  );
   const said = await ran('owner', 'agenda', 'snooze', mine, '--for', '4h', '--session', 'fx-sage');
   expect(said).toContain('snoozed until');
+  // The number behind every act is the Agenda's: the other item stands open, this one is put off.
+  expect(said).toContain('1 open item in fx-sage, 1 put off');
   const until = Date.parse(sleeps() ?? '');
   expect(until).toBeGreaterThanOrEqual(before + 4 * 3_600_000 - 60_000);
   expect(until).toBeLessThanOrEqual(Date.now() + 4 * 3_600_000 + 60_000);
   await refused('fx-sage', 'agenda', 'unsnooze', mine);
-  await ran('owner', 'agenda', 'unsnooze', mine, '--session', 'fx-sage');
+  expect(await ran('owner', 'agenda', 'unsnooze', mine, '--session', 'fx-sage')).toContain('2 open items in fx-sage\n');
   expect(sleeps()).toBeNull();
   await refused('fx-sage', 'agenda', 'snooze', mine, '--for', '4h');
   expect(stateOf(mine)).toBe('open');
+  expect(await ran('owner', 'agenda', 'dismiss', other, '--session', 'fx-sage')).toContain('1 open item in fx-sage\n');
 });
