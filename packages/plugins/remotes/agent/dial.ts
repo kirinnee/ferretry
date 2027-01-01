@@ -40,8 +40,8 @@ export interface DialConfig {
   readonly say?: (line: string) => void;
   /** The daemon welcomed this worker: a line for the log, and the notes it sent (what it changed about the hello). */
   readonly onLinked?: (daemonName: string, notes: readonly string[]) => void;
-  /** Serves what the daemon sends on the link's `processes` lane (channels). Returns what to call when the link ends. */
-  readonly serve?: (lane: ByteLink) => () => void;
+  /** Serves what the daemon sends on the link's `processes` lane (channels), given what the hello offered. Returns what to call when the link ends. */
+  readonly serve?: (lane: ByteLink, offers: readonly RemoteCapability[]) => () => void;
   /** Serves the `phones` lane (what the daemon asks of this machine's phones), given what the hello offered. Returns what to call when the link ends. */
   readonly servePhones?: (lane: ByteLink, offers: readonly RemoteCapability[]) => () => void;
 }
@@ -124,7 +124,7 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
           processes.onClose(() => {
             if (!over) link.leave();
           });
-          stop = config.serve?.(processes) ?? stop;
+          stop = config.serve?.(processes, advertised.offers) ?? stop;
           const phones = lanes.lane('phones');
           // The same for the phones lane: a lane that ends while the link is up is a fault of the link, never a quiet loss of its phones.
           phones.onClose(() => {

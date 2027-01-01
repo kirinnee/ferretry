@@ -182,8 +182,8 @@ export function MachinePanel({ client, worker, passkeys = browserPasskeys }: Mac
         <LetMeSayYes passkeys={passkeys} />
         {mine === undefined ? (
           <p className="m-0 pt-2 text-meta text-faint">
-            Then let its worker take commands: <code>fyw install --offer terminal</code> (more with a comma:{' '}
-            <code>browser,terminal</code>).
+            Then let its worker take commands: <code>fyw install --offer terminal</code> (with a phone there too:{' '}
+            <code>android,terminal</code>).
           </p>
         ) : null}
       </details>
