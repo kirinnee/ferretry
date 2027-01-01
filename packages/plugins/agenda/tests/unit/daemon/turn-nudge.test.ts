@@ -924,7 +924,7 @@ describe('an answer that stands only in the chat', () => {
     // Asked what is still needed, a ferret names its open items in the chat: that answer goes on no new item.
     for (const topics of [true, false])
       expect(answerNudgeMessage('fy', topics)).toEndWith(
-        ' If your reply holds no answer, result or question, or only names items that are open already, do nothing.',
+        ' If your reply holds no answer, result or question, only takes an order, or only names items that are open already, do nothing.',
       );
   });
 
