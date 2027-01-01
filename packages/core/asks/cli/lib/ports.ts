@@ -24,10 +24,18 @@ export interface IAgendaGateway {
   readItem(ferretId: string, id: string): Promise<AgendaReadItem>;
   /** Raise, resolve or dismiss an item and return the board as the daemon left it. */
   apply(ferretId: string, request: AgendaActionRequest): Promise<AgendaListSnapshot>;
+  /** What stands open for the owner on the ferret's agenda now; nothing when it cannot be told (the machine's own agenda, an older daemon). */
+  openCount(ferretId: string): Promise<OpenCount | undefined>;
   /** The item as the one document its raiser or the owner edits (`show --yaml`). */
   readDocument(ferretId: string, id: string): Promise<AskDocumentRead>;
   /** Replaces the open item with the document, once; `changed` is false for a document that says what the item already says. */
   putDocument(ferretId: string, id: string, document: AskDocument): Promise<DocumentPutResult>;
+}
+
+/** The items that stand open for the owner, and the ones they put off. */
+export interface OpenCount {
+  readonly open: number;
+  readonly putOff: number;
 }
 
 /** What a patch answers: the item's etag after it, whether anything was written, and the writing-lint warnings a ferret's patch carries. */
