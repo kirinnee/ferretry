@@ -7,13 +7,13 @@ import {
   topLevelCard,
   topLevelRefusal,
 } from '../../../../daemon/lib/ferrets/top-level-start.ts';
-import type { RuntimeName, StartRequest } from '../../../../contract/index.ts';
+import type { StartRequest } from '../../../../contract/index.ts';
 
 type Asked = Omit<StartRequest, 'by'>;
 const ASKED: Asked = {
   folder: '/work/garden',
   prompt: 'Look after the garden site.\n\nTell nobody.',
-  runtime: 'ra' as RuntimeName,
+  runtime: 'ra',
   options: { mode: 'interactive' },
 };
 const facts = (more: Partial<TopLevelFacts> = {}): TopLevelFacts => ({

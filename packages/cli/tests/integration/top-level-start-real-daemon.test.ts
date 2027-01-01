@@ -78,9 +78,9 @@ const one = async (ferret: string): Promise<Card> => {
   expect(cards).toHaveLength(1);
   const card = cards[0] as Card;
   // The list holds its first lines; the item itself holds its tabs.
-  const shown = await daemon.fy(ferret, ['agenda', 'show', card.id, '--json']);
-  expect(shown.code, shown.err).toBe(0);
-  return { id: card.id, text: `${card.text}\n${shown.out}` };
+  const shown = await daemon.call('GET', `/v1/agendas/${card.id}`);
+  expect(shown.status, shown.text).toBe(200);
+  return { id: card.id, text: `${card.text}\n${shown.text}` };
 };
 
 describe('a ferret asks for a top-level ferret', () => {
@@ -189,8 +189,14 @@ describe('a ferret asks for a top-level ferret', () => {
 
   it('the owner starts one with no question, interactive and with no lead', async () => {
     const before = await fleet();
-    const done = await daemon.fy('owner', ['new', '--top-level', '--runtime', 'ra', '--detach', 'Sweep the yard.']);
-    expect(done.code, done.err).toBe(0);
+    const body = { folder: daemon.home, prompt: 'Sweep the yard.', runtime: 'ra', mode: 'interactive', topLevel: true };
+    const done = await daemon.call(
+      'POST',
+      '/v1/ferrets',
+      { ...body, detach: true },
+      { 'x-fy-request-id': crypto.randomUUID() },
+    );
+    expect(done.status, done.text).toBe(201);
     const fresh = (await fleet()).filter(row => !before.some(each => each.id === row.id));
     expect(fresh).toHaveLength(1);
     expect(fresh[0]?.parent).toBeUndefined();
