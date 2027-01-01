@@ -53,7 +53,7 @@ import { giveWordsBack } from '../composer/instant-send.ts';
 import { takenBackIds } from '../queue/taken-back.ts';
 import { isNotSent, sendNotSentAgain, withoutSentAgain } from '../queue/not-sent.ts';
 import { useSendView } from '../queue/use-send-view.ts';
-import { pendingQuestionOf, type PendingQuestion } from '../questions/question-form.tsx';
+import { type PendingQuestion, questionAfterRead } from '../questions/question-form.tsx';
 import { conversationSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
 import { browserChatCompanionEnvironment } from './browser-refresh-environment.ts';
 import { chatCompanionApi, readQuestion } from './chat-reads.ts';
@@ -63,7 +63,7 @@ import { useLiveFerretStream } from './live-ferret-stream.ts';
 import { DRAFT_LINGER_MS, type HeldDraft } from './reply-draft.ts';
 import { type ConversationDrawMemory, drawConversation, emptyDrawMemory } from './conversation-draw.ts';
 import { readSendAnchors, writeSendAnchors } from './send-anchors.ts';
-import { type ChatSession, unreadChatSession } from './chat-session.ts';
+import { type ChatSession, questionMayHaveMoved, unreadChatSession } from './chat-session.ts';
 import { queueWatcher, sendCanceller, sendRetrier, sendSubmitter } from './chat-send-actions.ts';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { landedIdsShown, machineLandedIds, machineShownIds } from './waiting-fold.ts';
@@ -164,6 +164,9 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const [questionTick, setQuestionTick] = useState(0);
   /** Whether the last question read FAILED: the summary's status cannot say it changed, so a refresh retries it. */
   const questionFailed = useRef(false);
+  /** A question stands on the page, and a read of it is on its way (a slow one is waited for, never begun again). */
+  const questionShown = useRef(false);
+  const questionReading = useRef(false);
   const history = useMemo<TranscriptHistoryControl>(
     () => ({
       // Older messages of a deleted ferret can not be loaded: nothing is offered, and no failure is said that no try can cure.
@@ -203,7 +206,9 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
       onSession: session => {
         setView(session);
         // Working and idle are one status here, so a failed question read is retried on the next read of the ferret.
-        if (questionFailed.current) setQuestionTick(tick => tick + 1);
+        if (questionReading.current) return;
+        if (questionFailed.current || questionMayHaveMoved(session, questionShown.current))
+          setQuestionTick(tick => tick + 1);
       },
       onError: setError,
       onNoSuchFerret: () => setNoFerret(true),
@@ -265,27 +270,34 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
 
   /**
    * THE QUESTION, read from Conversation's own route — proved against the transcript — whenever the ferret's status
-   * moves or a question wake-up arrives, and again on the next refresh of the ferret after a read that failed (the
+   * moves or a question wake-up arrives, with every read of the ferret while it stands on a person or a question is shown
+   * (a wake-up can be lost), and again on the next refresh of the ferret after a read that failed (the
    * summary's status does not move between working and idle, so it cannot be the only trigger). A failed read leaves the
    * last answer: the status alone still says a question is waiting, and the page says it cannot be answered safely
    * rather than inventing one.
    */
   const status = view?.state.status;
   const [question, setQuestion] = useState<PendingQuestion | null | undefined>(undefined);
+  questionShown.current = question !== undefined && question !== null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the status and the tick are re-read triggers, by design.
   useEffect(() => {
     if (status === undefined) return;
     let current = true;
+    questionReading.current = true;
     readQuestion(client, ferretId)
       .then(asked => {
         questionFailed.current = false;
-        if (current) setQuestion(asked === null ? null : pendingQuestionOf(asked));
+        if (current) setQuestion(standing => questionAfterRead(standing, asked));
       })
       .catch(() => {
         if (current) questionFailed.current = true;
+      })
+      .finally(() => {
+        if (current) questionReading.current = false;
       });
     return () => {
       current = false;
+      questionReading.current = false;
     };
   }, [client, ferretId, status, questionTick]);
 
