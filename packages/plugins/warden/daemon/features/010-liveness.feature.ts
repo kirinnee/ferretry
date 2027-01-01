@@ -42,7 +42,7 @@ function register({
   | 'boundedHold'
   | 'currentConfig'
   | 'launchKey'
-> & { readonly late: Pick<WardenBindings, 'stuckAsker' | 'loop' | 'service' | 'outage' | 'chatLeads'> }) {
+> & { readonly late: Pick<WardenBindings, 'stuckAsker' | 'loop' | 'service' | 'outage' | 'chatLeads' | 'hangsTold'> }) {
   // ── the liveness monitor: what the Warden SEES of each working ferret between sweeps (today's) ────────────────────
   // Each tick takes Terminals' look at the ferret's own pane (masked screen, process tree) and Conversation's digest of
   // its transcript tail; the monitor folds them into the ledger the sus classifiers read and says which ferrets it is
@@ -97,10 +97,15 @@ function register({
   const longProcess = new LongProcessService({
     tell: async ({ sessionId, driven, sentence, sendId }) => {
       // Every outcome is one journal line, so a walk that sees no word can see why.
-      const said = (outcome: 'sent' | 'driven ferret' | 'no live lead' | 'not delivered'): void =>
+      const said = (outcome: 'sent' | 'driven ferret' | 'no live lead' | 'not delivered' | 'told as a hang'): void =>
         kernel.log.info('warden: long-process word', { ferret: sessionId, outcome });
       if (driven) {
         said('driven ferret');
+        return true;
+      }
+      // Its lead has this very command already, as the reason why the ferret hangs.
+      if (await late.hangsTold.told(sessionId)) {
+        said('told as a hang');
         return true;
       }
       const fleet = await fleetNow();

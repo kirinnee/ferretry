@@ -11,7 +11,7 @@ import type { WardenRuntimeState } from './state.ts';
 import { instantMs } from './time.ts';
 
 /** The flags that all say of a ferret in the middle of a turn: it shows no sign of life. */
-const HANG_KINDS: ReadonlySet<WardenAnomalyKind> = new Set(['agent_frozen', 'sus_thinking', 'sus_subprocess']);
+export const HANG_KINDS: ReadonlySet<WardenAnomalyKind> = new Set(['agent_frozen', 'sus_thinking', 'sus_subprocess']);
 
 /** How long after its last act the stuck ladder may still be busy with a ferret it has told nobody about. Later the flag speaks again. */
 export const LADDER_BUSY_MS = 30 * 60_000;
@@ -62,7 +62,7 @@ export const refTellsOfStop = (sourceRef: string): boolean => sourceRef.includes
 export const refTellsOfHang = (sourceRef: string): boolean => sourceRef.includes(REPORT) && !refTellsOfStop(sourceRef);
 
 /**
- * Whether what was told of a ferret still holds. One that hangs: the ladder keeps its case (a nudge alone is none), or the last sweep saw it frozen; one that does
+ * Whether what was told of a ferret still holds. One that hangs: the ladder keeps its case (a nudge alone is none), or the last sweep saw it hang; one that does
  * not run hangs no more. The Warden's own stop of it (`ofStop`) is news until it runs again. `marked`: its mark stands (`hangs-told.ts`),
  * which alone knows of it for a while after a restart.
  */
@@ -77,5 +77,5 @@ export const stillHangs = (
     ? marked ||
       state.recoveryEpisodes?.[ferret] !== undefined ||
       state.recoveryNotes?.[ferret]?.told === true ||
-      (state.lastAnomalies ?? []).some(flag => flag.kind === 'agent_frozen' && flag.sessionId === ferret)
+      (state.lastAnomalies ?? []).some(flag => saysItHangs(flag) && flag.sessionId === ferret)
     : ofStop;
