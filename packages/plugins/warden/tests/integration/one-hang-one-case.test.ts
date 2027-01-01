@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { HANG_RULES as quiet, TOLD, freezes, watch, world } from '../support/ladder-world.ts';
+import { realMailbox } from '../support/real-mailbox.ts';
 
 /**
  * A ferret that hangs is ONE case, through the real subsystem: one letter to its lead, the next one above when nothing was done about it,
@@ -92,27 +93,51 @@ describe('one ferret that hangs is one case', () => {
     should(await w.items()).eql([]);
   });
 
-  it('should be nothing for anybody else while the lead’s turn runs and the letter in it has no proof yet', async () => {
-    const w = world({ chats: true, config: quiet });
-    await w.leadTurn('working');
-    w.atLead.busy = 'unproven';
-    await watch(w, 65);
-    should(await w.items()).eql([]);
-    await w.leadTurn('idle');
-    w.atLead.busy = false;
-    await watch(w, 5);
-    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
-    should(await w.items()).eql([]);
+  it.each(['send_unconfirmed', 'session_send_failed'] as const)(
+    'should be nothing for anybody else while the lead’s turn runs and the letter in it has no proof yet (%s)',
+    async unproven => {
+      const w = world({ chats: true, config: quiet });
+      await w.leadTurn('working');
+      w.atLead.busy = unproven;
+      await watch(w, 65);
+      should(await w.items()).eql([]);
+      await w.leadTurn('idle');
+      w.atLead.busy = false;
+      await watch(w, 5);
+      should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
+      should(await w.items()).eql([]);
 
-    // The turn ends and there is still no proof: the lead is passed over ten minutes later.
-    const lost = world({ chats: true, config: quiet });
-    await lost.leadTurn('working');
-    lost.atLead.busy = 'unproven';
-    await watch(lost, 40);
-    should(await lost.items()).eql([]);
-    await lost.leadTurn('idle');
-    await watch(lost, 15);
-    should(await lost.items()).have.length(1);
+      // The turn ends and there is still no proof: the lead is passed over ten minutes later.
+      const lost = world({ chats: true, config: quiet });
+      await lost.leadTurn('working');
+      lost.atLead.busy = unproven;
+      await watch(lost, 40);
+      should(await lost.items()).eql([]);
+      await lost.leadTurn('idle');
+      await watch(lost, 15);
+      should(await lost.items()).have.length(1);
+    },
+  );
+
+  it('should be the same over the real Mailbox, which refuses a letter that was typed and not proven', async () => {
+    for (const proof of ['comes', 'never comes'] as const) {
+      const mailbox = await realMailbox('2026-12-18T18:00:00.000Z');
+      const w = world({ chats: true, config: quiet, mailbox });
+      await w.leadTurn('working');
+      await watch(w, 65);
+      should(mailbox.typed).have.length(1);
+      should(mailbox.answers).containEql('send_unconfirmed');
+      should(await w.items()).eql([]);
+      if (proof === 'comes') mailbox.shows();
+      await w.leadTurn('idle');
+      await watch(w, 5);
+      should(await w.items()).eql([]);
+      should(mailbox.answers.at(-1)).equal(proof === 'comes' ? 'delivered' : 'send_unconfirmed');
+      // The lead does nothing about it, so the next one above hears it, once.
+      await watch(w, 15);
+      should(await w.everItems()).have.length(1);
+      should(mailbox.typed).have.length(1);
+    }
   });
 
   it('should give a lead that sent its ferret something its time once more, and then be an item', async () => {

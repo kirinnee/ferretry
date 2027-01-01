@@ -9,6 +9,7 @@ import {
   type ChatLeadPorts,
   type WardenSessionView,
   chatLeadMessage,
+  letterAnswer,
   wordFate,
 } from '../../daemon/lib/index.ts';
 import { session } from './sweep-harness.ts';
@@ -449,6 +450,15 @@ describe('to the parent, then to the parent', () => {
       'kept',
     ]);
     for (const why of ['question', 'dialog', 'draft', 'typing']) should(wordFate('accepted', why)).equal('his-kept');
+  });
+
+  it('should take a refusal for a letter the lead does not have only where nothing was kept', () => {
+    should(letterAnswer({ ok: true, value: { fate: 'accepted', waitReason: 'busy' } }, true)).equal('busy');
+    const refused = (code: string) => [false, true].map(asks => letterAnswer({ ok: false, error: { code } }, asks));
+    for (const code of ['send_unconfirmed', 'session_send_failed', 'send_refused', 'a code nobody knows yet'])
+      should(refused(code)).eql(['kept', 'his-kept']);
+    for (const code of ['session_launching', 'not_found', 'invalid']) should(refused(code)).eql(['no', 'his']);
+    should(refused('composer_occupied')).eql(['his', 'his']);
   });
 
   it('should pass nobody over in the middle of a turn for a message without proof, and ten minutes after the first turn', async () => {

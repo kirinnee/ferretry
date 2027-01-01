@@ -28,6 +28,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { STOP_STEP_MS } from '../../contract/stops.ts';
+import { keptNothing } from './kept-nothing.ts';
 import { leadsAbove, lineIsCut, turnEndedSince } from './lead.ts';
 import type { LeadOwnerNotice } from './lead-teller.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
@@ -116,6 +117,24 @@ export function wordFate(fate: string | undefined, waits: string | undefined): C
   if (fate === 'cancelled') return 'no';
   if (HIS_WAITS.has(why)) return 'his-kept';
   return WORK_WAITS.has(why) && ON_ITS_WAY.has(fate ?? '') ? 'busy' : 'kept';
+}
+
+type Sent =
+  | {
+      readonly ok: true;
+      readonly value: { readonly fate?: string | undefined; readonly waitReason?: string | undefined };
+    }
+  | { readonly ok: false; readonly error: { readonly code: string } };
+
+/**
+ * The same of a whole answer. Only a refusal that proves that nothing was kept (`kept-nothing.ts`) is a letter the lead does not have; after
+ * any other it may be with it, so its running turn decides, and the id stays. `asksHim`: the lead has a question open to the owner.
+ */
+export function letterAnswer(sent: Sent, asksHim: boolean): ChatLeadAnswer {
+  if (sent.ok) return wordFate(sent.value.fate, sent.value.waitReason);
+  const { code } = sent.error;
+  if (!keptNothing(code)) return asksHim ? 'his-kept' : 'kept';
+  return asksHim || code === 'composer_occupied' ? 'his' : 'no';
 }
 
 /** One word for a lead. `id` is the caller's own id of it; without one it is a new word each time. */

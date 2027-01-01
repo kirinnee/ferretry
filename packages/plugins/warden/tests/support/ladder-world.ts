@@ -12,6 +12,7 @@ import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { wardenAsks } from './asks.ts';
 import { fakeKernel, wardenConfig } from './kernel.ts';
 import { likeMailbox } from './like-mailbox.ts';
+import type { realMailbox } from './real-mailbox.ts';
 
 /**
  * THE STUCK LADDER'S WORLD, for the suites that drive it through the real subsystem: one ferret whose harness ignores Escape and every
@@ -46,6 +47,8 @@ export function world(
     readonly lead?: boolean;
     /** The lead is one the owner chats with; `'deaf'`: Mailbox can hand it nothing. */
     readonly chats?: true | 'deaf';
+    /** The real Mailbox stands before the lead (`real-mailbox.ts`), on the same time. */
+    readonly mailbox?: Awaited<ReturnType<typeof realMailbox>>;
     /** The lead works alone and is at rest. */
     readonly rests?: true;
     /** Mailbox answers `ok` but the harness withheld the key (a dialog on screen): nothing was pressed. */
@@ -122,7 +125,7 @@ export function world(
   const conversation = fakeConversation();
   likeMailbox(conversation, ferrets);
   /** Whether the owner holds the lead's screen, or has words of theirs in its box. */
-  const atLead: { held: boolean; words: boolean; busy: boolean | 'unproven' } = {
+  const atLead: { held: boolean; words: boolean; busy: boolean | 'send_unconfirmed' | 'session_send_failed' } = {
     held: false,
     words: false,
     busy: false,
@@ -130,21 +133,23 @@ export function world(
   if (options.chats !== undefined) {
     const send = conversation.send.bind(conversation);
     conversation.send = async (ferret, caller, request) =>
-      ferret === ferretId('boss') && atLead.busy !== false
-        ? {
-            ok: true,
-            // Typed into the running turn, and no proof of it yet: Mailbox answers from its ledger, which names no reason to wait.
-            value:
-              atLead.busy === 'unproven'
-                ? { ferret, disposition: 'queued', fate: 'unaccounted' }
-                : { ferret, disposition: 'queued', fate: 'accepted', waitReason: 'busy' },
-          }
-        : ferret === ferretId('boss') && (atLead.words || options.chats === 'deaf')
-          ? {
-              ok: false,
-              error: { code: atLead.words ? 'composer_occupied' : 'session_launching', message: 'not typed' },
-            }
-          : await send(ferret, caller, request);
+      ferret === ferretId('boss') && typeof atLead.busy === 'string'
+        ? // Typed into the running turn, and no proof of it yet: Mailbox refuses, at every ask (`real-mailbox.ts` shows it).
+          { ok: false, error: { code: atLead.busy, message: 'already typed, and nothing proved it landed' } }
+        : ferret === ferretId('boss') && atLead.busy
+          ? { ok: true, value: { ferret, disposition: 'queued', fate: 'accepted', waitReason: 'busy' } }
+          : ferret === ferretId('boss') && (atLead.words || options.chats === 'deaf')
+            ? {
+                ok: false,
+                error: { code: atLead.words ? 'composer_occupied' : 'session_launching', message: 'not typed' },
+              }
+            : await send(ferret, caller, request);
+  }
+  const { mailbox } = options;
+  if (mailbox !== undefined) {
+    const send = conversation.send.bind(conversation);
+    conversation.send = async (ferret, caller, request) =>
+      ferret === ferretId('boss') ? await mailbox.send(ferret, caller, request) : await send(ferret, caller, request);
   }
   if (options.queueWaits !== undefined) {
     const { queueWaits } = options;
@@ -406,6 +411,7 @@ export function world(
     /** Lets `seconds` pass in whole ticks, each one settled before the next. */
     pass: async (seconds: number): Promise<void> => {
       for (let elapsed = 0; elapsed < seconds * 1000; elapsed += TICK) {
+        await mailbox?.advance(TICK);
         await fake.clock.advance(TICK);
         await settle();
       }

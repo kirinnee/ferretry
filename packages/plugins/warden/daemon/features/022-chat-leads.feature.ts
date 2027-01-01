@@ -3,7 +3,7 @@ import { milliseconds } from '@ferretry/std';
 import { ferretInTitle, NOTICE_LINE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { StateMachineMembers, StateWardenStateStore } from '../adapters/index.ts';
-import { ChatLeads, chatLeadMessage, wordFate } from '../lib/chat-leads.ts';
+import { ChatLeads, chatLeadMessage, letterAnswer } from '../lib/chat-leads.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { clipAtWord } from '../lib/protocol.ts';
 import { hangsNow, leadSent } from './shared.ts';
@@ -41,10 +41,8 @@ export default {
           { kind: 'warden' },
           { message, sendId, label: 'action' },
         );
-        if (sent.ok) return wordFate(sent.value.fate, sent.value.waitReason);
-        if (sent.error.code === 'composer_occupied') return 'his';
-        const asks = await ferrets.prompt?.(lead as FerretId).catch(() => undefined);
-        return asks?.turnState === 'needs-input' ? 'his' : 'no';
+        const asks = sent.ok ? undefined : await ferrets.prompt?.(lead as FerretId).catch(() => undefined);
+        return letterAnswer(sent, asks?.turnState === 'needs-input');
       },
       passive,
       owner: async (lead, words, id) => {

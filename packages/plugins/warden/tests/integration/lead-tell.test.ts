@@ -52,6 +52,8 @@ function world(
     readonly held?: boolean | 'boss';
     readonly sentinel?: string;
     readonly unconfirmed?: boolean;
+    /** The code Mailbox refuses every message to the lead with. */
+    readonly refusesBoss?: string;
   } = {},
 ) {
   const fake = fakeKernel({ config: wardenConfig(), start: '2026-11-07T12:00:00.000Z' });
@@ -68,6 +70,14 @@ function world(
       value: { ferret, disposition: 'sent', fate: 'accepted', sendId: request.sendId },
     });
   likeMailbox(conversation, ferrets);
+  const { refusesBoss } = options;
+  if (refusesBoss !== undefined) {
+    const send = conversation.send.bind(conversation);
+    conversation.send = async (ferret, caller, request) =>
+      ferret === ferretId('boss')
+        ? { ok: false, error: { code: refusesBoss, message: 'nothing proved it landed' } }
+        : await send(ferret, caller, request);
+  }
   const { store, asks } = wardenAsks();
   if (options.parent !== undefined)
     ferrets.add({
@@ -388,6 +398,49 @@ describe('a ferret that died, and its lead', () => {
     should(await w.notices()).eql([]);
     should(await w.ownerItems()).eql([]);
   });
+
+  it('should not say that a lead at work did not hear a word that was typed to it and not proven, until ten minutes after its turn', async () => {
+    // Arrange
+    const w = world({ parent: { mode: 'interactive' }, refusesBoss: 'send_unconfirmed' });
+    const unheard = async () => (await w.items()).filter(item => item.title.endsWith('did not hear the Warden'));
+    await w.sweep();
+
+    // Act
+    await w.pass(30 * 60_000);
+    const atWork = await unheard();
+    const boss = await w.ferrets.get(ferretId('boss'));
+    if (boss === undefined) throw new Error('no lead');
+    w.ferrets.add({ ...boss, state: 'idle', stateAt: instantFromEpochMs(w.clock.nowMs()) });
+    await w.pass(5 * 60_000);
+    const early = await unheard();
+    await w.pass(7 * 60_000);
+
+    // Assert
+    should(atWork).eql([]);
+    should(early).eql([]);
+    should(await unheard()).have.length(1);
+  });
+
+  it.each([
+    ['send_unconfirmed', 0],
+    ['session_launching', 1],
+  ] as const)(
+    'should give a ferret the owner drives its step for a question Mailbox refuses with %s: %p items at once',
+    async (refusesBoss, items) => {
+      // Arrange: the question may be with it, unless nothing was kept
+      const w = world({ autoResume: false, parent: { mode: 'interactive' }, refusesBoss });
+
+      // Act
+      await w.sweep();
+      await w.pass(FIRST_QUESTION_MS);
+      const early = await w.ownerItems();
+      await w.pass(HARD_END_MS);
+
+      // Assert
+      should(early).have.length(items);
+      should(await w.ownerItems()).have.length(1);
+    },
+  );
 
   it('should tell the next lead above, one that works alone, what a held lead did not hear for ten minutes', async () => {
     // Arrange
