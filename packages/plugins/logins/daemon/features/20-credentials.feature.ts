@@ -97,6 +97,8 @@ export default {
         test: (subject, consent) => built(late.providerProbe, 'provider probe').test(subject, consent),
       },
       listCache: { now: () => clock.nowMs(), freshMs: CREDENTIAL_LIST_FRESH_MS },
+      // Every open page reads again at this word, so all of them change together.
+      newNumber: id => kernel.events.publish(LoginChanged, { loginId: id as LoginId, change: 'status' }),
       // A row carries the sign-in counter and the ended level the health job holds.
       health: { peek: id => late.health?.health.peek(id) },
       // What a row's "Used by" shows is what Runtimes lists (files plus derived); no provider keeps the files' answer.

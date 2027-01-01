@@ -88,8 +88,12 @@ export default {
             )
             .map(entry => entry.id),
         readAt: async id => (await status.view(await catalog.entry(id), { settled: true })).usage.at,
-        read: async id =>
-          await status.readByClock(await catalog.entry(id)).finally(() => credentials.forgetKeptLists()),
+        read: async id => {
+          const answer = await status.readByClock(await catalog.entry(id)).finally(() => credentials.forgetKeptLists());
+          // Listed at once, so a new number is told now and not when somebody happens to look.
+          if (answer.kind === 'asked') await credentials.list({ settled: true }).catch(() => undefined);
+          return answer;
+        },
         readAgain: id => f.kernel.events.publish(LoginChanged, { loginId: id as LoginId, change: 'status' }),
       },
       f.kernel.clock,

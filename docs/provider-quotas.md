@@ -72,6 +72,12 @@ When somebody is watching, when a login is new, and on one steady round. Never i
   a login's own page, Home's Status card) reads its list again when a login changes and, by one rule for all of them (`useListOfNow`), when the list is two minutes
   old, as the side bar does (it asks no maker, the computer answers from its one record); a read that fails is tried again a minute later, and at once when the computer comes back or the tab is shown again. Such a read
   brings numbers and never touches what a person is typing, and the ages on the page go on by themselves.
+- **A new number is told once, and every open page reads at that word** (`NumbersTold`, in Logins). A working Claude ferret's status line writes
+  its number from another program, so the computer does not see it come. The word therefore goes out where numbers are handed out: the first
+  list that carries a number nobody was told of (another whole percent, or another refill time) publishes `logins.changed` with `status`, and
+  the side bar, the composer, Info, New ferret, the move page, Status, Logins and Home read again together. The quota clock makes that list
+  itself right after a read. A page that is hidden reads when it is shown. The two minutes above stay for a word that was lost. GAP: a
+  provider's money (a balance, this month's spend) is not told; it follows with the next read.
 - A quota, balance or key-info endpoint answers about the account. Nothing here sends a prompt.
 
 ## In which order
