@@ -42,6 +42,17 @@ export function wardenMoveApprovalExemption(edge: ImportEdge): boolean {
     resolve(dirname(edge.from), edge.specifier) === resolve(edge.toPkg.dir, 'tests/support/daemon/asks-db-rig.ts')
   )
     return true;
+  // The question that lists the logins: its options, its context and the answer read back must be proved on the real store of Asks (the size limits of a real
+  // choice are the point of the row with fourteen logins), and only that.
+  if (
+    edge.fromArea === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-warden' &&
+    edge.from === resolve(edge.fromPkg.dir, 'tests/integration/move-card-choice.test.ts') &&
+    edge.toPkg?.name === '@ferretry/core-asks' &&
+    edge.toArea === 'tests' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(edge.toPkg.dir, 'tests/support/daemon/asks-db-rig.ts')
+  )
+    return true;
   if (
     edge.fromArea !== 'tests' ||
     edge.fromPkg.name !== '@ferretry/plugin-warden' ||
