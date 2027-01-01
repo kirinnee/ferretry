@@ -27,6 +27,23 @@ export const TRANSCRIPT_REENGAGE_PX = 96;
  */
 export const TRANSCRIPT_INTENT_WINDOW_MS = 1500;
 
+/** Of those keys, the ones that lead up. */
+export const TRANSCRIPT_UP_KEYS: ReadonlySet<string> = new Set(['PageUp', 'ArrowUp', 'Home']);
+
+/**
+ * Will the wheel's turn up move the transcript itself? Not one that zooms, and not one over a box inside it (a long code
+ * block) that still has something above: that box takes the turn.
+ */
+export const turnsUp = (
+  event: { readonly deltaY: number; readonly ctrlKey: boolean; readonly target: EventTarget | null },
+  viewport: Element,
+): boolean => {
+  if (event.deltaY >= 0 || event.ctrlKey) return false;
+  let box = event.target instanceof Element ? event.target : null;
+  for (; box !== null && box !== viewport; box = box.parentElement) if (box.scrollTop > 0) return false;
+  return true;
+};
+
 /** Keys that scroll a focused region. Typing in the composer is excluded by the caller. */
 export const TRANSCRIPT_SCROLL_KEYS: ReadonlySet<string> = new Set([
   'PageUp',
@@ -101,10 +118,16 @@ export type ScrollVerdict = 'detach' | 'reengage' | 'stay';
  * What one scroll event means for follow.
  *
  * DETACH needs all three of: scrollTop actually went backwards (1px of slack, for fractional-DPR
- * metrics); a person did it; and the content did not shrink and the viewport did not change height this frame.
+ * metrics); a person did it; and the content did not shrink and the viewport did not change height this frame,
+ * unless the person's last input says itself that it leads up (`turnedUp`: the wheel, a key).
  * Each guards a measured false positive — a removed footer, a squeezed viewport, a viewport that GREW (the Jump
  * pill's row leaving, the keyboard closing: the browser clamps `scrollTop` to the new, lower maximum) and the
  * browser's own scroll anchoring all lower `scrollTop` with nobody touching anything.
+ *
+ * A TURN UP NEEDS NO SUCH GUARD, and with it a mouse was held at the end: the time line of the last message shows
+ * only under the pointer, the turn takes the pointer off it, and the content is a line shorter in the same frame. Each
+ * turn of 400 px was put back (measured). A finger says no direction and needs none: nothing pins while it is down,
+ * so its next move is read alone.
  *
  * RE-ENGAGE needs the reader inside the band AND not moving up. A finger delivers a drag as many
  * small moves; the first ones of any scroll-up start inside the band, and re-engaging there froze a
@@ -113,12 +136,12 @@ export type ScrollVerdict = 'detach' | 'reengage' | 'stay';
 export const scrollVerdict = (
   metrics: ScrollMetrics,
   memory: ScrollMemory,
-  state: { readonly following: boolean; readonly byReader: boolean },
+  state: { readonly following: boolean; readonly byReader: boolean; readonly turnedUp?: boolean },
 ): ScrollVerdict => {
   const movedUp = metrics.scrollTop < memory.lastScrollTop - 1;
   const resized =
     metrics.scrollHeight < memory.scrollHeight - 1 || Math.abs(metrics.clientHeight - memory.clientHeight) > 1;
-  if (movedUp && state.byReader && !resized && state.following) return 'detach';
+  if (movedUp && state.byReader && (state.turnedUp === true || !resized) && state.following) return 'detach';
   if (!movedUp && !state.following && gapFromBottom(metrics) <= TRANSCRIPT_REENGAGE_PX) return 'reengage';
   return 'stay';
 };
