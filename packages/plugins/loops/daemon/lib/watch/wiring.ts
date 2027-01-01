@@ -3,7 +3,7 @@
  * so `index.ts` adds a few lines and the timer, runner and service stay free of kernel types.
  */
 import type { AskRef, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { commandNameOf, type FerretId } from '@ferretry/core-ferrets/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
@@ -111,6 +111,7 @@ export function buildWatches(input: {
   const runner = new ProbeRunner({
     confirm: async (approved, folder) => (await asked?.stillApproved(approved, folder)) ?? false,
     spawn: kernel.spawn,
+    commandName: ferret => commandNameOf(kernel.identity.daemonId, ferret),
     clock: kernel.clock,
     // Without Terminals there is no limits slice to offer: the command runs as given (still sealed, still bounded).
     place: async (ferret, command) => (await input.placement()?.place(ferret, command)) ?? ok(command),
