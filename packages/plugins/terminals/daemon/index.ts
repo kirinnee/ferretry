@@ -173,6 +173,8 @@ const JOB_BACKSTOP_GRACE_MS = 10_000;
 const SNAPSHOT_HISTORY_LINES = 5_000;
 /** The CLI's binary name, as `packages/cli/package.json` declares it (the two-name model). */
 const BINARY_NAME = 'fy';
+/** A name of which a person would see nothing: blanks, signs that are drawn as nothing, and the one that is cut off for tmux. */
+const NOTHING_TO_SEE = /^[\s;\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]*$/u;
 
 type TerminalsManifest = typeof manifest;
 
@@ -1008,8 +1010,11 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       if (!(await terminalsOn(ferret))) return err(agentControlRefusal('terminal'));
       const named = SurfaceNameSchema.safeParse(name);
       if (!named.success) return err(named.error.issues[0]?.message ?? 'that is no name for a terminal');
-      // tmux reads a word that ends in one as the end of its command.
-      const on = called.replaceAll(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/[;\s]+$/u, '');
+      // tmux reads a word that ends in one as the end of its command. The mark is never empty: without it this would count as a terminal of this
+      // computer, and a value the owner gives would be taken for one that stays here.
+      const on = NOTHING_TO_SEE.test(called)
+        ? 'another computer'
+        : called.replaceAll(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/[;\s]+$/u, '');
       // The client beside this daemon. Only a daemon of a test, which runs from source, has none there and looks on its own PATH.
       const fy =
         (await kernel.hostFacts.launchedClient().catch(() => undefined)) ??
