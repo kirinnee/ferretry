@@ -385,7 +385,10 @@ export class WardenAutoMoveService {
     const live = new Set(fleet.map(view => view.config.id));
     // Moves between logins are switched off: the ferrets that stand still at a usage limit wait where they are, and the ONE list of waiting
     // ferrets says so (their line there is the only thing the owner reads of them), for as long as they wait.
-    if (config.enabled && !config.autoMove.enabled) await this.listWaitingAtLimit(fleet, config, nowMs);
+    if (config.enabled && !config.autoMove.enabled)
+      await this.exclusive(async () => await this.listWaitingAtLimit(fleet, config, nowMs));
+    // The Warden is off altogether: nothing here moves or resumes a ferret, so the list of waiting ferrets is closed.
+    else if (!config.enabled) await this.closeWaitingList();
     const result = await this.exclusive(async () => {
       this.limiter.begin();
       this.lookFacts = undefined;
@@ -433,7 +436,21 @@ export class WardenAutoMoveService {
       // The owner's No to the question about an ended login is kept for the login and its end BEFORE anything is pruned: the ferret it was
       // asked about may have stopped since, and its own memory goes with it.
       const known = await this.rememberNo(read, opened.wave, nowMs);
-      let memory = pruneAutoMoveMemory(settle(known, subjects, opened.unread, loginOf, nowMs), live, nowMs);
+      // Moves switched off: the ferrets that stand at a limit are no subject of a move, yet the list of waiting ferrets keeps the episode of each
+      // in the ledger (its key must not change at every look, or a line the owner closed comes back), so they stand for the settle.
+      const waitingOff =
+        config.enabled && !config.autoMove.enabled
+          ? fleet.flatMap(view => {
+              if (view.state.status !== 'rate_limited' || isWardenWork(view)) return [];
+              const subject = subjectOf(view, 'rate_limited');
+              return subject === undefined || subjects.some(each => each.id === subject.id) ? [] : [subject];
+            })
+          : [];
+      let memory = pruneAutoMoveMemory(
+        settle(known, [...subjects, ...waitingOff], opened.unread, loginOf, nowMs),
+        live,
+        nowMs,
+      );
       memory = await settleLimitStops(this.ports.stops, read, memory);
       await settleEndedStops(this.ports.stops, read, memory);
       if (opened.wave !== undefined) memory = await this.closeIntents(memory);
@@ -3252,6 +3269,8 @@ export class WardenAutoMoveService {
     // Listed on the one machine notice: as one whose move failed when a move really did, else as one that waits for a login.
     // A ferret on an ended login is listed only when a move failed (its end is ONE Logins item).
     const failedMove = failedTargets(next, subject).length > 0;
+    // The ladder has the stop: the list's own line of the same ferret (listed while moves were switched off) is said by the stop now.
+    if (stop === 'reported' && !failedMove) await this.ports.unlist?.(subject.id).catch(() => undefined);
     if (subject.trigger !== 'login_ended') {
       if (stop !== 'reported' || failedMove)
         await this.tell(
@@ -3501,18 +3520,41 @@ export class WardenAutoMoveService {
   }
 
   /** Switched off: each ferret at a usage limit is listed as waiting for its login (until its reset, when a reading gave one). Total. */
+  /** The Warden is off: whatever it listed as waiting at a limit leaves the owner's item. Total. */
+  private async closeWaitingList(): Promise<void> {
+    const listed = await this.ports.waiting?.().catch(() => undefined);
+    for (const id of listed ?? []) await this.ports.unlist?.(id).catch(() => undefined);
+  }
+
   private async listWaitingAtLimit(
     fleet: readonly WardenSessionView[],
     config: WardenConfig,
     nowMs: number,
   ): Promise<void> {
+    let memory = await this.load();
+    // A ferret the list says waits at a limit, that this look READS and finds at no limit: it works again (by a person, new money, a reset
+    // that came early), and the owner's item does not name it. One that could not be read (it is not in the fleet) stays as it was.
+    const listed = await this.ports.waiting?.().catch(() => undefined);
+    for (const id of listed ?? []) {
+      const view = fleet.find(each => each.config.id === id);
+      if (view !== undefined && view.state.status !== 'rate_limited')
+        await this.ports.unlist?.(id).catch(() => undefined);
+    }
     for (const view of fleet) {
       if (view.state.status !== 'rate_limited' || isWardenWork(view)) continue;
       const subject = subjectOf(view, 'rate_limited');
       if (subject === undefined) continue;
       const facts = await this.limitFacts(subject, config).catch(() => undefined);
       if (facts === undefined) continue;
-      const episode = episodeOf(subject, nowMs);
+      // The episode the ledger fixed at the first find, kept while the ferret stands at that limit: a key made from the clock (or from a
+      // reading that moves by a minute) would be a new member at every look, and a line the owner closed would come back.
+      const known = recordEpisode(memory, subject, nowMs);
+      if (!hasEpisode(memory, subject) || !sameMemory(known, memory)) {
+        memory = known;
+        await this.ports.ledger.write(memory);
+      }
+      const episode = episodeKeyOf(memory, subject);
+      if (episode === undefined) continue;
       await this.tell(
         subject,
         `${subject.id} is waiting for its login`,
