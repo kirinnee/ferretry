@@ -1,9 +1,10 @@
 /**
  * Reading one ferret: `GET /v1/ferrets/:ferretId` through the half's own client, the answer parsed with the contract's
- * own schema (parse, don't validate), re-read when the daemon says a ferret changed. A panel reads it by `subject`.
+ * own schema (parse, don't validate), re-read when the daemon says a ferret changed. A panel reads it by `subject`. What this device keeps of
+ * the ferret stands first; the daemon judges every act by what is true when it is pressed.
  */
 
-import { daemonOfClient } from '@ferretry/app';
+import { daemonOfClient, keptFirst, sameAnswer, useAhead } from '@ferretry/app';
 import { noteFerretName } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FerretsChanged, type FerretSummary, FerretSummarySchema } from '../../contract/index.ts';
@@ -20,7 +21,8 @@ interface FerretReadFailure {
 
 type FerretRead =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly ferret: FerretSummary }
+  /** `kept`: what this device had of it, while the machine's own answer is on its way: its name and its place, never its state now. */
+  | { readonly kind: 'ready'; readonly ferret: FerretSummary; readonly kept?: true }
   | { readonly kind: 'failed'; readonly failure: FerretReadFailure };
 
 /** One read of one ferret. A 404 is a failure with its own status: the ferret is gone, or was never here. */
@@ -48,22 +50,43 @@ export interface UseFerret {
 export function useFerret(client: LiveFerretsClient, subject: string | undefined): UseFerret {
   const [read, setRead] = useState<FerretRead>({ kind: 'loading' });
   const load = useCallback(
-    async (isCurrent: () => boolean): Promise<void> => {
+    async (isCurrent: () => boolean, ahead = false): Promise<void> => {
       if (subject === undefined) return;
+      const draw = (ferret: FerretSummary): void =>
+        setRead(drawn =>
+          drawn.kind !== 'ready' || !sameAnswer(drawn.ferret, ferret)
+            ? { kind: 'ready', ferret }
+            : drawn.kept === true
+              ? { kind: 'ready', ferret: drawn.ferret }
+              : drawn,
+        );
       try {
-        const ferret = await readFerret(client, subject);
+        const ferret = await keptFirst(
+          client,
+          from => readFerret(from, subject),
+          kept =>
+            isCurrent() &&
+            setRead(drawn => (drawn.kind === 'loading' ? { kind: 'ready', ferret: kept, kept: true } : drawn)),
+          { ahead },
+        );
         noteFerretName(daemonOfClient(client), subject, displayCallsign(ferret.name) || ferret.id);
-        if (isCurrent()) setRead({ kind: 'ready', ferret });
+        // Read ahead, it may be what was kept: it is drawn as that until the part is opened.
+        if (isCurrent()) setRead(drawn => (ahead ? { kind: 'ready', ferret, kept: true } : drawn));
+        if (isCurrent() && !ahead) draw(ferret);
       } catch (reason) {
         if (isCurrent()) setRead({ kind: 'failed', failure: failureOf(reason) });
       }
     },
     [client, subject],
   );
+  const ahead = useAhead();
   useEffect(() => {
     let current = true;
-    setRead({ kind: 'loading' });
-    void load(() => current);
+    // A part made ready before it was opened stands on what it has, and asks again now.
+    setRead(drawn =>
+      drawn.kind === 'ready' && drawn.ferret.id === subject ? { ...drawn, kept: true } : { kind: 'loading' },
+    );
+    void load(() => current, ahead);
     const stop = client.subscribe?.(FerretsChanged, change => {
       if (change.ferret === subject) void load(() => current);
     });
@@ -71,7 +94,7 @@ export function useFerret(client: LiveFerretsClient, subject: string | undefined
       current = false;
       stop?.();
     };
-  }, [client, subject, load]);
+  }, [client, subject, load, ahead]);
   const reload = useCallback(() => load(() => true), [load]);
   return { read, reload };
 }

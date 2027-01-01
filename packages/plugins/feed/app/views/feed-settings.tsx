@@ -3,7 +3,7 @@
  * is, why a read was refused, and the Refresh button. The words are the daemon's (`status.sentence`), so a terminal's
  * `fy feed status` and this page cannot disagree.
  */
-import { Badge, Button, SettingGroup, SettingRow, viewerTime } from '@ferretry/app';
+import { Badge, Button, keptFirst, SettingGroup, SettingRow, viewerTime } from '@ferretry/app';
 import { Loading, useChangeAuthority } from '@ferretry/app/ui';
 import type { AppComponent, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useState } from 'react';
@@ -19,14 +19,12 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
     const [note, setNote] = useState<string | null>(null);
     useEffect(() => {
       let live = true;
-      client.call('GET /v1/feed').then(
-        answer => {
-          if (live) setView(FeedViewSchema.parse(answer));
-        },
-        cause => {
-          if (live) setNote(cause instanceof Error ? cause.message : 'The model feed could not be read.');
-        },
-      );
+      const show = (next: FeedView): void => {
+        if (live) setView(next);
+      };
+      keptFirst(client, async from => FeedViewSchema.parse(await from.call('GET /v1/feed')), show).then(show, cause => {
+        if (live) setNote(cause instanceof Error ? cause.message : 'The model feed could not be read.');
+      });
       return () => {
         live = false;
       };
