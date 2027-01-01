@@ -78,7 +78,7 @@ const one = async (ferret: string): Promise<Card> => {
   expect(cards).toHaveLength(1);
   const card = cards[0] as Card;
   // The list holds its first lines; the item itself holds its tabs.
-  const shown = await daemon.call('GET', `/v1/agendas/${card.id}`);
+  const shown = await daemon.call('GET', `${agendaOf(ferret)}/${card.id}/document`);
   expect(shown.status, shown.text).toBe(200);
   return { id: card.id, text: `${card.text}\n${shown.text}` };
 };

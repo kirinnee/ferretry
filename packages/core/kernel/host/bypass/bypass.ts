@@ -46,8 +46,8 @@ const TITLE_MAX = 120;
 /** The parts of the card that are drawn as written, whole. */
 const WHY_TAB = 'Its reason';
 const CALL_TAB = 'What Allow runs';
-/** The same on a card with words of its own. */
-const SENT_TAB = 'All it sent';
+/** The same on a card of the door's own: there it only tells more, so the page keeps it folded. */
+const SENT_TAB = 'More: the call it sent';
 /** Where the names of projects stand (a door every ferret may read). */
 const PROJECTS = '/v1/projects';
 

@@ -258,7 +258,7 @@ test('a door’s own card stands whole: its words, its parts, the reason, the ca
   const w = world();
   expect(await asksStart(w, 'a')).toMatch(/^[a-z0-9]{6}$/u);
   expect(w.raised[0]).toMatchObject({ title: CARD.title, why: CARD.why });
-  expect(w.raised[0]?.tabs?.map(tab => tab.name)).toEqual(['What starts', 'Its reason', 'All it sent']);
+  expect(w.raised[0]?.tabs?.map(tab => tab.name)).toEqual(['What starts', 'Its reason', 'More: the call it sent']);
   expect(w.raised[0]?.options.map(each => each.label)).toEqual(['Start', 'Not now']);
   expect(await w.press('A1', START)).toBe('applied');
   expect(w.ran).toHaveLength(1);

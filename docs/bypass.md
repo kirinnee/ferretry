@@ -57,6 +57,8 @@ that are drawn as written, before the ferret's reason and the call itself. Its b
 such a kind, the newest; it goes when its ferret has ended, and the lead of a helper is told once that it was asked. The one door so far is a
 top-level start ([pack-mode.md](pack-mode.md#a-start-with-the-owners-yes)).
 
+With the Agenda off, or in a place that draws the plain card, the parts of every such question are read beside it, and a yes waits until they stand on the screen.
+
 ## What is kept, and where
 
 - **Only in memory.** A call can hold a value, so it is never written to a file, a log or the Request as it was: there everything that looks like
