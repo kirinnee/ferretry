@@ -487,6 +487,31 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
       should(resolved).containEql(AUTO_MOVE_FAILED_REF);
     });
 
+    it('should take the stop of a ferret away from the ladder in the look that lists it, when moves were switched off after it', async () => {
+      const reported: string[] = [];
+      const settled: string[] = [];
+      const { service } = wired({
+        moveFails: false,
+        onlyA: true,
+        stops: {
+          report: async stop => {
+            reported.push(stop.key);
+            return { id: reported.length };
+          },
+          settle: async key => void settled.push(key),
+        },
+      });
+      await service.run({ fleet: [at('rate_limited', FAR)], config, nowMs: NOW });
+      should(reported).have.length(1);
+      should(settled).have.length(0);
+
+      // Act: moves are switched off; the ferret still stands at its limit
+      await service.run({ fleet: [at('rate_limited', FAR)], config: offConfig, nowMs: NOW + 5 * MINUTE });
+
+      // Assert: the ladder's stop is over in that very look, so the owner does not read the same ferret in two places
+      should(settled).eql(reported);
+    });
+
     it('should close the list when the Warden is switched off altogether', async () => {
       const { service, resolved } = wired({ moveFails: false });
       await service.run({ fleet: [at('rate_limited', FAR)], config: offConfig, nowMs: NOW });

@@ -3555,6 +3555,13 @@ export class WardenAutoMoveService {
       }
       const episode = episodeKeyOf(memory, subject);
       if (episode === undefined) continue;
+      // Moves were switched on a moment ago: the ladder may still hold this ferret's stop, and the owner would read it twice for a look.
+      await settleLimitStopOf(
+        this.ports.stops,
+        memory,
+        subject.id,
+        'moves between logins are switched off: the list of waiting ferrets says it',
+      );
       await this.tell(
         subject,
         `${subject.id} is waiting for its login`,
