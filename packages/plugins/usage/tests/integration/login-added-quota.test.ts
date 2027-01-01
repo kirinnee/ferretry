@@ -6,7 +6,7 @@ import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing
 import { LoginChanged } from '@ferretry/plugin-logins/contract';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { SecretsChanged } from '@ferretry/core-vault/contract';
-import { LoginIdSchema } from '../../contract/index.ts';
+import { LoginIdSchema, UsagePort } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
 
 /** A key login's quota is read when the login arrives, with nobody looking: no list, no feed, no job is asked here. */
@@ -75,6 +75,21 @@ describe('the quota of a login that was just added', () => {
         host.emit(LoginChanged, { loginId: NEW, change });
       await Bun.sleep(50);
       expect(asked()).toEqual([]);
+    } finally {
+      await host.stop();
+    }
+  });
+
+  test('is asked for no login that is switched off when somebody opens the usage view, nor by the steady round', async () => {
+    const { host, asked, until } = await world([key('new-key', { disabled: { source: 'login' } }), key('other-key')]);
+    try {
+      expect((await host.request('GET', '/v1/usage')).status).toBe(200);
+      await until(() => asked().length > 0);
+      await host.provided(UsagePort).readings({ logins: ['new-key', 'other-key'], busy: ['new-key'] });
+      await Bun.sleep(50);
+
+      expect(asked()).not.toContain('new-key');
+      expect(asked()).toContain('other-key');
     } finally {
       await host.stop();
     }

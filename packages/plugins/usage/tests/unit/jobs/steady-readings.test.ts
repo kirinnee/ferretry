@@ -7,7 +7,7 @@ async function settle() {
   for (let step = 0; step < 40; step++) await Promise.resolve();
 }
 
-function fixture(read: (login: string) => Promise<boolean> = async () => true, savedAt?: number) {
+function fixture(read: (login: string) => Promise<boolean> = async () => true, savedAt?: number, off = () => false) {
   const clock = { now: 0 };
   const jobs: JobSpec[] = [];
   const calls: string[] = [];
@@ -20,7 +20,10 @@ function fixture(read: (login: string) => Promise<boolean> = async () => true, s
         },
       },
     },
-    { get: async id => sampleLogin(id, { store: 'environment' }) },
+    {
+      get: async id =>
+        sampleLogin(id, { store: 'environment', ...(off() ? { disabled: { source: 'login' as const } } : {}) }),
+    },
     {
       peek: () => undefined,
       lastAttempt: async () => savedAt,
@@ -109,6 +112,32 @@ test('removing and readding a failed login retains its exponential backoff', asy
   clock.now = 90_000;
   await tick();
   expect(calls).toHaveLength(3);
+});
+
+test('a login that is switched on again is read by the next round, for nobody was asked while it was off', async () => {
+  let off = true;
+  const asked: string[] = [];
+  const { readings, clock, tick } = fixture(
+    async id => {
+      if (!off) asked.push(id);
+      return true;
+    },
+    undefined,
+    () => off,
+  );
+  await readings({ logins: ['idle'], busy: [] });
+  await settle();
+  clock.now = 15_000;
+  await tick();
+  expect(asked).toEqual([]);
+  off = false;
+  clock.now = 30_000;
+  await tick();
+  expect(asked).toEqual(['idle']);
+  // From here its usual hour counts again.
+  clock.now = 45_000;
+  await tick();
+  expect(asked).toEqual(['idle']);
 });
 
 test('restart schedules from the saved readAt for both busy and idle logins', async () => {
