@@ -33,6 +33,9 @@ export default {
             kernel.log.warn(`conversation could not look whether the rules of ${id} changed: ${String(error)}`);
           }
         }
+        // The program serves before a slow computer has read every ferret, and this look is the only one until the next start. So it fails here, and a job that
+        // fails is run again by itself; those told already are not told twice. Behind the loop: a record that can never be read keeps the line from nobody else.
+        if ((await ferrets.rosterComplete?.()) === false) throw new Error('not every ferret is read yet');
       },
     });
     return undefined;
