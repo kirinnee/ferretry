@@ -19,6 +19,9 @@ export type ReadParts = (ask: WaitingAsk) => Promise<readonly AskPart[]>;
 /** The words that give nothing: they never wait. */
 const GIVES_NOTHING: ReadonlySet<string> = new Set(['No', 'Not now', 'Reject']);
 
+/** A part that only tells more about the question stays folded, as on the Agenda's card; every other one holds what is allowed and stands open. */
+const tellsMore = (part: AskPart): boolean => /^more\b/iu.test(part.name.trim());
+
 /** Whether this option waits for the parts of the question. */
 export const waitsForParts = (parts: Parts, label: string): boolean =>
   (parts.status === 'reading' || parts.status === 'failed') && !GIVES_NOTHING.has(label);
@@ -62,14 +65,21 @@ export function AskParts({ parts, again }: { readonly parts: Parts; readonly aga
     );
   return (
     <div className="flex min-w-0 flex-col gap-2" data-ask-parts="">
-      {parts.parts.map(part => (
-        <section className="min-w-0" key={part.name}>
-          <h4 className="m-0 text-cell text-muted">{part.name}</h4>
-          <pre className="m-0 mt-1 min-w-0 whitespace-pre-wrap break-words font-mono text-cell text-fg-soft">
-            {part.body}
-          </pre>
-        </section>
-      ))}
+      {parts.parts.map(part =>
+        tellsMore(part) ? (
+          <details className="min-w-0" key={part.name}>
+            <summary className="cursor-pointer text-cell text-muted">{part.name}</summary>
+            <pre className="m-0 mt-1 min-w-0 whitespace-pre-wrap break-words text-cell text-fg-soft">{part.body}</pre>
+          </details>
+        ) : (
+          <section className="min-w-0" key={part.name}>
+            <h4 className="m-0 text-cell text-muted">{part.name}</h4>
+            <pre className="m-0 mt-1 min-w-0 whitespace-pre-wrap break-words font-mono text-cell text-fg-soft">
+              {part.body}
+            </pre>
+          </section>
+        ),
+      )}
     </div>
   );
 }

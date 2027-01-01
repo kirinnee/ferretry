@@ -534,7 +534,10 @@ describe('a question the program asks for a ferret, whose yes lets something thr
     title: 'Wren asks to start a top-level ferret',
     why: 'Start runs exactly this, once, as you.',
     options: [{ label: 'Start' }, { label: 'Not now' }],
-    tabs: [{ name: 'What starts', body: 'Folder: /work/garden\n\nLook after the garden, all of it.' }],
+    tabs: [
+      { name: 'What starts', body: 'Folder: /work/garden\n\nLook after the garden, all of it.' },
+      { name: 'More: the call it sent', body: 'POST /v1/ferrets' },
+    ],
     about: { kind: 'ferret' as const, ref: 'f1' },
     raisedBy: 'daemon' as const,
     urgency: 2 as const,
@@ -588,6 +591,12 @@ describe('a question the program asks for a ferret, whose yes lets something thr
     await settle();
     expect(a.card().textContent).toContain('Look after the garden, all of it.');
     expect(a.held('Start')).toBe(false);
+    // The raw call says it a second time: it stays folded, so the buttons are not pushed out of reach.
+    const folds = [...a.card().querySelectorAll('details')];
+    expect(folds.map(fold => [fold.open, fold.textContent])).toEqual([
+      [false, 'More: the call it sentPOST /v1/ferrets'],
+    ]);
+    expect(a.card().querySelector('section')?.textContent).toContain('Look after the garden');
     // A question in the ferret's own words holds all of them already: nothing more is read for it.
     expect(a.w.calls.filter(call => call.route.endsWith('/document'))).toHaveLength(1);
   });
