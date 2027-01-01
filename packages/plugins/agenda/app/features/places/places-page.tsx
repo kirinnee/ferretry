@@ -3,7 +3,7 @@
  * read. Topics and Log are no places here: a topic belongs to its ferret, and what is over stands in Done.
  */
 
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useState, useSyncExternalStore } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAskList } from '../../hooks/use-ask-list.ts';
 import { useTopicFacts, useTopicSeen } from '../../hooks/use-places.ts';
@@ -71,6 +71,11 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
   } | null>(null);
   /** What the list still tells after the deck was left (an answer that may not have arrived). */
   const [deckNote, setDeckNote] = useState<string | null>(null);
+  /** The moves the owner picked that the computer is still making: the end of the deck never says "empty" over one. */
+  const { moving } = runtime.answers;
+  const moves = useSyncExternalStore(moving.subscribe, moving.snapshot, moving.snapshot).filter(
+    each => !each.done && each.daemonId === runtime.connection.daemonId,
+  ).length;
   const openDeck = (rows: readonly AskRow[]): void => {
     setDeckNote(null);
     setDeck({ rows, place: 'Inbox', filter: filter === 'updates' ? 'updates' : 'needs' });
@@ -160,7 +165,11 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
             setDeckNote(null);
             setFilter('later');
           }}
-          elsewhere={elsewhereOf(open.list.rows, requests.rows, deck.filter, mayBeMore(open.list, requests.list))}
+          elsewhere={{
+            ...elsewhereOf(open.list.rows, requests.rows, deck.filter, mayBeMore(open.list, requests.list)),
+            moves,
+            unsent: open.list.held || open.list.failed,
+          }}
           place={deck.place}
           rows={inboxRows(open.list.rows, deck.filter)}
           runtime={runtime}
