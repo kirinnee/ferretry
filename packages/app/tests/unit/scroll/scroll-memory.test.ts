@@ -101,6 +101,7 @@ describe('ScrollMemory chats', () => {
   it.each([
     { top: 120, atLatest: false },
     { top: 0, atLatest: true },
+    { top: 120, atLatest: false, rows: [{ row: 'r32', at: -40.5 }] },
   ])('round-trips the position %o', input => {
     // Arrange
     const subject = new ScrollMemory(memoryStorage());
@@ -201,7 +202,7 @@ describe('ScrollMemory parse', () => {
   it('drops junk entries but keeps the good ones', () => {
     // Arrange
     const raw = JSON.stringify({
-      order: ['page:good', 'page:neg', 'page:str', 'page:null', 'page:missing', 7, 'chat:ok', 'chat:bad'],
+      order: ['page:good', 'page:neg', 'page:str', 'page:null', 'page:missing', 7, 'chat:ok', 'chat:bad', 'chat:line'],
       places: {
         'page:good': { '': 4 },
         'page:neg': { '': -1 },
@@ -209,6 +210,7 @@ describe('ScrollMemory parse', () => {
         'page:null': null,
         'chat:ok': { top: 2, atLatest: false },
         'chat:bad': { top: 2, atLatest: 'no' },
+        'chat:line': { top: 2, atLatest: false, rows: [{ row: 3, at: 'x' }] },
       },
     });
     const subject = new ScrollMemory(memoryStorage(raw));
@@ -221,9 +223,10 @@ describe('ScrollMemory parse', () => {
       subject.page('missing'),
       subject.chat('ok'),
       subject.chat('bad'),
+      subject.chat('line'),
     ];
     // Assert
-    expect(actual).toEqual([{ '': 4 }, null, null, null, null, { top: 2, atLatest: false }, null]);
+    expect(actual).toEqual([{ '': 4 }, null, null, null, null, { top: 2, atLatest: false }, null, null]);
   });
 
   it('rejects a non-finite chat offset', () => {
