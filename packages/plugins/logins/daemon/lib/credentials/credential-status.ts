@@ -789,11 +789,32 @@ export function chooseCredentialUsage(readings: readonly (CredentialUsageReading
 export const HOST_FILE_READ_MS = 10 * 60 * 1_000;
 
 /**
- * How often one login's usage may be read on behalf of a move (the Warden, just before it moves a ferret off a login near its
- * limit, wants the target's number): at most once a minute for each login. Never by a timer; the caller asks, the read is the one
- * free usage read, and nothing but the number is kept. The terminal's own sign-in is never read for it.
+ * THE ONE RULE FOR ASKING THE MAKER: a login whose free read was asked for less than this long ago is not asked again, whoever
+ * wishes it (a move, Check now, a pass, a new sign-in): the wish is answered from what is kept. Ten wishes in one moment are one
+ * request (the per-login flight), and ten in the next half minute are none. A login that was removed, or signed in again, is asked
+ * at once ({@link CredentialStatusService.forgetRecord}); so is one whose last read brought NO number when a person presses Check now
+ * (that press is the proof that clears it), and one whose token a Check now has just renewed. A clock set back never holds a login. Only the terminal's own sign-in has a rule of its own
+ * ({@link HOST_FILE_READ_MS}), because a ferret can write its file.
  */
-const MOVE_READ_MS = 60 * 1_000;
+export const ASK_AGAIN_MS = 30 * 1_000;
+
+/** A key with less than this left is taken as run out: it could end on the way to its maker. */
+const CLOCK_KEY_LEEWAY_MS = 60 * 1_000;
+
+/** What a read by the clock came to. `run-out`: its key has, so nobody was asked. `not-asked`: it was asked about a moment ago, or is not ours to read. */
+export type ClockRead =
+  | { readonly kind: 'asked' }
+  | { readonly kind: 'too-often'; readonly retryAfterMs?: number }
+  | { readonly kind: 'run-out' }
+  | { readonly kind: 'not-asked' };
+
+/** Whether the sign-in file holds an access key that still works for a while, so a read needs no renewal. */
+function keyStillGood(local: LocalCredentialFacts, now: number): boolean {
+  const from = now + CLOCK_KEY_LEEWAY_MS;
+  if (local.codex !== undefined)
+    return local.codex.state === 'tokens' && local.codex.hasAccess && (local.codex.accessExpiresAt ?? Infinity) > from;
+  return local.claude?.state !== 'ended' && localReadingAt(local, from).state === 'valid';
+}
 
 /** How long each window lasts, for a reading whose company named no reset. */
 const WINDOW_MS = { fiveHour: 5 * 60 * 60 * 1_000, weekly: 7 * 24 * 60 * 60 * 1_000 } as const;
@@ -834,6 +855,48 @@ export function activeUsageReading(
 }
 
 // ── The service ──────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The last free read of one login, as it is kept on disk (`state/logins/record.json`): the two windows, when it was read and by what.
+ * Instants, percentages and a closed word only.
+ */
+export interface RecordedReading {
+  readonly readAt: number;
+  readonly readBy: 'anthropic-usage' | 'codex-usage';
+  readonly fiveHour?: FleetUsageWindow;
+  readonly weekly?: FleetUsageWindow;
+}
+
+/**
+ * Where the last free read of each login is kept so a restart does not empty it. Logins writes it and nobody else reads it.
+ * A record that cannot be read answers `undefined` (never read); a write that fails throws and the caller says nothing of it.
+ */
+export interface CredentialRecordStore {
+  read(id: string): Promise<RecordedReading | undefined>;
+  write(id: string, reading: RecordedReading): Promise<void>;
+  /** The login's kept number goes (it was removed, or signed in again). */
+  forget(id: string): Promise<void>;
+}
+
+/** A free read, as the record keeps it. */
+function recordedReadingOf(reading: CredentialUsageReading, readBy: RecordedReading['readBy']): RecordedReading {
+  return {
+    readAt: reading.at,
+    readBy,
+    ...(reading.fiveHour === undefined ? {} : { fiveHour: reading.fiveHour }),
+    ...(reading.weekly === undefined ? {} : { weekly: reading.weekly }),
+  };
+}
+
+/** The record's reading, as a usage reading. */
+function readingOfRecorded(record: RecordedReading): CredentialUsageReading {
+  return {
+    source: record.readBy,
+    at: record.readAt,
+    ...(record.fiveHour === undefined ? {} : { fiveHour: record.fiveHour }),
+    ...(record.weekly === undefined ? {} : { weekly: record.weekly }),
+  };
+}
 
 /** Where heads are kept. The daemon decides how durable; {@link InMemoryCredentialStatusStore} is one. */
 interface CredentialStatusStore {
@@ -919,6 +982,11 @@ export interface CredentialStatusPorts {
   readonly refresh: FleetTokenRefreshPort;
   readonly heads: CredentialStatusStore;
   /**
+   * The last free read of each login Ferretry holds, kept over a restart. Absent: nothing is kept (every restart starts empty,
+   * as before). The terminal's own sign-in is never in it.
+   */
+  readonly record?: CredentialRecordStore;
+  /**
    * The person's own Claude credential file (`store: host`), read once and already reduced to its expiry and shape by
    * the adapter: no token reaches this service. Absent when nothing is wired; `absent` / `unreadable` (macOS keeps it in
    * the keychain) condemns nothing.
@@ -986,9 +1054,24 @@ export class CredentialStatusService {
 
   constructor(private readonly ports: CredentialStatusPorts) {}
 
-  /** Whether a check or refresh of this credential is in flight now. */
+  /**
+   * Whether a check or refresh of this credential is in flight now. A read by the clock is not one: nobody asked for it, and a login that
+   * works must not read "Checking" (which a move takes for "not usable") because its number is being renewed.
+   */
   busy(id: string): boolean {
-    return this.#flight.busy(id);
+    return this.#flight.busy(id) && !this.#clockReads.has(id);
+  }
+
+  /** The reads the clock has under way, by login: each ends, whatever it came to. */
+  readonly #clockReads = new Map<string, Promise<void>>();
+
+  /**
+   * Whoever else wants something of a login waits for the clock's read of it first and then does its OWN work: joined, a press or a start
+   * would take the clock's answer for its own, and a Codex key that was due would not be renewed. Nothing to wait for answers `undefined`,
+   * so no caller loses a turn to it.
+   */
+  #afterClock(id: string): Promise<void> | undefined {
+    return this.#clockReads.get(id);
   }
 
   /**
@@ -1047,13 +1130,15 @@ export class CredentialStatusService {
    * from, and a pass with no free read decides from the facts kept for an unchanged store.
    */
   async observe(subject: CredentialSubject): Promise<CredentialStatusView> {
+    const clock = this.#afterClock(subject.id);
+    if (clock !== undefined) await clock;
     return await this.#flight.run(subject.id, async () => {
       const resolution = stored(subject.resolution);
       let local: LocalCredentialFacts | undefined;
       if (resolution !== undefined) {
         const passive = await this.#passive(subject);
         if (needsActiveUsageRead(passive, this.ports.now(), this.ports.usageIntervalMs)) {
-          local = await this.#activeRead(subject, resolution);
+          local = (await this.#activeRead(subject, resolution))?.local;
         }
       }
       return await this.#view(subject, false, local);
@@ -1066,22 +1151,25 @@ export class CredentialStatusService {
    * observed rather than repeated — then the free read for usage.
    */
   async checkNow(subject: CredentialSubject): Promise<CredentialStatusView> {
+    const clock = this.#afterClock(subject.id);
+    if (clock !== undefined) await clock;
     // An automatic renewal is already refreshing this login: that refresh is SHARED (never a second one), and this explicit
     // Check now then runs its own authorized usage read once, after it.
     const renewing = this.#renewing.get(subject.id);
     if (renewing !== undefined) {
       await renewing.catch(() => undefined);
       return await this.#flight.run(subject.id, async () => {
-        const resolution = stored(subject.resolution);
-        const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
-        return await this.#view(subject, false, local);
+        return await this.#view(subject, false, await this.#readStored(subject));
       });
     }
     return await this.#flight.run(subject.id, async () => {
       const resolution = stored(subject.resolution);
-      if (resolution !== undefined && isHarness(resolution, 'codex')) await this.#codexRefresh(subject.id, resolution);
-      const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
-      return await this.#view(subject, false, local);
+      // A token this press just renewed is read at once, and so is a login whose last read brought nothing: the press was for that.
+      const renewed =
+        resolution !== undefined && isHarness(resolution, 'codex')
+          ? (await this.#codexRefresh(subject.id, resolution)).observation.kind === 'advanced'
+          : false;
+      return await this.#view(subject, false, await this.#readStored(subject, renewed));
     });
   }
 
@@ -1134,26 +1222,84 @@ export class CredentialStatusService {
     });
   }
 
-  /** When each login was last read on behalf of a move: what {@link readForMove} limits a login by. */
-  readonly #moveAskedAt = new Map<string, number>();
+  /** How many times each login's number was forgotten: a free read that began before one does not keep what it found. */
+  readonly #forgotten = new Map<string, number>();
+
+  /** When the maker was last asked about each login: what {@link ASK_AGAIN_MS} limits a login by. */
+  readonly #askedAt = new Map<string, number>();
+
+  /** Whether the last read of each login brought a number: a read that brought none does not hold back a person's Check now. */
+  readonly #broughtNumber = new Map<string, boolean>();
+
+  /**
+   * The free read of a login's own sign-in: forced when `again`, or when the last read of it brought no number. Nothing for a login that
+   * has no store of its own (an environment variable, or one that could not be found).
+   */
+  async #readStored(subject: CredentialSubject, again = false): Promise<LocalCredentialFacts | undefined> {
+    const resolution = stored(subject.resolution);
+    if (resolution === undefined) return undefined;
+    return (await this.#activeRead(subject, resolution, again || this.#lastBroughtNothing(subject.id)))?.local;
+  }
+
+  /** Whether a Check now is let through the hold: the last read of this login brought no number. */
+  #lastBroughtNothing(id: string): boolean {
+    return this.#broughtNumber.get(id) === false;
+  }
 
   /**
    * The free usage read of one login, asked for by a move that is about to be made (the number of a target). On demand only,
-   * at most once a minute for each login. It never refreshes a token (a Codex login is read, not renewed) and keeps nothing but
+   * under the one rule of {@link ASK_AGAIN_MS}. It never refreshes a token (a Codex login is read, not renewed) and keeps nothing but
    * the number. The terminal's own sign-in is NEVER read here: the owner allowed that read for a login added, signed in or checked
    * by a person, and for nothing else.
    */
   async readForMove(subject: CredentialSubject): Promise<CredentialStatusView> {
     if (subject.resolution.store === 'host') return await this.#view(subject, false);
-    const asked = this.#moveAskedAt.get(subject.id);
-    if (asked !== undefined && this.ports.now() - asked < MOVE_READ_MS) return await this.#view(subject, false);
-    // Marked before anything waits, so two asks together are one read.
-    this.#moveAskedAt.set(subject.id, this.ports.now());
+    const clock = this.#afterClock(subject.id);
+    if (clock !== undefined) await clock;
     return await this.#flight.run(subject.id, async () => {
-      const resolution = stored(subject.resolution);
-      const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
-      return await this.#view(subject, false, local);
+      // A move is let through as a Check now is: when the last read of this login brought no number, the hold would be taken by the
+      // Warden for a real try that nobody made.
+      return await this.#view(subject, false, await this.#readStored(subject));
     });
+  }
+
+  /**
+   * The free usage read the CLOCK asks for (`health/quota-clock.ts`): the one door by time, under the same flight and the same half
+   * minute as everybody's. It NEVER renews: the sign-in file is read first, and a login whose access key has run out (or runs out
+   * within {@link CLOCK_KEY_LEEWAY_MS}) is not asked about at all, because only a renewal could make that read work and a refused
+   * renewal empties the login. Only a login Ferretry holds: the terminal's own sign-in is never read by time.
+   */
+  async readByClock(subject: CredentialSubject): Promise<ClockRead> {
+    const resolution = stored(subject.resolution);
+    if (resolution === undefined || subject.resolution.store !== 'ferretry') return { kind: 'not-asked' };
+    // Somebody is at this login already: the clock has nothing to add, and comes back in a minute.
+    if (this.#flight.busy(subject.id)) return { kind: 'not-asked' };
+    let answer: ClockRead = { kind: 'not-asked' };
+    const reading = this.#flight.run(subject.id, async () => {
+      const local = await this.#local(resolution, true);
+      if (!keyStillGood(local, this.ports.now())) {
+        answer = { kind: 'run-out' };
+        return await this.#view(subject, false, local);
+      }
+      const asked = await this.#activeRead(subject, resolution);
+      if (asked !== undefined)
+        answer =
+          asked.result.limited === undefined ? { kind: 'asked' } : { kind: 'too-often', ...asked.result.limited };
+      return await this.#view(subject, false, asked?.local ?? local);
+    });
+    this.#clockReads.set(
+      subject.id,
+      reading.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    try {
+      await reading;
+    } finally {
+      this.#clockReads.delete(subject.id);
+    }
+    return answer;
   }
 
   /**
@@ -1167,6 +1313,8 @@ export class CredentialStatusService {
     if (subject.resolution.store !== 'ferretry' || 'unavailable' in subject.resolution) return 'not_owned';
     const resolution = stored(subject.resolution);
     if (resolution === undefined || !isHarness(resolution, 'codex')) return 'unavailable';
+    const clock = this.#afterClock(subject.id);
+    if (clock !== undefined) await refreshStep(signal, () => clock);
     let outcome: RenewOutcome = 'unchanged';
     const joined = this.#flight.busy(subject.id);
     // A deadline-scoped renewal must never adopt work whose child it cannot cancel. No new refresh is started.
@@ -1190,12 +1338,20 @@ export class CredentialStatusService {
     return outcome;
   }
 
-  /** The free read, folded into the head. The facts of the material it read, when the read happened. */
+  /** The free read, folded into the head: what it came to. `undefined` when nobody was asked (the half minute is not over). */
   async #activeRead(
     subject: CredentialSubject,
     resolution: StoredCredentialResolution,
-  ): Promise<LocalCredentialFacts | undefined> {
+    through = false,
+  ): Promise<{ readonly local?: LocalCredentialFacts; readonly result: FleetUsageProbeResult } | undefined> {
     const id = subject.id;
+    // The one rule: a login asked about a moment ago is not asked again (a mark in the future, from a clock set back, holds nothing).
+    // `through` is a Check now that the hold must not stop. Marked before anything waits.
+    const asked = this.#askedAt.get(id);
+    const now = this.ports.now();
+    if (!through && asked !== undefined && asked <= now && now - asked < ASK_AGAIN_MS) return undefined;
+    this.#askedAt.set(id, now);
+    const forgotten = this.#forgotten.get(id) ?? 0;
     let read: ActiveUsageRead | undefined;
     try {
       read = await this.ports.activeUsage(resolution);
@@ -1205,11 +1361,13 @@ export class CredentialStatusService {
     const result = read?.result ?? { usageBased: true, ok: false, credentialSignal: 'inconclusive' };
     const at = this.ports.now();
     const head = (await this.ports.heads.read(id)) ?? {};
-    const usage = activeUsageReading(
-      byHarness(resolution.harness, { claude: () => 'anthropic-usage', codex: () => 'codex-usage' }),
-      result,
-      at,
-    );
+    const source = byHarness(resolution.harness, {
+      claude: () => 'anthropic-usage' as const,
+      codex: () => 'codex-usage' as const,
+    });
+    // A read that began before the login was removed or signed in again may be of the account before: its number is not kept.
+    const usage = (this.#forgotten.get(id) ?? 0) === forgotten ? activeUsageReading(source, result, at) : undefined;
+    this.#broughtNumber.set(id, usage !== undefined);
     let next: CredentialStatusHead = usage === undefined ? head : { ...head, activeUsage: usage };
     // Codex's usage read is NOT login evidence (it answers for a stale token): it never touches the
     // conclusion. Claude's is the proof, pinned to the digest of the very material whose token it sent —
@@ -1218,12 +1376,15 @@ export class CredentialStatusService {
       next = foldClaudeSignal(next, result.credentialSignal, at, read?.local.fingerprint);
     }
     await this.ports.heads.write(id, next);
+    // The number is kept on disk too, so a restart of the daemon does not empty it. A record that cannot be written changes nothing here.
+    if (usage !== undefined)
+      await this.ports.record?.write(id, recordedReadingOf(usage, source)).catch(() => undefined);
     // A real read that finds the same window LOWER than the stored passive number takes its place (a limit reset by hand).
     if (usage !== undefined && this.ports.rebasePassiveUsage !== undefined) {
       const rebased = rebasedPassiveUsage(await this.#passive(subject), usage);
       if (rebased !== undefined) await this.ports.rebasePassiveUsage(subject, rebased).catch(() => undefined);
     }
-    return read?.local;
+    return { ...(read === undefined ? {} : { local: read.local }), result };
   }
 
   async #codexRefresh(
@@ -1312,6 +1473,7 @@ export class CredentialStatusService {
       usage: chooseCredentialUsage([
         passive === undefined ? undefined : passiveUsageReading(passive),
         head.activeUsage,
+        await this.#recorded(subject.id),
       ]),
     };
   }
@@ -1413,6 +1575,34 @@ export class CredentialStatusService {
   async #held(): Promise<ReadonlySet<string> | undefined> {
     try {
       return await this.ports.secretNames?.();
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * The number of a login that was removed, or that was signed in again (perhaps as another account, by a key that may not read usage),
+   * is not that login's any more: the kept record and the free read held in memory both go, so a page never shows one account's
+   * percent for another. Never rejects.
+   */
+  async forgetRecord(id: string): Promise<void> {
+    this.#forgotten.set(id, (this.#forgotten.get(id) ?? 0) + 1);
+    this.#askedAt.delete(id);
+    this.#broughtNumber.delete(id);
+    await this.ports.record?.forget(id).catch(() => undefined);
+    try {
+      const { activeUsage, ...rest } = (await this.ports.heads.read(id)) ?? {};
+      if (activeUsage !== undefined) await this.ports.heads.write(id, rest);
+    } catch {
+      // a head that cannot be rewritten stays; the next free read replaces its number
+    }
+  }
+
+  /** The last free read kept on disk, or `undefined` when none is kept or it cannot be read (never read). */
+  async #recorded(id: string): Promise<CredentialUsageReading | undefined> {
+    try {
+      const kept = await this.ports.record?.read(id);
+      return kept === undefined ? undefined : readingOfRecorded(kept);
     } catch {
       return undefined;
     }
