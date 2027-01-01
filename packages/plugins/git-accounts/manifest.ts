@@ -7,7 +7,7 @@ import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { definePlugin, panel, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { AccountsGitView, GIT_VIEW_KEY, SshAgentsPort } from '@ferretry/plugin-accounts/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
-import { AccessPort } from './contract/others.ts';
+import { AccessPort, ConversationPort } from './contract/others.ts';
 import {
   ProjectChanged,
   ProjectAccountsChanged,
@@ -78,6 +78,8 @@ export default definePlugin({
     sshAgents: SshAgentsPort,
     // Which devices are paired now: a yes for an hour or a day ends with the device that gave it. Without Access no yes lasts.
     access: AccessPort,
+    // The one notice to a ferret that runs: its folder has no account any more. Without it the ferret reads that at its next push or start.
+    conversation: ConversationPort,
   },
   provides: { gitAccounts: GitAccountsPort },
 

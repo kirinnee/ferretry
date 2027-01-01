@@ -22,6 +22,8 @@ const DROPPED: ReadonlySet<string> = new Set([
   'GIT_EXEC_PATH',
   'GIT_DIR',
   'GIT_WORK_TREE',
+  // Git reads these after the numbered settings, so they would stand over the copy's own.
+  'GIT_CONFIG_PARAMETERS',
 ]);
 
 export function copyEnvironment(
