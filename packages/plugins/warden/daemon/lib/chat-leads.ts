@@ -27,18 +27,18 @@
  */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { STOP_STEP_MS } from '../../contract/stops.ts';
 import { keptNothing } from './kept-nothing.ts';
-import { leadsAbove, lineIsCut, turnEndedSince } from './lead.ts';
+import { LEAD_HAS_MOST_MS, LEAD_HAS_MS, leadsAbove, leadTime, lineIsCut, turnEndedSince } from './lead.ts';
 import type { LeadOwnerNotice } from './lead-teller.ts';
+import { isoFromMs } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
 /** How long the first word waits for others to go with it: the same minute a ferret's message waits. */
 export const CHAT_LEAD_WINDOW_MS = 60_000;
-/** How long a lead has before the next one above it is told: the same ten minutes as for a stop that waits for its answer. */
-export const CHAT_LEAD_UNREAD_MS = STOP_STEP_MS;
+/** How long a lead has before the next one above it is told. */
+export const CHAT_LEAD_UNREAD_MS = LEAD_HAS_MS;
 /** With no lead above: how long the owner's own hold or words at the lead keep its words from being their notice. */
-export const CHAT_LEAD_HIS_MS = 2 * 60 * 60_000;
+export const CHAT_LEAD_HIS_MS = LEAD_HAS_MOST_MS;
 /** How long the lead is left alone once the owner was found there. */
 const HIS_PAUSE_MS = 60_000;
 /** Words older than this are dropped: the Warden was off, or nothing could be reached for a day. */
@@ -53,6 +53,7 @@ const WordSchema = z.object({
   message: z.string(),
   since: z.number(),
   leadOnly: z.literal(true).optional(),
+  stays: z.literal(true).optional(),
   hang: z
     .object({
       sessionId: z.string(),
@@ -152,6 +153,8 @@ export interface LeadWord {
   readonly id?: string | undefined;
   /** For leads and for nobody else: with no lead left it is dropped, never the owner's notice. */
   readonly leadOnly?: true | undefined;
+  /** For this lead alone: whoever gives it goes to the next lead itself (`stuck-work.ts`, `orphans.ts`), so one it does not take is dropped. */
+  readonly stays?: true | undefined;
   /** It says that a ferret hangs: the owner's notice of that, already masked. */
   readonly hang?: LeadOwnerNotice | undefined;
 }
@@ -232,10 +235,20 @@ export class ChatLeads {
         id: word.id ?? this.ports.token(),
         message: await this.ports.mask(word.message),
         ...(word.leadOnly === true ? { leadOnly: true as const } : {}),
+        ...(word.stays === true ? { stays: true as const } : {}),
         ...(word.hang === undefined ? {} : { hang: word.hang }),
       },
     ]);
     return true;
+  }
+
+  /** The ferrets that hang and whose lead has the word: which lead, and since when. What it sent the ferret since is no new word to it. */
+  async hangs(): Promise<readonly { readonly ferret: string; readonly to: string; readonly at: string }[]> {
+    return Object.entries(await this.ports.memory.read()).flatMap(([to, stored]) =>
+      readPost(stored).told.flatMap(({ at, heard = at, hang }) =>
+        hang === undefined ? [] : [{ ferret: hang.sessionId, to, at: isoFromMs(heard) }],
+      ),
+    );
   }
 
   /**
@@ -404,15 +417,13 @@ export class ChatLeads {
       over || (ferret === undefined ? await this.ports.rosterWhole() : isTerminalStatus(ferret.state.status));
     const now = this.ports.nowMs();
     const had = now - heard;
-    const first = turned ?? turnEndedSince(fleet.get(lead), at);
+    const { turned: first, has } = leadTime(fleet.get(lead), { at, heard, turned }, from => now - from);
     if (first !== turned)
       await this.change(lead, kept => ({
         ...kept,
         told: kept.told.map(each => (each.id === word.id ? { ...each, turned: first } : each)),
       }));
-    // A turn of its own may be about it; one that never ends is no answer either.
-    const its = fleet.get(lead)?.state.turnState === 'working' || now - (first ?? at) < CHAT_LEAD_UNREAD_MS;
-    if (!ended && its && had < CHAT_LEAD_HIS_MS) return;
+    if (!ended && has) return;
     const sent =
       ended || had >= CHAT_LEAD_HIS_MS ? undefined : await this.ports.leadSent(lead, id, at).catch(() => undefined);
     if (sent !== undefined) {
@@ -443,11 +454,13 @@ export class ChatLeads {
   /** To the next lead above, and to the one above that when it refuses; then the owner's notice, if it may be. `false`: nobody has it yet. */
   private async handOn(
     from: string,
-    words: readonly Word[],
+    all: readonly Word[],
     id: string,
     fleet: ReadonlyMap<string, WardenSessionView>,
     ownerToo: boolean,
   ): Promise<boolean> {
+    const words = all.filter(word => word.stays !== true);
+    if (words.length === 0) return true;
     for (const lead of leadsAbove(from, fleet)) {
       // One that works alone hears the passive notice, but of a ferret that hangs.
       const passive = fleet.get(lead)?.config.mode === 'auto' ? words.filter(word => word.hang === undefined) : [];

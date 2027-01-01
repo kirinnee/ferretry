@@ -8,17 +8,20 @@
  *    drives (the mailbox types no message into a box that holds words), typed as a plain message. ONE message per lead per look, naming
  *    up to {@link MAX_NAMED_TO_LEAD} things and "and N more": a lead with thirty finished helpers gets one message. A ferret that nobody
  *    leads hears of its own tasks itself, while it lives;
- * 2. after one more period the one ABOVE that one hears the same way, and so on up;
- * 3. a period after the last of them the thing is a row of the ONE machine item "Stuck work" (`stuck-item.ts`), SILENTLY: the
+ * 2. a lead has TEN MINUTES of its own time (`lead.ts`) to say that it has the task, to give it to a ferret or to drop it; then the one
+ *    ABOVE it hears the same way, and so on up. Of an agenda item, which nobody can say that of, it is one more period;
+ * 3. after the last of them the thing is a row of the ONE machine item "Stuck work" (`stuck-item.ts`), SILENTLY: the
  *    design buzzes the phone for owner-only things alone. A row leaves it when the thing moves, and the item closes when it is empty.
  *
- * One that cannot be typed to (it stands at a dialog, it refuses) is told nothing: the thing is a row at that look. While a ferret waits by its own word
- * (`fy signal waiting`, or `working --for`) its tasks stand still on purpose: nobody is told and nothing is listed until that time is over.
- * The same while a ferret is AT WORK, on whatever task: its other ones wait their turn, so nothing new is said about them, and their
- * time counts from the end of its last turn. But that has an end: a task that stood for {@link BUSY_LIMIT_MS} (or for its usual time
- * where that is longer) is told all the same, once, and so at each step up from the one before.
+ * One that cannot be typed to (it stands at a dialog, it refuses) is told nothing: the thing is a row at that look.
+ * Every reason to stay silent is the BOARD's (its `why-stands.ts`): it never calls a task stale that waits for something, that
+ * waits its turn while its ferret works on another one, whose ferret said that it waits, that a ferret says it has, or whose lead was told
+ * and has its time. The Warden names it what it told ({@link leadsHeard}) before each look, and judges none of that again. When the word
+ * of a ferret that it has the task is over, the next to hear is the lead above THAT ferret (`stuck-take.ts`). A task that waits its turn is remembered from the start
+ * ({@link StuckPlanInput.held}), so that it is told at once when the board's day for that is over.
  *
- * WHEN. Time is counted from this module's own first look. A task's period is its lane's threshold (the board's
+ * WHEN. Time is counted from this module's own first look, and only time in which looks were taken: a night asleep makes nothing
+ * older (`stuck-awake.ts`). A task's period is its lane's threshold (the board's
  * `STALE_AFTER_MINUTES`), so the first one told hears two thresholds past the first look; an item that rests on its
  * ferret gets its third nudge about 3.5 h after it began, so after {@link ITEM_PERIOD_MS} twice over it has had them all.
  * Counting begins with the first look of this build, and NOTHING is told or listed in the first {@link FIRST_LOOK_GRACE_MS}:
@@ -33,19 +36,27 @@
  * Pure: the board, the open asks, the fleet and the memory arrive through the arguments.
  */
 import {
+  type Asleep,
+  awakeMs,
   formatTaskRef,
+  isOwnerBlock,
   isUnbegun,
+  type LeadTold,
+  openNonCardBlocks,
+  type Take,
   type TaskView,
   workLaneName,
   workLaneStaleAfterMs,
 } from '@ferretry/plugin-board/contract';
 import { NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
-import { declaredWaitDeadlineMs } from './detect.ts';
-import { leadOf } from './lead.ts';
+import type { FerretLetter } from './ferret-letters.ts';
+import { asleepAt, stillNeeded } from './stuck-awake.ts';
+import { leadOf, leadTime } from './lead.ts';
 import { clipAtWord } from './protocol.ts';
 import { wardenTeammateToken } from './prompt.ts';
+import { NO_ANSWER, takeSince } from './stuck-take.ts';
 import { latestEventMs } from './stuck-unmoved.ts';
-import { instantMs, pacificOf } from './time.ts';
+import { instantMs, isoFromMs, pacificOf } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
 /** Nothing is told or listed until this long after the first look: what was stale before this build is not news. */
@@ -63,8 +74,8 @@ export const ITEM_PERIOD_MS = 4 * 60 * 60_000;
  */
 const ENDED_ITEM_WAIT_MS = 60 * 60_000;
 
-/** How long a ferret that takes turn after turn keeps its other tasks from being told: a forgotten one is not silent for ever. */
-const BUSY_LIMIT_MS = 24 * 60 * 60_000;
+/** So long a time without a look is kept, whatever is stuck: longer than the board lets any ferret have a task. */
+const ASLEEP_KEPT_MS = 2 * 24 * 60 * 60_000;
 
 /** The most things one message to a lead names: the rest is "and N more". */
 const MAX_NAMED_TO_LEAD = 10;
@@ -89,6 +100,8 @@ interface StuckSeen {
   readonly lead?: string;
   /** The session that message went to: a row says who was told only for this one, and only when there is one. */
   readonly told?: string;
+  /** The end of the first turn of that one since, once it was seen (`lead.ts`). */
+  readonly turned?: string;
   /** When it became a row of the item. */
   readonly listed?: string;
 }
@@ -97,6 +110,9 @@ interface StuckSeen {
 export interface StuckMemory {
   readonly firstLook: string;
   readonly things: Readonly<Record<string, StuckSeen>>;
+  /** When the last look was taken, and the times without one that still matter (`stuck-awake.ts`). */
+  readonly lastLook?: string;
+  readonly asleep?: readonly Asleep[];
 }
 
 /** One row of the machine item "Stuck work". */
@@ -130,10 +146,15 @@ export interface StuckPlan {
 export interface StuckPlanInput {
   /** Every task as the board derives it: only the ones it calls stale count. */
   readonly tasks: readonly TaskView[];
-  /** Remembered tasks the board no longer calls stale whose card has NOT moved (`stuck-unmoved.ts`): kept, and said nothing new about. */
+  /**
+   * Remembered tasks the board no longer calls stale whose card has NOT moved (`stuck-unmoved.ts`), and the ones past their time that
+   * wait their turn: kept, and said nothing new about.
+   */
   readonly held: readonly TaskView[];
   /** Every open agenda item that rests on its ferret and is not snoozed. */
   readonly items: readonly RestingItem[];
+  /** What leads were told of a ferret itself, that it rests or hangs: they are not told of its tasks beside that. */
+  readonly letters: readonly FerretLetter[];
   /** Every session this daemon holds, live and finished. */
   readonly fleet: readonly WardenSessionView[];
   readonly memory: StuckMemory | undefined;
@@ -145,6 +166,9 @@ export interface StuckPlanInput {
   /** The CLI a ferret or a person actually types. */
   readonly clientName: string;
 }
+
+/** What the key of a task begins with, before its id. */
+const TASK_KEY = 'task:';
 
 const flatten = (value: string): string => value.replaceAll(/\s+/gu, ' ').trim();
 
@@ -162,11 +186,50 @@ interface Stuck {
   /** A task: when the board last saw it touched, and the lane it stands in (both empty for an item). */
   readonly idleSince: string;
   readonly laneName: string;
+  /** It says that it waits for the owner. The board calls such a task stale only while no question about it is open. */
+  readonly nobodyAsked: boolean;
   /** A remembered task the board no longer calls stale whose card has not moved: nothing NEW is said about it. */
   readonly held: boolean;
   /** When the newest event of the card's own history happened (an item has none). */
   readonly lastEventMs: number;
+  /** The ferret, or `by` alone, that said last that it has the task, after `since` and after all that happened on it. */
+  readonly takeAfter: (since: string | undefined, by?: string) => Take | undefined;
 }
+
+/** The time the lead that was told of a task has, in time that was looked at; one that has ended has the ten minutes to come back in. */
+const timeOf = (
+  { lead, turned }: { readonly lead: string; readonly turned?: string | undefined },
+  told: WardenSessionView | undefined,
+  stoodMs: (fromMs: number) => number,
+) => {
+  const at = instantMs(lead) ?? 0;
+  const lives = told !== undefined && !isTerminalStatus(told.state.status);
+  return { lives, ...leadTime(lives ? told : undefined, { at, turned: instantMs(turned) }, stoodMs) };
+};
+
+/** When nobody looked, up to a look at `now`. */
+const asleepUntil = (memory: StuckMemory | undefined, now: string): readonly Asleep[] =>
+  asleepAt(memory?.asleep ?? [], memory?.lastLook, now);
+
+/**
+ * The tasks whose lead was told, as the board is told of them: while it lives and has its time that stands as a reason. One that has
+ * ended does nothing about it any more.
+ */
+export const leadsHeard = (
+  memory: StuckMemory | undefined,
+  fleet: readonly WardenSessionView[],
+  now: string,
+): { readonly told: readonly LeadTold[]; readonly asleep: readonly Asleep[] } => {
+  const byId = new Map(fleet.map(each => [each.config.id, each]));
+  const asleep = asleepUntil(memory, now);
+  const nowMs = instantMs(now) ?? 0;
+  const told = Object.entries(memory?.things ?? {}).flatMap(([key, { lead, told: to, turned }]) => {
+    if (!key.startsWith(TASK_KEY) || lead === undefined || to === undefined) return [];
+    const { lives, has } = timeOf({ lead, turned }, byId.get(to), fromMs => awakeMs(fromMs, nowMs, asleep));
+    return [{ task: key.slice(TASK_KEY.length), to, at: lead, ...(lives && has ? { hasTime: true as const } : {}) }];
+  });
+  return { told, asleep };
+};
 
 /** What is remembered of a thing, less the step that put it on the item: the Warden is off, so the item is closed. */
 const withoutListed = ({ listed: _listed, ...kept }: StuckSeen): StuckSeen => kept;
@@ -181,9 +244,11 @@ const stuckTasks = (tasks: readonly TaskView[], held: boolean): readonly Stuck[]
     if ((!held && view.activity !== 'stale') || periodMs === null) return [];
     return [
       {
-        key: `task:${view.id}`,
+        key: `${TASK_KEY}${view.id}`,
         held,
+        nobodyAsked: openNonCardBlocks(view).some(isOwnerBlock),
         lastEventMs: latestEventMs(view),
+        takeAfter: (since: string | undefined, by?: string) => takeSince(view, since, by),
         kind: 'task' as const,
         ferret: taskFerret(view),
         owner: view.owner,
@@ -200,7 +265,9 @@ const stuckItems = (items: readonly RestingItem[]): readonly Stuck[] =>
   items.map(item => ({
     key: `item:${item.id}`,
     held: false,
+    nobodyAsked: false,
     lastEventMs: Number.NEGATIVE_INFINITY,
+    takeAfter: () => undefined,
     kind: 'item' as const,
     ferret: item.ferret,
     owner: item.ferret,
@@ -279,6 +346,10 @@ const rowOf = (
   };
 };
 
+/** Said to whoever can still ask. */
+const askedWords = ({ nobodyAsked }: Stuck): string =>
+  nobodyAsked ? ' It waits for the owner, but no question is open, so nobody was asked.' : '';
+
 /** One line of the message to a lead: the thing, its ferret (id for the commands; `own`: it stands below that lead) and what stands. */
 const leadLine = (
   thing: Stuck,
@@ -297,29 +368,43 @@ const leadLine = (
       : ended
         ? `${who} has ended, and the owner’s answer waits for it.`
         : `${who} has not gone on with it since at least ${when(seen.since)}, and reminders did not help.`;
-  return lineOf(thing.ref, thing.title, `: ${facts}${toldWords(thing, seen, fleet)}`);
+  return lineOf(thing.ref, thing.title, `: ${facts}${askedWords(thing)}${toldWords(thing, seen, fleet)}`);
 };
 
 /** One line of the message to the ferret that has the task. */
 const ownLine = (thing: Stuck, seen: StuckSeen): string =>
-  lineOf(thing.ref, thing.title, `: it has not moved ${taskSince(thing, seen)} (in ${thing.laneName}).`);
+  lineOf(
+    thing.ref,
+    thing.title,
+    `: it has not moved ${taskSince(thing, seen)} (in ${thing.laneName}).${askedWords(thing)}`,
+  );
+
+/** What a message is made of: a line for each thing, how many more there are, the command, and the ids of the tasks among them. */
+type Wording = (lines: readonly string[], hidden: number, cli: string, tasks: readonly string[]) => string;
+
+/** How a ferret says that it has them. The line is written out, for a word in its chat reaches nobody. */
+const sayHaveIt = (tasks: readonly string[], cli: string): string =>
+  `If you have ${tasks.length === 1 ? 'it' : 'them'}, type \`${cli} notice take ${tasks.join(' ')}\`: then nobody asks again while you work, for a day at most.`;
 
 /** The ONE message a ferret nobody leads is typed about its own tasks: the choice is its own. */
-const ownMessage = (lines: readonly string[], hidden: number, cli: string): string =>
+const ownMessage: Wording = (lines, hidden, cli, tasks) =>
   [
     lines.length + hidden === 1 ? 'A task of yours stands still:' : 'Tasks of yours stand still:',
     ...lines.map(line => `- ${line}`),
     ...(hidden > 0 ? [`…and ${String(hidden)} more.`] : []),
-    `You judge what is best: go on with it, move it to where it stands (\`${cli} task stage <id> <stage>\`), or say what it waits for (\`${cli} task block <id> "<what>"\`).`,
+    sayHaveIt(tasks, cli),
+    `Else move it to where it stands (\`${cli} task stage <id> <stage>\`), or say what it waits for (\`${cli} task block <id> "<what>"\`).`,
   ].join('\n');
 
 /** The ONE message a lead is typed: what stands under it, and the ways out. */
-const leadMessage = (lines: readonly string[], hidden: number, cli: string): string =>
+const leadMessage: Wording = (lines, hidden, cli, tasks) =>
   [
     lines.length + hidden === 1 ? 'One thing under you is stuck:' : 'Things under you are stuck:',
     ...lines.map(line => `- ${line}`),
     ...(hidden > 0 ? [`…and ${String(hidden)} more.`] : []),
-    `If the work is done, move the task on. Otherwise ask a ferret what stands in the way (\`${cli} send <id> "<message>"\`), start an ended one again (\`${cli} resume <id>\`), or take the work over.`,
+    ...(tasks.length === 0 ? [] : [sayHaveIt(tasks, cli)]),
+    `If the work is done, move the task on. Otherwise ask a ferret what stands in the way (\`${cli} send <id> "<message>"\`), start an ended one again (\`${cli} resume <id>\`), or give the task to another (\`${cli} task assign <id> <ferret>\`).`,
+    ...(tasks.length === 0 ? [] : [NO_ANSWER]),
   ].join('\n');
 
 /** The title of the machine item: the one thing by its name, or how many and the oldest, so nobody presses Got it without knowing for what. */
@@ -331,13 +416,16 @@ export const stuckTitle = (rows: readonly Pick<StuckRow, 'title' | 'name'>[]): s
 /**
  * Whom to tell about each stuck thing this sweep, which rows the machine item lists, and what to remember. Deterministic: the
  * same inputs give the same plan in the same order. A thing joins the memory at its first look; its lead is told after two of its
- * periods (the ferret itself where nobody leads it), each one above after one more, the item lists it a period after the last of them, and it is forgotten the moment it is not stuck.
+ * periods (the ferret itself where nobody leads it), each one above when the one before had its time, the item lists it after the last of them, and it is forgotten the moment it is not stuck.
  */
 export function planStuckWork(input: StuckPlanInput): StuckPlan {
   const nowMs = instantMs(input.now) ?? 0;
   const fleet = new Map(input.fleet.map(session => [session.config.id, session]));
   const firstLook = input.memory?.firstLook ?? input.now;
-  const quiet = nowMs - (instantMs(firstLook) ?? nowMs) < FIRST_LOOK_GRACE_MS;
+  const asleep = asleepUntil(input.memory, input.now);
+  /** How long something has stood since `fromMs`, in time that was looked at. */
+  const stoodMs = (fromMs: number): number => awakeMs(fromMs, nowMs, asleep);
+  const quiet = stoodMs(instantMs(firstLook) ?? nowMs) < FIRST_LOOK_GRACE_MS;
   const things: Record<string, StuckSeen> = {};
   const list: StuckRow[] = [];
   /** Per lead, in the order met: what is due now (a message is made from it once every thing is read). */
@@ -371,21 +459,47 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     const session = fleet.get(id);
     return session !== undefined && !isTerminalStatus(session.state.status);
   };
-  /** It said that it waits, or that it works for long, and that time is not over. */
-  const standsOnPurpose = (id: string): boolean => {
-    const state = fleet.get(id)?.state;
-    return [state?.waiting, state?.working].some(
-      said => said !== undefined && (declaredWaitDeadlineMs(said) ?? 0) > nowMs,
+  /**
+   * The next to hear of a thing is `lead`. One that was told of the ferret itself, that it rests or hangs, and nothing has happened on the
+   * task since, HAS its message: it has its time for that one, and then the one above it is next. A word that was handed on up stands with the
+   * last lead that got it, and whoever is below that one heard it before. With nobody left it is a row.
+   */
+  const goTo = (
+    lead: string | undefined,
+    entry: { thing: Stuck; seen: StuckSeen; ended: boolean },
+    passed: readonly string[] = [],
+  ): void => {
+    const { thing, seen, ended } = entry;
+    const letter = input.letters.findLast(
+      each =>
+        each.ferret === thing.ferret &&
+        lead !== undefined &&
+        (each.to === lead || standsAbove(each.to, lead)) &&
+        !passed.includes(each.to) &&
+        (instantMs(each.at) ?? 0) > thing.lastEventMs &&
+        thing.takeAfter(each.at) === undefined,
     );
+    if (lead !== undefined && (thing.kind !== 'task' || letter === undefined)) {
+      due.set(lead, [...(due.get(lead) ?? []), entry]);
+      return;
+    }
+    if (lead === undefined || letter === undefined) {
+      list.push(rowOf(thing, seen, fleet, ended));
+      return;
+    }
+    const { turned, has } = timeOf({ lead: letter.at }, fleet.get(letter.to), stoodMs);
+    const { turned: _ofAnother, ...rest } = seen;
+    const told = {
+      ...rest,
+      lead: letter.at,
+      told: letter.to,
+      ...(turned === undefined ? {} : { turned: isoFromMs(turned) }),
+    };
+    things[thing.key] = told;
+    if (!has) goTo(leadFor(letter.to), { thing, seen: told, ended }, [...passed, letter.to]);
   };
-  const atWork = (id: string): boolean => fleet.get(id)?.state.turnState === 'working' && alive(id);
-  /** Whether a step is due for a thing that has waited since `fromMs`: its usual time is over with its ferret at rest, or the limit is. */
-  const isDue = (thing: Stuck, fromMs: number, usualMs: number): boolean => {
-    if (nowMs - fromMs >= Math.max(BUSY_LIMIT_MS, usualMs)) return true;
-    if (thing.kind === 'item' || !alive(thing.ferret)) return nowMs - fromMs >= usualMs;
-    if (atWork(thing.ferret)) return false;
-    return nowMs - Math.max(fromMs, instantMs(fleet.get(thing.ferret)?.state.turnStateAt) ?? fromMs) >= usualMs;
-  };
+  /** Whether a step is due for a thing that has waited since `fromMs`. */
+  const isDue = (fromMs: number, usualMs: number): boolean => stoodMs(fromMs) >= usualMs;
   for (const thing of [
     ...stuckTasks(input.tasks, false),
     ...stuckTasks(input.held, true),
@@ -397,12 +511,21 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
       remembered !== undefined && thing.lastEventMs > (instantMs(remembered.since) ?? Number.POSITIVE_INFINITY)
         ? undefined
         : remembered;
-    const seen: StuckSeen = kept ?? { since: input.now };
+    const known: StuckSeen = kept ?? { since: input.now };
+    // What a ferret has is no row any more, for as long as the board says so; a word that holds nothing leaves the row as it is.
+    const rowTake = known.listed === undefined || !thing.held ? undefined : thing.takeAfter(known.listed);
+    const time =
+      known.lead === undefined || known.told === undefined
+        ? undefined
+        : timeOf({ lead: known.lead, turned: known.turned }, fleet.get(known.told), stoodMs);
+    const seen: StuckSeen = {
+      ...(rowTake === undefined ? known : withoutListed(known)),
+      ...(time?.turned === undefined ? {} : { turned: isoFromMs(time.turned) }),
+    };
     const sinceMs = instantMs(seen.since) ?? nowMs;
     // Off: what was listed is not any more (the item is closed), so it is news again when the Warden is switched on.
     things[thing.key] = input.enabled ? seen : withoutListed(seen);
     if (!input.enabled || quiet) continue;
-    if (thing.kind === 'task' && standsOnPurpose(thing.ferret)) continue;
     const ended = !alive(thing.ferret);
     // Listed already: it stays a row while it stays stuck.
     if (seen.listed !== undefined) {
@@ -411,15 +534,20 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     }
     // Remembered and not stale for a while, its card unmoved: nothing NEW is said, nothing is counted from this look.
     if (thing.held) continue;
+    const take = thing.takeAfter(seen.lead, seen.told);
+    if (take !== undefined && input.mayNudge) {
+      goTo(take.by === thing.ferret ? firstLead(thing) : leadFor(take.by), { thing, seen, ended });
+      continue;
+    }
     if (seen.lead === undefined) {
       // A task whose ferret has ended is due at once (nothing is waited for); an item whose ferret has ended waits an hour from
       // the first sight (the owner may have answered just now); a live ferret gets two periods.
       const lastWord = thing.kind === 'item' && ended ? ENDED_ITEM_WAIT_MS : 2 * thing.periodMs;
-      if (!(thing.kind === 'task' && ended) && !isDue(thing, sinceMs, lastWord)) continue;
+      if (!(thing.kind === 'task' && ended) && !isDue(sinceMs, lastWord)) continue;
       // Its live lead; none when the line ends at the owner (a top-level ferret with a task of its own).
       const lead = firstLead(thing);
       if (lead !== undefined) {
-        due.set(lead, [...(due.get(lead) ?? []), { thing, seen, ended }]);
+        goTo(lead, { thing, seen, ended });
         continue;
       }
       // Nobody leads it: it hears of its own task itself, while it lives.
@@ -436,13 +564,15 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     // Somebody was told: one more period, and it goes on. A thing nobody could be told about is the owner's at once
     // (a row whose item was refused is tried again at the next look, not left waiting for a period).
     const leadMs = instantMs(seen.lead) ?? nowMs;
-    const waits = (seen.told !== undefined || firstLead(thing) !== undefined) && !isDue(thing, leadMs, thing.periodMs);
+    const waits =
+      thing.kind === 'task' && time !== undefined
+        ? time.has
+        : (seen.told !== undefined || firstLead(thing) !== undefined) && !isDue(leadMs, thing.periodMs);
     if (waits) continue;
     // The next one above the one that was told, while there is one: the owner is the last to hear of it.
     const above =
       seen.told === undefined ? undefined : seen.told === thing.ferret ? firstLead(thing) : leadFor(seen.told);
-    if (above === undefined) list.push(rowOf(thing, seen, fleet, ended));
-    else due.set(above, [...(due.get(above) ?? []), { thing, seen, ended }]);
+    goTo(above, { thing, seen, ended });
   }
   const tell: StuckMessage[] = [];
   const messageOf = (
@@ -461,7 +591,12 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     return {
       keys: ordered.map(entry => entry.thing.key),
       sessionId,
-      message: (toLead ? leadMessage : ownMessage)(lines, ordered.length - lines.length, input.clientName),
+      message: (toLead ? leadMessage : ownMessage)(
+        lines,
+        ordered.length - lines.length,
+        input.clientName,
+        ordered.flatMap(({ thing }) => (thing.kind === 'task' ? [thing.key.slice(TASK_KEY.length)] : [])),
+      ),
       fallbacks: ordered.map(entry => rowOf(entry.thing, entry.seen, fleet, entry.ended)),
     };
   };
@@ -470,6 +605,16 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
   return {
     tell,
     list: list.sort((left, right) => left.since.localeCompare(right.since) || left.key.localeCompare(right.key)),
-    memory: { firstLook, things },
+    memory: {
+      firstLook,
+      things,
+      lastLook: input.now,
+      asleep: stillNeeded(asleep, [
+        ...(quiet ? [firstLook] : []),
+        ...Object.values(things).map(seen => seen.since),
+        // The day of a ferret that says it has a task may have begun before the Warden saw anything stuck.
+        isoFromMs(nowMs - ASLEEP_KEPT_MS),
+      ]),
+    },
   };
 }

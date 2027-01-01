@@ -20,25 +20,38 @@
  *    owner-only things buzz the phone. A task joins it when no live lead can be told, and leaves it when a ferret is on
  *    the task again. Never one ask per task: a board holds 20 unresolved items.
  *
- * Once per EPISODE: one task left by one ferret. The Warden remembers whom it told
- * ({@link OrphanMemory}); a task still orphaned is not told again, except that a message to an owner
- * ferret that has since finished too moves on to the list. A task that is no longer orphaned is
+ * Once to each lead in one EPISODE: one task left by one ferret. The Warden remembers whom it told
+ * ({@link OrphanMemory}) and names it to the board, which calls the task orphaned no more while that lead lives, has its ten minutes
+ * (`lead.ts`) and nothing changes. After them the next one above it hears it, and with none left the task moves on to the list. A
+ * ferret that says it has the task keeps it as long as that holds; then the next one above THAT ferret hears it. A task that is no longer orphaned is
  * forgotten and drops off the list: when it is orphaned again it is news again.
  *
  * Pure: the board, the fleet and the memory arrive through the arguments.
  */
-import { type TaskId, type TaskView, formatTaskRef, workLaneName } from '@ferretry/plugin-board/contract';
+import {
+  type Asleep,
+  awakeMs,
+  type LeadTold,
+  type StandsWhy,
+  type TaskId,
+  type TaskView,
+  formatTaskRef,
+  workLaneName,
+} from '@ferretry/plugin-board/contract';
 import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
 import { AGENDA_PUSH_BODY_LENGTH, clipAtWord } from './protocol.ts';
 import { inWardenLineage, type WardenAnomaly } from './detect.ts';
-import { leadOf } from './lead.ts';
+import { leadOf, leadTime } from './lead.ts';
 import { wardenTeammateToken } from './prompt.ts';
-import { instantMs } from './time.ts';
+import { NO_ANSWER, takeSince } from './stuck-take.ts';
+import { instantMs, isoFromMs } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
 /** Every task as the board derives it: one read per sweep. */
 export interface WardenBoardRead {
   readonly views: readonly TaskView[];
+  /** Why each task that stands for a reason stands, as the board says it. Absent: it says none. */
+  readonly stands?: ReadonlyMap<string, StandsWhy>;
 }
 
 /** The task's working ferret: the assignee, else the owner (Board's rule: a `null` assignee reads as the owner). */
@@ -123,6 +136,8 @@ export interface OrphanTold {
   /** The owner ferret messaged, the machine board, or the session whose board holds a per-card ask. */
   readonly to: string;
   readonly at: string;
+  /** The end of the first turn of that lead since, once it was seen (`lead.ts`). */
+  readonly turned?: string;
 }
 
 /** A task remembered as a row of the machine item, from `at`. */
@@ -135,6 +150,40 @@ export const orphanListed = (assignee: string, at: string): OrphanTold => ({
 
 /** Every orphaned task the Warden has told somebody about, keyed by task id. */
 export type OrphanMemory = Readonly<Record<string, OrphanTold>>;
+
+/** Whether the lead that was told lives and still has its time, and the end of its first turn since. Time asleep does not count. */
+const timeOf = (
+  told: OrphanTold,
+  lead: WardenSessionView | undefined,
+  nowMs: number,
+  asleep: readonly Asleep[] = [],
+) => {
+  const word = { at: instantMs(told.at) ?? 0, turned: instantMs(told.turned) };
+  const { turned, has } = leadTime(lead, word, fromMs => awakeMs(fromMs, nowMs, asleep));
+  return { turned, has: has && lead !== undefined && !isTerminalStatus(lead.state.status) };
+};
+
+/** The leads that were told, as the board is told of them: while one lives and has its time, its task stands for that reason. */
+export const leadsToldOf = (
+  memory: OrphanMemory,
+  fleet: readonly WardenSessionView[],
+  nowMs: number,
+  asleep?: readonly Asleep[],
+): readonly LeadTold[] => {
+  const byId = new Map(fleet.map(each => [each.config.id, each]));
+  return Object.entries(memory).flatMap(([task, told]) =>
+    told.via === 'owner'
+      ? [
+          {
+            task,
+            to: told.to,
+            at: told.at,
+            ...(timeOf(told, byId.get(told.to), nowMs, asleep).has ? { hasTime: true as const } : {}),
+          },
+        ]
+      : [],
+  );
+};
 
 /** One task as a row of the machine item: its id, the ferret that left it, the one line that names it, and since when it has waited. */
 export interface OrphanedTask {
@@ -189,12 +238,16 @@ export interface OrphanPlanInput {
   readonly enabled: boolean;
   /** The CLI a ferret or a person actually types. */
   readonly clientName: string;
+  readonly nowMs: number;
+  /** When nobody looked. */
+  readonly asleep?: readonly Asleep[];
 }
 
 const flatten = (value: string): string => value.replaceAll(/\s+/gu, ' ').trim();
 
 /** The ways out of an orphaned task, as commands. */
 const remedies = (view: TaskView, assignee: string, cli: string): string =>
+  `Say that you have it (\`${cli} notice take ${view.id}\`): then nobody asks again while you work, for a day at most. ` +
   `Resume its ferret (\`${cli} resume ${assignee}\`), hand the task to another ferret (\`${cli} task assign ${view.id} <ferret>\`), or drop it (\`${cli} task drop ${view.id} --reason "<why>"\`).`;
 
 /** What became of a ferret, for a reader who is not an engineer: it finished, failed, or is gone. */
@@ -233,9 +286,14 @@ function orphanOwnerMessage(
   return (
     `${owns ? 'Your task' : `The task ${ferretRef(view.owner, fleet)} owned`} ${formatTaskRef(view)} "${flatten(view.title)}" has no ferret working on it. It is waiting in ${laneName(view)}, ` +
     `but its ferret ${ferretRef(assignee, fleet)} ${endedWords(assignee, fleet)}, so nothing will happen to it. ` +
-    `${owns ? 'You own the task' : 'You lead its owner'}, so pick it up: ${remedies(view, assignee, cli)}`
+    `${owns ? 'You own the task' : 'You lead its owner'}, so pick it up. ${remedies(view, assignee, cli)} ` +
+    NO_ANSWER
   );
 }
+
+/** The same word with the end of the first turn of its lead, once that was seen. */
+const withTurn = (told: OrphanTold, turned: number | undefined): OrphanTold =>
+  turned === undefined || told.turned !== undefined ? told : { ...told, turned: isoFromMs(turned) };
 
 /** The title of the machine item: one task, or how many. */
 export const orphanTitle = (count: number): string =>
@@ -297,19 +355,26 @@ export function planOrphanEscalations(input: OrphanPlanInput): OrphanPlan {
       continue;
     }
     const ownerAlive = view.owner !== assignee && alive(view.owner);
-    // Told a lead that is still alive: the episode stands, nobody is told twice.
-    if (sameEpisode && told.via === 'owner' && alive(told.to)) {
-      memory[view.id] = told;
-      continue;
+    // Whoever said last that it has the task, or was told of it last this episode: the next one above that one is next.
+    const last = sameEpisode ? told : undefined;
+    const take = takeSince(view, last?.at, last?.to);
+    // Told a lead that lives and still has its time: nobody else is told.
+    if (take === undefined && last !== undefined) {
+      const { turned, has } = timeOf(last, fleet.get(last.to), input.nowMs, input.asleep);
+      if (has) {
+        memory[view.id] = withTurn(last, turned);
+        continue;
+      }
     }
-    // Not told yet this episode, or told an owner ferret that has finished since: the owner is next.
     if (!input.enabled) {
       if (sameEpisode) memory[view.id] = told;
       continue;
     }
     // The owner ferret when it is alive; else its lead, or that lead's lead (`leadOf` skips the finished). One the owner chats with too:
     // it is that ferret's work, so the ferret hears it, and the owner only when no ferret is left.
-    const lead = ownerAlive ? view.owner : leadOf(view.owner, fleet);
+    // The task's own ferret had it: its lead is the first to hear, as ever.
+    const from = take?.by === assignee ? undefined : (take?.by ?? last?.to);
+    const lead = from !== undefined ? leadOf(from, fleet) : ownerAlive ? view.owner : leadOf(view.owner, fleet);
     if (lead !== undefined) {
       tell.push({
         taskId: view.id,
@@ -323,9 +388,14 @@ export function planOrphanEscalations(input: OrphanPlanInput): OrphanPlan {
     listed(task);
   }
 
-  for (const [taskId, told] of Object.entries(input.memory))
-    if (!current.has(taskId))
-      closeAsk(taskId, told, 'Closed by the Warden: a ferret is on the task again, or it left its lane.');
+  for (const [taskId, told] of Object.entries(input.memory)) {
+    if (current.has(taskId)) continue;
+    // Not orphaned only because its lead was told, or a ferret says that it has it: the same episode, remembered while the board says so.
+    const stands = input.board.stands?.get(taskId);
+    if (told.via === 'owner' && (stands === 'lead-told' || stands === 'has-it'))
+      memory[taskId] = withTurn(told, timeOf(told, fleet.get(told.to), input.nowMs, input.asleep).turned);
+    else closeAsk(taskId, told, 'Closed by the Warden: a ferret is on the task again, or it left its lane.');
+  }
 
   return { tell, list, resolve, memory };
 }

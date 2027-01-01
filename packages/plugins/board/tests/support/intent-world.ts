@@ -97,6 +97,8 @@ export interface World {
   >;
   /** Orders a taker executed, by key (a taker is idempotent by key). */
   readonly executed: Map<string, number>;
+  /** The lines kept for the leads, in turn. */
+  readonly heard: string[];
   /** What the dispatch said it could not do (the kernel's warnings). */
   readonly warnings: string[];
   readonly clock: { now: string };
@@ -112,6 +114,8 @@ export interface World {
     dropSends: boolean;
     /** No Mailbox at all: the hand-over port is absent. */
     noHandOver: boolean;
+    /** A line for a lead cannot be kept: its store refuses. */
+    linesFail: boolean;
     startRefuses: string | undefined;
     /** Ferrets refuses to resume a lead: the reason it gives. */
     resumeRefuses: string | undefined;
@@ -218,6 +222,7 @@ export const buildWorld = (options: WorldOptions): World => {
     ends: new Map(),
     ledger: new Map(),
     executed: new Map(),
+    heard: [],
     warnings: [],
     clock: { now: START },
     knobs: {
@@ -229,6 +234,7 @@ export const buildWorld = (options: WorldOptions): World => {
       takerDeclines: false,
       dropSends: false,
       noHandOver: false,
+      linesFail: false,
       startRefuses: undefined,
       resumeRefuses: undefined,
       stopThrows: false,
@@ -587,10 +593,16 @@ export const buildWorld = (options: WorldOptions): World => {
     course: () => [{ workers: async () => await port('roles', undefined, () => world.roles) } as never],
     zone: 'UTC',
   });
+  const keepLine = (line: string): void => {
+    if (world.knobs.linesFail) throw new Error('the lines cannot be written');
+    world.heard.push(line);
+  };
   const dispatch = (): WorkDispatchNeeds => ({
     ferrets: ferrets as never,
     focus: async () => await port('focus', undefined, () => undefined),
     tell: async (ferret, _message, key) => await port('tell', { op: 'tell', ferret, key }, () => undefined),
+    waits: async (task, why) => keepLine(`${task.id} waits: ${why}`),
+    began: async (task, ferret) => keepLine(`${ferret} is on ${task.id}`),
     ...(world.knobs.noHandOver ? {} : { handOver }),
     takers: () => [taker],
     bin: 'fy',

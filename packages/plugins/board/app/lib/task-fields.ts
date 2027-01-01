@@ -25,6 +25,8 @@ export const taskFields = (
     // A helper triages nothing: its task was triaged with the one it is a part of.
     ['Part of', work.origin?.kind === 'part' ? `${formatTaskRef({ id: work.origin.of })}, triaged there` : null],
     ['Stage', laneWords(task, laneNameOf(task.lane))],
+    // Why it stands, else where its loop is: the same line its card says.
+    ['Now', task.loopNow],
     ['Priority', work.priority],
     ['Deadline', work.deadline === undefined ? null : absoluteTime(work.deadline)],
     ['Emergency', work.emergency === true ? 'yes' : null],

@@ -39,7 +39,7 @@ describe('the Warden’s board reader', () => {
     const { board, reads } = boardOf(tasksOf(1203));
 
     // Act
-    const read = await boardReader(board, nobodyIsAHelper).read();
+    const read = await boardReader(board, nobodyIsAHelper).read([]);
 
     // Assert
     expect(read?.views.map(view => view.id)).toEqual(tasksOf(1203).map(view => view.id));
@@ -62,7 +62,7 @@ describe('the Warden’s board reader', () => {
     };
 
     // Act
-    const read = await boardReader(board, nobodyIsAHelper).read();
+    const read = await boardReader(board, nobodyIsAHelper).read([]);
 
     // Assert: exactly the snapshot, each task once
     const ids = read?.views.map(view => view.id) ?? [];
@@ -80,7 +80,7 @@ describe('the Warden’s board reader', () => {
     };
 
     // Act / Assert
-    await expect(boardReader(board, nobodyIsAHelper).read()).rejects.toThrow('the board went away');
+    await expect(boardReader(board, nobodyIsAHelper).read([])).rejects.toThrow('the board went away');
   });
 
   test('a ferret’s focus card is read with its task, and a helper is marked', async () => {

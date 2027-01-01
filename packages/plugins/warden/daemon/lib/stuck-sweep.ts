@@ -4,14 +4,23 @@
  * (`stuck-item.ts`). Every failure is tried again at the next look and never throws; a look that could not read something proves
  * nothing and changes nothing. All the world arrives through {@link StuckSweepPorts}.
  */
+import type { FerretLetter } from './ferret-letters.ts';
 import { OfflineRefusedError } from './offline-guard.ts';
 import { stuckItem, type StuckItem } from './stuck-item.ts';
 import type { RememberedTask } from './stuck-unmoved.ts';
-import { planStuckWork, type RestingItem, type StuckMemory, type StuckRow } from './stuck-work.ts';
-import type { TaskView } from '@ferretry/plugin-board/contract';
+import { leadsHeard, planStuckWork, type RestingItem, type StuckMemory, type StuckRow } from './stuck-work.ts';
+import type { Asleep, LeadTold, TaskView } from '@ferretry/plugin-board/contract';
 import type { WardenSessionView } from './types.ts';
 
 export interface StuckSweepPorts {
+  /** Names to the board every lead that was told and when nobody looked, before a look at it and after it told more. */
+  readonly leadsTold: (heard: {
+    readonly told: readonly LeadTold[];
+    readonly asleep: readonly Asleep[];
+    readonly ferrets: readonly FerretLetter[];
+  }) => void;
+  /** What leads were told of a ferret that rests or hangs, by whoever told it. Throws when it cannot be read. */
+  readonly letters: (fleet: readonly WardenSessionView[]) => Promise<readonly FerretLetter[]>;
   /** Every open task the board calls stale. Throws when the board cannot be read. */
   readonly staleTasks: () => Promise<readonly TaskView[]>;
   /**
@@ -19,6 +28,8 @@ export interface StuckSweepPorts {
    * Throws when the board cannot be read.
    */
   readonly unmoved: (remembered: readonly RememberedTask[]) => Promise<readonly TaskView[]>;
+  /** The open tasks past their time that wait their turn: their ferret works on another one. Throws when the board cannot be read. */
+  readonly takeTheirTurn: () => Promise<readonly TaskView[]>;
   /** Every open agenda item that rests on its ferret. Throws when Asks cannot be read. */
   readonly resting: () => Promise<readonly RestingItem[]>;
   readonly fleet: () => Promise<readonly WardenSessionView[]>;
@@ -62,29 +73,34 @@ export class StuckWorkSweep {
     const ports = this.ports;
     if (await ports.offline()) return;
     // Anything that cannot be read proves nothing: the look is skipped whole, so nothing is forgotten or told on a guess.
-    const [stale, items, fleet, memory, enabled, mayNudge, extra] = await Promise.all([
+    const memory = await ports.read();
+    const fleet = await ports.fleet();
+    const now = ports.now();
+    const letters = await ports.letters(fleet);
+    ports.leadsTold({ ...leadsHeard(memory, fleet, now), ferrets: letters });
+    const [stale, items, enabled, mayNudge, extra] = await Promise.all([
       ports.staleTasks(),
       ports.resting(),
-      ports.fleet(),
-      ports.read(),
       ports.enabled(),
       ports.mayNudge(),
       ports.extra?.() ?? [],
     ]);
-    const now = ports.now();
     // A remembered task the board no longer calls stale is not forgotten for that: its ferret may only have woken for a message.
     const staleKeys = new Set(stale.map(task => `task:${task.id}`));
     const known = memory?.things ?? {};
     const asked = Object.entries(known).flatMap(([key, seen]) =>
       key.startsWith('task:') && !staleKeys.has(key) ? [{ key, since: seen.since }] : [],
     );
-    const keptAll = asked.length === 0 ? [] : await ports.unmoved(asked);
+    const unmoved = asked.length === 0 ? [] : await ports.unmoved(asked);
+    const kept = new Set(unmoved.map(card => card.id));
+    const keptAll = [...unmoved, ...(await ports.takeTheirTurn()).filter(card => !kept.has(card.id))];
     // A card the board calls orphaned (its ferret ended) belongs to the older item "nobody working on it": not taken up here, and forgotten.
     const held = keptAll.filter(card => card.activity !== 'orphaned');
     const plan = planStuckWork({
       tasks: stale,
       held,
       items,
+      letters,
       fleet,
       memory,
       now,
@@ -100,9 +116,11 @@ export class StuckWorkSweep {
     if (enabled) for (const row of extra) things[row.key] = before[row.key] ?? { since: row.since };
     // WRITTEN FIRST: the lead steps of this look are on disk before a message is typed.
     for (const tell of plan.tell)
-      for (const key of tell.keys)
-        things[key] = { ...(things[key] ?? { since: now }), lead: now, told: tell.sessionId };
-    await ports.write({ firstLook: plan.memory.firstLook, things });
+      for (const key of tell.keys) {
+        const { turned: _ofTheLast, ...seen } = things[key] ?? { since: now };
+        things[key] = { ...seen, lead: now, told: tell.sessionId };
+      }
+    await ports.write({ ...plan.memory, things });
     let unsent = false;
     const type = async (sessionId: string, message: string) =>
       await ports.nudge(sessionId, message).then(
@@ -124,7 +142,8 @@ export class StuckWorkSweep {
       }
       unsent = true;
     }
-    if (unsent) await ports.write({ firstLook: plan.memory.firstLook, things });
+    if (unsent) await ports.write({ ...plan.memory, things });
+    ports.leadsTold({ ...leadsHeard({ ...plan.memory, things }, fleet, now), ferrets: letters });
     // Rows that were not on the item at the last look are news: an item the owner closed is raised again for them alone.
     const joined = rows.filter(row => before[row.key]?.listed === undefined);
     const reason = await ports.sync(stuckItem(rows), joined.length > 0).then(
@@ -137,6 +156,6 @@ export class StuckWorkSweep {
     }
     if (reason !== undefined || joined.length === 0) return;
     for (const row of joined) things[row.key] = { ...(things[row.key] ?? { since: now }), listed: now };
-    await ports.write({ firstLook: plan.memory.firstLook, things });
+    await ports.write({ ...plan.memory, things });
   }
 }

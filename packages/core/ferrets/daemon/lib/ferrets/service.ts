@@ -1022,6 +1022,19 @@ export class FerretsService
   }
 
   /**
+   * A waiting start whose lead has ended: `lead`, the next one above, has it now, on its record and in its request alike. It keeps its
+   * place in the line and starts as the new lead's helper. `false`: it does not wait any more.
+   */
+  async leadQueuedBy(id: FerretId, lead: FerretId): Promise<boolean> {
+    return await this.serial.run(id, async () => {
+      const record = this.registry.get(id);
+      if (this.line === undefined || record?.state !== 'starting' || !(await this.line.leadBy(id, lead))) return false;
+      await this.write({ ...record, parent: lead }, record.state, 'state');
+      return true;
+    });
+  }
+
+  /**
    * The words of a start that waited and will not run now: written where a start writes them (the assigned task, its files, the stamp), so
    * a Resume still sends them, once. Only for a ferret that is still waiting to begin: one its launch reached has them there already, and
    * one somebody stopped was given up. Files that cannot be taken any more leave the words, which then say so. It never changes how the start ends.

@@ -10,23 +10,33 @@
  *   redraw or a config write alone is never activity, the way the Warden reasons (`warden/detect.ts`).
  * - **Roll-up.** `lastTouchedAt(task)` is the latest of its own signals and every live descendant's
  *   `lastTouchedAt`, so a helper's work makes its lead's task active.
- * - **States**, first match wins: `active` → `orphaned` → `waiting` → `stale` → `idle`. A closed or
- *   dropped task is `idle`: nobody's clock runs on it.
+ * - **States**, first match wins: `active` → a task that stands for a reason (`why-stands.ts`) is `idle` → `orphaned` → `stale` →
+ *   `idle`. A closed or dropped task is `idle`: nobody's clock runs on it.
  *
  * One roster read serves a whole board read: everything below is a pure function of it.
  */
 import {
+  isTake,
   type Task,
   type TaskId,
   type TaskActivity,
   type TaskRef,
   STALE_AFTER_MINUTES,
-  heldByWorld,
+  type StandsFor,
 } from '../../../contract/index.ts';
 import { effectiveAssignee } from './authority.ts';
 import { blockedBy, restCategory } from './graph.ts';
 import { MAX_LINEAGE_DEPTH } from './lineage.ts';
-import type { ActivityDeriver, ActivityInputs, BoardClock, LoopNowReader, TaskActivityFacts } from './ports.ts';
+import type {
+  ActivityDeriver,
+  ActivityInputs,
+  BoardClock,
+  LeadToldReader,
+  LoopNowReader,
+  TaskActivityFacts,
+} from './ports.ts';
+import type { Taker } from './have-it.ts';
+import { restsSinceMs, type StandsQuestion, whyItStands } from './why-stands.ts';
 import { prHistory } from '../../../contract/pr-selection.ts';
 
 /**
@@ -44,6 +54,15 @@ const isTerminalStatus = (status: FerretStatus): boolean => status === 'stopped'
 /** A strong signal this recent makes its task `active` even between turns. */
 export const ACTIVE_WINDOW_MS = 2 * 60_000;
 
+/** A ferret's own word that nobody has to look after it, since when, and until when and for whom or what if it said so. */
+export interface FerretWord {
+  readonly does: 'waits' | 'works';
+  readonly since: string;
+  readonly until?: string;
+  readonly forWhom?: string;
+  readonly forWhat?: string;
+}
+
 /** One session as the board reads it. Every instant is the later of its documents and the Warden's ledger. */
 export interface FerretLiveness {
   readonly id: string;
@@ -51,8 +70,10 @@ export interface FerretLiveness {
   readonly turnState?: FerretTurnState;
   /** The task its activity is attributed to (`config.focusCard`). */
   readonly focusCard: TaskRef | null;
-  /** It declared a wait (`fy signal waiting`): it is parked on purpose and must not be nudged. */
-  readonly declaredWait: boolean;
+  /** What it said of itself: that it waits on purpose (`fy signal waiting`), or that it works for long (`working --for`). */
+  readonly word?: FerretWord;
+  /** What it says it waits for, in words; of one that starts, its place in the line of starts. */
+  readonly waitsFor?: string;
   /** The session that started it (`config.parent`); absent for a root. */
   readonly lead?: string;
   /**
@@ -160,7 +181,8 @@ const latest = (left: Touch | null, right: Touch | null): Touch | null => {
 /** The task's own touch: its history, its merged PRs and the sessions focused on it. */
 const ownTouch = (task: Task, focused: readonly FerretLiveness[]): Touch | null => {
   let touch: Touch | null = null;
-  for (const event of task.history)
+  // That a ferret says it has the task is nothing that happened on it.
+  for (const event of task.history.filter(each => !isTake(each)))
     touch = latest(touch, { at: event.at, by: event.actor.kind === 'ferret' ? event.actor.ferret : null });
   for (const pr of prHistory(task)) if (pr.mergedAt !== null) touch = latest(touch, { at: pr.mergedAt, by: null });
   for (const session of focused) {
@@ -188,6 +210,8 @@ export const deriveActivities = (
   nowMs: number,
   /** Where each task's loop is (told by Loops): the words of the line on its card. */
   loop?: LoopNowReader,
+  /** What the lead of a task was told (`leads-told.ts`). */
+  told?: LeadToldReader,
 ): ReadonlyMap<TaskId, TaskActivityFacts> => {
   const focused = new Map<TaskId, FerretLiveness[]>();
   for (const session of roster.sessions.values()) {
@@ -238,15 +262,39 @@ export const deriveActivities = (
   const activities = new Map<TaskId, TaskActivityFacts>();
   for (const task of inputs.cards) {
     const { touch, active } = walk(task);
-    const line = loop?.line(task.id);
+    const { activity, stands } = stateOf(
+      task,
+      { touch, active },
+      inputs,
+      roster,
+      { nowMs, focused: focused.get(task.id) ?? [], ...(told === undefined ? {} : { told }) },
+      walk,
+    );
+    // One line says where the task is now: why it stands, else where its loop is.
+    const line = stands?.line ?? loop?.line(task.id);
     activities.set(task.id, {
       lastTouchedAt: touch?.at ?? null,
       touchedBy: touch?.by ?? null,
-      activity: stateOf(task, { touch, active }, inputs, roster, nowMs, walk),
+      activity,
+      ...(stands === undefined ? {} : { stands: stands.why }),
       ...(line === undefined ? {} : { loopNow: line }),
     });
   }
   return activities;
+};
+
+/** A ferret that said it has a task, as it is now. */
+const takerOf = (roster: FerretRoster, id: string, told: LeadToldReader | undefined): Taker => {
+  const ferret = roster.sessions.get(id);
+  const signalAt = ferret === undefined ? undefined : strongSignalAt(ferret);
+  const leadToldAt = told?.about?.(id)?.at;
+  return {
+    presence: presenceOf(roster, id),
+    works: ferret !== undefined && isWorking(ferret),
+    ...(signalAt === undefined ? {} : { signalAt }),
+    ...(ferret?.word === undefined ? {} : { word: ferret.word }),
+    ...(leadToldAt === undefined ? {} : { leadToldAt }),
+  };
 };
 
 const stateOf = (
@@ -254,34 +302,43 @@ const stateOf = (
   own: Pick<Walked, 'touch' | 'active'>,
   inputs: ActivityInputs,
   roster: FerretRoster,
-  nowMs: number,
+  asked: Pick<StandsQuestion, 'nowMs' | 'focused' | 'told'>,
   walk: (task: Task) => Walked,
-): TaskActivity => {
+): { readonly activity: TaskActivity; readonly stands?: StandsFor } => {
   const held = inputs.rounds?.has(task.id) === true;
   const category = restCategory(task, held);
-  if (task.dropped !== null || category === 'closed') return 'idle';
+  if (task.dropped !== null || category === 'closed') return { activity: 'idle' };
   // A round run holds its task: whoever the assignee is, the task is being worked, so it is never orphaned and never stale while it runs.
-  if (own.active || held) return 'active';
-  // Just after a boot Loops has not yet said which runs there are: a task at work is not judged orphaned or stale for lacking one.
-  if (task.work?.stage === 'work' && inputs.rounds?.settling?.() === true) return 'idle';
-  if (
+  if (own.active || held) return { activity: 'active' };
+  const ferret = roster.sessions.get(effectiveAssignee(task));
+  const nobodyLives =
     category === 'active' &&
     presenceOf(roster, effectiveAssignee(task)) === 'dead' &&
     nearestLiveLead(roster, effectiveAssignee(task)) === null &&
-    !inputs.index.children(task.id).some(child => child.dropped === null && walk(child).live)
-  ) {
-    return 'orphaned';
-  }
-  // Someone else's clock is never stale: a task blocked (snoozed: until its time has come), or waiting on another task. It is idle, never `waiting`: a task does
-  // not wait on the owner itself.
-  if (heldByWorld(task, nowMs) || blockedBy(task, inputs.index).length > 0) return 'idle';
-  // A question about it is open (waiting for the owner, put off by the owner, or resting with a lead): the task waits on an answer, not on its ferret, so it is never stale
-  // (and no "no activity" reminder goes out). When the question is answered the entry is gone and the clock reads as before.
-  if (inputs.asks.get(task.id) !== undefined) return 'idle';
-  const staleAfter = taskStaleAfterMs(task);
-  const since = instant(own.touch?.at ?? task.createdAt);
-  if (staleAfter !== null && nowMs - since > staleAfter) return 'stale';
-  return 'idle';
+    !inputs.index.children(task.id).some(child => child.dropped === null && walk(child).live);
+  const question: StandsQuestion = {
+    ...asked,
+    nobodyLives,
+    task,
+    inputs,
+    ferret,
+    atWork: ferret !== undefined && isWorking(ferret),
+    takerOf: id => takerOf(roster, id, asked.told),
+    touchedAtMs: instant(own.touch?.at ?? task.createdAt),
+    staleAfterMs: taskStaleAfterMs(task),
+  };
+  const stands = whyItStands(question);
+  if (stands !== undefined) return { activity: 'idle', stands };
+  // Just after a boot Loops has not yet said which runs there are: a task at work is not judged orphaned or stale for lacking one.
+  if (task.work?.stage === 'work' && inputs.rounds?.settling?.() === true) return { activity: 'idle' };
+  if (nobodyLives) return { activity: 'orphaned' };
+  // What is left waits for a task that can never be finished: nobody's clock, and the card says so with its own mark.
+  if (blockedBy(task, inputs.index).length > 0) return { activity: 'idle' };
+  const { staleAfterMs, nowMs } = question;
+  const restedAt = ferret === undefined ? undefined : strongSignalAt(ferret);
+  return {
+    activity: staleAfterMs !== null && nowMs - restsSinceMs(question, restedAt) > staleAfterMs ? 'stale' : 'idle',
+  };
 };
 
 /** The activity deriver over the sessions this daemon holds: one roster read per board read. */
@@ -291,6 +348,7 @@ export class LivenessActivityDeriver implements ActivityDeriver {
       readonly sessions: FerretLivenessSource;
       readonly clock: BoardClock;
       readonly loop?: LoopNowReader;
+      readonly told?: LeadToldReader;
     },
   ) {}
 
@@ -300,6 +358,7 @@ export class LivenessActivityDeriver implements ActivityDeriver {
       await this.ports.sessions.roster(),
       Date.parse(this.ports.clock.now()),
       this.ports.loop,
+      this.ports.told,
     );
   }
 }

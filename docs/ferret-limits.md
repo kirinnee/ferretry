@@ -489,9 +489,15 @@ A ferret in line:
 - the line is **first come, first served**; every 5 seconds the daemon looks at the load guard and, when it is no
   longer holding starts, starts the **oldest** one (one per look, so the guard has re-read the machine before the next);
 - when it starts, the ferret that asked gets **one message**: `nova started after waiting 6 min for memory.`;
-- `fy stop <id>` cancels it before anything launches; its lead ending cancels it too (it would report to nobody);
+- `fy stop <id>` cancels it before anything launches;
+- when its lead ends, the next lead above that is alive has it: it keeps its place, starts as that one's helper, and that one hears
+  when it does. With no lead left above, it is cancelled (it would report to nobody);
 - it is visible as the words **waits for memory, 2 ahead of it, starts by itself** in `fy new`, `fy ps`, `fy status <id>`, the
   app's ferret list and `fy daemon status` (`start line  3 waiting …`);
+- while disk or memory is what is full, the owner's one notice about it says how many ferrets wait, and for memory which ferret
+  uses the most. The notice changes in place and goes away by itself;
+- when there is room and still none of the line starts for 10 minutes, the line itself is broken: the Warden puts one notice on the
+  owner's list, which goes away by itself once one starts. Time in which the computer was full or slept does not count;
 - it survives a daemon restart (its request is a `start-queue.json` beside its record, `0600`; the line is rebuilt
   from those files and a restart releases nothing by itself);
 - the Warden does not treat it as a stalled start, and it counts as a helper of its lead against the lead's limit.

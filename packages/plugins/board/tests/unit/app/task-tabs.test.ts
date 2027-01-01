@@ -58,6 +58,13 @@ describe('all the fields of a task', () => {
     expect(rows(work('discovery'))['Part of']).toBeUndefined();
   });
 
+  it('says where the task is now, in the one line its card says', () => {
+    expect(rows({ loopNow: 'Waits for the computer, 2 ahead of it' })).toMatchObject({
+      Now: 'Waits for the computer, 2 ahead of it',
+    });
+    expect(rows()).not.toHaveProperty('Now');
+  });
+
   it('says who, what and when in words, and leaves out what the task has not got', () => {
     const plain = rows();
     expect(plain).toMatchObject({

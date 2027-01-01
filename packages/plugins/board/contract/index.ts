@@ -1,8 +1,10 @@
 /** @ferretry/plugin-board/contract — wire schemas, port + token, events, hook types, ids, policy refs (§2.1). */
+export * from './awake.ts';
 export * from './course.ts';
 export * from './facts.ts';
 export * from './find.ts';
 export * from './former-path.ts';
+export * from './have-it.ts';
 export * from './history.ts';
 export * from './hooks.ts';
 export * from './lane-replay.ts';
@@ -18,6 +20,7 @@ export * from './rounds-stops.ts';
 export * from './steps.ts';
 export * from './task-merge.ts';
 export * from './track-ask.ts';
+export * from './why-stands.ts';
 export * from './wire.ts';
 export * from './work-blocks.ts';
 export * from './work-config.ts';

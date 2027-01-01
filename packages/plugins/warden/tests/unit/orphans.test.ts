@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   detectOrphanedTasks,
+  leadsToldOf,
   fingerprintAnomalies,
   type OrphanMemory,
   type OrphanPlanInput,
@@ -126,11 +127,22 @@ describe('planOrphanEscalations', () => {
   const plan = (overrides: Partial<OrphanPlanInput> & { readonly board: OrphanPlanInput['board'] }) => {
     const fleet = overrides.fleet ?? [worker, lead];
     const orphans = overrides.orphans ?? detectOrphanedTasks(overrides.board, fleet, NOW);
-    return planOrphanEscalations({ memory: {}, enabled: true, clientName: 'fy', ...overrides, fleet, orphans });
+    return planOrphanEscalations({
+      memory: {},
+      enabled: true,
+      clientName: 'fy',
+      nowMs: NOW,
+      ...overrides,
+      fleet,
+      orphans,
+    });
   };
-  const told = (via: 'owner' | 'list' | 'notice', to: string, assignee = 'worker'): OrphanMemory => ({
-    F1: { assignee, via, to, at: '2026-07-31T11:30:00.000Z' },
-  });
+  const told = (
+    via: 'owner' | 'list' | 'notice',
+    to: string,
+    assignee = 'worker',
+    at = '2026-07-31T11:55:00.000Z',
+  ): OrphanMemory => ({ F1: { assignee, via, to, at } });
 
   it('should queue a message to the card’s owner ferret while it is alive', () => {
     // Act
@@ -305,6 +317,32 @@ describe('planOrphanEscalations', () => {
 
       should(result.tell.map(tell => tell.sessionId)).eql(['boss']);
       should(result.list).be.empty();
+    });
+
+    it('should go on to the next lead above once the one that was told had its ten minutes, and to the list after the last', () => {
+      const fleet = [worker, under('lead', 'boss'), under('boss', undefined)];
+      const at = '2026-07-31T11:50:00.000Z';
+
+      const above = plan({ board: boardOf(orphanView()), fleet, memory: told('owner', 'lead', 'worker', at) });
+      const last = plan({ board: boardOf(orphanView()), fleet, memory: told('owner', 'boss', 'worker', at) });
+
+      should(above.tell.map(tell => tell.sessionId)).eql(['boss']);
+      should(above.list).be.empty();
+      should(last.tell).be.empty();
+      should(last.list.map(task => task.id)).eql(['F1']);
+    });
+
+    it('should not count the time asleep of the ten minutes of a lead', () => {
+      const fleet = [worker, under('lead', 'boss'), under('boss', undefined)];
+      const memory = told('owner', 'lead', 'worker', '2026-07-31T02:55:00.000Z');
+      const asleep = [{ from: '2026-07-31T02:57:00.000Z', to: '2026-07-31T11:58:00.000Z' }];
+      const board = boardOf(orphanView());
+
+      should(plan({ board, fleet, memory, asleep }).tell).be.empty();
+      should(plan({ board, fleet, memory }).tell.map(tell => tell.sessionId)).eql(['boss']);
+      should(leadsToldOf(memory, fleet, NOW, asleep)).eql([
+        { task: 'F1', to: 'lead', at: '2026-07-31T02:55:00.000Z', hasTime: true },
+      ]);
     });
 
     it('should not tell a lead twice in one episode while it is alive', () => {

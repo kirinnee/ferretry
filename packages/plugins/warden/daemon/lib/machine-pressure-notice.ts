@@ -27,7 +27,16 @@ export interface MachinePressurePorts {
   readonly nowMs: () => number;
 }
 
+/** Who waits for the room, and which ferret uses the most memory (`start-line-facts.ts`). */
+export interface PressureCrowd {
+  readonly waiting: number;
+  readonly most?: { readonly name: string; readonly bytes: number };
+}
+
 interface Reading {
+  /** How many ferrets wait to start, while starts are held. */
+  readonly waits: number;
+  readonly most?: string;
   readonly disk?: number;
   /** The disk in GiB, while it holds starts: free, and wanted before they go on. */
   readonly diskRoom?: { readonly free: number; readonly want: number };
@@ -40,8 +49,11 @@ interface Reading {
 const usedPoints = (free: number): number => Math.round((1 - free) * 100);
 const freePoints = (free: number): number => 100 - usedPoints(free);
 
-function readingOf(hold: MachineHold, strain: MachineStrain): Reading {
+function readingOf(hold: MachineHold, strain: MachineStrain, crowd: PressureCrowd): Reading {
+  const { most } = crowd;
   return {
+    waits: hold.holdStarts ? crowd.waiting : 0,
+    ...(most === undefined ? {} : { most: `${most.name} uses the most: ${(most.bytes / GIB).toFixed(1)} GiB.` }),
     ...(strain.disk === undefined ? {} : { disk: strain.disk }),
     ...(hold.disk === undefined
       ? {}
@@ -54,6 +66,7 @@ function readingOf(hold: MachineHold, strain: MachineStrain): Reading {
 }
 
 function moved(before: Reading, now: Reading): boolean {
+  if (before.waits !== now.waits) return true;
   if (before.holdStarts !== now.holdStarts || before.shedOptional !== now.shedOptional) return true;
   if ((before.disk === undefined) !== (now.disk === undefined)) return true;
   if ((before.memory === undefined) !== (now.memory === undefined)) return true;
@@ -98,7 +111,8 @@ function wordsOf(now: Reading): MachineRaise {
   }
   if (now.memory !== undefined) {
     titles.push('the machine is low on memory');
-    lines.push(`Memory: ${usedPoints(now.memory)}% in use (${freePoints(now.memory)}% free).`);
+    const most = now.most === undefined ? '' : ` ${now.most}`;
+    lines.push(`Memory: ${usedPoints(now.memory)}% in use (${freePoints(now.memory)}% free).${most}`);
     remedies.push('Free memory: close programs, or stop ferrets you do not need.');
   }
   if (now.daemon !== undefined) {
@@ -106,8 +120,9 @@ function wordsOf(now: Reading): MachineRaise {
     lines.push(`Ferretry itself: ${now.daemon.toFixed(1)} GiB in use.`);
     remedies.push('Reduce what Ferretry holds: stop ferrets you do not need.');
   }
+  const waits = now.waits === 0 ? '' : `: ${String(now.waits)} ${now.waits === 1 ? 'waits' : 'wait'}`;
   const did = now.holdStarts
-    ? 'Ferretry is holding new automatic ferret starts. Free some room to get them going.'
+    ? `Ferretry is holding new automatic ferret starts${waits}. Free some room to get them going.`
     : 'New automatic starts are still allowed. Free some room before they stop.';
   const context = [
     now.holdStarts ? 'A ferret you start yourself still goes through.' : undefined,
@@ -145,13 +160,21 @@ export class MachinePressureNotice {
 
   constructor(private readonly ports: MachinePressurePorts) {}
 
-  sync(hold: MachineHold | undefined, strain: MachineStrain | undefined): Promise<void> {
-    const look = this.tail.catch(() => undefined).then(() => this.look(hold, strain));
+  sync(
+    hold: MachineHold | undefined,
+    strain: MachineStrain | undefined,
+    crowd: PressureCrowd = { waiting: 0 },
+  ): Promise<void> {
+    const look = this.tail.catch(() => undefined).then(() => this.look(hold, strain, crowd));
     this.tail = look;
     return look;
   }
 
-  private async look(hold: MachineHold | undefined, strain: MachineStrain | undefined): Promise<void> {
+  private async look(
+    hold: MachineHold | undefined,
+    strain: MachineStrain | undefined,
+    crowd: PressureCrowd,
+  ): Promise<void> {
     if (hold === undefined || strain === undefined) return;
     if (!this.loaded) {
       const members = await this.ports.index.read(MACHINE_PRESSURE_INDEX);
@@ -169,7 +192,7 @@ export class MachinePressureNotice {
     const strained = strain.disk !== undefined || strain.memory !== undefined || strain.daemonMemoryBytes !== undefined;
     if (strained) {
       this.clearSince = undefined;
-      await this.strained(readingOf(hold, strain), strain.diskUnread === true, now);
+      await this.strained(readingOf(hold, strain, crowd), strain.diskUnread === true, now);
     } else if (strain.diskUnread === true && (this.episode === undefined ? this.pendingDisk : this.episodeDisk)) {
       // The disk was part of this pressure and cannot be read now: that is no proof it ended, and it must not restart the hold time.
       return;

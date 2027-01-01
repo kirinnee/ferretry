@@ -174,8 +174,11 @@ import type { InterruptWatch, LadderEvent, ReflexEvent } from './liveness-monito
 import { ladderWatches, type ReflexResult, runReflex, withLaunch } from './stuck-ladder-sweep.ts';
 import type { WardenStuckLadder } from './stuck-ladder.ts';
 import { type OrphanItem, orphanItem } from './orphan-item.ts';
+import { asleepAt, gapOf, stillNeeded } from './stuck-awake.ts';
+import type { Asleep, LeadTold } from '@ferretry/plugin-board/contract';
 import {
   detectOrphanedTasks,
+  leadsToldOf,
   type OrphanedTask,
   orphanListed,
   type OrphanResolution,
@@ -568,8 +571,8 @@ function markInboxInvestigated(state: WardenRuntimeState, spawned: readonly stri
 }
 
 export interface WardenBoardPort {
-  /** Every task as the board derives it; `undefined` when the board could not be read. */
-  read(): Promise<WardenBoardRead | undefined>;
+  /** Every task as the board derives it, judged with the leads the Warden `told`; `undefined` when the board could not be read. */
+  read(told: readonly LeadTold[]): Promise<WardenBoardRead | undefined>;
   /** A session's focus task, in full; `undefined` when it has none or it could not be read. */
   focusCard(sessionId: string): Promise<WardenFocusTask | undefined>;
 }
@@ -724,6 +727,13 @@ interface TriageBudget {
   readonly layers: WardenLayersInEffect;
   readonly spend: ReturnType<typeof wardenSpend>;
 }
+
+/** The times in which no sweep looked, up to this one: as long as a lead that was told of a task nobody works on needs them. */
+const unlooked = (state: WardenRuntimeState, config: WardenConfig, at: string): readonly Asleep[] =>
+  stillNeeded(
+    asleepAt(state.asleep ?? [], state.lastSweepAt, at, gapOf(sweepIntervalMs(config))),
+    Object.values(state.orphans ?? {}).map(told => told.at),
+  );
 
 /** How many logins one spawn tries before it waits for the next sweep. */
 const MAX_SPAWN_ATTEMPTS = 3;
@@ -1308,7 +1318,7 @@ export class WardenSweepService {
     // ORPHANED TASKS are flagged beside the ferrets' anomalies and shown with them, but they are about a task,
     // not a ferret: they never reach Jev, an investigation or the spawn fingerprint, which stay the ferrets'
     // own. A task left for a week must not hold the recovery edge of every unrelated anomaly closed.
-    const board = await this.readBoard();
+    const board = await this.readBoard(fleet, config, at);
     const orphans = board === undefined ? [] : detectOrphanedTasks(board, fleet, nowMs);
     // OVERDUE REPORTS, likewise beside them and never to Jev or an investigation: the rule is facts and its
     // remedy a message (`report-overdue.ts`).
@@ -1332,8 +1342,11 @@ export class WardenSweepService {
     const today = triageDayFor(state.triageDay, nowMs);
     state = this.pruneClears(state, fleet, detected.anomalies, nowMs);
     state = recordSweepFingerprint(state, detected.fingerprint);
+    const { asleep: _before, ...kept } = state;
+    const asleep = unlooked(state, config, at);
     state = {
-      ...state,
+      ...kept,
+      ...(asleep.length === 0 ? {} : { asleep }),
       lastSweepAt: at,
       scanned: scannedAfter(state.scanned, fleet, scannable, at),
       lastAnomalies: flagged,
@@ -2867,10 +2880,16 @@ export class WardenSweepService {
   }
 
   /** The board, once per sweep; `undefined` without one, or when it cannot be read — which is said out loud. */
-  private async readBoard(): Promise<WardenBoardRead | undefined> {
+  private async readBoard(
+    fleet: readonly WardenFleetSession[],
+    config: WardenConfig,
+    at: string,
+  ): Promise<WardenBoardRead | undefined> {
     const port = this.ports.board?.();
     if (port === undefined) return undefined;
-    const board = await port.read().catch(() => undefined);
+    const state = parseWardenRuntimeState(await this.ports.state.read());
+    const told = leadsToldOf(state.orphans ?? {}, fleet, Date.parse(at), unlooked(state, config, at));
+    const board = await port.read(told).catch(() => undefined);
     if (board === undefined)
       this.ports.journal.record('fleet.warden_board_blind', {
         reason: 'the board could not be read, so no task was reported orphaned or cleared this sweep',
@@ -2902,6 +2921,8 @@ export class WardenSweepService {
       memory: input.state.orphans ?? {},
       enabled: input.force || input.config.enabled,
       clientName: this.settings.clientName,
+      nowMs: Date.parse(input.at),
+      asleep: input.state.asleep ?? [],
     });
     for (const resolution of plan.resolve) {
       const cleared = await this.ports.orphans.remove(resolution).then(
@@ -2919,7 +2940,7 @@ export class WardenSweepService {
     let state = input.state;
     for (const tell of plan.tell) {
       let refused = false;
-      const typed = await this.ports.remedies.nudge(tell.sessionId, tell.message, 'lead').then(
+      const typed = await this.ports.remedies.nudge(tell.sessionId, tell.message, 'lead-only').then(
         () => true,
         (error: unknown) => {
           refused = error instanceof OfflineRefusedError;
