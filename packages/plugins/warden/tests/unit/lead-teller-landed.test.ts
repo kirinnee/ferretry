@@ -18,7 +18,7 @@ function world() {
     now: Date.parse('2026-12-22T09:00:00Z'),
     t: undefined,
   };
-  const late: any = { outage: { offlineNow: async () => false, offlineKnown: () => false } };
+  const late: any = { outage: { offlineNow: async () => false, offlineKnown: () => false }, chatLeads: { take: async () => false } };
   const { kernel } = fakeKernel({ config: wardenConfig() });
   feature.register({
     host: { accounts: () => ({ ownerHold: () => false }), pulls: () => ({ ciRuns: async () => undefined }) },

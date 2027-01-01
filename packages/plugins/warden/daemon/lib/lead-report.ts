@@ -595,7 +595,9 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
           kind: 'cannot_move',
           ferret,
           happened: `${ferret.name} was moved from ${from} to ${why.to} and ended at its start there.`,
-          why: `${because}. The Warden sends nobody to ${why.to} for an hour. ${why.reason}`,
+          // The reason of the refusal ("stop and resume it to hand it a turn again") is left out: a resume starts it on the very login
+          // that does not start. The letter says all without it.
+          why: `${because}. The Warden sends nobody to ${why.to} for an hour.`,
           options: [MOVE_TO_ANOTHER_FOR(ferret), stopIt],
         };
       if (why.landed === 'unfed')
