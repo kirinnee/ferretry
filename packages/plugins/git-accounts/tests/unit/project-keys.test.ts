@@ -582,8 +582,18 @@ describe('a launch gets the project’s key', () => {
 
     world.projects.down = true;
     world.host.emit(ProjectAccountsChanged, { id: P1 as never });
-    await world.host.settle();
+    // Until the daemon says that it left the files alone: a look before that would be green whatever it does.
+    const left = () =>
+      world.host.logs.some(
+        log => log.message === 'git-accounts: the Git settings of the running ferrets stay as they are',
+      );
+    const mine = token;
+    while (!mine.over && !left() && file('f1') === linked) {
+      await world.host.settle();
+      await new Promise(resolve => setTimeout(resolve, 1));
+    }
     expect(file('f1')).toBe(linked);
+    expect(left()).toBe(true);
     world.projects.down = false;
 
     (world.projects.list[0] as Project).accounts = [];

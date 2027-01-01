@@ -113,7 +113,7 @@ describe('a start', () => {
   });
   test.each([
     ['there is no file', async () => undefined],
-    ['nobody can tell', async () => Promise.reject(new Error('refused'))],
+    ['nobody can tell', async (): Promise<undefined> => Promise.reject(new Error('refused'))],
   ] as const)(
     'never an account as far as we know, in a folder that is not private (%s): as before there were files',
     async (_why, read) => {
