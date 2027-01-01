@@ -2689,6 +2689,7 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
       at: new Date(NOW).toISOString(),
       trigger: 'rate_limited',
       from: 'claude-a-wrapper',
+      atLimit: true,
     });
   });
 
@@ -8702,6 +8703,61 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
 
     should(r.recorded.withdrawn.map(each => each.sessionId)).deepEqual(['s1']);
     should((r.recorded.ledger as AutoMoveMemory).sessions.s1?.proposed).equal(undefined);
+  });
+
+  const roomFor = (own: number) =>
+    facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+      credentials: [
+        credential('claude-a-login', {
+          usage: { fiveHour: { usedPercent: own, resetsAt: new Date(NOW + 180 * MINUTE).toISOString() }, weekly: {} },
+        }),
+        credential('claude-b-login', { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+        credential('claude-c-login', { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+      ],
+      tools: [tool('claude', true)],
+    });
+
+  it('should leave the question of a ferret that is only NEAR its limit standing at every look', async () => {
+    const resting = [
+      {
+        config: { id: 's1', mode: 'auto', agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+        state: { status: 'running', turnState: 'your-turn' },
+        hasLiveMonitor: true,
+      } as WardenSessionView,
+    ];
+    const r = subject({ withdraws: true, holdAfter: true, facts: async () => roomFor(96) });
+
+    // Eight looks, a minute apart: past the five minutes of work that would take back a question asked at a limit.
+    for (let look = 0; look < 8; look += 1) await r.sweep(NOW + look * MINUTE, config(), resting);
+
+    should(r.recorded.proposed).have.length(1);
+    should(r.recorded.withdrawn).have.length(0);
+  });
+
+  it('should leave a question standing when its ferret reads running for one look and is at its limit again', async () => {
+    const r = subject({ withdraws: true, holdAfter: true, facts: async () => roomFor(100) });
+    const reset = NOW + 180 * MINUTE;
+
+    for (const [look, status] of (
+      ['rate_limited', 'rate_limited', 'running', 'rate_limited', 'rate_limited'] as const
+    ).entries())
+      await r.sweep(NOW + look * MINUTE, config(), [limited('s1', status, 'claude-a-wrapper', reset)]);
+
+    should(r.recorded.withdrawn).have.length(0);
+    should(r.recorded.proposed).have.length(1);
+  });
+
+  it('should take the question back once its ferret has worked five minutes and the limit has not answered again', async () => {
+    const r = subject({ withdraws: true, holdAfter: true, facts: async () => roomFor(100) });
+    const reset = NOW + 180 * MINUTE;
+    await r.sweep(NOW, config(), [limited('s1', 'rate_limited', 'claude-a-wrapper', reset)]);
+
+    for (const look of [1, 2, 3, 4, 5, 6])
+      await r.sweep(NOW + look * MINUTE, config(), [limited('s1', 'running', 'claude-a-wrapper', reset)]);
+
+    should(r.recorded.withdrawn.map(each => each.sessionId)).deepEqual(['s1']);
+    should(r.recorded.withdrawn.length).equal(1);
   });
 
   it('should keep the answer an owner gives in the very moment the question is taken back', async () => {

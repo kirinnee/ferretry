@@ -255,9 +255,14 @@ export function proposalWords(
           ]
         : [
             ...(ranOut === undefined || failedFirst !== undefined ? [] : [ranOut]),
-            proposal.trigger === 'verdict'
-              ? 'This proposed move needs your approval, even between logins marked allowed.'
-              : askedLine(reading, why),
+            // The card after a failure says what is true in its first line; why the question BEFORE it was asked (a number that was too old, a switch) is not its reason.
+            ...(failedFirst !== undefined
+              ? []
+              : [
+                  proposal.trigger === 'verdict'
+                    ? 'This proposed move needs your approval, even between logins marked allowed.'
+                    : askedLine(reading, why),
+                ]),
             ...takenOutLine,
             ...leftOut,
           ],
