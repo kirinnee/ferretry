@@ -12,6 +12,7 @@ import { StateStops } from '../../daemon/adapters/stops-store.ts';
 import { parseStopsMemory } from '../../daemon/lib/stop-points.ts';
 import { wardenAsks } from '../support/asks.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
+import { likeMailbox } from '../support/like-mailbox.ts';
 
 /**
  * The lead hears what became of a ferret that died, through the real subsystem: one message through Conversation to the
@@ -47,9 +48,12 @@ function world(
     readonly refusedResume?: boolean;
     /** A lead above the lead: `'interactive'` is a ferret a person drives. */
     readonly grandparent?: boolean | 'interactive';
-    readonly held?: boolean;
+    /** The owner holds the lead's screen; `true`: every ferret's. */
+    readonly held?: boolean | 'boss';
     readonly sentinel?: string;
     readonly unconfirmed?: boolean;
+    /** The code Mailbox refuses every message to the lead with. */
+    readonly refusesBoss?: string;
   } = {},
 ) {
   const fake = fakeKernel({ config: wardenConfig(), start: '2026-11-07T12:00:00.000Z' });
@@ -65,6 +69,15 @@ function world(
       ok: true,
       value: { ferret, disposition: 'sent', fate: 'accepted', sendId: request.sendId },
     });
+  likeMailbox(conversation, ferrets);
+  const { refusesBoss } = options;
+  if (refusesBoss !== undefined) {
+    const send = conversation.send.bind(conversation);
+    conversation.send = async (ferret, caller, request) =>
+      ferret === ferretId('boss')
+        ? { ok: false, error: { code: refusesBoss, message: 'nothing proved it landed' } }
+        : await send(ferret, caller, request);
+  }
   const { store, asks } = wardenAsks();
   if (options.parent !== undefined)
     ferrets.add({
@@ -122,7 +135,8 @@ function world(
           ),
       },
     },
-    accounts: () => ({ ownerHold: () => options.held ?? false }) as never,
+    accounts: () =>
+      ({ ownerHold: (id: string) => (options.held === 'boss' ? id === 'boss' : (options.held ?? false)) }) as never,
     ferrets,
     conversation,
     asks,
@@ -132,7 +146,8 @@ function world(
   });
   disarms.push(subsystem.arm());
   const settle = async (): Promise<void> => {
-    for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
+    // Turns of the event loop, not timers of 2 ms: one `pass` of half an hour is hundreds of ticks (as in `ladder-world.ts`).
+    for (let turn = 0; turn < 4; turn += 1) await Bun.sleep(0);
   };
   return {
     ...fake,
@@ -169,6 +184,14 @@ function world(
       ).filter(ask => ask.key.includes('warden-stops')),
     /** What was typed to a ferret, as its messages. */
     typedTo: async (ferret: string) => (await conversation.sends(ferretId(ferret))).sends.map(send => send.message),
+    /** Everything open on the owner's agenda: its title, and all it says. */
+    items: async () =>
+      await Promise.all(
+        (await findAll(asks, { state: ['open'] })).map(async ask => ({
+          title: ask.title,
+          text: JSON.stringify(await asks.show(ask.id)),
+        })),
+      ),
     /** The quiet notices on the owner's list that tell of a death. */
     notices: async () =>
       (
@@ -355,6 +378,105 @@ describe('a ferret that died, and its lead', () => {
     should(typed[0]).containEql('The Warden has started it again');
     should(await w.notices()).eql([]);
     should(await w.ownerItems()).eql([]);
+  });
+
+  it('should tell a lead the owner chats with the same, by one ordinary message, and the owner nothing', async () => {
+    // Arrange: Mailbox refuses such a lead the passive notice
+    const w = world({ parent: { mode: 'interactive' } });
+
+    // Act
+    await w.sweep();
+    await w.sweep();
+    const early = await w.typedTo('boss');
+    await w.pass(FIRST_QUESTION_MS);
+
+    // Assert: it waited a minute for others to go with it
+    should(early).eql([]);
+    const typed = await w.typedTo('boss');
+    should(typed).have.length(1);
+    should(typed[0]).containEql('The Warden has started it again');
+    should(await w.notices()).eql([]);
+    should(await w.ownerItems()).eql([]);
+  });
+
+  it('should not say that a lead at work did not hear a word that was typed to it and not proven, until ten minutes after its turn', async () => {
+    // Arrange
+    const w = world({ parent: { mode: 'interactive' }, refusesBoss: 'send_unconfirmed' });
+    const unheard = async () => (await w.items()).filter(item => item.title.endsWith('did not hear the Warden'));
+    await w.sweep();
+
+    // Act
+    await w.pass(30 * 60_000);
+    const atWork = await unheard();
+    const boss = await w.ferrets.get(ferretId('boss'));
+    if (boss === undefined) throw new Error('no lead');
+    w.ferrets.add({ ...boss, state: 'idle', stateAt: instantFromEpochMs(w.clock.nowMs()) });
+    await w.pass(5 * 60_000);
+    const early = await unheard();
+    await w.pass(7 * 60_000);
+
+    // Assert
+    should(atWork).eql([]);
+    should(early).eql([]);
+    should(await unheard()).have.length(1);
+  });
+
+  it.each([
+    ['send_unconfirmed', 0],
+    ['session_launching', 1],
+  ] as const)(
+    'should give a ferret the owner drives its step for a question Mailbox refuses with %s: %p items at once',
+    async (refusesBoss, items) => {
+      // Arrange: the question may be with it, unless nothing was kept
+      const w = world({ autoResume: false, parent: { mode: 'interactive' }, refusesBoss });
+
+      // Act
+      await w.sweep();
+      await w.pass(FIRST_QUESTION_MS);
+      const early = await w.ownerItems();
+      await w.pass(HARD_END_MS);
+
+      // Assert
+      should(early).have.length(items);
+      should(await w.ownerItems()).have.length(1);
+    },
+  );
+
+  it('should tell the next lead above, one that works alone, what a held lead did not hear for ten minutes', async () => {
+    // Arrange
+    const w = world({ parent: { mode: 'interactive' }, grandparent: true, held: 'boss' });
+
+    // Act
+    await w.sweep();
+    await w.pass(10 * 60_000);
+    const early = await w.typedTo('top');
+    await w.pass(2 * 60_000);
+
+    // Assert
+    should(early).eql([]);
+    const typed = await w.typedTo('top');
+    should(typed).have.length(1);
+    should(typed[0]).containEql('The Warden has started it again');
+    should(await w.typedTo('boss')).eql([]);
+    should(await w.items()).eql([]);
+  });
+
+  it('should give the owner one notice of what a held lead did not hear, once it ended and nobody is above', async () => {
+    // Arrange
+    const w = world({ parent: { mode: 'interactive' }, held: 'boss' });
+    await w.sweep();
+    await w.pass(FIRST_QUESTION_MS);
+    should(await w.items()).eql([]);
+
+    // Act
+    await w.ferrets.stop(ferretId('boss'), 'polite', 'done');
+    await w.pass(60_000);
+
+    // Assert
+    const unheard = (await w.items()).filter(item => item.title.endsWith('did not hear the Warden'));
+    should(unheard).have.length(1);
+    should(unheard[0]?.text).containEql('The Warden has started it again');
+    should(await w.typedTo('boss')).eql([]);
   });
 
   it('should tell the owner quietly when a top-level ferret was revived', async () => {

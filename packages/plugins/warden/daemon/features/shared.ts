@@ -30,9 +30,13 @@ import type { builtInDialogRules } from '../dialog-rules-source.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
 import type { LoadWait } from '../lib/load-wait.ts';
 import { ownerHoldReason, type WardenOwnerHoldKind } from '../lib/owner-hold.ts';
+import { refTellsOfStop, stillHangs } from '../lib/hang-case.ts';
+import type { HangsTold } from '../lib/hangs-told.ts';
+import { parseWardenRuntimeState } from '../lib/state.ts';
 import type { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import type { AutoMoveFailures } from '../lib/auto-move-failures.ts';
 import type { WardenInboxFix } from '../lib/inbox-fix.ts';
+import type { ChatLeads } from '../lib/chat-leads.ts';
 import type { WardenLeadTeller } from '../lib/lead-teller.ts';
 import type { WardenAgentInventory, WardenSweepService, WardenSpawner } from '../lib/sweep.ts';
 import type { WardenLivenessMonitor } from '../lib/liveness-monitor.ts';
@@ -125,6 +129,12 @@ export interface WardenBindings {
   monitorOn: () => boolean;
   leadMemory: StateLeadTold;
   leadTeller: WardenLeadTeller;
+  /** The words for leads the owner chats with, kept until each lead has them (`022-chat-leads.feature.ts`). */
+  chatLeads: ChatLeads;
+  /** The ferrets whose hang was told already (`020-lead-teller.feature.ts`): the Warden's next step is no second letter. */
+  hangsTold: HangsTold;
+  /** When the model of a ferret last wrote, as its transcript dates it; `undefined` when that cannot be read. */
+  modelWroteAt: (ferret: string) => Promise<string | undefined>;
   revive: WardenReviveService;
   spawner: WardenSpawner;
   agents: WardenAgentInventory;
@@ -168,6 +178,37 @@ export interface WardenBindings {
   /** What every key in a ferret the owner drives needs: the screen proof, a durable one-key-per-message memory, the Activity line (`080-prompts.feature.ts`). */
   driven: DrivenAssist;
 }
+
+type StateReader = { read(): Promise<unknown> };
+type Roster = Pick<WardenHost['ferrets'], 'get' | 'rosterComplete'>;
+
+/** Whether a ferret runs. Throws while it cannot be known: one not found is gone only once every record was read (just after a start they are not). */
+export const runsNow = async (ferrets: Roster, ferret: string): Promise<boolean> => {
+  const found = await ferrets.get(ferret as FerretId);
+  if (found === undefined && (await ferrets.rosterComplete?.()) !== true)
+    throw new Error('not every ferret was read yet');
+  return found !== undefined && found.state !== 'stopped';
+};
+
+/** Whether what a notice (`sourceRef`) told of a ferret that hangs still holds, from the Warden's memory and the ferret itself. Throws when either cannot be read. */
+export const hangsNow =
+  (state: StateReader, ferrets: Roster, marked: (ferret: string) => Promise<boolean> = async () => false) =>
+  async (ferret: string, sourceRef: string): Promise<boolean> => {
+    const runs = await runsNow(ferrets, ferret);
+    const stored = parseWardenRuntimeState(await state.read());
+    return stillHangs(stored, ferret, runs, refTellsOfStop(sourceRef), await marked(ferret));
+  };
+
+/** When a lead last sent its ferret something after an instant, from the ferret's own sends. */
+export const leadSent =
+  (conversation: Pick<WardenHost['conversation'], 'sends'>) =>
+  async (lead: string, ferret: string, afterMs: number): Promise<number | undefined> => {
+    const sent = (await conversation.sends(ferret as FerretId)).sends
+      .filter(send => send.from === lead)
+      .map(send => Date.parse(send.acceptedAt))
+      .filter(at => at > afterMs);
+    return sent.length === 0 ? undefined : Math.max(...sent);
+  };
 
 export function createWardenShared(host: WardenHost) {
   const late = {} as WardenBindings;
@@ -240,6 +281,7 @@ export function createWardenShared(host: WardenHost) {
     browsers,
     noticeUndelivered: (ferret, reason) => kernel.log.info('warden.notice_undelivered', { ferret, reason }),
     leadHeld: ferret => host.accounts?.()?.ownerHold?.(ferret) !== false,
+    chatLead: async word => await late.chatLeads.take(word),
     // Every outward call a remedy makes asks the outage gate (bound late, by 190-offline) right before it is made.
     gate: () => late.outage,
   });

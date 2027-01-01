@@ -273,7 +273,7 @@ describe('the top lead of a line', () => {
   };
   const fleet = (...views: WardenSessionView[]) => new Map(views.map(each => [each.config.id, each]));
 
-  it('should be the live autonomous ferret with no lead of its own, with the ferret just below it', () => {
+  it('should be the live ferret with no lead of its own, with the ferret just below it', () => {
     const world = fleet(node('top'), node('mid', 'top'), node('worker', 'mid'));
     should(topLeadOf('worker', world)).eql({ top: 'top', below: 'mid' });
     should(topLeadOf('mid', world)).eql({ top: 'top', below: 'mid' });

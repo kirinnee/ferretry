@@ -343,14 +343,14 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
   /** Per lead, in the order met: what is due now (a message is made from it once every thing is read). */
   const due = new Map<string, { thing: Stuck; seen: StuckSeen; ended: boolean }[]>();
   /** The live lead to type to, none when the owner does not let the Warden type alone (then the owner is the lead). */
-  const leadFor = (ferret: string): string | undefined => (input.mayNudge ? leadOf(ferret, fleet, true) : undefined);
+  const leadFor = (ferret: string): string | undefined => (input.mayNudge ? leadOf(ferret, fleet) : undefined);
   /** Whether `above` stands somewhere above `ferret`: in its line of living leads. */
   const standsAbove = (above: string, ferret: string): boolean => {
     const seen = new Set<string>();
-    let next = leadOf(ferret, fleet, true);
+    let next = leadOf(ferret, fleet);
     while (next !== undefined && next !== above && !seen.has(next)) {
       seen.add(next);
-      next = leadOf(next, fleet, true);
+      next = leadOf(next, fleet);
     }
     return next === above;
   };

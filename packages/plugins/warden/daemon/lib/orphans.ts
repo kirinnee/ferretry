@@ -309,7 +309,7 @@ export function planOrphanEscalations(input: OrphanPlanInput): OrphanPlan {
     }
     // The owner ferret when it is alive; else its lead, or that lead's lead (`leadOf` skips the finished). One the owner chats with too:
     // it is that ferret's work, so the ferret hears it, and the owner only when no ferret is left.
-    const lead = ownerAlive ? view.owner : leadOf(view.owner, fleet, true);
+    const lead = ownerAlive ? view.owner : leadOf(view.owner, fleet);
     if (lead !== undefined) {
       tell.push({
         taskId: view.id,
