@@ -52,7 +52,7 @@ interface Sized {
  * `alone`: up to this version each goes by itself. A device that asks again may still receive what was sent to it before; it drops by its
  * version what comes twice, and a joined change that began below the version it holds by then would put those rows there double.
  */
-export function joinAppends(records: readonly Sized[], alone: SyncVersion | undefined): readonly SyncRecord[] {
+function joinAppends(records: readonly Sized[], alone: SyncVersion | undefined): readonly SyncRecord[] {
   const single = ({ version }: SyncRecord): boolean =>
     alone !== undefined && (version.epoch !== alone.epoch || version.seq <= alone.seq);
   const joined: { record: SyncRecord; items?: JsonValue[]; bytes: number }[] = [];
