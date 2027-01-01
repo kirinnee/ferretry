@@ -33,26 +33,36 @@ export interface PassiveLessonsState {
   readonly look: (ferretId: string) => Promise<boolean>;
 }
 
-const asked = (only: string | undefined) => (only === undefined ? {} : { query: { ferret: only } });
+/** The ferrets a place is about. All of them is one record for every ferret ever started: only for a person who asked to see them. */
+export type WhichFerrets = 'running' | 'named' | 'all';
+
+const asked = (only: string | undefined, which: WhichFerrets): { readonly query?: Readonly<Record<string, string>> } =>
+  only !== undefined ? { query: { ferret: only } } : which === 'all' ? {} : { query: { which } };
 const NOBODY: ReadonlySet<string> = new Set();
 
 export function usePassiveLessons(
   connection: LessonsConnection,
   {
     only,
+    which,
     pollMs = PASSIVE_LESSONS_POLL_MS,
   }: {
-    /** The one ferret a place is about: the machine is asked for its record alone, for there is one of every ferret ever started. */
-    readonly only?: string;
+    /** The one ferret a place is about: the machine is asked for its record alone. */
+    readonly only: string;
+    readonly which?: undefined;
     readonly pollMs?: number;
-  } = {},
+  } | {
+    readonly only?: undefined;
+    readonly which: WhichFerrets;
+    readonly pollMs?: number;
+  },
 ): PassiveLessonsState {
   const { api } = connection;
   const {
     value,
     error,
     set: show,
-  } = useLessonsRead(connection, (from, call) => from.ferrets({ ...asked(only), ...call }), { every: pollMs });
+  } = useLessonsRead(connection, (from, call) => from.ferrets({ ...asked(only, which ?? 'all'), ...call }), { every: pollMs });
   const set = useCallback(
     async (ferretId: string, passive: boolean) => {
       const result = await api.setPassive({ params: { ferretId }, body: { passive } });
@@ -63,11 +73,11 @@ export function usePassiveLessons(
   );
   const look = useCallback(
     async (ferretId: string) => {
-      const now = await api.ferrets(asked(only));
+      const now = await api.ferrets(asked(only, which ?? 'all'));
       show(() => now);
       return now.some(entry => entry.ferretId === ferretId && entry.passive);
     },
-    [api, only, show],
+    [api, only, which, show],
   );
   const passive = useMemo(
     () => (value === undefined ? NOBODY : new Set(value.filter(entry => entry.passive).map(entry => entry.ferretId))),
