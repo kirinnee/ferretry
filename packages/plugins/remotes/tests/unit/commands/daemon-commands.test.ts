@@ -204,6 +204,18 @@ describe('this side of the commands', () => {
     expect(commands.over('w1', 'f1')).toBe(true);
   });
 
+  test('once nobody answers for the grants any more, a new link is told of none; an older listener takes nothing from a newer one', () => {
+    const { commands, link } = world();
+    const first = commands.grantsOn(() => ['f1']);
+    const second = commands.grantsOn(() => ['f2']);
+    first();
+    const far = link();
+    expect(far.heard).toEqual([{ t: 'live', ferrets: ['f2'] }]);
+    far.raw.close();
+    second();
+    expect(link().heard).toEqual([]);
+  });
+
   test('a press: the number, the yes and the line, each with the worker’s own word', async () => {
     const { commands, link } = world();
     const far = link();
@@ -249,6 +261,10 @@ describe('this side of the commands', () => {
     const other = commands.yes('w1', { press, ferret: 'f1', minutes: 60, why: 'look', proof });
     far.say({ t: 'kept', press });
     expect(await other).toMatchObject({ kind: 'lost' });
+    // Nor is it a number to sign.
+    const none = commands.number('w1', press);
+    far.say({ t: 'granted', press, leftMs: 1 });
+    expect(await none).toMatchObject({ kind: 'lost' });
     const cut = commands.number('w1', press);
     far.raw.close();
     expect(await cut).toMatchObject({ kind: 'lost' });
