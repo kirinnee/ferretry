@@ -652,7 +652,10 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
             ? `${ferret.name} stopped during a restart, but could not be started again.`
             : `The result of ${ferret.name}'s guarded restart is unknown. The Warden will not repeat it.`,
       why: cause.restartWhy ?? 'The recovery result could not be proved. The episode rests for a person to inspect it.',
-      options: [{ label: 'Look at it before choosing another recovery', commands: [] }],
+      options: [
+        ...(cause.restart === 'stopped' ? [{ label: 'Start it again yourself', commands: [resume(ferret)] }] : []),
+        { label: 'Look at it before choosing another recovery', commands: [] },
+      ],
     };
   if (cause.untouched === true)
     return {

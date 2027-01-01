@@ -12,6 +12,8 @@
  * has FINISHED since no longer reads it, so the cause is told again — to the next lead, else the owner — once more.
  * A HANG IS ONE CAUSE whatever its key: the sweep and the stuck ladder both find it, and the ladder goes on after it was told. While the
  * ferret's mark stands (`hangs-told.ts`) the next step sends nothing; it only becomes the words of whoever has not got them yet.
+ * That the Warden STOPPED it is another fact: a lead that waits for that ferret would wait for ever. The stop ladder asks the lead about
+ * it, and only where it does not is it said here, once.
  * A notice a lead did not read in 30 minutes, and one it could not be given, goes to the NEXT LEAD ABOVE it, and so on up; the owner's
  * quiet notice comes only when no lead is left, and is remembered as tried: a refusal that repeats is not retried every sweep.
  *
@@ -580,7 +582,8 @@ export class WardenLeadTeller {
     }
     // A loop is no hang: the ferret works, and its two reports stay as they are.
     const hang = request.cause.kind === 'unanswered' && request.cause.loop !== true;
-    if (hang && (await this.ports.hangs?.told(request.sessionId).catch(() => false)) === true) {
+    const aTry = hang && !tellsOfStop(request.cause);
+    if (aTry && (await this.ports.hangs?.told(request.sessionId).catch(() => false)) === true) {
       // "The Warden did nothing to it" is never newer than what was told.
       if (request.cause.kind === 'unanswered' && request.cause.untouched !== true)
         try {

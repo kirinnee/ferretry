@@ -140,6 +140,21 @@ describe('the teller and a hang that was told', () => {
     should(r.given).have.length(2);
   });
 
+  it('should say once that the ferret is stopped, and how to start it again, also after the letter about the hang', async () => {
+    for (const cause of [{ stopped: true }, { restart: 'stopped', restartWhy: 'the login is gone' }]) {
+      const r = rig();
+      await r.tell('frozen:1', { untouched: true });
+      await r.teller.reconcile();
+      should(await r.tell('unanswered:1:stopped', cause)).equal('pending');
+      await r.teller.reconcile();
+      should(await r.tell('unanswered:1:stopped', cause)).equal('already');
+      await r.teller.reconcile();
+      should(r.given).have.length(2);
+      should(r.given[1]).match(/stopped/u);
+      should(r.given[1]).containEql('fy resume kid');
+    }
+  });
+
   it('should send the words of the latest step when the letter still waits', async () => {
     const r = rig();
     await r.tell('frozen:1', { untouched: true });

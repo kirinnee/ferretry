@@ -165,6 +165,17 @@ describe('one ferret that hangs is one case', () => {
         should(await w.typedTo('boss')).have.length(2);
       });
 
+      it('should ask the lead once about the stop, when the Warden then stops the ferret', async () => {
+        const w = world({ chats: true, config: { ...quiet, mayActAlone: { kill: true } }, machine: LOAD });
+        await heldThenPressed(w);
+        should(w.ferrets.stops).have.length(1);
+        const typed = await w.typedTo('boss');
+        should(typed).have.length(2);
+        should(typed[0]).containEql('The Warden did nothing to it');
+        should(typed[1]).containEql('the Warden stopped it');
+        should(typed[1]).containEql('fy resume f1');
+      });
+
       it('should be ONE item where nobody leads', async () => {
         const w = world({ lead: false, config: quiet, machine: LOAD, refuseWords: true });
         await heldThenPressed(w);
