@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { HIGH_WATER_BYTES, linkPipe, RETRY_MS } from '../../agent/pipe.ts';
+import { HIGH_WATER_BYTES, linkPipe, RETRY_MS, SMALL_CHUNK_BYTES, SMALL_WATER_BYTES } from '../../agent/pipe.ts';
 import {
   CHUNK_MAX_CHARS,
   FrameLink,
@@ -57,6 +57,22 @@ function worker() {
 }
 
 describe('the worker link as a pipe, with a carrier that stops returning credit', () => {
+  test('made small, it takes little at a time and lets little wait; then as before again', () => {
+    const link = worker();
+    const fill = (): number => {
+      let all = 0;
+      for (let taken = -1; taken !== 0; all += taken) taken = link.pipe.pipe.write(new Uint8Array(64 * 1024));
+      return all + 1;
+    };
+    link.state.paused = true;
+    link.pipe.small(true);
+    expect(fill()).toBeLessThan(SMALL_WATER_BYTES + SMALL_CHUNK_BYTES);
+    expect(link.waiting.every(piece => piece.length <= SMALL_CHUNK_BYTES)).toBe(true);
+    link.pipe.small(false);
+    fill();
+    expect(link.queued()).toBeGreaterThanOrEqual(HIGH_WATER_BYTES);
+  });
+
   test('takes bytes up to the session queue bound, refuses past it, and says when to try again', () => {
     const w = worker();
     let told = 0;
