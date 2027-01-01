@@ -38,6 +38,12 @@ describe('fy layout set: one change, checked whole', () => {
     expect(COMPACT_LAYOUT.nav.hidden).toBeUndefined();
   });
 
+  test('the default side pane takes the panel of a plugin a machine serves beside all of its own', () => {
+    const all = [...(DEFAULT_LAYOUT.panels['ferret.side'] ?? []), 'hello-panel.time'];
+    const result = setPaths(DEFAULT_LAYOUT, {}, [{ path: 'panels.ferret.side', value: all.join(',') }]);
+    expect(result.ok && result.overrides.panels).toEqual({ 'ferret.side': all });
+  });
+
   test('a slot name with a dot is one key: panels.ferret.side', () => {
     const result = setPaths(DEFAULT_LAYOUT, {}, [{ path: 'panels.ferret.side', value: 'queue' }]);
     expect(result.ok && result.overrides.panels).toEqual({ 'ferret.side': ['queue'] });

@@ -80,6 +80,9 @@ const PhoneSchema = z.strictObject({
   density: DensitySchema.optional(),
 });
 
+/** The most panels one slot may list: the default side pane names 24 by itself, and a person adds those of plugins a machine serves. */
+const PANELS_MAX = 48;
+
 /** `layouts/<name>.yaml`. */
 export const LayoutSchema = z.strictObject({
   id: LayoutIdSchema,
@@ -88,7 +91,7 @@ export const LayoutSchema = z.strictObject({
   top: z.array(ViewNameSchema).max(8).default(['daemon-picker', 'search']),
   'composer.tools': z.array(ViewNameSchema).max(16).optional(),
   /** Panels by slot name (`ferret.side`, `card.detail`, …). */
-  panels: z.record(SlotNameSchema, z.array(ViewNameSchema).max(24)).default({}),
+  panels: z.record(SlotNameSchema, z.array(ViewNameSchema).max(PANELS_MAX)).default({}),
   density: DensitySchema.default('comfortable'),
   phone: PhoneSchema.optional(),
 });
@@ -211,7 +214,7 @@ export const LayoutOverridesSchema = z.strictObject({
   side: SideSchema.partial().optional(),
   top: z.array(ViewNameSchema).max(8).optional(),
   'composer.tools': z.array(ViewNameSchema).max(16).optional(),
-  panels: z.record(SlotNameSchema, z.array(ViewNameSchema).max(24)).optional(),
+  panels: z.record(SlotNameSchema, z.array(ViewNameSchema).max(PANELS_MAX)).optional(),
   density: DensitySchema.optional(),
   phone: PhoneSchema.optional(),
 });
