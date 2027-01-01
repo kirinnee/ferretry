@@ -1,6 +1,7 @@
 import type { CliContext, VerbHandler, VerbInvocation, VerbsOf } from '@ferretry/kernel/manifest';
 import type manifest from '../../manifest.ts';
-import { ClientSessionApi } from '../lib/client.ts';
+import { TERMINAL_NAME_ENV } from '../../contract/index.ts';
+import { ClientSessionApi, type TypedIn } from '../lib/client.ts';
 import { SessionCommandError } from '../lib/session/errors.ts';
 import type { SessionEnvironment } from '../lib/session/ports.ts';
 import { SessionPresenter } from '../lib/session/presenter.ts';
@@ -36,6 +37,13 @@ export interface VerbContext extends CliContext<typeof manifest> {
   readonly usage: (lines: readonly string[]) => VerbHandler;
 }
 
+/** The terminal this `fy` was typed in, when no ferret runs it: a start there is of whoever holds that terminal. */
+function typedIn({ env, io }: CliContext<typeof manifest>): TypedIn | undefined {
+  const terminal = env?.[TERMINAL_NAME_ENV]?.trim() ?? '';
+  if (terminal === '' || (env?.FY_SESSION_ID?.trim() ?? '') !== '') return undefined;
+  return { terminal, say: line => io.err(`${line}\n`) };
+}
+
 export function verbContext(shell: CliContext<typeof manifest>): VerbContext {
   const verb: VerbContext['verb'] = work => async invocation => {
     const io = new VerbIo(shell.io);
@@ -44,7 +52,7 @@ export function verbContext(shell: CliContext<typeof manifest>): VerbContext {
   };
   return {
     ...shell,
-    api: new ClientSessionApi(shell.client),
+    api: new ClientSessionApi(shell.client, typedIn(shell)),
     environment: {
       cwd: shell.env?.PWD ?? process.cwd(),
       ...(shell.env?.FY_SESSION_ID === undefined ? {} : { callerSessionId: shell.env.FY_SESSION_ID }),

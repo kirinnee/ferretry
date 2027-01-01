@@ -243,6 +243,44 @@ describe('the questions a dropped task leaves', () => {
     expect(closed).toEqual([{ id: 'A1', at: 4 }]);
   });
 
+  test('a task back at its plan right after the look took its question: the same look asks again', async () => {
+    const at = (stage: string): Task => {
+      const work = { kind: 'make', stage, spec: workSpecOf({ version: 1, markdown: '## Goal\n\nit is said\n' }) };
+      return boardTask({ id: 'F3' as TaskId, work: work as never });
+    };
+    let task = at('spec');
+    let note: string | undefined;
+    const asked: string[] = [];
+    const row = () => ({ id: 'A1', state: note === undefined ? 'open' : 'dismissed', version: 1 });
+    const asks = {
+      find: async ({ keyPrefix, state }: { keyPrefix: string; state: readonly string[] }) => ({
+        rows: 'board.spec:F3:v1'.startsWith(keyPrefix) && state.includes(row().state) ? [row()] : [],
+      }),
+      show: async () => ({ ...row(), raiseKey: 'board.spec:F3:v1', closeNote: note }),
+      closeIfRevision: async (_id: string, _at: number, why: { note: string }) => {
+        note = why.note;
+        // Its lead puts it back at its plan in this very moment.
+        task = at('spec');
+        return { consumed: true };
+      },
+    };
+    const service = new DroppedAsks(
+      asks as never,
+      async () => task,
+      message => expect(message).toBe(''),
+      {
+        waiting: async () => (task.work.stage === 'spec' ? [task] : []),
+        ask: async id => void asked.push(id),
+      },
+    );
+    await service.look();
+    expect([note, asked]).toEqual([undefined, []]);
+    task = at('parked');
+    await service.look();
+    expect(note).toContain('put aside');
+    expect(asked).toEqual(['F3']);
+  });
+
   test('a task that stands, or is not there, keeps its question', async () => {
     const { service, closed } = played({ A1: 'board.spec:F3:v1', A9: 'board.design:F3:v1' });
     await service(undefined).over(boardTask({ id: 'F3' as TaskId }));

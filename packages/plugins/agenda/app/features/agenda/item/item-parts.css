@@ -111,6 +111,19 @@
 .fy-ask-parts[data-full-inside] > :not(.fy-item[data-reading-full], [role='alert'], [role='status']) {
   display: none;
 }
+/* What was answered a moment ago is heard there and not drawn: its way back stood a thumb's width over this screen's own. What was refused stays. */
+.fy-ask-parts[data-full-inside] > [data-agenda-answered][role='status'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.fy-ask-parts[data-full-inside] > [data-agenda-answered][role='status'] > .kt-btn {
+  display: none;
+}
 .fy-item__line {
   margin: 0;
   color: var(--muted);

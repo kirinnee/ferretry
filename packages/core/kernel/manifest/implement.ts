@@ -357,6 +357,11 @@ export interface PluginSocketListeners {
  * a range of any other shape are dropped. Anything else is the shell's (credentials, the contract hash).
  */
 export interface PluginCallHeaders {
+  /**
+   * Which ferret a start is made as, when it was typed in a terminal that ferret holds. Attribution the host's own token may give and a ferret's or
+   * a device's may not: admission reads theirs from the credential alone.
+   */
+  readonly 'x-ferretry-session-id'?: string;
   readonly 'x-fy-request-id'?: string;
   readonly 'x-fy-agenda-channel'?: '2';
   readonly range?: string;

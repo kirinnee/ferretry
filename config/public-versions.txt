@@ -1,4 +1,6 @@
-69.23 | - | More room for the document on an agenda item
+69.25 | - | A page comes back to the line you were reading
+69.24 | 2027-01-01T13:59-08:00 | The Board no longer loses the result of a finished task
+69.23 | 2027-01-01T12:41-08:00 | More room for the document on an agenda item
 69.22 | 2027-01-01T11:17-08:00 | A ferret gets a changed Git account without a restart
 69.21 | 2027-01-01T10:07-08:00 | Your place in a chat holds better while charts are drawn
 69.20 | 2027-01-01T09:08-08:00 | A ferret can run commands on your other computers, after your yes

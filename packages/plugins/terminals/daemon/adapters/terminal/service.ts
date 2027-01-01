@@ -1,3 +1,4 @@
+import type { KnownTerminal } from '../../lib/terminal/hand.ts';
 import type { WorktreeGuard } from '../../lib/terminal/worktree-guard.ts';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import { isAbsolute, resolve } from 'node:path';
@@ -81,9 +82,14 @@ function key(ownerId: string, terminalId: string): string {
   return `${ownerId}\n${terminalId}`;
 }
 
+/** How many ended terminals are remembered. */
+const GONE_KEPT = 200;
+
 /** Stateful lifecycle adapter; terminal process and session authority are injected ports. */
 export class ManagedTerminalService {
   private readonly records = new Map<string, TerminalRecord>();
+  /** Who opened the terminals that ended lately, oldest first: a start can outlive the terminal it was typed in. */
+  private readonly gone = new Map<string, KnownTerminal>();
   private creating: Promise<unknown> = Promise.resolve();
   private readonly maximumPerSession: number;
   private readonly maximumGlobal: number;
@@ -144,9 +150,29 @@ export class ManagedTerminalService {
 
   /** Removes a terminal this service closed; answers whether it was still there to remove. */
   private drop(recordKey: string): boolean {
-    const had = this.records.delete(recordKey);
+    const had = this.forgetRecord(recordKey);
     this.touch(recordKey);
     return had;
+  }
+
+  /** Takes a terminal out of the map and keeps who opened it. */
+  private forgetRecord(recordKey: string): boolean {
+    const record = this.records.get(recordKey);
+    if (record === undefined) return false;
+    this.records.delete(recordKey);
+    this.gone.set(recordKey, { live: false, ...(record.openedBy === undefined ? {} : { openedBy: record.openedBy }) });
+    const oldest = this.gone.keys().next().value;
+    if (this.gone.size > GONE_KEPT && oldest !== undefined) this.gone.delete(oldest);
+    return true;
+  }
+
+  /** Who opened this terminal and whether it still runs; `undefined` for one this daemon never saw. */
+  async known(ownerId: string, terminalId: string): Promise<KnownTerminal | undefined> {
+    await this.refresh();
+    const recordKey = key(ownerId, terminalId);
+    const record = this.records.get(recordKey);
+    if (record === undefined) return this.gone.get(recordKey);
+    return { live: true, ...(record.openedBy === undefined ? {} : { openedBy: record.openedBy }) };
   }
 
   /**
@@ -172,7 +198,7 @@ export class ManagedTerminalService {
       // A terminal the map had and this listing lacks ended behind the service's back: its shell exited. One this
       // service closed itself left the map first, so it is announced where it was closed and never here as well.
       const gone = [...this.records.keys()].filter(recordKey => !listed.has(recordKey) && !decidedSince(recordKey));
-      for (const recordKey of gone) this.records.delete(recordKey);
+      for (const recordKey of gone) this.forgetRecord(recordKey);
       for (const [recordKey, record] of listed) if (!decidedSince(recordKey)) this.records.set(recordKey, record);
       for (const recordKey of gone) this.announceEnded(recordKey);
     } finally {

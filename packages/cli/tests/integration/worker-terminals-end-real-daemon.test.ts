@@ -26,8 +26,10 @@ describe('the end of a live terminal on a worker computer', () => {
     await on.yes();
     await on.open('build');
     await on.shows('build', /runs there\./u);
-    await on.type('build', 'echo $$ > shell; setsid sleep 300 & echo $! > job');
+    // The job writes its own number: in a shell with a person at it `setsid` leaves one process for another, and `$!` names the one that is gone.
+    await on.type('build', `echo $$ > shell; setsid sh -c 'echo $$ > job; exec sleep 300' &`);
     const [shell, job] = [await it.pidIn('shell'), await it.pidIn('job')];
+    expect([runs(shell), runs(job)]).toEqual([true, true]);
     await on.end();
     await it.until('both are gone', () => !runs(shell) && !runs(job), 10_000);
     await on.shows('build', /The owner ended it\. The terminal on office-box was ended\./u);
