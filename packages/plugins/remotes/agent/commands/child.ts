@@ -8,7 +8,9 @@ import type { Readable } from 'node:stream';
  *
  * It is started from its words, never through a shell, with no input, in a session and process group of its own, as the user this
  * worker runs as. Everything it starts inherits one MARK in its environment: this worker's, the grant's and the command's own name. So
- * an end finds two kinds of process: what is still in the group, and what left it (`setsid`, a daemon) but still carries the mark.
+ * an end finds two kinds of process: what is still in the group, and what left it (`setsid`, a daemon) but still carries the mark. Where
+ * the system says who started whom (`/proc`), a third: every process of its session and below it. A shell with a person at it gives each job
+ * a group of its own, and `sudo` opens a further session whose environment nobody may read, so only this look finds those.
  *
  * NOT FOUND, and said so in docs/remotes.md: a program that empties its environment after it left the group, and work handed to a
  * service that was already running (a service manager, a container engine, a scheduler). FOUND AND NOT OURS TO END: what became
@@ -34,7 +36,7 @@ export interface CommandExit {
   readonly signal?: string;
 }
 
-interface CommandChild {
+export interface CommandChild {
   readonly stdout: AsyncIterable<Uint8Array>;
   readonly stderr: AsyncIterable<Uint8Array>;
   /** The command itself ended. What it started may still run. */
@@ -48,7 +50,10 @@ export type CommandStart =
   | { readonly ok: false; readonly sentence: string };
 
 /** What a command gets of this worker's environment: all of it but Ferretry's own variables, and its mark. */
-function commandEnvironment(env: Readonly<Record<string, string | undefined>>, mark: string): Record<string, string> {
+export function commandEnvironment(
+  env: Readonly<Record<string, string | undefined>>,
+  mark: string,
+): Record<string, string> {
   return {
     ...Object.fromEntries(
       Object.entries(env).filter(
@@ -58,6 +63,58 @@ function commandEnvironment(env: Readonly<Record<string, string | undefined>>, m
     [MARK_VARIABLE]: mark,
   };
 }
+
+interface Standing {
+  readonly pid: number;
+  readonly parent: number;
+  readonly session: number;
+  /** When it started, in the system's ticks: with the number it names one process for ever. */
+  readonly start: string;
+}
+
+/** Every process of this computer as `/proc` tells it to everybody. Empty where there is none (macOS). */
+function standing(): readonly Standing[] {
+  let names: string[];
+  try {
+    names = readdirSync('/proc');
+  } catch {
+    return [];
+  }
+  return names.flatMap(name => {
+    const pid = Number(name);
+    if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid) return [];
+    try {
+      const stat = readFileSync(`/proc/${name}/stat`, 'latin1');
+      // The name of the program stands in brackets and may hold anything; the fields after it are numbers.
+      const [state, parent, , session, ...more] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      if (state === 'Z') return [];
+      return [{ pid, parent: Number(parent), session: Number(session), start: more[15] ?? '' }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** What was started in these groups, as far as it can still be told: each one began a session of its own, and what is below one of it. */
+function startedFrom(groups: ReadonlySet<number>): readonly Standing[] {
+  if (groups.size === 0) return [];
+  const all = standing();
+  const found = new Map(all.filter(one => groups.has(one.session) || groups.has(one.pid)).map(one => [one.pid, one]));
+  for (let before = -1; before !== found.size; ) {
+    before = found.size;
+    for (const one of all) if (found.has(one.parent)) found.set(one.pid, one);
+  }
+  return [...found.values()];
+}
+
+const lookAtProcess = (pid: number): 'gone' | 'ours' | 'theirs' => {
+  try {
+    process.kill(pid, 0);
+    return 'ours';
+  } catch (reason) {
+    return (reason as NodeJS.ErrnoException).code === 'EPERM' ? 'theirs' : 'gone';
+  }
+};
 
 /** The processes of this user that carry a mark beginning with `prefix`, read from `/proc`. One that cannot be read is not ours to end. */
 function markedProcesses(prefix: string, proc = '/proc'): readonly number[] {
@@ -87,26 +144,25 @@ const signalTo = (target: number, signal: NodeJS.Signals): void => {
   }
 };
 /** `theirs`: it has members, and none of them is this user's to signal. */
-const lookAtGroup = (group: number): 'gone' | 'ours' | 'theirs' => {
-  try {
-    process.kill(-group, 0);
-    return 'ours';
-  } catch (reason) {
-    return (reason as NodeJS.ErrnoException).code === 'EPERM' ? 'theirs' : 'gone';
-  }
-};
+const lookAtGroup = (group: number): 'gone' | 'ours' | 'theirs' => lookAtProcess(-group);
 const pause = (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms));
 
-/** Forgets every group that is empty: its number may belong to a stranger from then on, so it is never signalled again. */
+/**
+ * Forgets every group that is empty, its session too: the number may belong to a stranger from then on, so it is never signalled again. While
+ * one process of the session stands the system gives its number to nobody.
+ */
 export function forgetEmpty(groups: Set<number>): void {
-  for (const group of groups) if (lookAtGroup(group) === 'gone') groups.delete(group);
+  const empty = [...groups].filter(group => lookAtGroup(group) === 'gone');
+  if (empty.length === 0) return;
+  const sessions = new Set(standing().map(({ session }) => session));
+  for (const group of empty) if (!sessions.has(group)) groups.delete(group);
 }
 
 /** What still runs of a command that has ended. */
 export function whatIsLeft(mark: string, group: number): 'ours' | 'theirs' | undefined {
-  const seen = lookAtGroup(group);
-  if (seen === 'ours' || markedProcesses(mark).length > 0) return 'ours';
-  return seen === 'theirs' ? 'theirs' : undefined;
+  const seen = new Set([lookAtGroup(group), ...startedFrom(new Set([group])).map(({ pid }) => lookAtProcess(pid))]);
+  if (seen.has('ours') || markedProcesses(mark).length > 0) return 'ours';
+  return seen.has('theirs') ? 'theirs' : undefined;
 }
 
 /**
@@ -118,17 +174,25 @@ export async function endMarked(prefix: string, known: Iterable<number> = []): P
   const from = performance.now();
   const told = new Set<number>();
   const groups = new Set(known);
+  // Every process once seen below these groups, by its number and its start: what ends first must not hide what it had started.
+  const seen = new Map<number, string>();
   for (;;) {
+    for (const { pid, start } of startedFrom(groups)) seen.set(pid, start);
+    if (seen.size > 0) {
+      const now = new Map(standing().map(({ pid, start }) => [pid, start]));
+      for (const [pid, start] of seen) if (now.get(pid) !== start) seen.delete(pid);
+    }
     forgetEmpty(groups);
     const marked = markedProcesses(prefix);
     const hard = performance.now() - from >= HARD_AFTER_MS;
     const ours = [...groups].filter(group => lookAtGroup(group) === 'ours').map(group => -group);
-    if (marked.length + ours.length === 0) {
-      if (groups.size === 0) return true;
+    const below = [...seen.keys()].filter(pid => lookAtProcess(pid) === 'ours');
+    if (marked.length + ours.length + below.length === 0) {
+      if (groups.size + seen.size === 0) return true;
       if (hard) return false;
     }
     // The soft signal goes to each once; one found later (started meanwhile) gets it then. The hard one goes every time.
-    for (const target of [...ours, ...marked])
+    for (const target of new Set([...ours, ...marked, ...below]))
       if (hard || !told.has(target)) {
         told.add(target);
         signalTo(target, hard ? 'SIGKILL' : 'SIGTERM');
