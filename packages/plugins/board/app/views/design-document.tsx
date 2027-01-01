@@ -413,7 +413,8 @@ function DesignReading({
         first={first}
         over={layer.over}
         page={place.page}
-        onEnd={onEnd}
+        // Until the machine has said which version counts, no page is read: what was read of an older one would take the place of what was read since.
+        {...(known ? { onEnd } : {})}
         onShown={setLooked}
         pageHref={href}
         pictures={pictures}
