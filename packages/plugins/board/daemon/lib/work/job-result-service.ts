@@ -29,6 +29,7 @@ import {
   toldEarlier,
 } from './job-result.ts';
 import { ROAD_OLD_MS, type Road, type RoadEnd, type RoadWord } from './one-road.ts';
+import { ShortList } from './short-list.ts';
 
 export interface ResultPorts {
   readonly get: (id: TaskId) => Promise<Task | undefined>;
@@ -136,7 +137,7 @@ interface Heard {
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class ResultService {
-  private readonly waiting = new Set<TaskId>();
+  private readonly waiting = new ShortList();
   private started = false;
   /** When each ferret's last turn ended: the Board only notes it. */
   private readonly ended = new Map<string, number>();
@@ -145,7 +146,7 @@ export class ResultService {
 
   /** A task changed its lane: it may have ended. */
   moved(id: TaskId): void {
-    this.waiting.add(id);
+    this.waiting.note(id);
   }
 
   /** A ferret's turn ended: noted, not told. The clock tells once the ferret has had its half minute and is not working again. */
@@ -162,20 +163,21 @@ export class ResultService {
           const finish = finishOf(task);
           const age = now - Date.parse(finish?.at ?? '');
           if (finish === undefined || !(age <= BEGUN_MS)) continue;
-          if (age <= RECENT_MS || (await this.begun(task, finish))) this.waiting.add(task.id);
+          if (age <= RECENT_MS || (await this.begun(task, finish))) this.waiting.note(task.id);
         }
         this.started = true;
       } catch (error) {
         this.ports.warn(`the jobs that ended before the start were not looked at: ${said(error)}`);
       }
     }
-    const words: RoadWord[] = [];
-    for (const id of [...this.waiting]) {
+    const due: { readonly word: RoadWord; readonly settled: () => void }[] = [];
+    for (const { id, settled } of this.waiting.taken()) {
       const word = await this.look(id);
-      if (word !== undefined) words.push(word);
+      if (word === 'over') settled();
+      else if (word !== undefined) due.push({ word, settled });
     }
-    const ends = words.length === 0 ? undefined : await this.ports.road.look(words);
-    for (const { key, task } of words) if (ends?.get(key) !== 'waiting') this.waiting.delete(task);
+    const ends = due.length === 0 ? undefined : await this.ports.road.look(due.map(({ word }) => word));
+    for (const { word, settled } of due) if (ends?.get(word.key) !== 'waiting') settled();
     await this.endRead();
   }
 
@@ -183,15 +185,12 @@ export class ResultService {
     return await this.ports.road.begun({ task: id, what: NOT_TOLD, since: finish.at });
   }
 
-  /** What is to be said about a finished task now; nothing: it is through, or its ferret is still at it. */
-  private async look(id: TaskId): Promise<RoadWord | undefined> {
+  /** What is to be said about a finished task now; `over`: nothing any more; `undefined`: its ferret is still at it, or nobody can say yet. */
+  private async look(id: TaskId): Promise<RoadWord | 'over' | undefined> {
     try {
       const task = await this.ports.get(id);
       const finish = task === undefined ? undefined : finishOf(task);
-      if (task === undefined || finish === undefined || !(await this.serves(task))) {
-        this.waiting.delete(id);
-        return undefined;
-      }
+      if (task === undefined || finish === undefined || !(await this.serves(task))) return 'over';
       const ferret = effectiveAssignee(task);
       const overdue = this.ports.now() - Date.parse(finish.at) >= UPPER_MS;
       const endedAt = this.ended.get(ferret);
@@ -204,8 +203,8 @@ export class ResultService {
         if (!late && (await this.ports.working(ferret))) return undefined;
       }
       const word = await this.wordFor(task, finish, ferret);
-      if (word === 'told') this.waiting.delete(id);
-      return typeof word === 'object' ? word : undefined;
+      if (word === 'told') return 'over';
+      return word === 'later' ? undefined : word;
     } catch (error) {
       // It stays on the list: the clock tries again.
       this.ports.warn(`the result of ${formatTaskRef({ id })} was not told yet: ${said(error)}`);

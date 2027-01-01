@@ -103,6 +103,8 @@ const rig = () => {
     task: task() as Task | undefined,
     now: Date.parse(T(5)),
     working: false,
+    /** What happens once while the task is read. */
+    meanwhile: undefined as (() => Promise<void>) | undefined,
     held: [ID] as TaskId[],
     items: [item()] as OwnItem[],
     change: read(),
@@ -118,7 +120,13 @@ const rig = () => {
     warned: [] as string[],
   };
   const ports: TinyDonePorts = {
-    get: async () => world.task,
+    get: async () => {
+      const read = world.task;
+      const { meanwhile } = world;
+      world.meanwhile = undefined;
+      await meanwhile?.();
+      return read;
+    },
     atWork: async () => {
       if (world.fails) throw new Error('the board is busy');
       return world.atWork;
@@ -239,6 +247,20 @@ describe('a tiny task whose result is told', () => {
     world.task = undefined;
     await turn();
     should(world.told).eql([]);
+  });
+  it('should look again when a turn ended while the look of the one before still read the task', async () => {
+    const { world, service, turn } = rig();
+    const now = world.task;
+    world.task = undefined;
+    world.meanwhile = async () => {
+      world.task = now;
+      await service.turnEnded('nova');
+    };
+    await turn();
+    should(world.told).eql([]);
+    world.now += 31_000;
+    await service.tidy();
+    should(world.told).have.length(1);
   });
   it('should ask again when git had no time, and after a failure', async () => {
     const { world, service, turn } = rig();
