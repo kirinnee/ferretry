@@ -320,25 +320,120 @@ describe('PacedTurnWatcher', () => {
     should(report.changed.get(id)).containEql({ from: 'your-turn', to: 'needs-input' });
   });
 
-  it('should look at a pane that draws by itself no more than once a tick, and leave it alone once it is still', async () => {
-    // Arrange: its screen says the same each time (a cursor, a repaint), yet it draws.
+  /** One pane that draws the same picture again on every tick (a cursor, a repaint), `ticks` long. */
+  const repainting = async (ticks: number) => {
     const subject = fleet(['repaints']);
     const id = subject.id('repaints');
-    for (let index = 0; index < 20; index += 1) await subject.tick();
-    subject.looked.length = 0;
-
-    // Act
-    for (let index = 0; index < 30; index += 1) {
+    const repaint = async () => {
       subject.draw(id, IDLE);
       await subject.tick();
-    }
-    const drawing = subject.looked.length;
+    };
+    for (let index = 0; index < 20; index += 1) await subject.tick();
+    for (let index = 0; index < ticks; index += 1) await repaint();
     subject.looked.length = 0;
-    for (let index = 0; index < 30; index += 1) await subject.tick();
+    return { subject, id, repaint };
+  };
+
+  it('should look at a pane that only repaints the same picture as seldom as at a still one', async () => {
+    // Arrange
+    const { subject, repaint } = await repainting(10);
+
+    // Act: a minute more of it.
+    for (let index = 0; index < 30; index += 1) await repaint();
+
+    // Assert: one look in 10 s.
+    should(subject.looked.length).equal(6);
+  });
+
+  it('should know a prompt drawn on such a pane no later than on a still one before, and be quick there again', async () => {
+    // Arrange
+    const { subject, id } = await repainting(10);
+
+    // Act: the prompt, drawn again on every tick.
+    let ticks = 0;
+    for (let seen = false; !seen && ticks < 20; ticks += 1) {
+      subject.draw(id, ASKING);
+      seen = (await subject.tick()).changed.has(id);
+    }
+    // It is answered, the pane comes to rest for a minute, and asks once more.
+    for (let index = 0; index < 30; index += 1) {
+      if (index === 0) subject.draw(id, IDLE);
+      await subject.tick();
+    }
+    subject.draw(id, ASKING);
+    const again = await subject.tick();
+
+    // Assert: within the 10 s of a still pane, then in the next round.
+    should(ticks).be.belowOrEqual(5);
+    should(again.changed.get(id)).containEql({ to: 'needs-input' });
+  });
+
+  it('should be quick again once the picture changed, though the pane never stood still', async () => {
+    // Arrange: it repaints for long, then another picture, until a look has seen that one and the next has found it again: the
+    // look after those two is 4 s away by itself.
+    const { subject, id } = await repainting(10);
+    const another = async () => {
+      subject.draw(id, { ...IDLE, frame: 'another idle picture' });
+      await subject.tick();
+    };
+    for (let looks = subject.looked.length; subject.looked.length === looks; ) await another();
+    await another();
+
+    // Act
+    subject.draw(id, ASKING);
+    const report = await subject.tick();
 
     // Assert
-    should(drawing).equal(30);
-    should(subject.looked.length).be.belowOrEqual(8);
+    should(report.changed.get(id)).containEql({ to: 'needs-input' });
+  });
+
+  it('should stay quick for a pane that repaints now and then, however often that was', async () => {
+    // Arrange: a hundred repaints, each with quiet rounds before the next.
+    const subject = fleet(['now-and-then']);
+    const id = subject.id('now-and-then');
+    for (let index = 0; index < 400; index += 1) {
+      if (index % 4 === 0) subject.draw(id, IDLE);
+      await subject.tick();
+    }
+
+    // Act
+    subject.draw(id, ASKING);
+    const report = await subject.tick();
+
+    // Assert
+    should(report.changed.get(id)).containEql({ to: 'needs-input' });
+  });
+
+  it('should keep the full wait of a pane whose look fails, however often it draws', async () => {
+    // Arrange
+    const subject = fleet(['fails']);
+    const id = subject.id('fails');
+    for (let index = 0; index < 20; index += 1) await subject.tick();
+    subject.broken.add(id);
+    for (let index = 0; index < 10; index += 1) await subject.tick();
+    subject.looked.length = 0;
+
+    // Act: a minute of drawing, each time another picture.
+    for (let index = 0; index < 30; index += 1) {
+      subject.draw(id, DRAWING(index));
+      await subject.tick();
+    }
+
+    // Assert: one look in 10 s.
+    should(subject.looked.length).equal(6);
+  });
+
+  it('should be quick again for a pane that repainted for long and then stood still', async () => {
+    // Arrange
+    const { subject, id } = await repainting(30);
+    for (let index = 0; index < 15; index += 1) await subject.tick();
+
+    // Act
+    subject.draw(id, ASKING);
+    const report = await subject.tick();
+
+    // Assert
+    should(report.changed.get(id)).containEql({ to: 'needs-input' });
   });
 
   it('should keep the quiet wait when nobody can say who drew, and never fail for it', async () => {
