@@ -42,6 +42,48 @@ test('offscreen bodies wait, visible bodies load, leaving cancels the queued rea
     globalThis.IntersectionObserver = original;
   }
 });
+test('a cut record and a hole are asked for 320 px ahead, around the chat’s own box; outside a chat around the window', async () => {
+  const original = globalThis.IntersectionObserver;
+  const around: unknown[] = [];
+  class Observer {
+    constructor(_: unknown, { root, rootMargin }: IntersectionObserverInit) {
+      around.push([(root as Element | null)?.className ?? 'the window', rootMargin]);
+    }
+    observe() {}
+    disconnect() {}
+  }
+  globalThis.IntersectionObserver = Observer as unknown as typeof IntersectionObserver;
+  const both = (
+    <>
+      <RecordRest id="invented-row" />
+      <ConversationGap id="gap:a" />
+    </>
+  );
+  const view = await mount(
+    <ConversationBodyContext.Provider
+      value={{
+        states: new Map(),
+        load: async () => {},
+        holes: new Map([['gap:a', { loading: false }]]),
+        fillGap: async () => {},
+      }}
+    >
+      <div className="fy-transcript">{both}</div>
+      {both}
+    </ConversationBodyContext.Provider>,
+  );
+  try {
+    expect(around).toEqual([
+      ['fy-transcript', '320px'],
+      ['fy-transcript', '320px'],
+      ['the window', '320px'],
+      ['the window', '320px'],
+    ]);
+  } finally {
+    await view.unmount();
+    globalThis.IntersectionObserver = original;
+  }
+});
 test('a failed hole keeps its words and retries at its own position', async () => {
   const retried: unknown[] = [];
   const view = await mount(
