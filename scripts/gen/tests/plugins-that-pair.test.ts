@@ -53,12 +53,30 @@ test('loops and the warden read a task’s pull requests through Board’s liveP
 });
 
 test('Board begins the note before a yes with the words the item looks for', () => {
-  const [board, agenda] =
-    texts('board/daemon/lib/work/plan-item.ts', 'agenda/app/features/agenda/before-yes.tsx') ?? [];
+  const [board, agenda] = texts('board/daemon/lib/work/plan-item.ts', 'agenda/app/lib/yes-warnings.ts') ?? [];
   if (board === undefined) return;
   const begins = named(agenda, /const NOTE = '([^']+)'/u);
   expect(begins).toBeDefined();
   expect(board).toContain(`\`${begins} `);
+});
+
+test('an item says beside a yes what Board writes about stored data, money, security, an agreed limit and what is hard to undo', () => {
+  const [plan, design, agenda] =
+    texts(
+      'board/daemon/lib/work/plan-item.ts',
+      'board/daemon/lib/work/design-item.ts',
+      'agenda/app/lib/yes-warnings.ts',
+    ) ?? [];
+  if (plan === undefined) return;
+  const kept = named(agenda, /const MATTERS = \/(.+)\/u;/u);
+  expect(kept).toBeDefined();
+  const written = [
+    ...`${plan}\n${design}`.matchAll(
+      /^ {2}'?(?:money|data|security|hard-to-undo|hard-to-undo-risk|crossed-bound)'?: '([^']+)',$/gmu,
+    ),
+  ].map(([, sentence = '']) => sentence);
+  expect(written).toHaveLength(7);
+  for (const sentence of written) expect(new RegExp(kept ?? '^$', 'u').test(sentence), sentence).toBe(true);
 });
 
 // ─── Agenda and Topics: the page of a topic ─────────────────────────────────────────────────────────────────────
