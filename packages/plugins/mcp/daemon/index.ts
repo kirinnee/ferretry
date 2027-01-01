@@ -1,6 +1,11 @@
 import { ScreenLaunchBindings } from './features/screens/launch.ts';
 import type { ConfigCollectionDef, FerretId } from '@ferretry/kernel/contract';
-import { hasLocalFolder, isRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
+import {
+  commandNameOf,
+  hasLocalFolder,
+  isRecordedHarnessKey,
+  TERMINAL_NAME_ENV,
+} from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { maskedText } from './masked-text.ts';
 import { milliseconds } from '@ferretry/std';
@@ -445,6 +450,7 @@ export default implementDaemon(manifest, {
       // The kernel's spawn already hands every child its own `PATH` and `HOME`; this is only what `${VAR}` in a command may
       // fill from (the machine's home). `kernel.hostFacts` is not declared by MCP, so `PATH` is not read here (GAP).
       baseEnvironment: () => mcpCheckBaseEnvironment({ HOME: kernel.paths.home() }),
+      commandName: ferret => ({ [TERMINAL_NAME_ENV]: commandNameOf(kernel.identity.daemonId, ferret) }),
       sealEnvironment: async (env, runtime) => {
         // For the runtime being checked the Vault also allows the secrets its profile references (Runtimes answers which);
         // otherwise only this plugin's own server entries' secrets. The Vault ignores the ferret for a handle.
@@ -613,7 +619,7 @@ export default implementDaemon(manifest, {
         ...inventoryRoutes({
           machine: () => inventory.machine(),
           ferret: id => inventory.ferret(id),
-          check: (id, ferret) => check.check(id, ferret),
+          check: (id, ferret, asker) => check.check(id, ferret, asker),
           approvePreview: (ferret, id) => approval.preview(ferret, id),
           approve: (ferret, request) =>
             approval.approve(ferret, request.id, request.digest, { scope: request.scope, rides: request.rides }),

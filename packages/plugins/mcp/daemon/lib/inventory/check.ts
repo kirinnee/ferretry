@@ -112,6 +112,8 @@ export interface McpCheckDeps {
   opaqueVariables?(runtime: string | undefined): Promise<readonly string[]>;
   /** The small inherited environment a command starts with (`PATH`, `HOME`, …) — never the daemon's tokens. */
   baseEnvironment(): Readonly<Record<string, string>>;
+  /** What tells a command which ferret asked for it, so that a start inside it is that ferret's. */
+  commandName(ferret: string): Readonly<Record<string, string>>;
   /**
    * A stdio command is about to be started by this check: its program is allowed (and only it) until the returned call
    * is made. The kernel refuses every program a manifest does not declare, so a check could not start anything
@@ -264,9 +266,15 @@ export class McpCheckService {
     }
   }
 
-  async #launchSpec(server: ResolvedMcpServer, missing: Set<string>, used: Set<string>): Promise<McpProbeSpec> {
+  async #launchSpec(
+    server: ResolvedMcpServer,
+    missing: Set<string>,
+    used: Set<string>,
+    asker?: string,
+  ): Promise<McpProbeSpec> {
     const declaration = server.declaration;
-    if (server.scope !== 'project' || declaration?.transport !== 'stdio') return this.#spec(server, missing, used);
+    if (server.scope !== 'project' || declaration?.transport !== 'stdio')
+      return this.#spec(server, missing, used, asker);
     const root = server.project?.root;
     if (root === undefined)
       throw new McpInventoryRefusal(409, 'mcp_screens_untrusted', 'This repository server has no launch origin.');
@@ -283,7 +291,7 @@ export class McpCheckService {
       neutral: !isPlaceOnly(declaration, places),
       places,
     };
-    if (!entry.neutral) return this.#spec(server, missing, used);
+    if (!entry.neutral) return this.#spec(server, missing, used, asker);
     const config = z
       .object({
         command: z.string(),
@@ -291,11 +299,16 @@ export class McpCheckService {
         env: z.record(z.string(), z.string()),
         cwd: z.string(),
       })
-      .parse(await repoEntry(entry, 'toml', this.deps.neutral));
+      .parse(await repoEntry(entry, 'toml', this.deps.neutral, this.#nameOf(asker)));
     return { transport: 'stdio', ...config };
   }
 
-  async check(id: string, sessionId?: string): Promise<McpCheckResult> {
+  #nameOf(asker: string | undefined): Readonly<Record<string, string>> {
+    return asker === undefined ? {} : this.deps.commandName(asker);
+  }
+
+  /** @param asker the ferret that asked, when one did: a start in the server's command is that ferret's. */
+  async check(id: string, sessionId?: string, asker?: string): Promise<McpCheckResult> {
     const server = await this.deps.inventory.resolve(id, sessionId);
     const declaration = server.declaration;
     if (declaration === null)
@@ -322,7 +335,7 @@ export class McpCheckService {
     const opaque = new Set(await this.deps.opaqueVariables?.(server.runtimes[0]?.runtime));
     let spec: McpProbeSpec;
     try {
-      spec = await this.#launchSpec(server, missing, used);
+      spec = await this.#launchSpec(server, missing, used, asker);
     } catch (error) {
       if (
         !(error instanceof SecretsNotAvailable) &&
@@ -429,7 +442,12 @@ export class McpCheckService {
     return sealed.env;
   }
 
-  async #spec(server: ResolvedMcpServer, missing: Set<string>, used: Set<string>): Promise<McpProbeSpec> {
+  async #spec(
+    server: ResolvedMcpServer,
+    missing: Set<string>,
+    used: Set<string>,
+    asker?: string,
+  ): Promise<McpProbeSpec> {
     const declaration = server.declaration;
     if (declaration === null) throw new Error('unreachable: the tools server is refused before this');
     const runtime = server.runtimes[0]?.runtime;
@@ -445,7 +463,7 @@ export class McpCheckService {
       const env = Object.fromEntries(
         Object.entries(declaration.env).map(([name, value]) => [name, expandVariables(value, environment, missing)]),
       );
-      const full = { ...base, ...launch, ...env };
+      const full = { ...base, ...launch, ...env, ...this.#nameOf(asker) };
       return {
         transport: 'stdio',
         command: expandVariables(declaration.command, environment, missing),
