@@ -27,8 +27,15 @@ describe('the text in full screen over a real scroller', () => {
         undefined,
         { timeout: 30_000 },
       );
-      // Gone in from the top of the item and nothing read on: out again the page stands as it did, its row of tabs in sight; by Escape with the browser's
-      // own scroll anchor, by the button without one.
+      /** Right is what two looks in a row say: the program moves the sheet once more a moment after it is out. A slow machine gets its time. */
+      const comesTo = async (right: () => Promise<boolean>): Promise<void> => {
+        for (let good = 0, looks = 0; good < 2 && looks < 20; looks += 1) {
+          await page.waitForTimeout(100);
+          good = (await right()) ? good + 1 : 0;
+        }
+      };
+      // Gone in from the top of the item and nothing read on: out again the page stands as it did, its row of tabs in sight, with the browser's own scroll
+      // anchor. Every way out, and the line of who read on or came from the middle: `item-round.test.tsx` of the agenda.
       const stands = () =>
         page.evaluate(() => {
           const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
@@ -38,30 +45,20 @@ describe('the text in full screen over a real scroller', () => {
             tabs: Math.round(tabs?.getBoundingClientRect().top ?? -1),
           };
         });
-      for (const [anchor, out] of [
-        ['auto', 'Escape'],
-        ['none', 'button'],
-      ] as const) {
-        await page.evaluate(each => {
-          const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
-          if (sheet === null) throw new Error('no sheet');
-          sheet.style.overflowAnchor = each;
-          sheet.style.scrollBehavior = 'auto';
-          sheet.scrollTop = 0;
-        }, anchor);
-        const before = await stands();
-        expect(before, 'the item at its top').toMatchObject({ down: 0 });
-        await page.locator('[data-item-full]').dispatchEvent('click');
-        await page.waitForSelector('[data-reading-full]');
-        await page.waitForTimeout(100);
-        expect((await stands()).down, 'nothing is above the text in full screen').toBe(0);
-        await (out === 'button'
-          ? page.locator('[data-item-full]').dispatchEvent('click')
-          : page.keyboard.press('Escape'));
-        await page.waitForSelector('[data-reading-full]', { state: 'detached' });
-        await page.waitForTimeout(250);
-        expect(await stands(), `out by ${out}, scroll anchor ${anchor}`).toEqual(before);
-      }
+      await page.evaluate(() => {
+        const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
+        if (sheet === null) throw new Error('no sheet');
+        sheet.style.scrollBehavior = 'auto';
+        sheet.scrollTop = 0;
+      });
+      const before = await stands();
+      expect(before, 'the item at its top').toMatchObject({ down: 0 });
+      await page.locator('[data-item-full]').dispatchEvent('click');
+      await page.waitForSelector('[data-reading-full]');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-reading-full]', { state: 'detached' });
+      await comesTo(async () => (await stands()).down === before.down);
+      expect(await stands(), 'nothing read on: the page stands as it did').toEqual(before);
       // The page without a scroll anchor, as Safari is; the sheet scrolled so that the button stands at its top (in the row of tabs, or over the text).
       await page.evaluate(() => {
         const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
@@ -97,7 +94,7 @@ describe('the text in full screen over a real scroller', () => {
       expect(one.text.length, 'a line was found').toBeGreaterThan(0);
       await page.locator('[data-item-full]').click();
       await page.waitForSelector('[data-reading-full]');
-      await settled(page, { within: 30_000 });
+      await comesTo(async () => Math.abs((await where()) - one.at) <= 8);
       const inside = await where();
       expect(
         Math.abs(inside - one.at),
@@ -108,7 +105,7 @@ describe('the text in full screen over a real scroller', () => {
         const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
         if (sheet !== null) sheet.scrollTop += 1500;
       });
-      await page.waitForTimeout(200);
+      await page.waitForTimeout(50);
       const deep = await mark();
       // Back stays in reach by a press, far into the text (the bar is the sheet's top): the point under its middle is the button.
       const reach = await page.evaluate(() => {
@@ -122,30 +119,11 @@ describe('the text in full screen over a real scroller', () => {
       // Pressed in place: the test must not scroll the sheet to find the button.
       await page.locator('[data-item-full]').dispatchEvent('click');
       await page.waitForSelector('[data-reading-full]', { state: 'detached' });
-      await settled(page, { within: 30_000 });
+      await comesTo(async () => Math.abs((await where()) - deep.at) <= 8);
       const out = await where();
       expect(
         Math.abs(out - deep.at),
         `coming out: the line stands where it stood (${String(deep.at)} -> ${String(out)})`,
-      ).toBeLessThanOrEqual(8);
-      // Gone in from the middle and scrolled up to the beginning inside: the beginning is what was read last, so its line stays.
-      await page.locator('[data-item-full]').dispatchEvent('click');
-      await page.waitForSelector('[data-reading-full]');
-      await page.waitForTimeout(100);
-      await page.evaluate(() => {
-        const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
-        sheet?.dispatchEvent(new WheelEvent('wheel'));
-        if (sheet !== null) sheet.scrollTop = 0;
-      });
-      await page.waitForTimeout(50);
-      const first = await mark();
-      await page.keyboard.press('Escape');
-      await page.waitForSelector('[data-reading-full]', { state: 'detached' });
-      await page.waitForTimeout(250);
-      const last = await where();
-      expect(
-        Math.abs(last - first.at),
-        `up to the beginning inside: its line stands where it stood (${String(first.at)} -> ${String(last)})`,
       ).toBeLessThanOrEqual(8);
     });
   });
