@@ -13,6 +13,31 @@ const MIN = 60_000;
 const START = Date.parse('2026-10-13T08:00:00.000Z');
 const LIST = 'GET /v1/logins';
 const real = globalThis.setInterval;
+const realTimeout = globalThis.setTimeout;
+const realClear = globalThis.clearTimeout;
+
+/** The waits of `every` ms the page begins: held here, so a test sees one begin anew and lets it run out itself. */
+const holdWaits = (every: number) => {
+  const begun: { readonly run: () => void; over: boolean }[] = [];
+  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== every) return realTimeout(run, ms, ...(rest as []));
+    begun.push({ run, over: false });
+    return -begun.length;
+  }) as never;
+  globalThis.clearTimeout = ((id?: number) => {
+    const held = typeof id === 'number' && id < 0 ? begun[-id - 1] : undefined;
+    if (held === undefined) realClear(id);
+    else held.over = true;
+  }) as never;
+  return {
+    begun,
+    letGo: () => {
+      globalThis.setTimeout = realTimeout;
+      globalThis.clearTimeout = realClear;
+    },
+  };
+};
+
 let looks: (() => void)[] = [];
 beforeEach(() => {
   looks = [];
@@ -25,6 +50,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   globalThis.setInterval = real;
+  globalThis.setTimeout = realTimeout;
+  globalThis.clearTimeout = realClear;
   window.history.pushState({}, '', '/');
 });
 
@@ -214,6 +241,8 @@ describe('a login’s own page, left open', () => {
   });
 
   it('goes on waiting for a sign-in while the page is drawn again and again: the next reading still comes', async () => {
+    const POLL = 4_321;
+    const waits = holdWaits(POLL);
     let readings = 0;
     const client = scripted({
       [LIST]: loginList(login({ id: 'one', status: { ...keyBox.status, label: 'Needs sign-in' } })),
@@ -226,9 +255,9 @@ describe('a login’s own page, left open', () => {
         return claudeFlow('awaiting-code');
       },
     });
-    const view = await mount(<SignInsTab client={client} pollMs={250} />);
+    const view = await mount(<SignInsTab client={client} pollMs={POLL} />);
     const c = view.container;
-    // The page is drawn again every few milliseconds, far more often than a reading is due.
+    // Every look draws the page again.
     const draw = () =>
       interact(async () => {
         for (const look of looks) look();
@@ -247,8 +276,18 @@ describe('a login’s own page, left open', () => {
     await until(() => press() !== undefined, 'Sign in');
     await interact(() => must(press() ?? null, 'Sign in').click());
     await until(() => c.querySelector('[data-claude-login="awaiting-code"]') !== null, 'the code step');
-    await until(() => readings > 0, 'a reading of the sign-in');
+    await draw();
+    const begun = waits.begun.length;
+    for (let times = 0; times < 6; times += 1) await draw();
+    // Six draws later the very same wait stands: none was broken off, none began anew.
+    expect(waits.begun.length).toBe(begun);
+    const [standing, ...others] = waits.begun.filter(wait => !wait.over);
+    expect(others).toEqual([]);
+    expect(readings).toBe(0);
+    await interact(() => must(standing ?? null, 'the wait').run());
+    await until(() => readings === 1, 'the reading of the sign-in');
     await view.unmount();
+    waits.letGo();
   });
 
   it('says its age as it grows, and with the computer away too', async () => {
