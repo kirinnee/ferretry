@@ -22,7 +22,7 @@ const FIRST_LOOK_MS = 20_000;
  */
 export default {
   id: 'old-notices',
-  register: ({ kernel, ferrets, agenda }) => {
+  register: ({ late, kernel, ferrets, agenda }) => {
     let running: Promise<void> | undefined;
     const memory = new StateWardenStateStore(kernel.state);
     const receipt = new StateListedNotices(kernel.state);

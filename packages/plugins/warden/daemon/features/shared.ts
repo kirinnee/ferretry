@@ -30,7 +30,7 @@ import type { builtInDialogRules } from '../dialog-rules-source.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
 import type { LoadWait } from '../lib/load-wait.ts';
 import { ownerHoldReason, type WardenOwnerHoldKind } from '../lib/owner-hold.ts';
-import { hangStands, refTellsOfStop, stillHangs } from '../lib/hang-case.ts';
+import { refTellsOfStop, stillHangs } from '../lib/hang-case.ts';
 import type { HangsTold } from '../lib/hangs-told.ts';
 import { parseWardenRuntimeState } from '../lib/state.ts';
 import type { WardenAutoMoveService } from '../lib/auto-move-service.ts';
