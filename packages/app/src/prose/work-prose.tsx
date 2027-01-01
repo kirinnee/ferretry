@@ -1,9 +1,4 @@
 import { createContext, type KeyboardEvent, type RefObject, useContext, useLayoutEffect, useMemo, useRef } from 'react';
-import {
-  type ReferenceSurface,
-  ReferenceSurfaceProvider,
-  useReferenceSurface,
-} from '../references/reference-surface.tsx';
 import { useViewPlace } from '../shell/view-place.tsx';
 import { PENDING_PROSE_ATTRIBUTE } from './pending-prose.ts';
 import { type ProseProps, type ProseTerm, ProseView } from './prose-view.tsx';
@@ -17,10 +12,7 @@ import { deviceHeights, heightKey, type RenderedHeights, textKey } from './rende
  * that chunk loads or where it may not draw. There is no second grammar: a surface that shows Work text imports this
  * and nothing else.
  *
- * THE CHAT'S DOOR IS NEVER LENT, WHEREVER IT SITS (docs/fy-render.md): the door belongs to the chat's own surface, and a React
- * context reaches every descendant, a portal included, so a Work text drawn inside the ferret-side drawer would otherwise
- * inherit the chat's. This view therefore sets its OWN surface: what the reader above proved and may open, with the fence
- * capability removed. Every part of Durian Markdown is drawn, in every place: no page asks for it, and none is without it.
+ * Every part of Durian Markdown is drawn, in every place: no page asks for it, and none is without it.
  *
  * THE BOX HOLDS ITS HEIGHT WHILE THE TEXT IS READ. The text is read in the Durian worker, as the chat's is (no parser on the
  * page), so a document arrives after the first paint and the plain text drawn meanwhile is another height. The box remembers per
@@ -92,12 +84,7 @@ export function WorkProse({
   // is the page's own voice. The page's own terms stand first.
   const explained = useShownWords(terms);
   const words = fileKey !== undefined ? terms : explained;
-  const inherited = useReferenceSurface();
   const daemon = useViewPlace()?.daemon;
-  const surface = useMemo<ReferenceSurface>(() => {
-    const { fences: _door, ...rest } = inherited;
-    return rest;
-  }, [inherited]);
   // The machine is the REAL one this view is drawn for: two machines both hold an `F1`. A view with no machine remembers nothing.
   const memoryKey = useMemo(
     () => (daemon === undefined ? undefined : `${daemon}\u0000${docKey ?? textKey(text)}`),
@@ -116,16 +103,14 @@ export function WorkProse({
       tabIndex={-1}
     >
       <FocusTargetContext.Provider value={box}>
-        <ReferenceSurfaceProvider surface={surface}>
-          <ProseView
-            className={`fy-work-prose min-w-0 max-w-full break-words ${className ?? ''}`.trim()}
-            {...(words === undefined ? {} : { terms: words })}
-            {...(postProcessing === undefined ? {} : { postProcessing })}
-            {...(fileKey === undefined ? {} : { fileKey })}
-            {...(mergeCards === true ? { mergeCards } : {})}
-            text={text}
-          />
-        </ReferenceSurfaceProvider>
+        <ProseView
+          className={`fy-work-prose min-w-0 max-w-full break-words ${className ?? ''}`.trim()}
+          {...(words === undefined ? {} : { terms: words })}
+          {...(postProcessing === undefined ? {} : { postProcessing })}
+          {...(fileKey === undefined ? {} : { fileKey })}
+          {...(mergeCards === true ? { mergeCards } : {})}
+          text={text}
+        />
       </FocusTargetContext.Provider>
     </div>
   );

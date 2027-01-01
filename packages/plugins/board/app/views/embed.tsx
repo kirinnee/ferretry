@@ -1,18 +1,16 @@
 /**
- * A `task` OR `board` BLOCK, DRAWN LIVE IN CHAT: the Board's own task and lane, read-only, inline in a message.
+ * A SMALL LIVE BOARD, read-only, in an item of the agenda and on a topic's page: the Board's own task and lane.
  *
- * Conversation owns the fence and hands the Board what it names (`reference:&board`, an `EmbedSpec`); everything drawn
- * is read from the board, so the block can never say something the board does not. The task is the real `BoardTask` and
+ * It is handed what to show (an `EmbedSpec`); everything drawn is read from the board, so it can never say something the board does not. The task is the real `BoardTask` and
  * the lane header the real `BoardLane`, the same ones the Board page, the phone and the Tasks tab draw.
  *
  *  - PROOF BEFORE LINK. A task that was read is a link to its page; one that was not (missing, unreadable, or not yet
  *    answered) is a quiet note or a placeholder and never a link.
  *  - LIVE, WITHOUT A TIMER. Each task is watched with `beat: false`, so it is re-read only when `board.changed` names it,
- *    and a block that unmounts lets go of its watch. A `parent:` block joins one shared whole-board read the same way.
+ *    and a block that unmounts lets go of its watch. One of children joins one shared whole-board read the same way.
  *  - Both list forms draw ONE mini board: the lanes with their tasks under them, at most `embedChildren` tasks.
  */
 
-import { FY_RENDER_LIMITS } from '@ferretry/plugin-conversation/contract';
 import { WORK_LANES } from '../../contract/index.ts';
 import { RouteLink, useNow } from '@ferretry/app/ui';
 import { type ReactElement, type ReactNode, useMemo } from 'react';
@@ -34,6 +32,9 @@ import { navigateTo } from '../lib/navigate.ts';
 import { taskPagePath } from '../lib/paths.ts';
 import { BoardTask } from './board-task.tsx';
 import { BoardLane } from './board-lane.tsx';
+
+/** At most so many tasks are drawn; the rest are counted, not drawn. */
+const EMBED_CHILDREN = 24;
 
 export interface TaskEmbedProps {
   readonly store: DaemonBoardStore;
@@ -97,7 +98,7 @@ function MiniBoard({
   readonly names: FerretNames;
 }): ReactElement {
   const total = lanes.reduce((sum, lane) => sum + lane.cards.length, 0);
-  let budget = FY_RENDER_LIMITS.embedChildren;
+  let budget = EMBED_CHILDREN;
   return (
     <div className="fy-card-embed-board" data-embed-board={anchor}>
       {lanes.map(lane => {
@@ -113,8 +114,8 @@ function MiniBoard({
         );
       })}
       {notes}
-      {total > FY_RENDER_LIMITS.embedChildren ? (
-        <p className="fy-card-embed-more">{total - FY_RENDER_LIMITS.embedChildren} more on the board.</p>
+      {total > EMBED_CHILDREN ? (
+        <p className="fy-card-embed-more">{total - EMBED_CHILDREN} more on the board.</p>
       ) : null}
       {footer}
     </div>

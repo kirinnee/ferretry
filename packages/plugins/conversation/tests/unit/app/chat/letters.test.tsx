@@ -109,10 +109,11 @@ describe('a letter in the chat', () => {
       await end();
     });
 
-  it('is not lent the chat’s own door: a picture by its address stays the text it is', async () => {
-    const picture = [`${FENCE}fy-render`, 'type: image', 'src: https://example.com/bed.png', FENCE].join('\n');
-    const { box, end } = await drawn(<TranscriptRow entry={{ ...RECEIVED, text: picture }} />);
-    expect(must(box.querySelector('.fy-peer-body .dh-doc'), 'the letter').textContent).toContain('example.com/bed.png');
+  it('a picture by an address of the web stays the words it is', async () => {
+    const { box, end } = await drawn(
+      <TranscriptRow entry={{ ...RECEIVED, text: '![The bed](https://example.com/bed.png)' }} />,
+    );
+    expect(must(box.querySelector('.fy-peer-body .dh-doc'), 'the letter').textContent).toContain('The bed');
     expect(box.querySelector('.fy-peer-body img')).toBeNull();
     await end();
   });

@@ -1,7 +1,7 @@
 /**
- * THE LANES OF A MINI BOARD a `task` or `board` block draws in chat, built from tasks read one by one.
+ * THE LANES OF A MINI BOARD, as an agenda item and a topic show it, built from tasks read one by one.
  *
- * Conversation hands the Board what the block named (`EmbedSpec`) and nothing the author typed about a task: the
+ * The Board is handed what to show (`EmbedSpec`) and nothing anybody typed about a task: the
  * title, lane and progress are read from the board. A board that lists tasks draws what a `parent:` block draws:
  * the tasks grouped under their lane, the lanes in the nine-lane order. Pure and total.
  */
@@ -11,29 +11,11 @@ import { THIS_MACHINE } from './machine.ts';
 import { boardTaskKey, type BoardModel } from './board-model.ts';
 import type { BoardTaskOf } from './board-view.ts';
 
-/** What a block names: one task, a list of tasks, or the children of a task. */
+/** What is shown: one task, a list of tasks, or the children of a task. */
 export type EmbedSpec =
   | { readonly kind: 'card'; readonly id: string }
   | { readonly kind: 'cards'; readonly ids: readonly string[] }
   | { readonly kind: 'children'; readonly parent: string };
-
-const isIds = (value: unknown): value is readonly string[] =>
-  Array.isArray(value) && value.every(id => typeof id === 'string');
-
-/** The spec a renderer was handed, or `null` for any other value: the renderer draws nothing it cannot name. */
-export const embedSpecOf = (value: unknown): EmbedSpec | null => {
-  const spec = value as {
-    readonly kind?: unknown;
-    readonly id?: unknown;
-    readonly ids?: unknown;
-    readonly parent?: unknown;
-  };
-  if (spec === null || typeof spec !== 'object') return null;
-  if (spec.kind === 'card' && typeof spec.id === 'string') return { kind: 'card', id: spec.id };
-  if (spec.kind === 'cards' && isIds(spec.ids)) return { kind: 'cards', ids: spec.ids };
-  if (spec.kind === 'children' && typeof spec.parent === 'string') return { kind: 'children', parent: spec.parent };
-  return null;
-};
 
 export interface EmbedLane {
   readonly key: string;

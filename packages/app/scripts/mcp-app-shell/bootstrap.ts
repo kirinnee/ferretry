@@ -20,7 +20,7 @@
  * is parsed, allow-listed and, for a tool call, put to the person before anything leaves.
  *
  * WHAT IT DOES NOT CLOSE, stated rather than implied: an opaque frame that runs script can still navigate ITSELF,
- * prerender and open WebRTC — all measured egressing under a policy like this one (`docs/fy-render.md` gap 1). The
+ * prerender and open WebRTC — all measured egressing under a policy like this one (`docs/hypermedia.md`, "What the frame does not close"). The
  * parent tears the frame down on a second `load`. The steps below that strip `meta`/`link`/`base`, drop speculation
  * rules and delete the RTC constructors remove the EASY spellings and are a speed bump, no more.
  *

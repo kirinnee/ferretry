@@ -1,5 +1,5 @@
 /**
- * A THREE-MEGABYTE CLIP PLAYS, AND SEEKS, IN A REAL BROWSER (docs/fy-render.md rule 11).
+ * A THREE-MEGABYTE CLIP PLAYS, AND SEEKS, IN A REAL BROWSER (docs/hypermedia.md, "A file of a ferret's own").
  *
  * One phone, light: a 3 MiB recording shows a player (not the row), is read in Range requests, plays, and SEEKS; no console error
  * and nothing scrolls sideways. (The video case needs the ffmpeg Playwright ships, which the test servers do not have: it returned
@@ -168,15 +168,19 @@ const open = async (
   return { tab, close: async () => await context.close() };
 };
 
-/** Waits for the player (or the row) the block settles on. */
-const settled = async (tab: Page): Promise<'player' | 'row'> => {
-  await tab.waitForSelector(
-    '[data-fy-render-media="audio"], [data-fy-render-media="video"], [data-fy-render-fallback]',
+/** The player's own element, once it holds the file: a file this size is asked for when the reader presses Play, and never before. */
+const settled = async (tab: Page): Promise<void> => {
+  const play = tab.locator('.dh-doc [data-dh-slot="play"]').first();
+  await play.waitFor({ timeout: 30_000 });
+  expect(requests).toEqual([]);
+  await play.click();
+  await tab.waitForFunction(
+    () => (document.querySelector('.dh-doc audio') as HTMLAudioElement | null)?.src.startsWith('blob:'),
+    null,
     {
       timeout: 30_000,
     },
   );
-  return (await tab.$('[data-fy-render-fallback]')) === null ? 'player' : 'row';
 };
 
 /** Loads the player's whole file, seeks, plays, and reports what the browser did. */
@@ -216,8 +220,8 @@ describe('a media file over the JSON read, in a real browser', () => {
     tab.on('pageerror', error => errors.push(error.message));
     try {
       expect(files.get('song.wav')?.byteLength).toBeGreaterThanOrEqual(THREE_MIB);
-      expect(await settled(tab)).toBe('player');
-      const read = await playAndSeek(tab, '[data-fy-render-media="audio"]');
+      await settled(tab);
+      const read = await playAndSeek(tab, '.dh-doc audio');
       expect(read.error).toBeNull();
       expect(read.duration).toBeGreaterThan(90);
       expect(read.advanced).toBeGreaterThan(0.3);

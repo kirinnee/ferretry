@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ReferenceSurfaceProvider } from '@ferretry/app';
-import { interact, mount, must } from '@ferretry/app/testing';
+import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { publishLinkMode, type LinkMode } from '@ferretry/plugin-connections/contract';
 import type { TranscriptImageMarker } from '../../../../contract/index.ts';
 import { type HandoffSource, HandoffSourceProvider } from '../../../../app/chat/handoff-message.tsx';
@@ -9,8 +8,11 @@ import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts
 import { AttachmentGalleryProvider } from '../../../../app/composer/attachment-gallery.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
 import { heavyOnTap, sizeHint, TapToLoad } from '../../../../app/features/tap-to-load/tap-to-load.tsx';
-import { FY_RENDER_COMPONENT_BLOCK } from '../../../../app/hypermedia/fy-render-host.tsx';
-import { fyRenderFences } from '../../../../app/render/fences.tsx';
+import { INTERACTIVE_COMPONENT_BLOCK } from '../../../../app/hypermedia/interactive-part.tsx';
+import { readInteractive } from '../../../../contract/interactive.ts';
+import { keepFrameAddress } from '../hypermedia/chat-draw.tsx';
+
+keepFrameAddress();
 
 const marker = (ordinal: number): TranscriptImageMarker => ({
   handle: { recordOffset: 4096, recordLength: 2048, ordinal, identity: '0123456789abcdef' },
@@ -84,11 +86,6 @@ const chat = (asked: string[], load: Load = picture) => (
     </HandoffSourceProvider>
   </AttachmentGalleryProvider>
 );
-
-const SVG = `type: svg
-alt: a red box
----
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="red"/></svg>`;
 
 describe('heavy content on tap', () => {
   it('says the size when it is known, and just "Tap to load" when it is not', () => {
@@ -292,61 +289,55 @@ describe('heavy content on tap', () => {
     }
   });
 
-  it('a fy-render file that could not be read becomes a placeholder on a slow link, and its tap reads it again', async () => {
+  it('when the link turns slow, a drawn terminal output and an interactive part that runs stay', async () => {
     observeAs(true);
     const mode = linkMode('normal');
-    let reads = 0;
-    const fences = fyRenderFences({
-      readWorkspaceMedia: () => {
-        reads += 1;
-        return Promise.resolve({ ok: false, reason: 'unavailable' });
-      },
-    });
-    const Block = must(FY_RENDER_COMPONENT_BLOCK.Component, 'the fy-render block');
-    const body = 'type: image\nalt: a shot\nsrc: @shot.png\n---\n';
+    const Terminal = heavyOnTap('terminal output', () => <pre data-output="">42 pass</pre>);
+    const Part = must(INTERACTIVE_COMPONENT_BLOCK.Component, 'the interactive part');
+    const block = { type: 'host', name: 'fy-interactive', llm: null } as never;
+    const data = (body: string) => ({ read: readInteractive(body), body, title: '', generated: null });
     const view = await mount(
-      <ReferenceSurfaceProvider surface={{ fences }}>
-        <Block
-          block={{ type: 'host', name: 'fy-render', llm: null } as never}
-          data={{ ok: true, body, reason: null, alt: null, generated: null }}
-        />
-      </ReferenceSurfaceProvider>,
+      <>
+        <Terminal />
+        <Part block={block} data={data('@html\n<p>1</p>')} />
+        <Part block={block} data={data('no part')} />
+      </>,
     );
     try {
-      expect(view.container.querySelector('[data-fy-render-fallback="unavailable"]')).not.toBeNull();
-      expect(reads).toBe(1);
+      await settleUntil(
+        () => view.container.querySelector('[data-fy-interactive="runs"]') !== null,
+        'the part',
+        interact,
+      );
+      const drawn = ['[data-output]', '[data-fy-interactive]', 'code'].map(part =>
+        must(view.container.querySelector(part), part),
+      );
       await interact(() => mode.set('saver'));
-      const button = must(view.container.querySelector('[data-tap-to-load="illustration"]'), 'the placeholder');
-      await interact(() => (button as HTMLElement).click());
-      expect(reads).toBe(2);
-      expect(view.container.querySelector('[data-fy-render-fallback="unavailable"]')).not.toBeNull();
+      expect(view.container.querySelector('[data-tap-to-load]')).toBeNull();
+      expect(drawn.every(part => part.isConnected)).toBe(true);
     } finally {
       await view.unmount();
       mode.withdraw();
     }
   });
 
-  it('when the link turns slow, a drawn terminal output and drawn fy-render blocks stay', async () => {
+  it('on a slow link an interactive part is a button, and runs after the tap', async () => {
     observeAs(true);
-    const mode = linkMode('normal');
-    const Terminal = heavyOnTap('terminal output', () => <pre data-output="">42 pass</pre>);
-    const Block = must(FY_RENDER_COMPONENT_BLOCK.Component, 'the fy-render block');
-    const block = { type: 'host', name: 'fy-render', llm: null } as never;
-    const fence = (ok: boolean, body: string) => ({ ok, body, reason: null, alt: null, generated: null });
+    const mode = linkMode('saver');
+    const Part = must(INTERACTIVE_COMPONENT_BLOCK.Component, 'the interactive part');
+    const body = '@html\n<p>1</p>';
     const view = await mount(
-      <ReferenceSurfaceProvider surface={{ fences: fyRenderFences() }}>
-        <Terminal />
-        <Block block={block} data={fence(true, SVG)} />
-        <Block block={block} data={fence(false, 'not a block')} />
-      </ReferenceSurfaceProvider>,
+      <Part
+        block={{ type: 'host', name: 'fy-interactive', llm: null } as never}
+        data={{ read: readInteractive(body), body, title: '', generated: null }}
+      />,
     );
     try {
-      const drawn = ['[data-output]', '[data-fy-render-presentation]', 'code'].map(part =>
-        must(view.container.querySelector(part), part),
+      expect(view.container.querySelector('iframe')).toBeNull();
+      await interact(() =>
+        must(view.container.querySelector<HTMLElement>('[data-tap-to-load="interactive part"]'), 'the button').click(),
       );
-      await interact(() => mode.set('saver'));
-      expect(view.container.querySelector('[data-tap-to-load]')).toBeNull();
-      expect(drawn.every(part => part.isConnected)).toBe(true);
+      await settleUntil(() => view.container.querySelector('iframe') !== null, 'the frame', interact);
     } finally {
       await view.unmount();
       mode.withdraw();

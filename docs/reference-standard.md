@@ -596,11 +596,9 @@ never open a same-named session on another. A resolved task reference carries th
 board proved it, because a task id is unique there and nowhere else. So is an ask's id, so an
 `^attention` reference is proved by, and opens on, the machine of the conversation it is in, and is never another machine's item.
 
-**A `task` or `board` hypermedia block is a pointer under the same gate.** Its payload is nothing but `&F12` tokens, read by the same
-token reader; what it draws (title, lane, progress, PRs) is whatever the board answered, and a task the daemon did not
-answer is never a link or a frame, only a quiet note. It is drawn only where the surface lends a board to read
-(`cardEmbed`, offered with a task route); anywhere else the fence stays an ordinary code fence
-([fy-render.md](fy-render.md#tasks-and-boards)).
+**The small live board in an agenda item and on a topic is a pointer under the same gate.** It is given nothing but task ids;
+what it draws (title, lane, progress, PRs) is whatever the board answered, and a task the daemon did not answer is never a link
+or a frame, only a quiet note. No text of a ferret draws one: a text names a task with `&F12`.
 
 ## 7. References inside code
 
@@ -633,8 +631,8 @@ Rules:
    one is read decoded, a declared GAP until the parser hands over literal code.)
 7. In the chat's hypermedia reading, code is the one code component of
    `packages/plugins/conversation/app/hypermedia/slots.tsx`, so rules 1 to 6 hold for a span and a fence there, and
-   for a ` ```chart ` or ` ```codewalk ` fence, which is held as code
-   ([fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)). A reference is **not** read inside a
+   for a ` ```codewalk ` fence, which is held as code
+   ([hypermedia.md](hypermedia.md)). A reference is **not** read inside a
    part Durian draws as a part (a terminal, a file tree, an editor, a tier list, an animation): that text belongs to
    the part, not to the prose around it, and a sigil there stays the text it was written as. It is read in prose
    (paragraphs, headings, quotes, callouts, lists, table cells) including the bodies of tabs, accordions and

@@ -20,7 +20,6 @@ import { type ReactNode, useEffect, useMemo } from 'react';
 import { TASK_ID_PATTERN, formatTaskRef, writtenProgressParts } from '../../contract/index.ts';
 import { useBoardTask, useTaskReferenceProof } from '../hooks/use-board.ts';
 import { useWayBack } from '../hooks/use-way-back.ts';
-import { embedSpecOf } from '../lib/embed-lanes.ts';
 import { ferretNamer } from '../lib/board-present.ts';
 import type { BoardTaskState } from '../lib/board-store.ts';
 import { THIS_MACHINE } from '../lib/machine.ts';
@@ -28,7 +27,6 @@ import { navigateTo } from '../lib/navigate.ts';
 import { taskPagePath } from '../lib/paths.ts';
 import { BoardPage } from './board-page.tsx';
 import { createBoardSettings } from './board-settings.tsx';
-import { TaskEmbed } from './embed.tsx';
 import { BoardDetail } from './detail/board-detail.tsx';
 import { createFerretTasks } from './ferret-tasks.tsx';
 import { itemWork } from './item-work.tsx';
@@ -205,15 +203,6 @@ function TaskRow({ id, state }: { readonly id: string; readonly state: BoardTask
   );
 }
 
-/** `reference:&board` — a `task` or `board` block in chat: the mini board and its lanes, drawn from the board. */
-const taskEmbedRenderer = (runtime: BoardRuntime): AppComponent<RendererProps> =>
-  function TaskEmbedRenderer({ value }: RendererProps): ReactNode {
-    const callsigns = useCallsigns(useFerrets(runtime));
-    const names = useMemo(() => ferretNamer(callsigns), [callsigns]);
-    const spec = embedSpecOf(value);
-    return spec === null ? null : <TaskEmbed names={names} spec={spec} store={runtime.store} />;
-  };
-
 export interface BoardSurfaces {
   readonly screens: {
     readonly board: AppComponent<ScreenProps>;
@@ -233,7 +222,6 @@ export interface BoardSurfaces {
   readonly settings: { readonly board: AppComponent<SettingsProps> };
   readonly renderers: {
     readonly 'reference:&': AppComponent<RendererProps>;
-    readonly 'reference:&board': AppComponent<RendererProps>;
   };
 }
 
@@ -257,7 +245,6 @@ export const createSurfaces = (client: PluginClient): BoardSurfaces => {
     settings: { board: createBoardSettings(client) },
     renderers: {
       'reference:&': taskReferenceRenderer(runtime),
-      'reference:&board': taskEmbedRenderer(runtime),
     },
   };
 };

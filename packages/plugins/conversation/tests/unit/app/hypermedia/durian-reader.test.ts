@@ -72,7 +72,7 @@ class FakeWorker implements WorkerLike {
     this.say({ kind: 'ready' });
   }
   answer(id: number, doc: object = { blocks: [] }): void {
-    this.say({ kind: 'read', id, doc, drawable: [['k', ['body']]] });
+    this.say({ kind: 'read', id, doc });
   }
 }
 
@@ -120,7 +120,7 @@ function rig(options: { cacheWeight?: number; failSpawn?: boolean } = {}) {
 const clock = pageClock({ dom: false });
 
 describe('a message that reads in time', () => {
-  it('is pending, then rich with the document the worker sent, its drawable bodies and its id prefix', async () => {
+  it('is pending, then rich with the document the worker sent and its id prefix', async () => {
     const { reader, up, changes } = rig();
     const slot = reader.slot();
     expect(reader.snapshot(slot, 'hello', false)).toEqual({ kind: 'pending' });
@@ -134,7 +134,6 @@ describe('a message that reads in time', () => {
     expect(reading.kind).toBe('rich');
     if (reading.kind !== 'rich') return;
     expect(reading.read.doc as unknown).toEqual({ blocks: [] });
-    expect([...reading.read.drawable]).toEqual([['k', ['body']]]);
     expect(reading.prefix).toBe(idPrefixOf('hello'));
     expect(changes()).toBe(1);
   });
@@ -299,7 +298,7 @@ describe('what the worker answers besides a document', () => {
     worker.answer(99);
     worker.say('hello');
     worker.say(null);
-    worker.say({ kind: 'read', id: 1, doc: 'not a document', drawable: [] });
+    worker.say({ kind: 'read', id: 1, doc: 'not a document' });
     worker.say({ kind: 'nope', id: 1 });
     expect(reader.snapshot(slot, 'hello', false)).toEqual({ kind: 'pending' });
     worker.answer(1);
@@ -821,7 +820,7 @@ describe('a rewrite answered as plain text never draws an older reading (E20 rou
     missing.reader.want(lone, 'plain', false);
     lone.drawn = {
       kind: 'rich',
-      read: { doc: { blocks: [] }, drawable: new Map() },
+      read: { doc: { blocks: [] } },
       source: 'old',
       prefix: 'p',
     } as never;

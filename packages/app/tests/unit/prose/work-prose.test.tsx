@@ -160,24 +160,6 @@ describe('WorkProse draws', () => {
     );
     expect(root().querySelector('section')?.getAttribute('data-terms')).toBe('cache');
   });
-
-  test('never inherits the chat’s fence door, in place or through a portal, and keeps what the reader proved', async () => {
-    const door = { draw: () => null };
-    const proves = () => true;
-    view = await mount(
-      inShell(
-        [surfaceReader()],
-        <ReferenceSurfaceProvider surface={{ fences: door, taskReferenceResolver: proves as never }}>
-          <WorkProse text="in place" />
-          {createPortal(<WorkProse text="in the drawer" />, document.body)}
-        </ReferenceSurfaceProvider>,
-      ),
-    );
-    const drawn = [...document.querySelectorAll('section[data-door]')];
-    expect(drawn.map(item => item.textContent).sort()).toEqual(['in place', 'in the drawer']);
-    expect(drawn.map(item => item.getAttribute('data-door'))).toEqual(['false', 'false']);
-    expect(drawn.map(item => item.getAttribute('data-proves'))).toEqual(['true', 'true']);
-  });
 });
 
 describe('the box is where a reader goes when the word they were on is removed (r6 #3)', () => {

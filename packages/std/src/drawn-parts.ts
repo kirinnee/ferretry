@@ -35,6 +35,8 @@ export const DIAGRAM_WORDS: ReadonlySet<string> = new Set(['state', 'class', 'er
 /** The parts Durian had from the start, with the names a terminal goes by too. */
 const FIRST_PART_WORDS: ReadonlySet<string> = new Set([
   ...['terminal', 'console', 'shellsession', 'filetree', 'editor', 'tierlist', 'alignment', 'animation', 'chart'],
+  // Ferretry's own (`contract/interactive.ts` of Conversation).
+  'interactive',
 ]);
 
 /** Whether the words behind a fence's mark (`filetree title="The shed"`) make it a part that is drawn. */

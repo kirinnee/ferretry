@@ -5,48 +5,35 @@
  * things of ours lean on the reader, and each is proved on the REAL pipeline here (the message read by `readMessage` as the worker
  * reads it, and drawn by `HypermediaProse` in a DOM):
  *
- *  1. WHERE A FENCE'S BODY IS. The `fy-render` slot matches the code text the reader made to the body CommonMark's tokens found
- *     (`fy-render-parse.ts`, `bodyKey`). The CHANGELOG says a tab in a fenced block inside a list item now stays a tab, and white
- *     space at a line's end is kept in code: a body with either must still be the one that draws.
- *  2. WHAT A HELD PART IS. An animation or a code walk is held as code before Durian reads it (`held-fence-parse.ts`), by Durian's OWN
- *     line scan, which the engine does not touch. Whatever the Markdown reader makes of a fence's surroundings, no `animation` or
- *     `codewalk` part may come out of any spelling of one.
+ *  1. WHERE A PART'S BODY IS. An interactive part's code is handed on as the reader took it: a tab and white space at a line's end are still in it.
+ *  2. WHAT A HELD PART IS. A code walk is held as code before Durian reads it (`held-fence-parse.ts`), by Durian's OWN
+ *     line scan, which the engine does not touch. Whatever the Markdown reader makes of a fence's surroundings, no `codewalk`
+ *     part may come out of any spelling of one.
  *  3. THAT A MESSAGE IS STILL READ AS BEFORE where the CHANGELOG says a line is plain text (a one-tilde pair, `<name>`): a reference
  *     beside it still becomes a reference.
  */
 import { describe, expect, it } from 'bun:test';
 import type { Block, MdBlock } from 'durian-markdown';
-import { drawn, FENCE, installFyRenderDom, SQUARE } from './fy-render-draw.tsx';
+import { FENCE } from './chat-draw.tsx';
 import { mustRead } from './must-read.ts';
 
-installFyRenderDom();
-
-const OPEN = `${FENCE}fy-render`;
-/** The svg block's lines with a tab BETWEEN two attributes and spaces at the end of a line. */
-const WITH_TAB = ['type: svg', 'alt: A square', '---', SQUARE.replace('<svg xmlns', '<svg\txmlns')];
-const WITH_TRAILING = ['type: svg', 'alt: A square', '---', `${SQUARE}   `];
-
-const wrap = (lead: string, rest: string, lines: readonly string[]): string =>
-  [`${lead}${OPEN}`, ...lines.map(line => `${rest}${line}`), `${rest}${FENCE}`].join('\n');
-
-describe('a fy-render body with a tab or trailing white space still draws once, wherever the fence sits', () => {
-  const SPELLINGS = [
-    ['top level', '', ''],
-    ['a list item', '- ', '  '],
-    ['an ordered list item', '1. ', '   '],
-    ['a quote', '> ', '> '],
-    ['a quote in a list item', '- > ', '  > '],
-  ] as const;
-  for (const [place, lead, rest] of SPELLINGS) {
-    it(`${place}: a tab inside a line`, async () => {
-      const result = await drawn(wrap(lead, rest, WITH_TAB));
-      expect(result).toMatchObject({ blocks: 1, images: 1, errors: 0 });
+describe('a part keeps its body letter for letter, wherever Durian reads it as a part', () => {
+  const BODY = ['@html', '<p\tid="n">0</p>   ', '@script', '\tlet n = 1;  '];
+  for (const [place, lead] of [
+    ['top level', ''],
+    ['indented', '  '],
+  ] as const)
+    it(place, () => {
+      const text = [`${FENCE}interactive`, ...BODY, FENCE].map(line => `${lead}${line}`).join('\n');
+      const bodies: unknown[] = [];
+      walk(mustRead(text, 'p-').doc.blocks, block => {
+        if (block.type === 'host')
+          bodies.push(
+            (block.data as { readonly body: string }).body.split('\n').map(line => line.replace(/^ {2}/u, '')),
+          );
+      });
+      expect(bodies).toEqual([BODY]);
     });
-    it(`${place}: white space at the end of a line`, async () => {
-      const result = await drawn(wrap(lead, rest, WITH_TRAILING));
-      expect(result).toMatchObject({ blocks: 1, images: 1, errors: 0 });
-    });
-  }
 });
 
 /** Every block of a document, containers and Markdown lists and quotes included. */
