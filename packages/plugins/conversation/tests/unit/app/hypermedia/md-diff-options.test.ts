@@ -40,7 +40,7 @@ describe('the options of the rendered diff', () => {
   });
 
   it('compares with the untrusted limits and our door at the parse', () => {
-    const options = diffOptions('n');
+    const options = diffOptions('n', UNTRUSTED_LIMITS);
     expect(options.limits).toBe('untrusted');
     expect(options.parse?.urlPolicy?.('https://example.com/p.png', 'image')).toBeNull();
     // The parse of each side keeps the caps for untrusted text; only the length is the daemon's.
@@ -49,8 +49,12 @@ describe('the options of the rendered diff', () => {
   });
 
   it('gives two views on one page no id in common', () => {
-    const one = JSON.stringify(diffDocuments('# A\n\ntext\n', '# A\n\ntext two\n', diffOptions(namesOf(':r1:'))).docs);
-    const two = JSON.stringify(diffDocuments('# A\n\ntext\n', '# A\n\ntext two\n', diffOptions(namesOf(':r2:'))).docs);
+    const one = JSON.stringify(
+      diffDocuments('# A\n\ntext\n', '# A\n\ntext two\n', diffOptions(namesOf(':r1:'), UNTRUSTED_LIMITS)).docs,
+    );
+    const two = JSON.stringify(
+      diffDocuments('# A\n\ntext\n', '# A\n\ntext two\n', diffOptions(namesOf(':r2:'), UNTRUSTED_LIMITS)).docs,
+    );
     expect(one).toContain('dh-r1-o-');
     expect(one).not.toContain('dh-r2-');
     expect(two).toContain('dh-r2-n-');

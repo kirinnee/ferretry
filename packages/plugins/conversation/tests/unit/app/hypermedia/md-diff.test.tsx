@@ -153,6 +153,15 @@ describe('a link that a part draws itself', () => {
   });
 });
 
+describe('the work of a part', () => {
+  it('is capped as for a text nobody reviewed: a chart of 1,500 values is not read, and says the limit', async () => {
+    const chart = fence('chart', 'type: bar', `data: [${Array.from({ length: 1_500 }, () => 1).join(', ')}]`);
+    const { container, unmount } = await draw(undefined, chart);
+    expect(container.textContent).toContain('the limit is 1,000');
+    await unmount();
+  });
+});
+
 describe('the length of the text', () => {
   it('draws our own view and says why, for one very long line, without drawing the viewer', async () => {
     const { container, unmount } = await draw('old\n', `${'word '.repeat(LONG_DIFF_CHARACTERS / 5)}\n`);

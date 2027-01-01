@@ -1,6 +1,6 @@
 import { type MarkdownDiffProps, ReferenceSurfaceProvider } from '@ferretry/app';
 import { readConfigText } from '@ferretry/std/yaml';
-import { setYamlParser } from 'durian-markdown';
+import { setYamlParser, UNTRUSTED_LIMITS } from 'durian-markdown';
 import { diffDocuments } from 'durian-markdown/diff';
 import { renderDiff } from 'durian-markdown/diff/view';
 import './md-diff.css';
@@ -67,7 +67,7 @@ export default function MarkdownDiff({ oldText, newText, trust, mode, fallback }
   const model = useMemo(() => {
     if (long !== undefined || !ready) return undefined;
     setYamlParser(readYaml);
-    return diffDocuments(oldText ?? '', newText ?? '', diffOptions(names));
+    return diffDocuments(oldText ?? '', newText ?? '', diffOptions(names, UNTRUSTED_LIMITS));
   }, [oldText, newText, names, long, ready]);
   const drawn = useMemo(
     () => (model === undefined ? null : renderDiff(model, viewOptions({ mode, theme }, names))),

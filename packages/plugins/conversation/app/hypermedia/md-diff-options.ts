@@ -1,5 +1,4 @@
 import type { MarkdownDiffProps } from '@ferretry/app';
-import { UNTRUSTED_LIMITS } from 'durian-markdown';
 import type { DiffOptions } from 'durian-markdown/diff';
 import type { DiffViewOptions } from 'durian-markdown/diff/view';
 import { DiffLink } from './md-diff-link.tsx';
@@ -25,13 +24,17 @@ export const namesOf = (id: string): string => id.replace(/[^\w-]/gu, '');
 
 /**
  * What `diffDocuments` is given. `names` is this view's own (a `useId`): two changed files on one page must share no id, or a link to a heading of
- * the second would jump into the first (the package says it itself: "give each diff on one page its own").
+ * the second would jump into the first (the package says it itself: "give each diff on one page its own"). `untrusted` is every cap the package
+ * sets for a text nobody reviewed: the one component that may import the package's first entry hands it in (`durian-main-thread.test.ts`).
  */
-export const diffOptions = (names: string): DiffOptions => ({
+export const diffOptions = (
+  names: string,
+  untrusted: Required<NonNullable<NonNullable<DiffOptions['parse']>['limits']>>,
+): DiffOptions => ({
   limits: 'untrusted',
   parse: {
     // A file as long as the daemon gives one (1 MiB): the package's own cap is a little under it, and it would show no text at all.
-    limits: { ...UNTRUSTED_LIMITS, maxInputBytes: 1024 * 1024 },
+    limits: { ...untrusted, maxInputBytes: 1024 * 1024 },
     urlPolicy: hypermediaUrlPolicy,
     idPrefix: `dh-${names}-`,
   },
