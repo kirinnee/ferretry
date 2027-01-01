@@ -3742,7 +3742,9 @@ Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a 
   (`ferret-<id>.gitconfig` in the plugin's private folder, `0700`, the file `0600`), and its start hands Git one line,
   `include.path`, at the end of `GIT_CONFIG_PARAMETERS`. Git reads the file at every command. Ferretry writes it at a start and again
   whenever a project, a link, an account or a key (a GPG key too) changes, once after the daemon started, and once when a ferret's start is
-  through. What could not be told then is asked again after 1, 2, 5, 15 and 60 minutes, and every hour from then on. It is written whole or not at all, a link in its
+  through. What could not be told then is asked again after 1, 2, 5, 15 and 60 minutes, and every hour from then on, for
+  that ferret alone. A new ferret in a work tree outside its project's folder that starts while Git gives no answer has the person's own Git
+  until that second look, about a minute: before there were files it kept it for life. It is written whole or not at all, a link in its
   place is refused, and it holds names, addresses and paths: no key and no token.
 
   | The folder now               | A ferret that has a file                                               | One without a file            |

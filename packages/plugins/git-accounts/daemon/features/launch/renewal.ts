@@ -47,58 +47,63 @@ export function gitSettingsRenewal(deps: RenewalDeps): SettingsRenewal {
       await deps.tell(ferret, NO_ACCOUNT_NOW);
     return open;
   };
-  const look = async (only?: string): Promise<boolean> => {
-    let late = false;
+  /** The ferrets whose answer is still open: a later look asks for these alone. `everybody`: the last look at all of them went through. */
+  const open = new Set<string>();
+  let everybody = true;
+  const look = async (which: 'all' | 'open' | { readonly ferret: string }): Promise<void> => {
     try {
       const projects = await deps.projects();
-      if (projects === undefined) return false;
+      if (projects === undefined) return open.clear();
+      if (typeof which === 'string') {
+        const live = await deps.ferrets();
+        for (const ferret of open) if (!live.includes(ferret)) open.delete(ferret);
+        if (which === 'all' || !everybody) for (const ferret of live) open.add(ferret);
+        everybody = true;
+      } else open.add(which.ferret);
       // One ferret that cannot be judged keeps its file and takes nobody else with it.
-      for (const ferret of only === undefined ? await deps.ferrets() : [only])
-        late =
-          (await one(ferret, projects).catch((error: unknown) => {
+      for (const ferret of typeof which === 'string' ? [...open] : [which.ferret])
+        if (
+          !(await one(ferret, projects).catch((error: unknown) => {
             deps.log.warn('git-accounts: the Git settings of a running ferret stay as they are', {
               reason: error instanceof Error ? error.name : 'unknown',
             });
             return true;
-          })) || late;
+          }))
+        )
+          open.delete(ferret);
     } catch {
       deps.log.warn('git-accounts: the Git settings of the running ferrets stay as they are');
-      return true;
+      everybody = false;
     }
-    return late;
   };
   let tail: Promise<void> = Promise.resolve();
   let waiting: Promise<void> | undefined;
   let callOff: (() => void) | undefined;
   let times = 0;
-  const again = (): void => {
-    if (callOff !== undefined) return;
-    callOff = deps.after(AGAIN_MINUTES[Math.min(times, AGAIN_MINUTES.length - 1)] ?? 60, () => {
-      callOff = undefined;
-      times += 1;
-      void all();
-    });
-  };
-  const all = (): Promise<void> => {
-    if (waiting === undefined) {
-      waiting = tail.then(async () => {
-        waiting = undefined;
-        if (await look()) return again();
+  const inTurn = (which: Parameters<typeof look>[0], begun?: () => void): Promise<void> => {
+    tail = tail.then(async () => {
+      begun?.();
+      await look(which);
+      if (everybody && open.size === 0) {
         callOff?.();
         callOff = undefined;
         times = 0;
-      });
-      tail = waiting;
-    }
-    return waiting;
+      } else
+        callOff ??= deps.after(AGAIN_MINUTES[Math.min(times, AGAIN_MINUTES.length - 1)] ?? 60, () => {
+          callOff = undefined;
+          times += 1;
+          void inTurn('open');
+        });
+    });
+    return tail;
   };
   return {
-    all,
-    one: ferret => {
-      tail = tail.then(async () => {
-        if (await look(ferret)) again();
+    all: () => {
+      waiting ??= inTurn('all', () => {
+        waiting = undefined;
       });
-      return tail;
+      return waiting;
     },
+    one: ferret => inTurn({ ferret }),
   };
 }

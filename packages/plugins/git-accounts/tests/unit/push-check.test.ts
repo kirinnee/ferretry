@@ -14,11 +14,27 @@ import { gitEnvironment } from '../../daemon/features/launch/environment.ts';
 import { accountLaunchParts } from '../../daemon/features/launch/parts.ts';
 import type { LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { gitSshVerb } from '../../cli/git-ssh.ts';
+import { CHECKOUT_UNREAD } from '../../daemon/lib/account-for-folder.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
 import { account, gitSshCheck as check, kit, other, project, refused } from '../support/push-check-world.ts';
 
 // The cases over real git (a nickname remote reaching the helper as GitHub) are
 // tests/integration/daemon/push-check-real.test.ts.
+
+test('Git gave no answer about the folder: the refusal says so and sends nobody to the person; the next push goes', async () => {
+  const trees = fakeCheckouts([project], { '/trees/x': project.path });
+  let silent = true;
+  const ssh = check([project], {
+    workFolder: async () => '/trees/x',
+    checkout: async folder => (silent ? CHECKOUT_UNREAD : await trees(folder)),
+  });
+  const argv = ['git@github.com', "git-upload-pack 'acme/app'"];
+  expect(await ssh.check('f1', { argv })).toEqual({
+    refused: 'Refused: Ferretry could not read this folder just now, so nothing was sent. Try again in a moment.',
+  });
+  silent = false;
+  expect(await ssh.check('f1', { argv })).toHaveProperty('program');
+});
 
 describe('whole Git remote commands', () => {
   test('dot-prefixed repository names are valid, while dot path components are refused', () => {

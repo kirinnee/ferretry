@@ -1,6 +1,7 @@
 /** The settings file of one ferret: what a start hands over, and what changes for a ferret that runs. Real Git reads it in tests/integration/daemon/ferret-settings-real.test.ts. */
 import { describe, expect, test } from 'bun:test';
 import { type FerretGit, FerretSettings, type SettingsFolder } from '../../daemon/features/launch/ferret-settings.ts';
+import { accountLaunchParts } from '../../daemon/features/launch/parts.ts';
 import { gitSettingsRenewal, NO_ACCOUNT_NOW } from '../../daemon/features/launch/renewal.ts';
 import type { GitAccount } from '../../contract/index.ts';
 import { CHECKOUT_UNREAD } from '../../daemon/lib/account-for-folder.ts';
@@ -371,6 +372,57 @@ describe('the renewal over every ferret that runs', () => {
     await none.run();
     expect(none.told).toHaveLength(1);
     expect(none.timers).toEqual([]);
+  });
+  test('a ferret that starts while Git gives no answer: it has the line, so the later look gives it its account without a restart', async () => {
+    const r = rig();
+    const checkouts = fakeCheckouts([linked], { '/trees/x': '/work/app' });
+    let silent = true;
+    const deps = {
+      settings: r.settings,
+      commonDirectory: async (folder: string) => (silent ? CHECKOUT_UNREAD : await checkouts(folder)),
+      projects: async () => [linked],
+      accounts: async () => [account(1, 'ann')],
+      kit: async () => ({ socket: '/s', publicKeyFile: '/p', knownHosts: '/k', auth: false, signing: false }),
+      sshHelper: async () => '/gh/shims/git-ssh',
+    };
+    const parts = await accountLaunchParts(deps).parts({ ferret: 'f1', folder: '/trees/x' } as never);
+    expect(parts).toEqual([{ kind: 'pane-env', env: { GIT_CONFIG_PARAMETERS: LINE } }]);
+    expect(r.files.size).toBe(0);
+    const over = renewal({ ...deps, ferrets: async () => ['f1'], workFolder: async () => '/trees/x' });
+    await over.one('f1');
+    expect(over.timers).toMatchObject([{ minutes: 1 }]);
+    silent = false;
+    over.timers[0]?.look();
+    await over.run();
+    expect(r.text()).toContain('name = "ann"');
+    expect(over.told).toEqual([]);
+  });
+  test('the later look asks for the open ferret alone, and for nobody once that one is gone', async () => {
+    const asked: string[] = [];
+    let live = ['a', 'b', 'c'];
+    const r = renewal({
+      ferrets: async () => live,
+      workFolder: async ferret => {
+        asked.push(ferret);
+        return ferret === 'b' ? '/trees/gone' : '/work/app';
+      },
+      commonDirectory: async folder => (folder === '/trees/gone' ? CHECKOUT_UNREAD : '/work/app/.git'),
+      kit: async () => ({ socket: '/s', publicKeyFile: '/p', knownHosts: '/k', auth: false, signing: false }),
+    });
+    const settled = async () => {
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+    };
+    await r.run();
+    expect(asked.splice(0)).toEqual(['a', 'b', 'c']);
+    r.timers.at(-1)?.look();
+    await settled();
+    expect(asked.splice(0)).toEqual(['b']);
+    expect(r.timers.map(timer => timer.minutes)).toEqual([1, 2]);
+    live = ['a', 'c'];
+    r.timers.at(-1)?.look();
+    await settled();
+    expect(asked).toEqual([]);
+    expect(r.timers).toHaveLength(2);
   });
   test('a look that settles everything calls the next one off; one ferret can be looked at alone', async () => {
     let late = true;
