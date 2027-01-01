@@ -1,6 +1,7 @@
 import { defineState } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { widenLaunchRecord } from './launch-record.upgrade.ts';
 
 /**
  * WHAT A LAUNCH LOADED, written once when the pane has started: `state/ferrets/<ferret>/launch-record.json`.
@@ -27,12 +28,33 @@ export const LaunchRecordEntrySchema = z.strictObject({
   source: z.string().min(1).max(LAUNCH_RECORD_SOURCE_MAX).optional(),
   /** The part's size in bytes; `null` when the launch could not state it (never a made-up 0). */
   bytes: z.number().int().nonnegative().nullable(),
+  /** A fingerprint of one of FERRETRY'S OWN rules, never of a person's words: enough to tell that they were changed. Absent on a launch from before it was kept. */
+  digest: z.string().min(1).max(20).optional(),
 });
 export type LaunchRecordEntry = z.infer<typeof LaunchRecordEntrySchema>;
 
 export const LaunchRecordSchema = z.strictObject({
   at: InstantSchema,
   entries: z.array(LaunchRecordEntrySchema).max(LAUNCH_RECORD_MAX_ENTRIES),
+  /**
+   * The line that tells a running ferret some of Ferretry's rules are others now: for which words it was left, and whether the ferret has `read` them
+   * (`fy instructions --text changed`). The next change then starts from these. A launch writes the record anew, without it.
+   */
+  told: z
+    .strictObject({
+      note: z.string().max(20),
+      sections: z
+        .array(
+          z.strictObject({
+            name: z.string().min(1).max(LAUNCH_RECORD_NAME_MAX),
+            bytes: z.number().int().nonnegative(),
+            digest: z.string().min(1).max(20),
+          }),
+        )
+        .max(LAUNCH_RECORD_MAX_ENTRIES),
+      read: z.boolean(),
+    })
+    .optional(),
 });
 export type LaunchRecord = z.infer<typeof LaunchRecordSchema>;
 
@@ -40,9 +62,10 @@ export const FerretLaunchRecordFiles = defineState({
   name: 'launch-record',
   path: '*/launch-record.json',
   store: 'json',
-  format: 1,
+  format: 2,
+  upgrade: { from: 1, run: widenLaunchRecord },
   schema: LaunchRecordSchema,
-  maxBytes: 128 * 1024, // 200 entries of at most ~420 bytes
+  maxBytes: 128 * 1024, // 200 entries of at most ~450 bytes
   mode: 0o600,
   onDamaged: {
     narrower: 'a damaged launch-record.json reads as no launch record, so the Context view says there is none',
