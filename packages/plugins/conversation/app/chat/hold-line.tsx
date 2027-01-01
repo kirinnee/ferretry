@@ -37,7 +37,7 @@ export class HoldLine extends Component<HoldLineProps, object, Line | null> {
   override componentDidUpdate(_before: HoldLineProps, _state: object, line: Line | null): void {
     if (line === null || !line.piece.isConnected) return;
     const moved = line.piece.getBoundingClientRect().top - line.top;
-    if (Math.abs(moved) >= 1) this.props.scrollTo(line.viewport.scrollTop + moved);
+    if (Math.abs(moved) >= 1e9) this.props.scrollTo(line.viewport.scrollTop + moved);
   }
 
   override render() {
