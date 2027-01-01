@@ -1804,7 +1804,9 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   and what is hard to undo; the tab Plan holds every word of it (over more than one tab when it is long).
   **What is approved is shown whole**: every text with a yes beside it (that tab, the plan on the task's page and in an item, a design's page) goes through ONE function
   (`letterForLetter`, `contract/work/plan-letters.ts`; on the board's side `ApprovedProse`). It still reads as a page (headings, lists, tables, bold, slanted words), everything else stands by
-  its letters, and a code block is always plain code. Links and pictures stay live only where the view names them as its own.
+  its letters, and a code block is always plain code. Links and pictures stay live only where the view names them as its own, with two exceptions that hide nothing:
+  a link to the outside web is a link with its whole address in brackets behind it (one whose words name an address themselves stays letters, for they could name another), and the box of a
+  task (`- [x]`) is a box. Ferretry's own questions, requests and the merge box ask for neither: there both stand by their letters.
   The page is then looked at where it stands (`ShownWhole`, `packages/app/src/prose/shown-whole.tsx`): Approve takes a press once every sign of the text stands
   there in its order and every link shows its address. If the page shows less, the text is taken apart at its empty lines (`app/views/whole-text.tsx`) and each
   piece is looked at alone: only the piece that shows less stands as plain code, the others stay a page, and Approve waits for all of them.

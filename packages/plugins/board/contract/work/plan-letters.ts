@@ -22,8 +22,17 @@ interface StaysLive {
   readonly link?: (address: string) => boolean;
   /** `![words](address)` */
   readonly picture?: (address: string) => boolean;
+  /**
+   * A link to the outside web is a link, with its whole address behind it, and the box of a task (`- [x]`) is a box: every letter but the brackets
+   * still stands there. A link whose words name an address themselves stays letters: they could name another one.
+   */
+  readonly beside?: boolean;
 }
 const NOTHING: StaysLive = {};
+
+/** An outside link. Its address ends where every reader ends it, as a bare one does. */
+const OUTSIDE = /\[([^[\]]+)\]\((https?:\/\/(?:[^\s()<>"'\\`|&]|&(?!#?[\p{L}\p{N}]+;))+)\)/uy;
+const NAMES_AN_ADDRESS = /:\/\/|www\.|@/iu;
 
 const LINK = /(!?)\[([^[\]]*)\]\(([^\s()<>"'\\&]+)\)/gu;
 // Bold, and slanted words, that stand as words of their own. In a path like "src/**/tests/**" the stars are characters of the path, and in "snake_case" or
@@ -63,6 +72,20 @@ const addressAt = (text: string): string => {
   return /:\/\/./u.test(closed) ? closed : '';
 };
 
+interface Drawn {
+  readonly end: number;
+  readonly kept: string;
+}
+/** The outside link at `at`, with its address behind it. */
+const outsideLink = (text: string, at: number): Drawn | undefined => {
+  OUTSIDE.lastIndex = at;
+  const [all, words = '', address = ''] = OUTSIDE.exec(text) ?? [];
+  if (all === undefined || words.trim() === '') return undefined;
+  if (words === address) return { end: at + all.length, kept: `<${address}>` };
+  return NAMES_AN_ADDRESS.test(words)
+    ? undefined
+    : { end: at + all.length, kept: `[${escaped(words)}](${address}) (<${address}>)` };
+};
 /** Only the marks that may stand before the words of a line. */
 const AT_THE_FRONT = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*$/u;
 
@@ -72,7 +95,7 @@ const AT_THE_FRONT = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*$/u;
  *    anybody looks for spans. Not one of three marks at the front of a line either: it would open a block for one reader and not for another.
  *  - AN ADDRESS stands between `<` and `>`, so it says where it ends. A bare one runs on to the next space and takes every sign behind it along.
  */
-const outsideCode = (text: string, draw: (words: string) => string): string => {
+const outsideCode = (text: string, draw: (words: string) => string, live: StaysLive = NOTHING): string => {
   const ends = new Map<number, number[]>();
   for (const { 0: run, index } of [...text.matchAll(/`+/gu)].reverse()) {
     const places = ends.get(run.length);
@@ -80,7 +103,7 @@ const outsideCode = (text: string, draw: (words: string) => string): string => {
     else places.push(index);
   }
   const spent = new Set<number>();
-  const marks = /`+|(?:https?|ftp):\/\//giu;
+  const marks = /`+|(?:https?|ftp):\/\/|\[/giu;
   let out = '';
   let from = 0;
   for (let mark = marks.exec(text); mark !== null; mark = marks.exec(text)) {
@@ -98,6 +121,13 @@ const outsideCode = (text: string, draw: (words: string) => string): string => {
         spent.add(end - mark[0].length);
         continue;
       }
+    } else if (mark[0] === '[') {
+      // Behind a backslash, or as a picture, it is letters.
+      if (/[\\!]/u.test(text.charAt(at - 1))) continue;
+      const part = live.beside === true ? outsideLink(text, at) : undefined;
+      if (part === undefined) continue;
+      end = part.end;
+      kept = part.kept;
     } else {
       const address = addressAt(text.slice(at));
       if (address === '') continue;
@@ -161,8 +191,12 @@ const hashesKept = (line: string): string => {
 
 /** One line outside a code block: its list mark, its bold and its slanted words stay Markdown, every other character is shown. */
 const proseLine = (line: string, live: StaysLive): string => {
-  const [, lead = '', rest = ''] = /^(\s*(?:[-*+]\s+)?)(.*)$/su.exec(everySignSeen(line)) ?? [];
-  const words = outsideCode(rest, withLinks(live));
+  const seen = everySignSeen(line);
+  const [, lead = '', rest = ''] =
+    (live.beside === true ? /^(\s*[-*+][ \t]+\[[ xX]\] (?=[^ \t]))(.*)$/su.exec(seen) : null) ??
+    /^(\s*(?:[-*+]\s+)?)(.*)$/su.exec(seen) ??
+    [];
+  const words = outsideCode(rest, withLinks(live), live);
   if (lead.trim() !== '') return hashesKept(lead + words);
   return hashesKept(
     lead +

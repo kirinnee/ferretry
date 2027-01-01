@@ -125,7 +125,8 @@ export const pageParts = <P extends Named = DesignPicture>(
   pictures: readonly P[] | undefined,
 ): readonly PagePart<P>[] => {
   const raw = markdown.split(/\r\n|\r|\n/u);
-  const written = writtenLines(markdown, live);
+  const written = writtenLines(markdown, { ...live, beside: true });
+  const letters = writtenLines(markdown, live);
   const named = new Map((pictures ?? []).map(picture => [picture.path, picture]));
   const parts: PagePart<P>[] = [];
   let text: WrittenLine[] = [];
@@ -148,7 +149,9 @@ export const pageParts = <P extends Named = DesignPicture>(
     parts.push({
       kind: 'drawing',
       block: everySignSeen(block),
-      source: [...above, ...written.slice(from, upto + 1)].map(each => each.text).join('\n'),
+      source: [...above.map(each => letters[written.indexOf(each)] ?? each), ...letters.slice(from, upto + 1)]
+        .map(each => each.text)
+        .join('\n'),
       plain: raw.slice(first.at, last.at + 1).join('\n'),
       lines: last.at - first.at - 1,
     });

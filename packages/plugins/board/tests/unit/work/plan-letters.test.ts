@@ -5,6 +5,47 @@ import { letterForLetter } from '../../../contract/index.ts';
 
 const lines = (...each: string[]): string => each.join('\n');
 
+describe('a text that is approved, in a view that shows links and task boxes', () => {
+  const beside = (text: string): string => letterForLetter(text, { beside: true });
+
+  it('has an outside link with its whole address behind it, and letters in every doubt', () => {
+    expect(beside('See [the *bed*](https://garden.example/a?b=1&c=2), or [x](http://b.example).')).toBe(
+      'See [the \\*bed\\*](https://garden.example/a?b=1&c=2) (<https://garden.example/a?b=1&c=2>), or [x](http://b.example) (<http://b.example>).',
+    );
+    expect(beside('[https://a.example/x](https://a.example/x)')).toBe('<https://a.example/x>');
+    for (const text of [
+      // Its words name an address themselves: it could be another one.
+      '[https://a.example](https://b.example)',
+      '[www.a.example](https://b.example)',
+      // Not surely one address of the outside web.
+      '[a](b.md)',
+      '[a](#b)',
+      '[a](javascript:b)',
+      '[a](https://b.example "and dig")',
+      '![a](https://b.example)',
+      '\\[a](https://b.example)',
+      '[ ](https://b.example)',
+    ])
+      expect(beside(text), text).toBe(letterForLetter(text));
+    expect(beside('`[a](https://b.example)`')).toBe('`[a](https://b.example)`');
+  });
+
+  it('has the box of a task as a box', () => {
+    expect(beside('- [ ] dig [1]\n  - [x] rake\n* [X] sow')).toBe('- [ ] dig \\[1]\n  - [x] rake\n* [X] sow');
+    for (const text of ['- [ ]', '- [y] a', '[x] a', '1. [x] a'])
+      expect(beside(text), text).toBe(letterForLetter(text));
+  });
+
+  it('has neither where nobody asked for it', () => {
+    for (const text of ['[a](https://b.example)', '- [x] a']) expect(letterForLetter(text)).toContain('\\');
+  });
+
+  it('is read at once, however many signs begin a part that never ends', () => {
+    for (const sign of ['[', '[a](https://'])
+      expect(letterForLetter(sign.repeat(20_000), { beside: true }).length).toBeGreaterThan(20_000);
+  });
+});
+
 describe('a text that is approved, letter for letter', () => {
   it('keeps headings, lists, quotes, bold, code and an ordinary table as they are', () => {
     const page = lines(

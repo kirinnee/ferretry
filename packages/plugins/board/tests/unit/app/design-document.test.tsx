@@ -497,7 +497,8 @@ describe('a task’s design', () => {
     for (const each of [
       '<!-- and the leeks -->',
       '[note]: https://example.com/n "and the beans"',
-      '[this](https://example.com/peas)',
+      // A link to the outside, with its address behind it.
+      'Read this (https://example.com/peas).',
       '![bed](https://example.com/bed.png) and ![shed](pictures/shed.png)',
       '[Rain](rain.md "and delete the peas")',
       '[Rain](rain.md#and-dig-up-the-roses)',

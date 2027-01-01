@@ -274,7 +274,7 @@ export function WorkDocument({
     () =>
       shown?.markdown === undefined || shown.approved !== true
         ? shown?.markdown
-        : letterForLetter(shown.markdown, { link: live.written }),
+        : letterForLetter(shown.markdown, { link: live.written, beside: true }),
     [shown?.markdown, shown?.approved, live],
   );
   const docKey = `task:${task}:${open ?? ''}:${String(version ?? 0)}`;

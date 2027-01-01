@@ -210,9 +210,63 @@ describe('a text with a yes beside it, looked at where it stands', () => {
     expect(await as('```\n[the rain](rain.md)\n```', <pre>the rain</pre>, live)).toBe('code');
   });
 
+  it('lets an outside link hide its address only when the same one stands right behind it', async () => {
+    const live: LiveOnPage = { beside: true };
+    const written = 'See [the **bed**](https://a.example/x) (<https://a.example/x>).';
+    const drawn = (first: string, second = first, between = ' (') => (
+      <p>
+        See <a href={first}>the bed</a>
+        {between}
+        <a href={second}>{second}</a>).
+      </p>
+    );
+    const as = async (text: string, page: ReactNode, may?: LiveOnPage): Promise<string | undefined> => {
+      await view?.unmount();
+      return (await look(text, page, may)).as();
+    };
+    const good = 'https://a.example/x';
+    expect(await as(written, drawn(good), live)).toBe('page');
+    expect(await as(written, drawn(good))).toBe('code');
+    // It leads elsewhere, the address says another one, or words stand between the two.
+    expect(await as(written, drawn('https://b.example', good), live)).toBe('code');
+    expect(await as(written, drawn('https://b.example'), live)).toBe('code');
+    expect(await as(written, drawn(good, good, ' (never '), live)).toBe('code');
+    // The page shows the link and leaves the address out.
+    expect(
+      await as(
+        written,
+        <p>
+          See <a href={good}>the bed</a>.
+        </p>,
+        live,
+      ),
+    ).toBe('code');
+  });
+
+  it('takes the box of a task for its sign, ticked or not', async () => {
+    const live: LiveOnPage = { beside: true };
+    const drawn = (ticked: boolean) => (
+      <ul>
+        <li>
+          <input checked={ticked} readOnly type="checkbox" /> dig
+        </li>
+      </ul>
+    );
+    for (const [written, page, as] of [
+      ['- [x] dig', drawn(true), 'page'],
+      ['- [ ] dig', drawn(false), 'page'],
+      ['- [ ] dig', drawn(true), 'code'],
+      ['- [x] dig', <p key="none">dig</p>, 'code'],
+    ] as const) {
+      expect((await look(written, page, live)).as(), written).toBe(as);
+      await view?.unmount();
+    }
+  });
+
   it('reads a long line of opened links at once', () => {
     const line = '[a'.repeat(50_000);
     expect(signsOf(line, { written: () => true })).toBe(line);
+    expect(signsOf(line, { beside: true })).toBe(line);
   });
 
   it('counts no word that is out of sight, none of a button, and leaves out the meaning of a term', async () => {

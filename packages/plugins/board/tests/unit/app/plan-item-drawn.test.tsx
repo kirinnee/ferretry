@@ -120,8 +120,9 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     await interact(() => words?.removeAttribute('data-fy-hm-pending'));
     await stoodStill();
     expect(yes()?.disabled).toBe(false);
+    // A link to the outside stands with its address behind it.
     for (const each of [HIDDEN, ...EATEN, ':::llm and the leek :::', 'and the plums', '2 | and the kale'])
-      expect(read()).toContain(each);
+      expect(read()).toContain(each.replace('[words](', 'words ('));
     expect([...drawn.container.querySelectorAll('h1, h2, h3, h4')].map(each => each.textContent)).toContain('Steps');
     expect(drawn.container.querySelector('table')).not.toBeNull();
     // The list of tiers is drawn, and its source is a press away while the yes waits too.

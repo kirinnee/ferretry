@@ -5,12 +5,13 @@
  */
 import { type LiveOnPage, type ProseTerm, ShownWhole, WorkProse } from '@ferretry/app';
 import { everySignSeen } from '@ferretry/std';
-import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { textPieces } from '../../contract/index.ts';
 
 type Told = (whole: boolean) => void;
 
-const NOTHING_LIVE: LiveOnPage = {};
+/** What every approved text draws with nothing hidden: an outside link with its address behind it, and the box of a task. */
+export const BESIDE: LiveOnPage = { beside: true };
 
 interface Drawn {
   readonly live?: LiveOnPage | undefined;
@@ -19,7 +20,7 @@ interface Drawn {
   readonly onShown?: Told | undefined;
 }
 
-function Piece({
+const Piece = memo(function Piece({
   written,
   plain,
   at,
@@ -35,12 +36,7 @@ function Piece({
 }): ReactNode {
   const key = `${docKey}~${String(at)}`;
   return (
-    <ShownWhole
-      live={live ?? NOTHING_LIVE}
-      onShown={whole => tell(at, whole)}
-      plain={everySignSeen(plain)}
-      written={written}
-    >
+    <ShownWhole live={live ?? BESIDE} onShown={whole => tell(at, whole)} plain={everySignSeen(plain)} written={written}>
       <WorkProse
         by="ferret"
         className="fy-seg"
@@ -51,11 +47,11 @@ function Piece({
       />
     </ShownWhole>
   );
-}
+});
 
 function Pieces({ text, live, docKey, terms, onShown }: Drawn & { readonly text: string }): ReactNode {
   const pieces = useMemo(
-    () => textPieces(text, live?.written === undefined ? {} : { link: live.written }),
+    () => textPieces(text, { beside: true, ...(live?.written === undefined ? {} : { link: live.written }) }),
     [text, live?.written],
   );
   const [standing, setStanding] = useState<ReadonlySet<number>>(new Set());
@@ -91,7 +87,7 @@ function Pieces({ text, live, docKey, terms, onShown }: Drawn & { readonly text:
   ));
 }
 
-/** `plain` is the text as its author wrote it, `written` the same as it goes to the page, `children` the page drawn of it. */
+/** `plain` is the text as its author wrote it, `written` the same as it goes to the page (`beside` of `letterForLetter`), `children` the page drawn of it. */
 export function WholeText({
   plain,
   written,
@@ -101,11 +97,12 @@ export function WholeText({
   onShown,
   children,
 }: Drawn & { readonly plain: string; readonly written: string; readonly children: ReactNode }): ReactNode {
+  const shown = useMemo(() => ({ ...live, ...BESIDE }), [live]);
   return (
     <ShownWhole
-      live={live ?? NOTHING_LIVE}
+      live={shown}
       onShown={onShown}
-      pieces={<Pieces docKey={docKey} key={written} live={live} onShown={onShown} terms={terms} text={plain} />}
+      pieces={<Pieces docKey={docKey} key={written} live={shown} onShown={onShown} terms={terms} text={plain} />}
       plain={everySignSeen(plain)}
       written={written}
     >
