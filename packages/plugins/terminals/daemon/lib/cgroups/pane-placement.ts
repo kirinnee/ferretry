@@ -9,7 +9,7 @@ import { adoptIntoScope, attachToScopeCommand } from './tmux-server.ts';
  * wrapper (`systemd-run --scope --slice=<the ferret's slice>`) puts the pane into the ferret's group too, and which of the two
  * movers is later wins: about 1 pane in 100 on a busy computer ended in tmux's scope, outside the ferret's memory cap, CPU
  * share and own kill, and nothing said so. The wrapper cannot know whether the tmux in use does this, so the START looks
- * (the runner has the pane's pid and the scope it asked for): right away and again about a second and a half later, and a pane
+ * (the runner has the pane's pid and the scope it asked for): right away, about a second and a half later and ten seconds after that, and a pane
  * that is not in its scope is moved back with the user manager's own call, then looked at again. An accepted call proves
  * nothing: only the pane's cgroup file does.
  *
@@ -29,6 +29,8 @@ import { adoptIntoScope, attachToScopeCommand } from './tmux-server.ts';
 
 /** The wait between the two looks: tmux's own scope came 1.1 ms later in the one stray measured; a busy computer is slower. */
 export const SECOND_LOOK_MS = 1_500;
+/** And once more after a longer wait: on a full computer the user manager comes to tmux's request seconds after it took it, and the pane leaves then. */
+export const THIRD_LOOK_MS = 10_000;
 /** Nobody waits for this look, so a move the manager answers late (a busy computer) is still waited for: 10 s. */
 const SETTLE_LOOKS = 200;
 const SETTLE_MS = 50;
@@ -94,7 +96,7 @@ export interface LeftOutside {
 }
 
 export type PaneOutcome =
-  /** In its own scope at both looks. */
+  /** In its own scope at every look. */
   | { readonly kind: 'ours' }
   /** Put back: the scope the pane now runs in, which is the one a stop must read. From here on the answer is ALWAYS this one; `left` is one line about a child that stayed behind. */
   | { readonly kind: 'moved'; readonly scope: string; readonly left?: LeftOutside }
@@ -133,19 +135,22 @@ export class PanePlacementGuard {
     if (reached === 'still') return { kind: 'not-known', reason: STILL_STARTING };
     const first = await this.#where(look);
     if (first === 'gone') return { kind: 'ended' };
-    await this.ports.pause(SECOND_LOOK_MS);
-    // The program is read once more: a pane that is tmux, env or systemd-run AGAIN is never moved, it is waited for (the same 60 s).
-    const again = await this.#harnessRuns(look.pid, waited, bound);
-    if (again === 'ended') return { kind: 'ended' };
-    if (again === 'still') return { kind: 'not-known', reason: STILL_STARTING };
-    const second = await this.#where(look);
-    if (second === 'gone') return { kind: 'ended' };
-    if (second === 'ours') return { kind: 'ours' };
-    if ('unreadable' in second) return { kind: 'not-known', reason: second.unreadable };
-    const group = second.other.split('/').pop() ?? '';
-    if (!TMUX_SCOPE.test(group))
-      return { kind: 'not-known', reason: `the pane stands in ${group}, which is not tmux's; it was left there` };
-    return await this.#putBack(look, second.other, bound);
+    for (const wait of [SECOND_LOOK_MS, THIRD_LOOK_MS]) {
+      await this.ports.pause(wait);
+      // The program is read once more: a pane that is tmux, env or systemd-run AGAIN is never moved, it is waited for (the same 60 s).
+      const again = await this.#harnessRuns(look.pid, waited, bound);
+      if (again === 'ended') return { kind: 'ended' };
+      if (again === 'still') return { kind: 'not-known', reason: STILL_STARTING };
+      const now = await this.#where(look);
+      if (now === 'gone') return { kind: 'ended' };
+      if (now === 'ours') continue;
+      if ('unreadable' in now) return { kind: 'not-known', reason: now.unreadable };
+      const group = now.other.split('/').pop() ?? '';
+      if (!TMUX_SCOPE.test(group))
+        return { kind: 'not-known', reason: `the pane stands in ${group}, which is not tmux's; it was left there` };
+      return await this.#putBack(look, now.other, bound);
+    }
+    return { kind: 'ours' };
   }
 
   /** Waits while the pane has not started its harness yet (still tmux, env or systemd-run); `waited` is the one 60 s the whole look may spend. */
@@ -421,7 +426,7 @@ export function strayPaneSentence(name: string, reason: string): string {
 export type GuardPane = (ferret: string, pid: number, command: readonly string[]) => Promise<string | undefined>;
 
 /**
- * Called by a start AFTER the pane exists: the start does not wait for the look (it takes a second and a half), and a pane
+ * Called by a start AFTER the pane exists: the start does not wait for the looks (the last is some twelve seconds later), and a pane
  * that was moved has a NEW scope that a stop must read, so it is handed to `record`. Never throws, never refuses a start.
  */
 export function followPane(

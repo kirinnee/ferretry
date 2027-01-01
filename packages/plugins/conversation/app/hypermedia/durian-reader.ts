@@ -12,11 +12,15 @@ import { type ReadRequest, isWorkerMessage, type WorkerMessage } from './durian-
  * shown as the plain text it is, with a note that says so.
  *
  * WHAT IT KEEPS.
- *  - ONE WORKER, ONE PARSE AT A TIME. The budget is the time a parse takes, not the time it waited, and a killed parse never
- *    takes a neighbour with it: the next ask starts a new worker. The worker says `ready` first, so loading its code is not
+ *  - ONE WORKER, ONE PARSE AT A TIME, AND NO TEXT WAITS LONG FOR A SLOW ONE: a parse that runs longer than {@link PATIENCE_MS} while others
+ *    wait keeps its worker for itself, and a new one reads them; beside {@link MOST_ASIDE} such it is ended, once, and read after them. The budget is the
+ *    time a parse takes, not the time it waited, and a killed parse never takes a neighbour with it. The worker says `ready` first, so loading its code is not
  *    counted against the first message.
+ *  - ONE SLOW MOMENT IS NOT KEPT. An honest text may take many times its usual time on a busy machine, so the first time it is read once more by itself as soon as
+ *    nothing waits, and stands without a note until then; only a second time is kept. A text that waited for a worker that did not come is read
+ *    when one does, or when it is opened again.
  *  - A BOUNDED CACHE OF OUTCOMES, by the message's own text (never a hash: a collision would draw one message as another),
- *    for a reader that has finished AND for one that was killed, so a message that was too slow is not parsed again every time
+ *    for a reader that has finished AND for one that was killed twice, so a message that never ends is not parsed again every time
  *    the chat opens or scrolls. It is bounded by weight, so a few huge messages cannot hold the page's memory.
  *  - ONE ASK PER MESSAGE ON SCREEN, THE LATEST. A message that is still streaming changes many times a second; each change
  *    replaces the one waiting for it (nothing queues behind itself), and a streaming message is asked for at most once per
@@ -29,11 +33,14 @@ import { type ReadRequest, isWorkerMessage, type WorkerMessage } from './durian-
 
 /**
  * How long a parse may run, from the moment the worker is asked, before the worker is terminated. The page's main thread is free
- * the whole time (the parse is in the worker), so the budget is not a frame budget: it is how long a reader may be left on the
- * plain text of one message. 150 ms turned honest messages of ~140 KB into plain text on a laptop and would turn far smaller
- * ones on a phone; 500 ms leaves those alone and still ends a parse that does not return in about half a second.
+ * the whole time (the parse is in the worker) and no other text waits for it ({@link PATIENCE_MS}), so this is only how long a text may stay
+ * undrawn before the page says that it will not be drawn. Honest texts take far less: one with four parts 42 ms, and 564 ms where other work left Chrome a sixth of its speed.
  */
-export const PARSE_BUDGET_MS = 500;
+export const PARSE_BUDGET_MS = 5_000;
+/** How long a parse may keep the texts behind it waiting. */
+export const PATIENCE_MS = 1_500;
+/** How many parses may run beside the one that reads the texts in turn. */
+const MOST_ASIDE = 2;
 /** How long a worker may take to say it is loaded before it is given up on (a cold start on a phone over a slow link is seconds). */
 export const STARTUP_BUDGET_MS = 8_000;
 /** The least time between two asks for the same streaming message. */
@@ -136,6 +143,8 @@ export interface Slot {
         readonly order: number;
         readonly file: string | undefined;
         readonly words: string;
+        /** It had to make room, or was too slow: this time it runs to its end. */
+        readonly again?: true;
       }
     | undefined;
   /** The last document this message drew, kept while its next one is awaited. */
@@ -166,7 +175,22 @@ interface Running {
   readonly arriving: boolean;
   readonly file: string | undefined;
   readonly words: string;
+  readonly worker: WorkerLike;
   readonly timer: unknown;
+  readonly patience: unknown;
+  readonly again: boolean;
+  /** It has run longer than the texts behind it wait. */
+  late: boolean;
+}
+
+/** A text on screen that is read by itself as soon as nothing waits. */
+interface Later {
+  readonly slot: Slot;
+  readonly source: string;
+  readonly file: string | undefined;
+  readonly words: string;
+  /** No worker could be had: it does not ask for one, it waits until there is one. */
+  readonly needsWorker: boolean;
 }
 
 /**
@@ -209,12 +233,18 @@ export interface DurianReader {
 export function createDurianReader(deps: ReaderDeps): DurianReader {
   const timers = deps.timers ?? SYSTEM_TIMERS;
   const parseBudget = deps.parseBudgetMs ?? PARSE_BUDGET_MS;
+  const patience = Math.min(PATIENCE_MS, parseBudget);
   const startupBudget = deps.startupBudgetMs ?? STARTUP_BUDGET_MS;
   const streamInterval = deps.streamIntervalMs ?? STREAM_INTERVAL_MS;
   const capacity = deps.cacheWeight ?? CACHE_WEIGHT;
   const settled = [new WeightedLru(capacity / 2), new WeightedLru(capacity / 2)] as const;
+  /** What a text is for now and is not kept as: too slow once, or no worker. A text in here is read again. */
+  const passing = new WeightedLru(capacity / 8);
   const listeners = new Set<() => void>();
   const waiting: Slot[] = [];
+  let later: readonly Later[] = [];
+  /** The slow parses, each with the worker it keeps. */
+  const aside = new Set<Running>();
   let worker: WorkerLike | undefined;
   let ready = false;
   let starting = false;
@@ -301,6 +331,22 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     if (arriving || drawn.source === source) return drawn;
     return drawn.source !== '' && source.startsWith(drawn.source) ? drawn : undefined;
   };
+  const wasSlow = (key: string): boolean => {
+    const known = passing.get(key);
+    return known?.kind === 'plain' && known.reason === 'slow';
+  };
+  const withoutWorker = (key: string): Reading | undefined => (wasSlow(key) ? undefined : passing.get(key));
+  /** The text is read when nothing waits. A streaming one is not: it is asked for again with its next words. */
+  const postpone = (
+    slot: Slot,
+    source: string,
+    arriving: boolean,
+    file: string | undefined,
+    words: string,
+    needsWorker: boolean,
+  ): void => {
+    if (!arriving && slot.asked === source) later = [...later, { slot, source, file, words, needsWorker }];
+  };
   const keep = (
     slot: Slot,
     order: number,
@@ -310,11 +356,25 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     file: string | undefined,
     words: string,
   ): void => {
-    settled[arriving ? 1 : 0].set(cacheKey(source, file !== undefined, listOf(words)), reading);
-    draw(slot, order, source, arriving, reading, file);
+    const key = cacheKey(source, file !== undefined, listOf(words));
+    const reason = reading.kind === 'plain' ? reading.reason : undefined;
+    const first = reason === 'slow' && !wasSlow(key);
+    if (first || reason === 'unavailable') {
+      passing.set(key, reading);
+      postpone(slot, source, arriving, file, words, !first);
+    } else settled[arriving ? 1 : 0].set(key, reading);
+    // Too slow once: it is still being read.
+    if (!first) draw(slot, order, source, arriving, reading, file);
   };
 
-  /** Ends the worker, whatever it was doing. */
+  /** Ends a worker, whatever it was doing: the only thing that can stop a parse that is still running. */
+  const end = (gone: WorkerLike): void => {
+    gone.onmessage = null;
+    gone.onerror = null;
+    gone.onmessageerror = null;
+    gone.terminate();
+  };
+  /** Ends the worker that reads the texts in turn. */
   const dropWorker = (): void => {
     const gone = worker;
     worker = undefined;
@@ -322,22 +382,21 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     starting = false;
     if (startupTimer !== undefined) timers.clear(startupTimer);
     startupTimer = undefined;
-    if (gone !== undefined) {
-      gone.onmessage = null;
-      gone.onerror = null;
-      gone.onmessageerror = null;
-      gone.terminate();
-    }
+    if (gone !== undefined) end(gone);
   };
 
-  /** The running parse is over with this outcome. */
-  const finish = (reading: Reading): void => {
-    const done = running;
-    running = undefined;
-    if (done === undefined) return;
+  /** A parse is over with this outcome. Its worker goes on with the next text, unless it was kept for this one or is `broken`. */
+  const finish = (done: Running, reading: Reading, broken = false): void => {
     timers.clear(done.timer);
+    timers.clear(done.patience);
+    if (aside.delete(done)) end(done.worker);
+    else {
+      running = undefined;
+      if (broken) dropWorker();
+    }
     keep(done.slot, done.order, done.source, done.arriving, reading, done.file, done.words);
     notify();
+    pump();
   };
 
   /** No worker can be had: everything waiting is plain text, and the next ask tries again. */
@@ -351,7 +410,10 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     notify();
   };
 
-  const onMessage = (message: WorkerMessage): void => {
+  const parseOf = (from: WorkerLike): Running | undefined =>
+    from === worker ? running : [...aside].find(each => each.worker === from);
+
+  const onMessage = (from: WorkerLike, message: WorkerMessage): void => {
     if (message.kind === 'ready') {
       if (startupTimer !== undefined) timers.clear(startupTimer);
       startupTimer = undefined;
@@ -360,17 +422,14 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
       pump();
       return;
     }
-    const current = running;
+    const current = parseOf(from);
     if (current === undefined || current.id !== message.id) return;
-    if (message.kind === 'read')
-      finish({
-        kind: 'rich',
-        read: { doc: message.doc, drawable: new Map(message.drawable) },
-        source: current.source,
-        prefix: idPrefixOf(current.source),
-      });
-    else finish(plain(message.kind === 'text' ? 'text' : 'failed'));
-    pump();
+    finish(
+      current,
+      message.kind === 'read'
+        ? { kind: 'rich', read: { doc: message.doc }, source: current.source, prefix: idPrefixOf(current.source) }
+        : plain(message.kind === 'text' ? 'text' : 'failed'),
+    );
   };
 
   const start = (): void => {
@@ -384,15 +443,12 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
         }
         worker = spawned;
         spawned.onmessage = event => {
-          if (isWorkerMessage(event.data)) onMessage(event.data);
+          if (isWorkerMessage(event.data)) onMessage(spawned, event.data);
         };
         const crashed = (): void => {
-          if (running === undefined) unavailable();
-          else {
-            dropWorker();
-            finish(plain('failed'));
-            pump();
-          }
+          const current = parseOf(spawned);
+          if (current === undefined) unavailable();
+          else finish(current, plain('failed'), true);
         };
         spawned.onerror = crashed;
         spawned.onmessageerror = crashed;
@@ -403,25 +459,71 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     );
   };
 
-  /** Sends the next waiting ask, starting the worker first if there is none. */
-  function pump(): void {
-    if (running !== undefined || starting) return;
-    let next: Slot | undefined;
-    for (next = waiting.shift(); next !== undefined; next = waiting.shift()) {
-      const job = next.job;
+  /** Whether this text is being read beside the others: its answer is kept, so nobody asks for it a second time. */
+  const isAside = (job: NonNullable<Slot['job']>): boolean =>
+    [...aside].some(
+      each =>
+        each.source === job.source &&
+        each.arriving === job.arriving &&
+        each.words === job.words &&
+        (each.file === undefined) === (job.file === undefined),
+    );
+
+  /** The next waiting ask that has to be read. One that another slot's parse has answered meanwhile is drawn from the cache, as `want` does. */
+  const nextWaiting = (): Slot | undefined => {
+    for (const slot of [...waiting]) {
+      const job = slot.job;
+      if (job !== undefined && isAside(job)) continue;
+      waiting.splice(waiting.indexOf(slot), 1);
       const known = job === undefined ? undefined : cached(job.source, job.arriving, job.file !== undefined, job.words);
-      if (job !== undefined && known === undefined) break;
-      // An ask another slot's parse has answered meanwhile is drawn from the cache now, as `want` does: the slot's next held draw is this one.
-      if (job !== undefined && known !== undefined) draw(next, job.order, job.source, job.arriving, known, job.file);
-      next.job = undefined;
+      if (job !== undefined && known === undefined) return slot;
+      // The slot's next held draw is this one.
+      if (job !== undefined && known !== undefined) draw(slot, job.order, job.source, job.arriving, known, job.file);
+      slot.job = undefined;
     }
-    if (next === undefined || next.job === undefined) return;
+    return undefined;
+  };
+
+  /** When nothing waits, a text that stands plain for now is asked for once more, if it is still the one on screen. */
+  const nextLater = (): Slot | undefined => {
+    const next = later.find(each => ready || !each.needsWorker);
+    if (next === undefined) return undefined;
+    later = later.filter(each => each !== next);
+    const { slot, source, file, words } = next;
+    if (slot.asked !== source || slot.job !== undefined) return nextLater();
+    slot.job = { source, arriving: false, order: ++slot.asks, file, words, again: true };
+    waiting.push(slot);
+    return nextWaiting() ?? nextLater();
+  };
+
+  /** Sends the next ask, starting the worker first if there is none. */
+  function pump(): void {
+    if (starting) return;
+    if (running !== undefined) {
+      const others = waiting.some(({ job }) => job !== undefined && job.source !== running?.source);
+      const room = aside.size < MOST_ASIDE;
+      if (!running.late || !others || (!room && running.again)) return;
+      const slow = running;
+      running = undefined;
+      if (room) {
+        // It keeps its worker, and the others get one of their own.
+        aside.add(slow);
+        worker = undefined;
+        ready = false;
+      } else {
+        timers.clear(slow.timer);
+        dropWorker();
+        postpone(slow.slot, slow.source, slow.arriving, slow.file, slow.words, false);
+      }
+    }
+    const next = nextWaiting() ?? nextLater();
+    if (next?.job === undefined) return;
     if (worker === undefined || !ready) {
       waiting.unshift(next);
-      if (!starting) start();
+      start();
       return;
     }
-    const { source, arriving, order, file, words } = next.job;
+    const { source, arriving, order, file, words, again = false } = next.job;
     next.job = undefined;
     next.lastSent = timers.now();
     const id = nextId++;
@@ -434,25 +536,25 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
       ...(file === undefined ? {} : { file: true }),
       ...(words === '' ? {} : { words }),
     };
-    const slot = next;
-    const sentTo = worker;
-    running = {
+    const parse: Running = {
       id,
-      slot,
+      slot: next,
       order,
       source,
       arriving,
       file,
       words,
-      timer: timers.set(() => {
-        // The only thing that can stop a parse that is still running.
-        if (running?.id !== id) return;
-        dropWorker();
-        finish(plain('slow'));
+      worker,
+      again,
+      late: false,
+      timer: timers.set(() => finish(parse, plain('slow'), true), parseBudget),
+      patience: timers.set(() => {
+        parse.late = true;
         pump();
-      }, parseBudget),
+      }, patience),
     };
-    sentTo.postMessage(request);
+    running = parse;
+    parse.worker.postMessage(request);
   }
 
   const enqueue = (slot: Slot): void => {
@@ -474,7 +576,10 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
       timer: undefined,
     }),
     snapshot: (slot, source, arriving, file, words = '') =>
-      cached(source, arriving, file !== undefined, words) ?? held(slot, source, arriving, file) ?? PENDING,
+      cached(source, arriving, file !== undefined, words) ??
+      withoutWorker(cacheKey(source, file !== undefined, listOf(words))) ??
+      held(slot, source, arriving, file) ??
+      PENDING,
     warm() {
       if (worker === undefined && !starting) start();
     },
@@ -510,6 +615,8 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
       slot.job = undefined;
       if (slot.timer !== undefined) timers.clear(slot.timer);
       slot.timer = undefined;
+      slot.asked = undefined;
+      later = later.filter(each => each.slot !== slot);
       const at = waiting.indexOf(slot);
       if (at >= 0) waiting.splice(at, 1);
     },

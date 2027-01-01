@@ -29,7 +29,12 @@ class Members implements MachineMembersStore {
 }
 
 /** The mover wired to a REAL failures list, over a fleet the test changes: `where` is each live ferret's login. */
-function wired(options: { moveFails: boolean }) {
+function wired(options: {
+  moveFails: boolean;
+  /** Only the ferret's own login is there: nobody can take it. */
+  onlyA?: boolean;
+  stops?: ConstructorParameters<typeof WardenAutoMoveService>[0]['stops'];
+}) {
   const raised: { ref: string; request: MachineRaise; members: readonly string[] | undefined }[] = [];
   const resolved: string[] = [];
   const machine: MachineAgendaPort = {
@@ -61,10 +66,14 @@ function wired(options: { moveFails: boolean }) {
     },
     facts: async () =>
       facts({
-        runtimes: [runtime('claude-a'), runtime('claude-b')],
-        credentials: [credential('claude-a-login'), credential('claude-b-login')],
+        runtimes: options.onlyA === true ? [runtime('claude-a')] : [runtime('claude-a'), runtime('claude-b')],
+        credentials:
+          options.onlyA === true
+            ? [credential('claude-a-login')]
+            : [credential('claude-a-login'), credential('claude-b-login')],
         tools: [tool('claude', true)],
       }),
+    ...(options.stops === undefined ? {} : { stops: options.stops }),
     ownerHold: async () => undefined,
     blockingJobs: async () => [],
     stopJobs: async () => ({ stopped: [], survivors: [] }),
@@ -95,6 +104,8 @@ function wired(options: { moveFails: boolean }) {
       await failures.note(sessionId, detail, quiet);
     },
     settled: async () => await failures.reconcile(),
+    waiting: async () => await failures.waiting(),
+    unlist: async sessionId => await failures.forget(sessionId),
   });
   /** The owner approves what the Warden asked last: the move is made now, and a move that does not take is what gets listed. */
   const approve = async (mover: WardenAutoMoveService = service) => {
@@ -134,7 +145,7 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
     await service.run({ fleet: [], config, nowMs: NOW + 60_000 });
 
     // Assert
-    should(resolved).eql([AUTO_MOVE_FAILED_REF]);
+    should(resolved).containEql(AUTO_MOVE_FAILED_REF);
   });
 
   it('should drop it once the ferret was stopped', async () => {
@@ -149,7 +160,7 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
     await service.run({ fleet: [], config, nowMs: NOW + 60_000 });
 
     // Assert
-    should(resolved).eql([AUTO_MOVE_FAILED_REF]);
+    should(resolved).containEql(AUTO_MOVE_FAILED_REF);
   });
 
   it('should list nothing when the move took', async () => {
@@ -257,7 +268,7 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
       states.current = { stateAt: '2026-11-06T09:00:30.000Z' };
       await list.reconcile();
 
-      should(resolved).eql([AUTO_MOVE_FAILED_REF]);
+      should(resolved).containEql(AUTO_MOVE_FAILED_REF);
     });
 
     it('should leave the list after a quick turn that was over before anybody looked (idle again, a newer stamp)', async () => {
@@ -270,7 +281,7 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
       states.current = { stateAt: '2026-11-06T09:00:30.000Z', idle: true };
       await list.reconcile();
 
-      should(resolved).eql([AUTO_MOVE_FAILED_REF]);
+      should(resolved).containEql(AUTO_MOVE_FAILED_REF);
     });
 
     it('should stay on the list while nothing at all changed', async () => {
@@ -373,5 +384,176 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
     // Assert
     await should(approved).be.fulfilled();
     await should(swept).be.fulfilled();
+  });
+
+  describe('moves between logins switched off: the list of ferrets that wait at a limit', () => {
+    const offConfig = enabled({ autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: false } });
+    const HOUR = 60 * 60_000;
+    const MINUTE = 60_000;
+    const at = (status: string, resetAt?: number, id = 's1') => {
+      const view = session({
+        id,
+        status: status as never,
+        ...(resetAt === undefined ? {} : { state: { quota: { resetAt } } as never }),
+      });
+      return {
+        ...view,
+        config: { ...view.config, agent: 'claude-a-wrapper', harness: 'claude' as const, model: 'exact-model' },
+      };
+    };
+    const FAR = Date.parse('2099-01-01');
+    const distinct = (raised: readonly { members: readonly string[] | undefined }[]) => [
+      ...new Set(raised.map(each => (each.members ?? []).join(','))),
+    ];
+
+    it('should take a ferret off the list at the first look that reads it at work again, and close the item with the last', async () => {
+      // Arrange: it waits at a limit far away, and is listed
+      const { service, raised, resolved } = wired({ moveFails: false });
+      await service.run({ fleet: [at('rate_limited', FAR)], config: offConfig, nowMs: NOW });
+      should(raised.at(-1)?.members?.[0]).startWith('s1#');
+      should(resolved).have.length(0);
+
+      // Act: a person set it going again; it works, on the same login, with the limit still far away
+      await service.run({ fleet: [at('running')], config: offConfig, nowMs: NOW + 5 * MINUTE });
+
+      // Assert
+      should(resolved).containEql(AUTO_MOVE_FAILED_REF);
+    });
+
+    it.each([
+      ['with a reset time known', FAR],
+      ['with no reset time known', undefined],
+    ])(
+      'should take a ferret off the list when moves are switched ON and the first look finds it at work, %s',
+      async (_name, reset) => {
+        const { service, resolved } = wired({ moveFails: false });
+        await service.run({ fleet: [at('rate_limited', reset)], config: offConfig, nowMs: NOW });
+        should(resolved).have.length(0);
+
+        // Act: moves are switched on; a person had set the ferret going, so at the first look it works
+        await service.run({ fleet: [at('running')], config, nowMs: NOW + 2 * MINUTE });
+
+        // Assert: the list does not wait for a reset that may be hours away
+        should(resolved).containEql(AUTO_MOVE_FAILED_REF);
+      },
+    );
+
+    it('should keep a ferret that still stands at its limit on the list over looks with moves ON, when nobody can take it and the ladder has no stop', async () => {
+      const { service, raised, resolved } = wired({ moveFails: false, onlyA: true });
+      await service.run({ fleet: [at('rate_limited', FAR)], config: offConfig, nowMs: NOW });
+
+      // Act: moves are switched on; it stands at its limit for three looks and no login can take it
+      for (let look = 1; look <= 3; look++)
+        await service.run({ fleet: [at('rate_limited', FAR)], config, nowMs: NOW + look * 5 * MINUTE });
+
+      // Assert: still listed, and no new member came for it
+      should(resolved).have.length(0);
+      should(distinct(raised)).have.length(1);
+    });
+
+    it('should keep a ferret on the list while it stands at the limit, and while a look could not read it', async () => {
+      const { service, raised, resolved } = wired({ moveFails: false });
+      await service.run({ fleet: [at('rate_limited', FAR)], config: offConfig, nowMs: NOW });
+      await service.run({ fleet: [at('rate_limited', FAR)], config: offConfig, nowMs: NOW + 5 * MINUTE });
+
+      // Act: the next look has no reading of it at all
+      await service.run({ fleet: [], config: offConfig, nowMs: NOW + 10 * MINUTE });
+
+      // Assert
+      should(resolved).have.length(0);
+      should(distinct(raised)).have.length(1);
+    });
+
+    it('should not bring back a line the owner closed: the one episode is kept, with no reset time and with a reading that moves', async () => {
+      const none = wired({ moveFails: false });
+      for (let hour = 0; hour < 3; hour++)
+        await none.service.run({ fleet: [at('rate_limited')], config: offConfig, nowMs: NOW + hour * HOUR });
+      const moving = wired({ moveFails: false });
+      for (let look = 0; look < 3; look++)
+        await moving.service.run({
+          fleet: [at('rate_limited', FAR + look * MINUTE)],
+          config: offConfig,
+          nowMs: NOW + look * MINUTE,
+        });
+
+      // The members a raise carries name the member the owner closes: the same ferret at the same limit is the same member every time
+      should(distinct(none.raised)).have.length(1);
+      should(distinct(moving.raised)).have.length(1);
+      should(none.raised.length).be.above(0);
+    });
+
+    it('should tell again of a NEW limit of the same ferret: it worked in between', async () => {
+      const { service, raised } = wired({ moveFails: false });
+      await service.run({ fleet: [at('rate_limited', FAR)], config: offConfig, nowMs: NOW });
+      await service.run({ fleet: [at('running')], config: offConfig, nowMs: NOW + HOUR });
+      const before = raised.length;
+
+      await service.run({ fleet: [at('rate_limited', FAR + 1000 * HOUR)], config: offConfig, nowMs: NOW + 2 * HOUR });
+
+      should(raised.length).be.above(before);
+      should(distinct(raised)).have.length(2);
+    });
+
+    it('should leave the list when moves are switched on again and the ladder has the stop of a ferret nobody can take', async () => {
+      const reports: string[] = [];
+      const { service, raised, resolved } = wired({
+        moveFails: false,
+        onlyA: true,
+        stops: {
+          report: async stop => {
+            reports.push(stop.key);
+            return { id: reports.length };
+          },
+          settle: async () => undefined,
+        },
+      });
+      await service.run({ fleet: [at('rate_limited', FAR)], config: offConfig, nowMs: NOW });
+      should(raised.at(-1)?.members?.[0]).startWith('s1#');
+
+      // Act: moves are switched on, and no other login can take it
+      await service.run({ fleet: [at('rate_limited', FAR)], config, nowMs: NOW + 5 * MINUTE });
+
+      // Assert: the ladder says it; the list does not say it twice
+      should(reports).have.length(1);
+      should(resolved).containEql(AUTO_MOVE_FAILED_REF);
+    });
+
+    it('should take the stop of a ferret away from the ladder in the look that lists it, when moves were switched off after it', async () => {
+      const reported: string[] = [];
+      const settled: string[] = [];
+      const { service } = wired({
+        moveFails: false,
+        onlyA: true,
+        stops: {
+          report: async stop => {
+            reported.push(stop.key);
+            return { id: reported.length };
+          },
+          settle: async key => void settled.push(key),
+        },
+      });
+      await service.run({ fleet: [at('rate_limited', FAR)], config, nowMs: NOW });
+      should(reported).have.length(1);
+      should(settled).have.length(0);
+
+      // Act: moves are switched off; the ferret still stands at its limit
+      await service.run({ fleet: [at('rate_limited', FAR)], config: offConfig, nowMs: NOW + 5 * MINUTE });
+
+      // Assert: the ladder's stop is over in that very look, so the owner does not read the same ferret in two places
+      should(settled).eql(reported);
+    });
+
+    it('should close the list when the Warden is switched off altogether', async () => {
+      const { service, resolved } = wired({ moveFails: false });
+      await service.run({ fleet: [at('rate_limited', FAR)], config: offConfig, nowMs: NOW });
+
+      await service.run({
+        fleet: [at('rate_limited', FAR)],
+        config: { ...offConfig, enabled: false },
+        nowMs: NOW + 5 * MINUTE,
+      });
+
+      should(resolved).containEql(AUTO_MOVE_FAILED_REF);
+    });
   });
 });

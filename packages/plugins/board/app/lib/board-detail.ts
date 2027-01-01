@@ -23,6 +23,7 @@ import {
   workLaneName,
   type WorkLaneId,
 } from '../../contract/index.ts';
+import type { WhoseWords } from '@ferretry/app';
 import { compareRepos } from '@ferretry/plugin-projects/contract';
 import { prHistory } from '../../contract/pr-selection.ts';
 import { type FerretNames, prSetOf } from './board-present.ts';
@@ -111,6 +112,16 @@ const actorName = (actor: TaskActor, names: FerretNames): string => {
   return names(actor.ferret);
 };
 
+/** Whose words an event holds (its reason, its note): the ferret's that did it, or a person's. What the program did holds nobody's that are known. */
+const wordsOf = (actor: TaskActor): WhoseWords | undefined =>
+  actor.kind === 'ferret' ? 'ferret' : actor.kind === 'owner' ? 'person' : undefined;
+
+/** Whose words the reason of a dropped task is, by the newest event that says it was dropped. */
+export const droppedBy = (history: readonly TaskEvent[]): WhoseWords | undefined => {
+  const dropped = history.filter(event => event.type === 'dropped').sort((a, b) => b.seq - a.seq)[0];
+  return dropped === undefined ? undefined : wordsOf(dropped.actor);
+};
+
 export interface HistoryRow {
   readonly seq: number;
   readonly at: string;
@@ -121,6 +132,8 @@ export interface HistoryRow {
   readonly text: string;
   /** The reason or note behind it, when there is one. */
   readonly detail: string | null;
+  /** Whose words that is; absent: nobody knows. */
+  readonly by: WhoseWords | undefined;
   /** A row the page folds into a run when several come together. */
   readonly minor: boolean;
   readonly type: TaskEvent['type'];
@@ -250,6 +263,7 @@ export const historyRows = (history: readonly TaskEvent[], names: FerretNames): 
         actor: actorName(actor, names),
         actorNote: actor.kind === 'owner' && actor.via === 'admin-token' ? ADMIN_TOKEN_ACTOR_NOTE : null,
         type: event.type,
+        by: wordsOf(actor),
         ...describe(event, names),
       };
     });

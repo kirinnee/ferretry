@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { BypassAskAnswerSchema } from '@ferretry/kernel/contract/bypass';
 import { type CauseRecord, CausesAnswerSchema } from '../../contract/causes.ts';
 import { z } from 'zod';
 import {
@@ -308,6 +309,11 @@ export class ClientSessionApi
       .catch(() => undefined);
     if (recovered === undefined) throw originalError;
     return recovered;
+  }
+
+  async askOwner(code: string, why: string): Promise<string> {
+    return BypassAskAnswerSchema.parse(await this.client.call<unknown>('POST /v1/bypass', { body: { code, why } }))
+      .told;
   }
 
   async stop(

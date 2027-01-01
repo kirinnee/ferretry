@@ -82,7 +82,7 @@ describe('the ferret-why panel', () => {
 
   it('says "Stopped by you" for a ferret the owner stopped, and reads only that ferret’s causes', async () => {
     const client = daemon({
-      'GET /v1/ferrets': [ferret(MINE, 'stopped'), ferret(OTHER, 'working')],
+      'GET /v1/ferrets/:ferretId': ferret(MINE, 'stopped'),
       'GET /v1/ferrets/:ferretId/causes': causes({ kind: 'owner' }, 'stopping for the night'),
     });
     const root = await draw(client);
@@ -92,10 +92,20 @@ describe('the ferret-why panel', () => {
     expect(client.calls.some(call => call.route === 'GET /v1/warden/status')).toBe(false);
   });
 
+  it('asks for the one ferret it is about and never for the list of them all, which grows with the machine', async () => {
+    const client = daemon({
+      'GET /v1/ferrets/:ferretId': ferret(MINE, 'working'),
+      'GET /v1/warden/status': status([{ ferret: MINE, step: 'checking' }]),
+    });
+    await draw(client);
+    expect(client.calls.map(call => call.route)).toEqual(['GET /v1/ferrets/:ferretId', 'GET /v1/warden/status']);
+    expect(client.calls[0]?.params).toEqual({ ferretId: MINE });
+  });
+
   it('says "Finished" for a ferret that ended on its own word, not "another ferret"', async () => {
     const root = await draw(
       daemon({
-        'GET /v1/ferrets': [ferret(MINE, 'stopped')],
+        'GET /v1/ferrets/:ferretId': ferret(MINE, 'stopped'),
         'GET /v1/ferrets/:ferretId/causes': causes({ kind: 'ferret', id: MINE }, 'all done'),
       }),
     );
@@ -106,7 +116,7 @@ describe('the ferret-why panel', () => {
   it('says "Stopped by its lead" when the ferret that started it stopped it', async () => {
     const root = await draw(
       daemon({
-        'GET /v1/ferrets': [{ ...ferret(MINE, 'stopped'), role: 'helper', parent: OTHER }],
+        'GET /v1/ferrets/:ferretId': { ...ferret(MINE, 'stopped'), role: 'helper', parent: OTHER },
         'GET /v1/ferrets/:ferretId/causes': causes({ kind: 'ferret', id: OTHER }, 'wrapped up'),
       }),
     );
@@ -116,7 +126,7 @@ describe('the ferret-why panel', () => {
   it('says why the Warden stopped it', async () => {
     const root = await draw(
       daemon({
-        'GET /v1/ferrets': [ferret(MINE, 'stopped')],
+        'GET /v1/ferrets/:ferretId': ferret(MINE, 'stopped'),
         'GET /v1/ferrets/:ferretId/causes': causes({ kind: 'warden' }, 'no answer after a nudge and an interrupt'),
       }),
     );
@@ -131,7 +141,7 @@ describe('the ferret-why panel', () => {
   ])('says the live ladder step "%s" for a running ferret', async (step, word) => {
     const root = await draw(
       daemon({
-        'GET /v1/ferrets': [ferret(MINE, 'working')],
+        'GET /v1/ferrets/:ferretId': ferret(MINE, 'working'),
         'GET /v1/warden/status': status([
           { ferret: OTHER, step: 'interrupted' },
           { ferret: MINE, step },
@@ -144,38 +154,42 @@ describe('the ferret-why panel', () => {
 
   it('draws nothing for a running ferret on no step, a ferret that was never stopped, or a failed read', async () => {
     expect(
-      (await draw(daemon({ 'GET /v1/ferrets': [ferret(MINE, 'working')], 'GET /v1/warden/status': status([]) })))
-        .textContent,
+      (
+        await draw(
+          daemon({ 'GET /v1/ferrets/:ferretId': ferret(MINE, 'working'), 'GET /v1/warden/status': status([]) }),
+        )
+      ).textContent,
     ).toBe('');
     await view?.unmount();
     expect(
       (
         await draw(
           daemon({
-            'GET /v1/ferrets': [ferret(MINE, 'stopped')],
+            'GET /v1/ferrets/:ferretId': ferret(MINE, 'stopped'),
             'GET /v1/ferrets/:ferretId/causes': { causes: [] },
           }),
         )
       ).textContent,
     ).toBe('');
     await view?.unmount();
-    expect((await draw(daemon({ 'GET /v1/ferrets': new Error('refused') }))).textContent).toBe('');
+    expect((await draw(daemon({ 'GET /v1/ferrets/:ferretId': new Error('refused') }))).textContent).toBe('');
   });
 
   it('reads an older daemon (no ladder field) as no step', async () => {
     expect(
       await readFerretWhy(
-        daemon({ 'GET /v1/ferrets': [ferret(MINE, 'working')], 'GET /v1/warden/status': wardenStatus() }),
+        daemon({ 'GET /v1/ferrets/:ferretId': ferret(MINE, 'working'), 'GET /v1/warden/status': wardenStatus() }),
         MINE,
       ),
     ).toBeNull();
-    expect(await readFerretWhy(daemon({ 'GET /v1/ferrets': [ferret(OTHER, 'working')] }), MINE)).toBeNull();
+    const gone = Object.assign(new Error('no ferret'), { status: 404 });
+    expect(await readFerretWhy(daemon({ 'GET /v1/ferrets/:ferretId': gone }), MINE)).toBeNull();
   });
 
   it('is plain status text, never a chip: no Badge element inside it, stopped or checking', async () => {
     const stopped = await draw(
       daemon({
-        'GET /v1/ferrets': [ferret(MINE, 'stopped')],
+        'GET /v1/ferrets/:ferretId': ferret(MINE, 'stopped'),
         'GET /v1/ferrets/:ferretId/causes': causes({ kind: 'warden' }, 'no answer after a nudge'),
       }),
     );
@@ -184,7 +198,7 @@ describe('the ferret-why panel', () => {
     await view?.unmount();
     const checking = await draw(
       daemon({
-        'GET /v1/ferrets': [ferret(MINE, 'working')],
+        'GET /v1/ferrets/:ferretId': ferret(MINE, 'working'),
         'GET /v1/warden/status': status([{ ferret: MINE, step: 'checking' }]),
       }),
     );

@@ -105,13 +105,13 @@ describe('a watch ends with its task, so none starts on a task that is over', ()
 });
 
 describe('a watch that starts is told once, so its task’s topic is brought back', () => {
-  test('a stored start tells the task once; a start that was refused tells nothing', async () => {
+  test('a stored start tells the task once, a second start that replaces it tells it again; a start that was refused tells nothing', async () => {
     const r = await serviceRig();
     await r.service.start(OWNER, 'req-1', 'F1', { spec: spec() });
     expect(r.started).toEqual(['F1']);
-    const again = await refusal(r.service.start(OWNER, 'req-2', 'F1', { spec: spec() }));
-    expect(again.message).toContain('already watched');
-    expect(r.started).toEqual(['F1']);
+    const again = await r.service.start(OWNER, 'req-2', 'F1', { spec: spec() });
+    expect(again.note).toContain('replaced by this one');
+    expect(r.started).toEqual(['F1', 'F1']);
     const full = await serviceRig(store => overriding(store, { countActive: async () => MAX_WATCHES }));
     await refusal(full.service.start(OWNER, 'req-3', 'F2', { spec: spec() }));
     expect(full.started).toEqual([]);

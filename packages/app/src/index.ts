@@ -5,7 +5,7 @@
  * Subpaths: `@ferretry/app/ui` (the shared UI kit) and `@ferretry/app/testing` (fakes for the connect interface).
  */
 
-// ─── the fy-render sandbox shells' and Conversation's shared numbers, palette and HTML kit ───────────────────────────
+// ─── the numbers and the page look the frames that run code share with the plugins that open them ───────────────────────────
 export * from './fy-render/index.ts';
 
 // ─── reaching a daemon: what Access and Connections provide (§4.8, §4.13) ─────────────────────────────────────────
@@ -371,6 +371,7 @@ export {
 export { useAppBuildStanding, useAppVersion } from './shell/context.tsx';
 export type { BuildStanding } from './shell/runtime.ts';
 /** @public docs/updating.md: the one press that puts the newest preview in, for Settings › Updates; the stop page draws the same. */
+export { DoorSchema as UpdateDoorSchema, type PublicBuild } from './shell/update-door.ts';
 export { UpdateNow, type UpdateDoorHold, updateNowWords, useUpdateDoor } from './shell/update-now.tsx';
 /** @public Where a per-daemon view is drawn — its machine, feed and authority — and how a control shows for it (§5.2; shell contract S1). */
 export {
@@ -534,7 +535,6 @@ export {
 // ─── prose: Markdown and the kit around it (conversation-app plan C1-1 … C1-10) ───────────────────────────────────
 export {
   Markdown,
-  type MarkdownAstFenceNode,
   type MarkdownProps,
   locationFenceBody,
   referenceHasTrustedOrigin,
@@ -552,7 +552,7 @@ export {
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
 export { MarkdownDiffView, type MarkdownDiffProps, type MarkdownDiffProvision } from './prose/markdown-diff.tsx';
-export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
+export { type ProseProps, type ProseTerm, ProseView, type WhoseWords } from './prose/prose-view.tsx';
 export { type LiveOnPage, ShownWhole } from './prose/shown-whole.tsx';
 export {
   PROSE_WORDS_HOOK,
@@ -603,7 +603,6 @@ export {
 } from './prose/highlight.ts';
 export {
   type PageLink,
-  type ReferenceFences,
   type ReferenceMedia,
   type ReferenceMediaFile,
   type ReferenceSurface,
@@ -765,6 +764,7 @@ export * from './scroll/transcript-follow.ts';
 export * from './scroll/use-stick-to-bottom.ts';
 export { RECONNECTING_GRACE_MS } from './shared/reconnecting-grace.ts';
 export * from './passkey/ceremony.ts';
+export * from './passkey/own-words.ts';
 export { browserDeviceName, defaultDeviceName, deviceNameSuffix } from './session/device-name.ts';
 
 // ─── a member session to a publisher this browser is not paired with (Connections provides; not implemented yet) ───

@@ -64,42 +64,37 @@ const topicFile = (title: string, premise: string): string =>
   `title: ${title}\npremise: ${premise}\ncontext: The old one fell in a storm.\ntabs:\n  - { id: status, title: Status, type: status, body: "Not begun." }\n`;
 const itemFile = (topic: string, title: string, context: string): string =>
   `type: got-it\ntopic: ${topic}\ntitle: ${title}\noverview:\n  - { label: Context, text: "${context}" }\nnow: "It is measured."\ntabs: not-needed\nafter: Nothing more.\n`;
-const REASON = ['--new', '--reason', 'this is the fence of the field'];
 
-describe('a second one for the same thing is told once, and made with its reason', () => {
-  it('a topic: the own like one with the command that writes into it; another ferret’s is not told of, and its own is made', async () => {
+describe('a second one for the same thing: topics and items are made and the like one is named, a task is told once', () => {
+  it('a topic: made, and the own like one is named under it; another ferret’s is not told of', async () => {
     const posts = await file('posts.yaml', topicFile('Garden fence posts', 'Which wood do we buy for the posts?'));
     const wood = await file('wood.yaml', topicFile('New wood for the garden fence', 'The boards are rotten.'));
     const first = idIn(await ran('fx-dune', 'topic', 'new', '--file', posts), 'T');
 
-    const own = await refused('fx-dune', 'topic', 'new', '--file', wood);
-    expect(own).toContain(`#${first} «Garden fence posts»`);
-    expect(own).toContain('Which wood do we buy for the posts?');
-    expect(own).toContain(`fy topic put ${first} --file f`);
+    const own = await ran('fx-dune', 'topic', 'new', '--file', wood);
+    expect(idIn(own, 'T')).not.toBe(first);
+    expect(own).toContain(`#${first} «Garden fence posts» of yours looks like it.`);
 
-    const made = idIn(await ran('fx-elm', 'topic', 'new', '--file', wood), 'T');
-    expect(made).not.toBe(first);
+    const alone = await ran('fx-elm', 'topic', 'new', '--file', wood);
+    expect(alone).not.toContain('looks like it');
+    const made = idIn(alone, 'T');
     // Its own is named to it, and that one alone.
-    const again = await refused('fx-elm', 'topic', 'new', '--file', posts);
-    expect(again).toContain(`#${made} «New wood for the garden fence»`);
+    const again = await ran('fx-elm', 'topic', 'new', '--file', posts);
+    expect(again).toContain(`#${made} «New wood for the garden fence» of yours looks like it.`);
     expect(again).not.toContain(`#${first} `);
-    expect(idIn(await ran('fx-elm', 'topic', 'new', '--file', posts, ...REASON), 'T')).not.toBe(first);
   });
 
-  it('an item: the open one in other words is named with the command that rewrites it', async () => {
+  it('an item that tells something like another one is made, and both stand', async () => {
     const shed = await file('shed.yaml', topicFile('Shed', 'It is old.'));
     const topic = idIn(await ran('fx-lead', 'topic', 'new', '--file', shed), 'T');
     const roof = await file('roof.yaml', itemFile(topic, 'The shed roof leaks', 'Two slates of the shed are gone.'));
     const slates = await file('slates.yaml', itemFile(topic, 'Slates for the leaking roof', 'They cost 90.'));
     const first = idIn(await ran('fx-lead', 'agenda', 'add', '--file', roof), 'A');
 
-    const said = await refused('fx-lead', 'agenda', 'add', '--file', slates);
-    expect(said).toContain(`^${first} «The shed roof leaks»`);
-    expect(said).toContain(`fy agenda put ${first} --file f`);
-    expect(await ran('fx-lead', 'agenda', 'all')).not.toContain('Slates for the leaking roof');
-
-    await ran('fx-lead', 'agenda', 'add', '--file', slates, '--new', '--reason', 'these are for the house');
-    expect(await ran('fx-lead', 'agenda', 'all')).toContain('Slates for the leaking roof');
+    expect(idIn(await ran('fx-lead', 'agenda', 'add', '--file', slates), 'A')).not.toBe(first);
+    const both = await ran('fx-lead', 'agenda', 'all');
+    expect(both).toContain('The shed roof leaks');
+    expect(both).toContain('Slates for the leaking roof');
   });
 
   it('a task: the open one is named with the command that adds to it, another ferret’s with who to tell; the reason stands in its story', async () => {

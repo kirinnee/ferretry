@@ -69,7 +69,7 @@ function LessonsHub({ connection, daemon, onNavigate, scanPollMs, estimateDelayM
   const [notice, setNotice] = useState<string | null>(null);
   const [scanScope, setScanScope] = useState<LessonsScanScope | null>(null);
   const scanControl = useLessonsScan(connection, scanPollMs);
-  const lessons = usePassiveLessons(connection);
+  const lessons = usePassiveLessons(connection, { which: 'named' });
 
   // The names for evidence and source chips.
   const byId = useMemo(() => new Map((lessons.records ?? []).map(view => [view.ferretId, view])), [lessons.records]);

@@ -333,4 +333,22 @@ describe('board-app: the card’s Agenda asks (v4 parity)', () => {
     ).toBeNull();
     expect(calls[0]).toEqual(['GET /v1/ferrets/:ferretId/agenda', { params: { ferretId: LEAD } }]);
   });
+
+  it('a ferret with more than twenty open notices: the client reads them all, so a task still shows its own', async () => {
+    const many = Array.from({ length: 23 }, (_, at) => ({
+      id: `A${at + 1}`,
+      source: 'agent-raised',
+      sourceRef: null,
+      subject: `Boat ${at + 1} is in`,
+      why: 'It came in today.',
+      howToResolve: 'Read it.',
+      waitingSince: '2026-12-08T12:00:00.000Z',
+      raisedBy: 'agent',
+      raisedBySession: LEAD,
+      raisedByName: 'pier',
+    }));
+    const list = { ...snapshot({ items: many }), v: 1, sessionId: LEAD, count: many.length, parseErrors: 0 };
+    const client = { call: (async () => ({ ...list, updatedAt: '2026-12-08T13:00:00.000Z' })) as never };
+    expect((await clientBoardPort(client).agenda(laptop, LEAD))?.items).toHaveLength(23);
+  });
 });

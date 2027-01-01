@@ -16,12 +16,11 @@ import {
   FY_RENDER_HTML_TOKEN_MAX_LENGTH,
   FY_RENDER_HTML_TOKENS,
 } from '../../../src/fy-render/html-kit.ts';
-import { THEME_TOKENS } from '../../../src/fy-render/palette.ts';
 
 describe('fy-render html kit tokens', () => {
-  test('should carry every palette token an illustration reads, by its app name', () => {
-    // Assert — the same `var(--fg)` a static fragment inherits works in a live page.
-    for (const token of THEME_TOKENS) should(FY_RENDER_HTML_TOKENS).containEql(token);
+  test('should carry the names of the app’s own paint', () => {
+    // Assert — a page paints itself with the same `var(--fg)` the app is painted with.
+    for (const token of ['bg', 'fg', 'muted', 'accent', 'border']) should(FY_RENDER_HTML_TOKENS).containEql(token);
     should(FY_RENDER_HTML_TOKENS).containEql('page-fg');
     should(FY_RENDER_HTML_TOKENS).containEql('page-font');
     should(new Set(FY_RENDER_HTML_TOKENS).size).equal(FY_RENDER_HTML_TOKENS.length);

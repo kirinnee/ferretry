@@ -15,12 +15,11 @@ import {
   referenceProofProps,
   ScreenHrefProvider,
 } from '@ferretry/app';
-import { ensureDom, interact, type Mounted, mount, render as renderTree } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import type { FerretsFileOpen } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { type ChatFleet, chatFleetOf } from '../../../../app/chat/chat-fleet.ts';
 import { chatFileProof, chatReferenceSurface } from '../../../../app/chat/reference-surface.ts';
-import { FyRenderBlock } from '../../../../app/render/fy-render-block.tsx';
 
 ensureDom();
 
@@ -329,32 +328,7 @@ describe('chatReferenceSurface @file', () => {
 });
 
 describe('chatReferenceSurface media read', () => {
-  const FENCE = '`'.repeat(3);
-  const mediaFence = [
-    `${FENCE}fy-render`,
-    'type: image',
-    'alt: A chart',
-    'src: @/repo/docs/chart.png',
-    '---',
-    FENCE,
-  ].join('\n');
-  // The door the hypermedia reader opens with a fence's body: a node the reader marked, the surface's `fences` drawing it.
-  const mediaNode = {
-    children: [
-      {
-        type: 'element',
-        tagName: 'code',
-        properties: { 'data-fy-render-fence': 'true' },
-        children: [{ type: 'text', value: `${mediaFence.split('\n').slice(1, -1).join('\n')}\n` }],
-      },
-    ],
-  };
-  const readerOf = (surface: ReturnType<typeof chatReferenceSurface>) =>
-    renderTree(<>{surface.fences?.draw({ node: mediaNode, onTaskOpen: undefined })}</>).root.findAllByType(
-      FyRenderBlock,
-    )[0]?.props.readWorkspaceMedia as ((path: string, signal: AbortSignal) => Promise<unknown>) | undefined;
-
-  test('should read a media block file through this ferret, relative to its folder', async () => {
+  test('should read a file a text shows through this ferret, relative to its folder', async () => {
     // Arrange
     const asked = client({});
     const calls = (asked as unknown as { calls: Array<{ route: string; query: Record<string, string> | undefined }> })
@@ -362,25 +336,16 @@ describe('chatReferenceSurface media read', () => {
     const surface = chatReferenceSurface({ daemonId: 'd1', ferretId: 'f1', fleet: FLEET, client: asked });
 
     // Act
-    const answer = await readerOf(surface)?.('/repo/docs/chart.png', new AbortController().signal);
+    await surface.media?.read({ folder: 'workspace', path: '/repo/docs/chart.png' }, new AbortController().signal);
 
     // Assert
-    should(answer).deepEqual({ ok: false, reason: 'unavailable' });
-    // The drawn block reads it too, on mount: every read is this ferret's, of the folder-relative path, nothing else.
-    should(calls.length).be.aboveOrEqual(1);
-    for (const call of calls)
-      should(call).deepEqual({
-        route: 'GET /v1/ferrets/:ferretId/fs/file',
-        query: { path: 'docs/chart.png', format: 'base64' },
-      });
+    should(calls).deepEqual([
+      { route: 'GET /v1/ferrets/:ferretId/fs/file', query: { path: 'docs/chart.png', format: 'base64' } },
+    ]);
   });
 
-  test('should hand a media block no reader without a client', () => {
-    // Act
-    const reader = readerOf(chatReferenceSurface({ daemonId: 'd1', ferretId: 'f1' }));
-
-    // Assert
-    should(reader).be.undefined();
+  test('should lend no reader without a client', () => {
+    should(chatReferenceSurface({ daemonId: 'd1', ferretId: 'f1' }).media).be.undefined();
   });
 });
 
@@ -411,27 +376,5 @@ describe('chatReferenceSurface @file with lines', () => {
       ['f1', 'src/a.ts', { line: 5, endLine: 9 }],
       ['f1', 'src/a.ts'],
     ]);
-  });
-});
-
-describe('the files a text shows', () => {
-  test('are read from this ferret, and those of another ferret’s words from that one, by one reader each', async () => {
-    const asked: unknown[] = [];
-    const machine = {
-      call: async (_route: string, request: { params: { ferretId: string }; query: { path: string } }) => {
-        asked.push([request.params.ferretId, request.query.path]);
-        return { base64: btoa('x') };
-      },
-    } as never;
-    const surface = () => chatReferenceSurface({ daemonId: 'd1', ferretId: 'f1', client: machine, fleet: FLEET });
-    const signal = new AbortController().signal;
-    await surface().media?.read({ folder: 'workspace', path: '/repo/out/after.png' }, signal);
-    await surface().mediaOf?.('f2').read({ folder: 'workspace', path: '/other/out/after.png' }, signal);
-    should(asked).deepEqual([
-      ['f1', 'out/after.png'],
-      ['f2', 'out/after.png'],
-    ]);
-    should(surface().media).equal(surface().media);
-    should(surface().mediaOf?.('f2')).equal(surface().mediaOf?.('f2'));
   });
 });

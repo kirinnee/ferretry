@@ -44,6 +44,7 @@ const sync = {
   },
   store: {
     get: (id: string) => views.get(id),
+    awaited: (id: string) => followed.includes(id) && ['loading', 'stale'].includes(views.get(id)?.status ?? ''),
     connection: () => connection,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -57,6 +58,9 @@ const sync = {
       if (views.get(id)?.status === 'gone') say(id, 'loading');
       return () => {
         followed.splice(followed.indexOf(id), 1);
+        // As the store does: what nobody follows is kept, and is no longer what the machine has now.
+        const view = views.get(id);
+        if (!followed.includes(id) && view?.status === 'live') views.set(id, { ...view, status: 'stale' });
       };
     },
   },
@@ -82,9 +86,9 @@ const answerAll = (): void => {
   for (let loading = true; loading; ) {
     loading = false;
     for (const id of [...followed]) {
-      if (views.get(id)?.status !== 'loading') continue;
+      if (!['loading', 'stale'].includes(views.get(id)?.status ?? '')) continue;
       loading = true;
-      say(id, 'live', []);
+      say(id, 'live', views.get(id)?.value ?? []);
     }
   }
 };
@@ -186,6 +190,36 @@ describe('the chats kept ready', () => {
     expect(chats()).toEqual(['a']);
     end();
     expect(chats()).toEqual([]);
+  });
+
+  it('a held chat with nothing new, one that cannot be read and one that ended meanwhile each give the word to the next', () => {
+    for (const id of ['f2', 'f1', 'f0']) views.set(`conversation:${id}`, { status: 'stale', value: [] });
+    keepChatsReady(sync);
+    list(many(4));
+    say('conversation:f3', 'live', []);
+    expect(chats()).toEqual(['f3', 'f2']);
+    say('conversation:f2', 'live', []);
+    expect(chats()).toEqual(['f3', 'f2', 'f1']);
+    say('conversation:f1', 'unreadable');
+    expect(chats()).toEqual(['f3', 'f2', 'f1', 'f0']);
+    list({ ...many(4), next: row('next', 0) });
+    expect(chats()).not.toContain('next');
+    say('conversation:f0', 'gone');
+    expect(chats()).toContain('next');
+  });
+
+  it('the connection drops in the middle: once it is back the others are asked for, when what was asked before is there', () => {
+    keepChatsReady(sync);
+    list(many(3));
+    say('conversation:f2', 'live', []);
+    expect(chats()).toEqual(['f2', 'f1']);
+    connection = 'offline';
+    say('conversation:f2', 'stale', []);
+    connection = 'live';
+    say('conversation:f1', 'live', []);
+    expect(chats()).toEqual(['f2', 'f1']);
+    say('conversation:f2', 'live', []);
+    expect(chats()).toEqual(['f2', 'f1', 'f0']);
   });
 
   it('nothing is asked for while the connection is down', () => {
@@ -302,6 +336,62 @@ describe('where they are kept', () => {
     await interact(answerAll);
     expect(chats()).toEqual(before);
     leave();
+  });
+
+  it('seen again, one after the other: the chat pressed then waits behind one other at most, and the rest wait for it', async () => {
+    await open('/d/one/ferrets/f2/chat');
+    const leave = sync.store.follow('conversation:f2');
+    say('conversation:f2', 'live', []);
+    await quiet();
+    await interact(() => list(many(40)));
+    await interact(answerAll);
+    await turned('hidden');
+    await turned('visible');
+    // Twice the chat on screen (its page, and this), and one more whose news are on their way.
+    expect(chats()).toEqual(['f2', 'f2', 'f39']);
+    await interact(() => step('/d/one/ferrets/f36/chat'));
+    const pressed = sync.store.follow('conversation:f36');
+    await interact(() => say('conversation:f39', 'live', []));
+    await interact(() => say('fleet:rows', 'live', many(40)));
+    // Its page asked for it, and nothing is asked for beside it.
+    expect(chats()).toEqual(['f2', 'f2', 'f39', 'f36']);
+    await interact(() => say('conversation:f36', 'live', []));
+    expect(chats()).toEqual(['f2', 'f2', 'f39', 'f36', 'f36', 'f38']);
+    pressed();
+    leave();
+  });
+
+  it('a chat on screen that is never kept ready goes first too: nothing is asked for beside it', async () => {
+    await open('/d/one');
+    await quiet();
+    await interact(() => list({ ...many(3), helper: row('helper', 1, { mode: 'auto' }) }));
+    expect(chats()).toEqual(['f2']);
+    await interact(() => step('/d/one/ferrets/helper/chat'));
+    const leave = sync.store.follow('conversation:helper');
+    await interact(() => say('conversation:f2', 'live', []));
+    expect(chats()).toEqual(['f2', 'helper']);
+    await interact(() => say('conversation:helper', 'live', []));
+    expect(chats()).toEqual(['f2', 'helper', 'f1']);
+    // Left while its news are on their way: it holds nobody up.
+    views.set('conversation:helper', { status: 'stale' });
+    leave();
+    await interact(() => say('conversation:f1', 'live', []));
+    expect(chats()).toEqual(['f2', 'f1', 'f0']);
+  });
+
+  it('hidden and seen again quickly, twice: each chat is followed once, and none is left out', async () => {
+    await open('/d/one');
+    await quiet();
+    await interact(() => list(many(40)));
+    await interact(answerAll);
+    const before = chats();
+    for (let time = 0; time < 2; time += 1) {
+      await turned('hidden');
+      await turned('visible');
+      expect(chats()).toEqual(before.slice(0, 1));
+    }
+    await interact(answerAll);
+    expect(chats()).toEqual(before);
   });
 
   it('a page that is hidden before its quiet moment begins nothing until it is seen', async () => {

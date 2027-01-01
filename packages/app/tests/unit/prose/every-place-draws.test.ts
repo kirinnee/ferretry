@@ -32,8 +32,42 @@ const callers = (name: string): readonly string[] =>
 
 /** What a place may say of its text: which it is, what it is called, whose words explain it. Never what of it is drawn. */
 const SAID: ReadonlySet<string> = new Set([
-  ...['text', 'className', 'docKey', 'fileKey', 'terms', 'heights', 'key', 'mergeCards', 'postProcessing'],
+  ...['text', 'className', 'docKey', 'fileKey', 'terms', 'heights', 'key', 'mergeCards', 'postProcessing', 'by'],
 ]);
+
+/** The readers that are told whose words they draw. */
+const TOLD = ['WorkProse', 'LetterWords', 'HypermediaProse', 'ChangesSince', 'ProseView', 'ProvidedProse'];
+/** What a place spreads that says it: the ferret's own words of an item (`merge-cards-here.tsx`), and `by` handed on. */
+const SPREAD = /\bby[=:]|\{ by \}|\.\.\.(?:cards|whose|own|rest|props)\b|strangers=/u;
+/** The places that say nothing, so an interactive part waits for a press there: a file, the program's own words, and words that either may have written. */
+const SILENT = [
+  // What the program writes about a request, and the short views of an item.
+  'packages/core/asks/app/features/asks/ask-card.tsx',
+  'packages/core/asks/app/features/asks/question-card.tsx',
+  // Files.
+  'packages/core/ferrets/app/features/files/drawn-change.tsx',
+  'packages/core/ferrets/app/features/files/files-views.tsx',
+  'packages/plugins/skills/app/views/skill-file-sheet.tsx',
+  // An item as a topic lists it, a sentence of the program's, and the words of a request for a right.
+  'packages/plugins/agenda/app/features/agenda/item/item-parts.tsx',
+  'packages/plugins/agenda/app/features/agenda/topic-decisions.tsx',
+  'packages/plugins/agenda/app/features/requests/allowed-text.tsx',
+  // The program's lines in a chat.
+  'packages/plugins/conversation/app/transcript/agent-message-rows.tsx',
+  // A setting, a loop's goal, a notice.
+  'packages/plugins/packs/app/components/pack-call.tsx',
+  'packages/plugins/rounds/app/views/loop-screen.tsx',
+  'packages/plugins/warden/app/features/warden/warden-open-notices.tsx',
+];
+/** The places that hold a person's own words, and no other may. */
+const PERSONS = [
+  'packages/plugins/agenda/app/features/agenda/item/item-overview.tsx',
+  'packages/plugins/board/app/views/detail/board-detail-sections.tsx',
+  'packages/plugins/board/app/views/detail/comment-thread.tsx',
+  'packages/plugins/board/app/views/detail/task-joined.tsx',
+  'packages/plugins/conversation/app/chat/handoff-message.tsx',
+  'packages/plugins/conversation/app/hypermedia/own-text.tsx',
+];
 
 describe('every place that draws a text', () => {
   test('is among the files read here', () => {
@@ -44,14 +78,35 @@ describe('every place that draws a text', () => {
   test('hands the one reader its text, and no word about what may be drawn', () => {
     const own = files.flatMap(file =>
       tagsOf(text.get(file) ?? '', 'WorkProse').flatMap(tag =>
-        // The names in front of an equals sign, and those that stand alone, outside every value.
-        [...tag.replace(/\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}|"[^"]*"/gu, '""').matchAll(/\s([a-zA-Z][\w-]*)/gu)]
+        // The names in front of an equals sign, and those that stand alone, outside every value and every comment.
+        [
+          ...tag
+            .replace(/^\s*\/\/.*$/gmu, '')
+            .replace(/\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}|"[^"]*"/gu, '""')
+            .matchAll(/\s([a-zA-Z][\w-]*)/gu),
+        ]
           .map(([, name = '']) => name)
           .filter(name => !SAID.has(name))
           .map(name => `${file}: ${name}`),
       ),
     );
     expect(own).toEqual([]);
+  });
+
+  test('says whose words they are, or stands in the list of those that do not know', () => {
+    const tags = files.flatMap(file =>
+      TOLD.flatMap(name =>
+        tagsOf(text.get(file) ?? '', name)
+          .filter(tag => tag !== `<${name}>`)
+          .map(tag => ({ file, tag })),
+      ),
+    );
+    expect(tags.length).toBeGreaterThan(70);
+    expect([...new Set(tags.filter(({ tag }) => !SPREAD.test(tag)).map(({ file }) => file))].sort()).toEqual(
+      SILENT.sort(),
+    );
+    const persons = files.filter(file => /by="person"|\? 'person'|, 'person'\)/u.test(text.get(file) ?? ''));
+    expect(persons).toEqual(PERSONS);
   });
 
   test('leaves the shell’s own Markdown to a single reference, and to the moment before the reader is there', () => {

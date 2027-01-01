@@ -8,6 +8,7 @@ import { type ComponentProps, useMemo } from 'react';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { type ChangeKind, changesOf } from '../../lib/what-changed.ts';
 import { ChangesSince } from '../../shell.ts';
+import { useFerretsWordsHere } from '../agenda/merge-cards-here.tsx';
 
 export function WhatChanged({
   runtime,
@@ -25,12 +26,14 @@ export function WhatChanged({
   readonly door?: ComponentProps<typeof ChangesSince>['door'];
 }) {
   const { client } = runtime;
+  const whose = useFerretsWordsHere();
   return (
     <ChangesSince
       compare={diffBlocks}
       id={id}
       reads={useMemo(() => changesOf(client, kind, id), [client, kind, id])}
       subject={`${kind}:${id}`}
+      {...whose}
       {...(version === undefined ? {} : { version })}
       {...(door === undefined ? {} : { door })}
     />

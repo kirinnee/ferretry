@@ -1,6 +1,6 @@
 /**
  * Plugins and a message (call site `ferret-message`, and `agenda-text`): only the PROSE of a FINISHED message that has been on
- * screen is ever offered to a plugin; code, a link's address and an `fy-render` block never are; a plugin that is slow or fails
+ * screen is ever offered to a plugin; code, a link's address and an interactive part never are; a plugin that is slow or fails
  * leaves the words exactly as they were; and each changed text says which plugin changed it.
  */
 import { pageClock } from '../../../support/app/page-clock.ts';
@@ -24,7 +24,7 @@ const MESSAGE = [
   '',
   `${FENCE}ts\nconst secret = 1;\n${FENCE}`,
   '',
-  `${FENCE}fy-render\ntype: svg\n---\n<svg/>\n${FENCE}`,
+  `${FENCE}interactive\n@html\n<svg/>\n${FENCE}`,
   '',
   '- a list item',
 ].join('\n');
@@ -242,12 +242,13 @@ describe('a message offered to plugins', () => {
   });
 
   it('a row that has not been on screen is not offered until it is', async () => {
-    let seen: ((entries: { isIntersecting: boolean }[]) => void) | undefined;
+    // The row and the interactive part in it both look: each is told.
+    const seen: ((entries: { isIntersecting: boolean }[]) => void)[] = [];
     // A minimal stand-in for the browser's observer: it reports nothing until the test says the row is on screen.
     setObserver(
       class {
         constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
-          seen = callback;
+          seen.push(callback);
         }
         observe(): void {}
         disconnect(): void {}
@@ -256,7 +257,7 @@ describe('a message offered to plugins', () => {
     const bus = busOf(shout);
     current = await draw(bus, { plugins: 'ferret-message' });
     expect(bus.asked).toEqual([]);
-    await interact(() => seen?.([{ isIntersecting: true }]));
+    await interact(() => seen.forEach(each => void each([{ isIntersecting: true }])));
     for (let turn = 0; turn < 8; turn += 1) await clock.wait(3);
     expect(bus.asked.length).toBeGreaterThan(0);
   });

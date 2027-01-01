@@ -274,6 +274,8 @@ const PLACES: readonly Place[] = [
 
 /** Every production file that uses a piece of the old rule, and why it is not a place that shows a value beside its name. */
 const PIECE_LEDGER: Readonly<Record<string, string>> = {
+  'packages/core/ferrets/daemon/lib/ferrets/top-level-start.ts':
+    'a ferret’s brief for a top-level ferret: refuses one that holds a secret, before the owner is shown it',
   'packages/core/ferrets/daemon/lib/session/filesystem/redacted-diff.ts':
     'the Files page diff: file bodies, own reading (hide)',
   'packages/core/ferrets/daemon/lib/session/filesystem/redacted-file.ts':
@@ -323,6 +325,8 @@ const PIECE_LEDGER: Readonly<Record<string, string>> = {
   'packages/plugins/runtimes/daemon/lib/service/text-lines-net.ts': 'the line net for hook and instruction text',
   'packages/plugins/skills/daemon/lib/profile-component-source.ts':
     'a copy to another machine: leaves out a skill file that holds a key, shows no value',
+  'packages/plugins/worker-access/daemon/lib/words.ts':
+    'registered: the words of a command for a worker computer (asks hiddenValue besides the line rule)',
 };
 
 /** The edit that keeps a hidden word reads the words by the same rule as the views: its own test is below. */
@@ -345,6 +349,10 @@ const OUTSIDE: readonly { readonly file: string; readonly test: string }[] = [
   {
     file: 'packages/core/kernel/host/config/held-for-agents.ts',
     test: 'packages/core/kernel/tests/unit/host-config/held-for-agents.test.ts',
+  },
+  {
+    file: 'packages/plugins/worker-access/daemon/lib/words.ts',
+    test: 'packages/plugins/worker-access/tests/unit/words.test.ts',
   },
 ];
 

@@ -150,7 +150,7 @@ describe('what a worker offers', () => {
   test('is read from a comma list, once each, and a refusal names the flag', () => {
     expect(parseOffers('browser,browser')).toEqual(['browser']);
     expect(() => parseOffers(undefined)).toThrow(
-      /Say what this machine can run: .* run --offer <android,ios,ipados,watchos,browser>/u,
+      /Say what this machine can run: .* run --offer <android,ios,ipados,watchos,browser,terminal>/u,
     );
     expect(() => parseOffers('toaster')).toThrow(InstallRefusal);
     expect(() => parseOffers('toaster')).toThrow(/"toaster" is not something a worker can run/u);

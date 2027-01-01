@@ -28,3 +28,5 @@ A price of $5 and one of $10, a footnote[^1] and [[page:home]] are words.
   url: https://example.com/notes
   accessed: 2026-11-20
 ```
+
+A bed has $x_1$ litres, and all of them $a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 + a_9 + a_{10} + a_{11} + a_{12} = \sum_{i=1}^{12} a_i$ litres.

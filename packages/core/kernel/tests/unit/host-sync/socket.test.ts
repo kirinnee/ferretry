@@ -7,6 +7,7 @@ import {
   SYNC_CLOSES,
   SYNC_MAX_BUFFER_BYTES,
   SYNC_MAX_OBJECTS,
+  SYNC_MAX_TOLD,
   SYNC_PACE_BYTES,
 } from '../../../host/sync/lib/limits.ts';
 import { request } from '../host/fixtures.ts';
@@ -488,4 +489,82 @@ test('waiting objects count against the most one socket may follow', async () =>
   const { down, send } = await attach({ sources: () => [source] });
   for (let at = 0; at <= SYNC_MAX_OBJECTS; at += 1) send(sub(`thing:${at}`));
   expect(down.closes[0]?.code).toBe(SYNC_CLOSES.tooMany.code);
+});
+
+interface Told {
+  readonly t: string;
+  readonly object: string;
+  readonly version: { readonly seq: number };
+  readonly change?: { readonly op: string; readonly items: readonly string[] };
+}
+/** What a device holds after these frames: it takes a change that is newer than what it holds and drops any other. */
+const heldAfter = (frames: readonly unknown[], from: number): readonly string[] => {
+  let at = from;
+  const rows: string[] = [];
+  for (const { t, version, change } of frames as readonly Told[]) {
+    if (t !== 'sync-change' || version.seq <= at) continue;
+    rows.push(...(change?.items ?? []));
+    at = version.seq;
+  }
+  return rows;
+};
+const unsub = (...objects: string[]) => ({ t: 'sync-unsubscribe', objects });
+
+test('let go and asked for again while the first answer is still on its way: each row once, whatever of it arrived', async () => {
+  // Arrange: the device holds one row, asks, is answered with four more, and lets go before the answer is there.
+  const source = new FakeSource();
+  for (const item of ['1', '2', '3', '4', '5']) source.push(append(item));
+  const { down, send } = await attach({ sources: () => [source] });
+  send(sub('thing:1', { epoch: 1, seq: 1 }));
+  const first = [...down.frames];
+  expect(first).toHaveLength(2);
+  send(unsub('thing:1'));
+  for (const item of ['6', '7', '8']) source.push(append(item));
+  // Act: it asks again from what it holds, which is still one row.
+  send(sub('thing:1', { epoch: 1, seq: 1 }));
+  const second = down.frames.slice(first.length);
+  // Assert
+  const missed = ['2', '3', '4', '5', '6', '7', '8'];
+  expect(heldAfter([...first, ...second], 1)).toEqual(missed);
+  expect(heldAfter(second, 1)).toEqual(missed);
+  // What it was never told of goes as one.
+  expect((second as Told[]).filter(({ t }) => t === 'sync-change').map(({ version }) => version.seq)).toEqual([
+    2, 3, 4, 5, 8,
+  ]);
+});
+
+test('asked for again from the last version told, as a page that was hidden does: what was missed is one message', async () => {
+  const source = new FakeSource();
+  source.push(append('1'));
+  const { down, send } = await attach({ sources: () => [source] });
+  send(sub('thing:1'));
+  send(unsub('thing:1'));
+  for (const item of ['2', '3', '4']) source.push(append(item));
+  send(sub('thing:1', { epoch: 1, seq: 1 }));
+  expect(down.frames.slice(1)).toMatchObject([
+    { t: 'sync-change', version: { seq: 4 }, change: { op: 'append', items: ['2', '3', '4'] } },
+    { t: 'sync-idle', version: { seq: 4 } },
+  ]);
+});
+
+test('a socket that was told of more objects than it remembers joins nothing for one it does not know', async () => {
+  const source = new FakeSource();
+  for (const item of ['1', '2', '3']) source.push(append(item));
+  const { down, send } = await attach({ sources: () => [source] });
+  for (let n = 0; n < SYNC_MAX_TOLD; n += 1) {
+    send(sub(`thing:${n}`));
+    send(unsub(`thing:${n}`));
+  }
+  const before = down.frames.length;
+  send(sub('thing:new', { epoch: 1, seq: 1 }));
+  send(sub('thing:0', { epoch: 1, seq: 3 }));
+  source.push(append('4'));
+  expect((down.frames.slice(before) as Told[]).map(({ t, object, version }) => [t, object, version.seq])).toEqual([
+    ['sync-change', 'thing:new', 2],
+    ['sync-change', 'thing:new', 3],
+    ['sync-idle', 'thing:new', 3],
+    ['sync-idle', 'thing:0', 3],
+    ['sync-change', 'thing:new', 4],
+    ['sync-change', 'thing:0', 4],
+  ]);
 });

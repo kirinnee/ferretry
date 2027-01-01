@@ -21,10 +21,8 @@
  *     draws again only when an answer it uses changed (docs/reference-standard.md §6). A shell or page the owner proves gone is a
  *     tombstone; with no listing the surface resolver answers nothing either way — the one honest state with no evidence.
  *
- * fy-render blocks draw through Conversation's own fences — only where `HypermediaProse`
- * reads this surface's `fences`; Markdown never draws one, though this surface is spread into every Markdown in the chat — and a `card` block asks this
- * daemon's board; a media block's `src: @path` is read through the same client and the same grants an `@file` is proved
- * with, and so is a picture, a sound, a film or a PDF a text shows (`media`, Ferrets’ one reader; `mediaOf` for the words of another ferret). Every destination is in this daemon, so a reference cannot open another daemon's anything.
+ * A picture, a sound, a film or a PDF a text shows is read through the same client and the same grants an `@file` is proved with (`media`, Ferrets’
+ * one reader; `mediaOf` for the words of another ferret). Every destination is in this daemon, so a reference cannot open another daemon's anything.
  */
 
 import { createSurfaceReferenceResolver, type ReferenceProofs, type ReferenceSurface } from '@ferretry/app';
@@ -33,12 +31,9 @@ import {
   type FerretsFileOpen,
   openReferencedFile,
   provedAgentReference,
-  readFerretFile,
   resolveFilePaths,
 } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { fyRenderFences } from '../render/fences.tsx';
-import type { FyRenderWorkspaceReader } from '../render/fy-render.ts';
 import type { ChatFleet } from './chat-fleet.ts';
 
 export interface ChatReferenceSurfaceOptions {
@@ -96,12 +91,7 @@ export function chatReferenceSurface(options: ChatReferenceSurfaceOptions): Refe
   const { daemonId, ferretId, onNavigate, fleet, client } = options;
   const cwd = fleet?.folders.get(ferretId);
   const files = options.files ?? chatFileProof({ ...options, cwd });
-  const readMedia: FyRenderWorkspaceReader | undefined =
-    client === undefined
-      ? undefined
-      : async (path, signal, folder) => await readFerretFile(client, ferretId, path, cwd, signal, folder);
   return {
-    fences: fyRenderFences({ cardEmbed: { daemon: daemonId }, readWorkspaceMedia: readMedia }),
     ...(client === undefined
       ? {}
       : {

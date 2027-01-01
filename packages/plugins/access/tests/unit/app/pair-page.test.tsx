@@ -601,7 +601,7 @@ describe('the /pair page offers the first passkey on its success screen', () => 
                 }
               : view,
           '/v1/passkeys/options': {
-            challenge: toBase64Url(Uint8Array.of(9)),
+            challenge: toBase64Url(new Uint8Array(32).fill(9)),
             rp: { id: 'pwa.example.test', name: 'Ferretry' },
             user: { id: toBase64Url(Uint8Array.of(1)), name: 'd', displayName: 'd' },
             pubKeyCredParams: [{ type: 'public-key', alg: -7 }],

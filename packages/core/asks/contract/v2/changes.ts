@@ -226,8 +226,14 @@ export const actionText = (action: AgendaAction): string => {
           option =>
             `Option ${JSON.stringify(option.id)}: ${JSON.stringify(option.label)}${option.detail === undefined ? '' : ` — ${JSON.stringify(option.detail)}`}`,
         ),
-        `Recommended: ${action.options.find(option => option.id === action.recommended)?.label ?? action.recommended}. ${action.why}`,
-        `Recommended option: ${JSON.stringify(action.recommended)}`,
+        ...(action.recommended === undefined
+          ? action.why === undefined
+            ? []
+            : [`Why: ${action.why}`]
+          : [
+              `Recommended: ${action.options.find(option => option.id === action.recommended)?.label ?? action.recommended}${action.why === undefined ? '' : `. ${action.why}`}`,
+              `Recommended option: ${JSON.stringify(action.recommended)}`,
+            ]),
       ].join('\n\n');
     case 'form':
       return [

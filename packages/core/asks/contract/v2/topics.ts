@@ -135,9 +135,11 @@ export function requireTopicPreferences(by: string, written: TopicPreferences, s
 export const TopicCreateSchema = z.strictObject({
   topic: TopicBodySchema,
   urgency: z.number().int().min(0).max(3).default(1),
-  /** `--new --reason "<why>"`: a different topic from the near open one the daemon would refuse it for. */
+  /** `--new`, with or without `--reason "<why>"`: another one than those this ferret has, so nothing is compared. */
   newItem: z
-    .strictObject({ reason: z.string().trim().min(1).max(240).refine(storableText, UNSTORABLE_TEXT_MESSAGE) })
+    .strictObject({
+      reason: z.string().trim().min(1).max(240).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+    })
     .optional(),
 });
 export type TopicCreate = z.input<typeof TopicCreateSchema>;
@@ -161,9 +163,8 @@ export const AgendaFieldSchema = WrittenFormFieldSchema.refine(field => /^[a-z][
 });
 
 /**
- * What the owner does. ALWAYS present: `got-it`, `later` (today's snooze), a `choice` that names its options AND the one
- * recommended with the reason, or a `form`. A choice without options and a recommendation is refused, so a writer cannot send a question
- * with nothing to pick and no advice.
+ * What the owner does. ALWAYS present: `got-it`, `later` (today's snooze), a `choice` that names its options (and the one
+ * recommended with the reason, where the writer has one), or a `form`.
  */
 export const AgendaActionSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('got-it') }),
@@ -172,8 +173,9 @@ export const AgendaActionSchema = z.discriminatedUnion('type', [
     .strictObject({
       type: z.literal('choice'),
       options: z.array(ChoiceOptionSchema).min(2).max(MAX_OPTIONS),
-      recommended: z.string().regex(SLUG),
-      why: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+      /** The option the writer would take, and why; left out where it has none. */
+      recommended: z.string().regex(SLUG).optional(),
+      why: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
     })
     .superRefine((action, context) => {
       const ids = action.options.map(option => option.id);
@@ -182,7 +184,7 @@ export const AgendaActionSchema = z.discriminatedUnion('type', [
       const labels = action.options.map(option => option.label);
       if (new Set(labels).size !== labels.length)
         context.addIssue({ code: 'custom', path: ['options'], message: 'option labels must be unique' });
-      if (!ids.includes(action.recommended))
+      if (action.recommended !== undefined && !ids.includes(action.recommended))
         context.addIssue({
           code: 'custom',
           path: ['recommended'],
@@ -261,9 +263,11 @@ export const AgendaCreateSchema = z.strictObject({
   urgency: z.number().int().min(0).max(3).default(1),
   /** The Request fields (Work wiring E24): an agenda that carries them is a Request, in the place it names. Old rows have none. */
   request: RequestInputSchema.optional(),
-  /** `--new --reason "<why>"`: a different agenda from the near open one the daemon would refuse it for. */
+  /** `--new`, with or without `--reason "<why>"`: another one than those this ferret has, so nothing is compared. */
   newItem: z
-    .strictObject({ reason: z.string().trim().min(1).max(240).refine(storableText, UNSTORABLE_TEXT_MESSAGE) })
+    .strictObject({
+      reason: z.string().trim().min(1).max(240).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+    })
     .optional(),
 });
 export type AgendaCreate = z.infer<typeof AgendaCreateSchema>;

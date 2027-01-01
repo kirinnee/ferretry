@@ -30,6 +30,9 @@
  * its user record was never answered (a person's Up-arrow recall of an answered one is not), is flagged and
  * handled the same way — one verified Enter, then the notice.
  *
+ * NOT THE WARDEN'S OWN CHECK WHILE THE FERRET WORKS: "are you still there?" has its answer the moment the ferret works again, so what is
+ * left of it in the box is nobody's business. Once the ferret sits at its prompt it counts like any other, for then messages wait behind it.
+ *
  * ═══ WHAT IS DONE ═══
  *
  * Once per EPISODE (one stuck send): the Warden presses Enter on it, through the send path's verified
@@ -42,6 +45,7 @@
  * Pure: the fleet, the ledgers and the memory arrive through the arguments.
  */
 import { inWardenLineage, type WardenAnomaly } from './detect.ts';
+import { OWN_CHECK_ID } from './fix-ladder-nudge.ts';
 import { drivenMayRun } from './interactive-gate.ts';
 import { isoFromMs, latestInstantMs } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
@@ -161,11 +165,15 @@ export function detectStuckInput(
   for (const view of candidates) {
     const sends = ledgers.get(view.config.id);
     if (sends === undefined) continue;
-    const typed = stuckSendOf(sends, nowMs, stuckMs);
-    // A driven ferret is pressed only for a send the ledger still OWES: taken-back text (answered once) is never its case.
-    const takenBack = view.config.mode === 'auto' ? retracted.get(view.config.id) : undefined;
     // A working ferret is flagged only for a send the tracker has seen typed in its box (B187 C3), never for taken-back text.
     const working = view.state.turnState === 'working';
+    const typed = stuckSendOf(
+      working ? sends.filter(send => !send.sendId.startsWith(OWN_CHECK_ID)) : sends,
+      nowMs,
+      stuckMs,
+    );
+    // A driven ferret is pressed only for a send the ledger still OWES: taken-back text (answered once) is never its case.
+    const takenBack = view.config.mode === 'auto' ? retracted.get(view.config.id) : undefined;
     const stuck = typed ?? (working ? undefined : sends.find(send => send.sendId === takenBack));
     if (stuck === undefined) continue;
     const anchor =

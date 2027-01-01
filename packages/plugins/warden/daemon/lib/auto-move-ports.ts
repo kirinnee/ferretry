@@ -138,7 +138,15 @@ export interface WardenAutoMovePorts {
    * and its end: when a move there works, or the hour the Warden leaves it alone is over. Absent: nothing is raised.
    */
   readonly loginBroken?: {
-    raise(login: string, wrapper: string, untilMs: number, ferret?: string, more?: number): Promise<void>;
+    raise(
+      login: string,
+      wrapper: string,
+      untilMs: number,
+      ferret?: string,
+      more?: number,
+      again?: number,
+      waits?: boolean,
+    ): Promise<void>;
     clear(login: string, why: string): Promise<void>;
   };
   /**
@@ -199,6 +207,10 @@ export interface WardenAutoMovePorts {
   settled?(): Promise<void>;
   /** The owner was asked to approve moving `sessionId`: drop it from that list, since it now waits on them. Total. */
   proposed?(sessionId: string): Promise<void>;
+  /** The ferrets that list says wait at a usage limit. Absent: none are known, and nothing is taken out of it by a look. */
+  waiting?(): Promise<readonly string[]>;
+  /** `sessionId` does not wait at a limit any more (it works, the ladder has its stop, or the Warden is off): take it off that list. Total. */
+  unlist?(sessionId: string): Promise<void>;
   /**
    * Tell the ferret's lead what stopped a move (`lead-teller.ts`): once per cause, to its live autonomous lead, else (where the
    * owner has no item of their own for it) to the owner's quiet list. Total. Absent: nobody is told; nothing else changes.

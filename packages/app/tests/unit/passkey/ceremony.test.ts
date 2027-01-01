@@ -33,7 +33,7 @@ const registrationOptions: RegistrationOptionsWire = {
 };
 
 const assertionOptions: AssertionOptionsWire = {
-  challenge: toBase64Url(Uint8Array.of(5, 6, 7)),
+  challenge: toBase64Url(new Uint8Array(32).fill(5)),
   rpId: 'ferretry.pages.dev',
   allowCredentials: [{ type: 'public-key', id: toBase64Url(Uint8Array.of(0xaa, 0xbb)) }],
 };
@@ -263,13 +263,32 @@ describe('assertPasskey', () => {
       signature: toBase64Url(Uint8Array.of(4, 5)),
     });
     const publicKey = credentials.got[0]?.publicKey;
-    should(bytes(publicKey?.challenge)).deepEqual([5, 6, 7]);
+    should(bytes(publicKey?.challenge)).deepEqual(Array.from({ length: 32 }, () => 5));
     should(publicKey?.rpId).equal('ferretry.pages.dev');
     should(publicKey?.userVerification).equal('required');
     should(publicKey?.timeout).equal(30000);
     should(publicKey?.allowCredentials?.map(credential => [credential.type, bytes(credential.id)])).deepEqual([
       ['public-key', [0xaa, 0xbb]],
     ]);
+  });
+
+  it('should sign a challenge of 32 bytes and no other, and refuse before the browser is asked', async () => {
+    for (const challenge of [
+      new Uint8Array(31),
+      new Uint8Array(33),
+      new Uint8Array(0),
+      Uint8Array.from([...new TextEncoder().encode('ferretry-worker-yes:1:'), ...new Uint8Array(32)]),
+    ]) {
+      const credentials = port(signedAssertion);
+      const refused = await assertPasskey(
+        credentials,
+        { ...assertionOptions, challenge: toBase64Url(challenge) },
+        true,
+      ).catch((reason: unknown) => reason);
+      should(refused).be.instanceof(TypeError);
+      should((refused as Error).message).equal('The machine sent passkey options this app cannot read.');
+      should(credentials.got).have.length(0);
+    }
   });
 
   it('should omit the timeout when the daemon names none', async () => {

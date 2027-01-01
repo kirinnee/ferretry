@@ -13,6 +13,8 @@ export default fragment({
       caller: 'any',
       capability: FLEET_START,
       noStore: true,
+      // A ferret's own start is always its helper. One with no lead (`topLevel`) is refused it, and runs only with the owner's yes to exactly
+      // that start, as the person who pressed (docs/pack-mode.md): the door is the same, so no word of this line is looser.
       // B2: a governed device's start outside every project is `terminal.use` (route-security/launch.ts). Gate gives a call
       // its grant standing only when the route asks for it, so without this the decision has no standing to read.
       consultsGrants: true,
@@ -134,6 +136,11 @@ export default fragment({
           flag: '--auto',
           help: 'let Ferretry choose the runtime: the models the routing prompt names, in its order; do not name a runtime with it',
         },
+        {
+          flag: '--top-level',
+          help: 'start an interactive ferret with no lead; an interactive ferret asks the owner for it, each time, and says --why',
+        },
+        { flag: '--why <sentence>', help: 'with --top-level: one sentence the owner reads beside the whole start' },
         { flag: '--allow-scratch', help: 'run it in a temporary or scratch folder anyway (refused otherwise)' },
         {
           flag: '--continue',

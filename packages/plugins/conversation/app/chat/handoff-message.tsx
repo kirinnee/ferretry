@@ -349,7 +349,7 @@ function HandoffText({
   readonly own?: { readonly id: string; readonly onItsWay: boolean } | undefined;
 }) {
   // The slot draws what the OWNER said (a pick, a reply on an item) as a card: another ferret's words are never offered to it.
-  if (peer) return <LetterWords className="fy-handoff-text" text={text} />;
+  if (peer) return <LetterWords by="ferret" className="fy-handoff-text" text={text} />;
   // A typed message keeps the literal words it has without a file, and is offered to the panels as its own row.
   if (own !== undefined)
     return (
@@ -362,7 +362,8 @@ function HandoffText({
     );
   return (
     <RowBodySlot
-      fallback={<LetterWords className="fy-handoff-text" text={text} />}
+      // The answers a person gave, in one file: their own words.
+      fallback={<LetterWords by="person" className="fy-handoff-text" text={text} />}
       id="handoff"
       onItsWay={onItsWay}
       text={text}

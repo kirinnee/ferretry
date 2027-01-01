@@ -3,10 +3,8 @@
  * The `html` shell's bootstrap — the first script `fy-render-html.html` runs,
  * and the only one that talks to the parent.
  *
- * THIS SHELL EXISTS TO RUN AUTHOR CODE, which makes it the opposite of the
- * Mermaid/Lottie shell and is why it is a SEPARATE document with a separate
- * policy. That shell's `script-src` lists build-time hashes and nothing else; a
- * page an agent wrote cannot be hashed at build time, so this one carries
+ * THIS SHELL EXISTS TO RUN AUTHOR CODE, which is why it is a document of its
+ * own with a policy of its own: a page an agent wrote cannot be hashed at build time, so this one carries
  * `script-src 'unsafe-inline'`. What keeps that tolerable is everything else the
  * frame is: an opaque origin (`sandbox="allow-scripts"` and nothing more), so no
  * storage, no cookies, no reach into the app document; `default-src 'none'` and
@@ -17,7 +15,7 @@
  * WHAT IT DOES NOT CLOSE, stated rather than implied: an opaque frame that runs
  * script can still navigate ITSELF, can still prerender, and can still open a
  * WebRTC connection — all three measured egressing under exactly this kind of
- * policy (`docs/fy-render.md` gap 1). The parent tears the frame down on a
+ * policy (`docs/hypermedia.md`, "What the frame does not close"). The parent tears the frame down on a
  * second `load`, which bounds a navigation's consequences and not its request.
  * The steps below that strip `meta`/`link`/`base` and speculation rules, and
  * delete the RTC constructors, remove the EASY spellings of those channels from
@@ -34,7 +32,7 @@
  * has run is something the page could have replaced. The port send in
  * particular is bound before any author byte arrives.
  */
-import { FY_RENDER_LIMITS, FY_RENDER_SANDBOX_LIMITS } from '../../src/fy-render/bounds.ts';
+import { FY_RENDER_SANDBOX_LIMITS } from '../../src/fy-render/bounds.ts';
 import { admittedFyRenderHtmlTokens, FY_RENDER_HTML_TOKENS } from '../../src/fy-render/html-kit.ts';
 
 type Reply =
@@ -88,7 +86,7 @@ type Reply =
   const bounded = (value: number): number => {
     const whole = ceil(value);
     if (!isInteger(whole) || whole < 1) return 1;
-    return whole > FY_RENDER_LIMITS.maxDimension ? FY_RENDER_LIMITS.maxDimension : whole;
+    return whole > FY_RENDER_SANDBOX_LIMITS.maxDimension ? FY_RENDER_SANDBOX_LIMITS.maxDimension : whole;
   };
 
   /**
@@ -196,6 +194,14 @@ type Reply =
       true,
     );
 
+    // A script that fails WHILE THE PAGE STARTS has drawn half a page or none: the parent is told, and shows the author's words for it. One that fails
+    // later, at a press, leaves a page that stands.
+    let failed = false;
+    const onFailure = (): void => {
+      failed = true;
+    };
+    listen('error', onFailure);
+
     const parsed = new Parser().parseFromString(source, 'text/html');
     for (const element of Array.from(parsed.querySelectorAll(STRIPPED))) element.remove();
 
@@ -213,6 +219,8 @@ type Reply =
     // that detects a real navigation — is not one of them.
     dispatchOnDocument(new Event('DOMContentLoaded', { bubbles: true }));
     dispatchOnWindow(new Event('load'));
+    unlisten('error', onFailure);
+    if (failed) return send({ class: 'render', kind: 'error', message: 'The script of the page failed.' });
 
     if (Observer !== null) {
       const observer = new Observer(reportHeight);
@@ -252,7 +260,7 @@ type Reply =
   };
 
   // A speed bump, not a boundary: the constructors that open WebRTC are removed
-  // before author code runs. The residual is declared in `docs/fy-render.md`.
+  // before author code runs. The residual is declared in `docs/hypermedia.md`.
   for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate']) {
     try {
       Reflect.deleteProperty(window, name);

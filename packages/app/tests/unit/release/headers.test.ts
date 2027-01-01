@@ -3,10 +3,6 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import should from 'should';
 
-/** The map tile host the page policy names (Conversation's fy-render maps). */
-const MAP_TILE_ORIGIN = 'https://tile.openstreetmap.org';
-/** The one third-party frame the page policy names: the opt-in Google Maps Embed API (Conversation's map style). */
-const GOOGLE_EMBED_FRAME_SOURCE = 'https://www.google.com/maps/embed/v1/';
 import { contentTypeFor, parseReleaseHeaders, releaseHeadersFor } from '../../../src/release/headers.ts';
 
 const headerMap = (headers: readonly (readonly [string, string])[]): Record<string, string> =>
@@ -122,13 +118,13 @@ describe('the committed public/_headers', () => {
   const committed = async () =>
     parseReleaseHeaders(await readFile(join(import.meta.dir, '../../../public/_headers'), 'utf8'));
 
-  it('gives every page the app policy, and the render sandbox only its own', async () => {
+  it('gives every page the app policy, and the frame code runs in only its own', async () => {
     // Arrange
     const rules = await committed();
 
     // Act
     const page = headerMap(releaseHeadersFor('/app/', 'app/index.html', rules));
-    const sandbox = headerMap(releaseHeadersFor('/fy-render-sandbox.html', 'fy-render-sandbox.html', rules));
+    const sandbox = headerMap(releaseHeadersFor('/fy-render-html.html', 'fy-render-html.html', rules));
 
     // Assert
     should(page['content-security-policy']).startWith("default-src 'self'");
@@ -137,21 +133,21 @@ describe('the committed public/_headers', () => {
     should(sandbox['content-security-policy']).equal("frame-ancestors 'self'; sandbox allow-scripts");
   });
 
-  it('lets pictures come from the map tile host and nowhere else', async () => {
+  it('lets a picture, a sound and a film come from this app and nowhere else', async () => {
     // Arrange
     const rules = await committed();
 
     // Act
     const policy = headerMap(releaseHeadersFor('/app/', 'app/index.html', rules))['content-security-policy'] ?? '';
-    const imgSrc = policy.split(';').find(directive => directive.trim().startsWith('img-src')) ?? '';
-    const sources = imgSrc.trim().split(/\s+/u).slice(1);
+    const sourcesOf = (name: string) =>
+      (policy.split(';').find(directive => directive.trim().startsWith(name)) ?? '').trim().split(/\s+/u).slice(1);
 
-    // Assert — a bare `https:` would make every Markdown image a request this policy permits.
-    should(sources).eql(["'self'", 'data:', 'blob:', MAP_TILE_ORIGIN]);
-    should(sources).not.containEql('https:');
+    // Assert — an `https:` would make every address a text holds a request this policy permits.
+    should(sourcesOf('img-src')).eql(["'self'", 'data:', 'blob:']);
+    should(sourcesOf('media-src')).eql(["'self'", 'blob:']);
   });
 
-  it('lets a frame come from this origin and the Google Maps embed path and nowhere else', async () => {
+  it('lets a frame come from this origin and nowhere else', async () => {
     // Arrange
     const rules = await committed();
 
@@ -160,8 +156,8 @@ describe('the committed public/_headers', () => {
     const frameSrc = policy.split(';').filter(directive => directive.trim().startsWith('frame-src'));
     const sources = (frameSrc[0] ?? '').trim().split(/\s+/u).slice(1);
 
-    // Assert — one directive, the path prefix and not the whole google.com origin, never a bare scheme or a wildcard.
+    // Assert — one directive, never a bare scheme or a wildcard.
     should(frameSrc).have.length(1);
-    should(sources).eql(["'self'", GOOGLE_EMBED_FRAME_SOURCE]);
+    should(sources).eql(["'self'"]);
   });
 });

@@ -55,7 +55,7 @@ beforeEach(() => {
   told = [];
   facts = {};
 });
-// A ferret may have 20 open items at once: those of a test that is over make room.
+// A ferret may have only so many open items at once: those of a test that is over make room.
 afterEach(async () => {
   far = 0;
   await rig.store().commit({
@@ -182,6 +182,9 @@ const gone = (ferret: string, project = 'garden') => {
   facts[ferret] = { ended: false, project, stoppedAt: new Date(START - 5 * DAY).toISOString() };
 };
 
+/** What the ferret of an item is told when the owner had written on it. */
+const COUNTS = (id: string): string => `They wrote on it, and that still counts: fy agenda show ${id}`;
+
 describe('a lead above closes an item of a ferret below it', () => {
   test('even one that waits for the owner: archived and withdrawn, the fact and the line in one commit, the ferret told', async () => {
     const mine = await item(await topic());
@@ -245,14 +248,23 @@ describe('a lead above closes an item of a ferret below it', () => {
     expect(await factOf(second)).toBeUndefined();
   });
 
-  test('an answered item holds the owner’s answer for its ferret: a lead above never closes it, gone or not; its ferret does', async () => {
+  test('an answered item closes too, and its ferret is told that the owner’s words still count, gone or not', async () => {
     const [near, far1] = [await item(await topic()), await item(await topic('ferret-b'), choice(), 'ferret-b')];
     await answer(near);
     await answer(far1);
-    expect(await refusal(close('lead-up', near))).toContain('holds words of the owner');
+    const before = (await topics.readAgenda(near as AskId, { existing: false }))?.agenda.rounds;
+    expect(await close('lead-up', near)).toMatchObject({ closed: true });
+    expect(told).toEqual([
+      expect.objectContaining({
+        ferret: 'ferret-a',
+        text: `^${near} was closed by Name-lead-up: the plan changed. The owner did not dismiss it. ${COUNTS(near)}`,
+      }),
+    ]);
+    // Their answer stands on it as it was.
+    expect((await topics.readAgenda(near as AskId, { existing: false }))?.agenda.rounds).toEqual(before as never);
+    expect(await stateOf(near)).toBe('archived');
     gone('ferret-b');
-    expect(await refusal(close('lead-up', far1))).toContain('holds words of the owner');
-    expect(await close('ferret-b', far1)).toMatchObject({ closed: true });
+    expect(await close('lead-up', far1)).toMatchObject({ closed: true });
     expect(await stateOf(far1)).toBe('archived');
   });
 });
@@ -299,34 +311,36 @@ describe('what stays', () => {
     for (const id of [holds, request, plan]) expect(await stateOf(id)).toBe('open');
   });
 
-  test('what the owner asked back stays for its ferret: a lead above does not close it, a gone ferret changes nothing', async () => {
-    const [near, far1] = [await item(await topic()), await item(await topic('ferret-b'), choice(), 'ferret-b')];
+  test('what the owner asked back is told with the close: the ferret reads it, and Undo gives the item back to answer', async () => {
+    const mine = await item(await topic());
     // By the real road: the owner types words back on the open question (a clarify act: the item is answered, the ferret's turn).
-    for (const id of [near, far1]) await answer(id, { type: 'words', text: 'why not South?' });
-    const before = await row(near);
-    expect(await refusal(close('lead-up', near))).toContain('holds words of the owner');
-    expect(await row(near)).toEqual(before);
-    gone('ferret-b');
-    expect(await refusal(close('lead-up', far1))).toContain('holds words of the owner');
+    await answer(mine, { type: 'words', text: 'why not South?' });
+    const before = await stateOf(mine);
+    expect(await close('lead-up', mine)).toMatchObject({ closed: true });
+    expect(told.at(-1)?.text).toEndWith(COUNTS(mine));
+    await undo('lead-up', mine);
+    expect(await stateOf(mine)).toBe(before);
+    expect(JSON.stringify((await topics.readAgenda(mine as AskId, { existing: false }))?.agenda.rounds)).toContain(
+      'why not South?',
+    );
   });
 
-  test('a line the owner wrote on it is held for its ferret: the lead above is refused, its ferret closes it', async () => {
+  test('a line the owner wrote on it stays on it, and its ferret is told of it', async () => {
     const mine = await item(await topic());
     await write(
       "INSERT INTO ask_messages (ask_id, seq, who, text, at) SELECT ?, coalesce(max(seq), 0) + 1, 'device:phone', 'wait, not this one', '2100-01-01T00:00:00.000Z' FROM ask_messages WHERE ask_id = ?",
       num(mine),
       num(mine),
     );
-    const before = await row(mine);
-    expect(await refusal(close('lead-up', mine))).toContain('holds words of the owner');
-    expect(await row(mine)).toEqual(before);
-    expect(await close('ferret-a', mine)).toMatchObject({ closed: true });
+    expect(await close('lead-up', mine)).toMatchObject({ closed: true });
+    expect(told.at(-1)?.text).toEndWith(COUNTS(mine));
+    expect(await lines(mine)).toContain('device:phone: wait, not this one');
   });
 
-  test('a join writes the item it goes into anew, and the owner’s words on it stay held', async () => {
+  test('a join writes the item it goes into anew, and the owner’s words on it are still told', async () => {
     const on = await topic();
-    const [mine, told] = [await item(on), await item(on, gotIt())];
-    await answer(told, { type: 'got-it' });
+    const [mine, other] = [await item(on), await item(on, gotIt())];
+    await answer(other, { type: 'got-it' });
     tick += 1;
     await write(
       "INSERT INTO ask_messages (ask_id, seq, who, text, at) SELECT ?, coalesce(max(seq), 0) + 1, 'device:phone', 'wait, not this one', ? FROM ask_messages WHERE ask_id = ?",
@@ -335,10 +349,9 @@ describe('what stays', () => {
       num(mine),
     );
     tick += 1;
-    await topics.joinItems('ferret-a', mine as AskId, { from: [told as AskId], why: 'the same subject' });
-    const before = await row(mine);
-    expect(await refusal(close('lead-up', mine))).toContain('holds words of the owner');
-    expect(await row(mine)).toEqual(before);
+    await topics.joinItems('ferret-a', mine as AskId, { from: [other as AskId], why: 'the same subject' });
+    expect(await close('lead-up', mine)).toMatchObject({ closed: true });
+    expect(told.at(-1)?.text).toEndWith(COUNTS(mine));
   });
 
   test('a helper, a living lead beside, and a lead of another project learn nothing and close nothing', async () => {
@@ -500,16 +513,28 @@ describe('the door of a ferret’s agenda: the close alone', () => {
     expect(await row(about)).not.toMatchObject({ state: 'archived' });
   });
 
-  test('the plain command on its own board: a ferret beside reads that nothing is there; a lead above reads the sentence of the owner’s words', async () => {
+  test('the plain command on its own board: a ferret beside reads that nothing is there; a lead above closes it, answered or not', async () => {
     const mine = await item(await topic());
     const beside = await act(agentIn('ferret-b'), { action: 'dismiss', id: mine, note: 'x' }, 'ferret-b');
     expect(beside.status).toBe(404);
     expect(await stateOf(mine)).toBe('open');
     await answer(mine);
-    const held = await act(agentIn('lead-up'), { action: 'dismiss', id: mine, note: 'x' }, 'lead-up');
-    expect(held.status).toBe(403);
-    expect(String(held.body)).toContain('holds words of the owner');
-    expect(await stateOf(mine)).toBe('answered');
+    const done = await act(agentIn('lead-up'), { action: 'dismiss', id: mine, note: 'x' }, 'lead-up');
+    expect([done.status, done.status === 200 ? '' : done.body]).toEqual([200, '']);
+    expect(await stateOf(mine)).toBe('archived');
+    expect(told.at(-1)?.text).toEndWith(COUNTS(mine));
+  });
+
+  test('the plain command on its own board: a lead above reads why a close is refused, and nothing is closed', async () => {
+    const [silent, asked] = [await item(await topic()), await item(await topic('ferret-b'), choice(), 'ferret-b')];
+    const noWhy = await act(agentIn('lead-up'), { action: 'dismiss', id: silent }, 'lead-up');
+    expect(noWhy.status).toBe(400);
+    expect(String(noWhy.body)).toContain('say why');
+    await write("UPDATE asks SET raised_by = 'daemon' WHERE id = ?", num(asked));
+    const program = await act(agentIn('lead-up'), { action: 'dismiss', id: asked, note: 'x' }, 'lead-up');
+    expect(program.status).toBe(400);
+    expect(String(program.body)).toContain('only the owner closes it');
+    for (const id of [silent, asked]) expect(await stateOf(id)).toBe('open');
   });
 
   test('a ferret of another board, a helper and a wrong board learn nothing; the owner’s press is as it always was', async () => {

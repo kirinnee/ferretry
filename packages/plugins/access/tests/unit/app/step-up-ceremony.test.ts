@@ -49,7 +49,7 @@ describe('running the ceremony', () => {
         return schema.parse(
           path === '/v1/step-up/options'
             ? {
-                challenge: toBase64Url(Uint8Array.of(5, 6, 7)),
+                challenge: toBase64Url(new Uint8Array(32).fill(5)),
                 rpId: 'ferretry.pages.dev',
                 allowCredentials: [{ type: 'public-key', id: toBase64Url(Uint8Array.of(0xaa, 0xbb)) }],
                 timeout: 60_000,
@@ -118,7 +118,7 @@ describe('point 170: the minute of a passkey this page saw', () => {
         return schema.parse(
           path === '/v1/step-up/options'
             ? {
-                challenge: toBase64Url(Uint8Array.of(5, 6, 7)),
+                challenge: toBase64Url(new Uint8Array(32).fill(5)),
                 rpId: 'ferretry.pages.dev',
                 allowCredentials: [{ type: 'public-key', id: toBase64Url(Uint8Array.of(0xaa, 0xbb)) }],
                 timeout: 60_000,
@@ -182,7 +182,7 @@ describe('adding a passkey', () => {
   });
 
   const registrationOptions = {
-    challenge: toBase64Url(Uint8Array.of(1, 2, 3)),
+    challenge: toBase64Url(new Uint8Array(32).fill(1)),
     rp: { id: 'ferretry.pages.dev', name: 'Ferretry' },
     user: { id: toBase64Url(Uint8Array.of(9)), name: 'phone', displayName: 'Phone' },
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
@@ -190,7 +190,7 @@ describe('adding a passkey', () => {
     timeout: 60_000,
   };
   const confirmOptions = {
-    challenge: toBase64Url(Uint8Array.of(5, 6, 7)),
+    challenge: toBase64Url(new Uint8Array(32).fill(5)),
     rpId: 'ferretry.pages.dev',
     allowCredentials: [{ type: 'public-key', id: toBase64Url(Uint8Array.of(0xaa, 0xbb)) }],
     timeout: 60_000,
@@ -385,13 +385,13 @@ describe('running the presence ceremony', () => {
         if (path === '/v1/unlock/options' && !registered) throw new FyHttpError('refused', 403, 'step_up_no_passkey');
         const answers: Record<string, unknown> = {
           '/v1/unlock/options': {
-            challenge: toBase64Url(Uint8Array.of(5)),
+            challenge: toBase64Url(new Uint8Array(32).fill(5)),
             rpId: 'ferretry.pages.dev',
             allowCredentials: [{ type: 'public-key', id: toBase64Url(Uint8Array.of(0xaa, 0xbb)) }],
             timeout: 60_000,
           },
           '/v1/passkeys/options': {
-            challenge: toBase64Url(Uint8Array.of(9)),
+            challenge: toBase64Url(new Uint8Array(32).fill(9)),
             rp: { id: 'ferretry.pages.dev', name: 'Ferretry' },
             user: { id: toBase64Url(Uint8Array.of(1)), name: 'device-one', displayName: 'device-one' },
             pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
@@ -521,7 +521,7 @@ describe('running the presence ceremony', () => {
         return schema.parse(
           path === '/v1/unlock/options'
             ? {
-                challenge: toBase64Url(Uint8Array.of(5, 6, 7)),
+                challenge: toBase64Url(new Uint8Array(32).fill(5)),
                 rpId: 'ferretry.pages.dev',
                 allowCredentials: [{ type: 'public-key', id: toBase64Url(Uint8Array.of(0xaa, 0xbb)) }],
                 timeout: 60_000,
@@ -573,13 +573,13 @@ describe('running the step-up ceremony for a device with no passkey', () => {
   };
   const answers: Record<string, unknown> = {
     '/v1/step-up/options': {
-      challenge: toBase64Url(Uint8Array.of(5)),
+      challenge: toBase64Url(new Uint8Array(32).fill(5)),
       rpId: 'ferretry.pages.dev',
       allowCredentials: [{ type: 'public-key', id: toBase64Url(Uint8Array.of(0xaa, 0xbb)) }],
       timeout: 60_000,
     },
     '/v1/passkeys/options': {
-      challenge: toBase64Url(Uint8Array.of(9)),
+      challenge: toBase64Url(new Uint8Array(32).fill(9)),
       rp: { id: 'ferretry.pages.dev', name: 'Ferretry' },
       user: { id: toBase64Url(Uint8Array.of(1)), name: 'device-one', displayName: 'device-one' },
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
@@ -656,13 +656,13 @@ describe('a ceremony whose last asker left', () => {
 
   const answers: Record<string, unknown> = {
     '/v1/step-up/options': {
-      challenge: toBase64Url(Uint8Array.of(5)),
+      challenge: toBase64Url(new Uint8Array(32).fill(5)),
       rpId: 'ferretry.pages.dev',
       allowCredentials: [{ type: 'public-key', id: toBase64Url(Uint8Array.of(0xaa, 0xbb)) }],
       timeout: 60_000,
     },
     '/v1/passkeys/options': {
-      challenge: toBase64Url(Uint8Array.of(9)),
+      challenge: toBase64Url(new Uint8Array(32).fill(9)),
       rp: { id: 'ferretry.pages.dev', name: 'Ferretry' },
       user: { id: toBase64Url(Uint8Array.of(1)), name: 'device-one', displayName: 'device-one' },
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }],

@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { ItemCreateSchema } from '../../../../contract/v2/index.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -45,21 +44,37 @@ const send = async (method: string, path: string, who: object, body: object) =>
   await routes({ method, path, headers: who as never, body: JSON.stringify(body) });
 const add = async (item: object, who: object = agentIn(LEAD)) =>
   await send('POST', '/v1/agendas', who, { item, newItem: { reason: 'fixture' } });
-const sentence = (response: Awaited<ReturnType<typeof add>>) => (jsonBody(response) as { error: string }).error;
+/** What a write says under what it did. */
+const hintOf = (response: Awaited<ReturnType<typeof add>>): string =>
+  String((jsonBody(response) as { hint?: string }).hint ?? '');
 
 describe('an item that asks says first what it is about', () => {
-  test('with one paragraph alone it is refused before anything is stored, with what to write', async () => {
-    const refused = await add(choice({ now: 'Pick one.' }));
-    expect(refused.status).toBe(400);
-    expect(sentence(refused)).toContain('now has one paragraph: say first what this is and how it stands');
-    expect((await topics.ownTopics(LEAD))?.topics).toEqual([]);
+  test('with one paragraph alone it is written, and the line says what would read better', async () => {
+    const made = await add(choice({ now: 'Pick one.' }));
+    expect([made.status, hintOf(made)]).toEqual([
+      200,
+      expect.stringContaining('now has one paragraph: it reads better'),
+    ]);
+    const { id } = jsonBody(made) as { id: string };
+    expect((await topics.readAgenda(id as never, { existing: false }))?.agenda.whereWeAre).toBe('Pick one.');
   });
 
-  test('its last paragraph is a plain sentence, never a list, a quote or a drawing', async () => {
+  test('its last paragraph is best a plain sentence: a list, a quote or a drawing there is told', async () => {
     for (const end of ['- Green\n- Grey', '> which colour?', '```\ncode\n```'])
-      expect(sentence(await add(choice({ now: `${CONTEXT}\n\n${end}` })))).toContain(
+      expect(hintOf(await add(choice({ now: `${CONTEXT}\n\n${end}` })))).toContain(
         'now ends in a list, a quote or a drawing',
       );
+    expect(hintOf(await add(choice()))).toBe('');
+  });
+
+  test('a choice with no pick is written, and told once a pick is missing', async () => {
+    const made = await add(choice({ recommended: undefined, why: undefined }));
+    expect([made.status, hintOf(made)]).toEqual([200, expect.stringContaining('the option you would take and why')]);
+    const { id } = jsonBody(made) as { id: string };
+    expect((await topics.readAgenda(id as never, { existing: false }))?.action).toMatchObject({
+      type: 'choice',
+      options: [{ label: 'Green' }, { label: 'Grey' }],
+    });
   });
 
   test('the line "You asked:" is no need in a Got it; at the end of an item that asks it is its wish like any last line, and the item is made', async () => {
@@ -80,15 +95,20 @@ describe('an item that asks says first what it is about', () => {
   test('a form and a to-do ask as well; a Got it and "Commit it" may go without', async () => {
     const none = { options: undefined, recommended: undefined, why: undefined, now: 'One line.' };
     const fields = [{ id: 'colour', type: 'text', label: 'Which colour?' }];
-    expect((await add(choice({ ...none, type: 'form', fields }))).status).toBe(400);
     const steps = [
       { id: 'a', text: 'Buy the paint' },
       { id: 'b', text: 'Wash the door' },
     ];
-    expect((await add(choice({ ...none, type: 'todo', steps }))).status).toBe(400);
-    expect((await add(choice({ ...none, type: 'got-it' }))).status).toBe(200);
     const commit = { options: [{ label: 'Commit it' }, { label: 'Leave it' }], recommended: 'Commit it' };
-    expect((await add(choice({ ...commit, now: 'Commit the change now?' }))).status).toBe(200);
+    for (const [item, told] of [
+      [choice({ ...none, type: 'form', fields }), true],
+      [choice({ ...none, type: 'todo', steps }), true],
+      [choice({ ...none, type: 'got-it' }), false],
+      [choice({ ...commit, now: 'Commit the change now?' }), false],
+    ] as const) {
+      const made = await add(item);
+      expect([item.type, made.status, hintOf(made) !== '']).toEqual([item.type, 200, told]);
+    }
   });
 
   test('its lines and its text stand on the item word for word, for an older build too', async () => {
@@ -101,14 +121,17 @@ describe('an item that asks says first what it is about', () => {
     expect(read?.agenda.premise).toBe('A door in a calm colour.');
   });
 
-  test('the parts an item had before are refused in one sentence that says where their words go', async () => {
-    const refused = await add({ ...choice(), about: 'A door.', where: 'It is bare.', need: 'Pick one.' });
-    expect(refused.status).toBe(400);
-    expect(sentence(refused)).toContain('about, where, need are gone: an item has `overview` and `now` instead');
-    expect(sentence(refused)).toContain('fy agenda guide');
+  test('the parts an item had before stand in its text, every word of them, and one sentence says so', async () => {
+    const made = await add({ ...choice(), about: 'A door.', where: 'It is bare.', need: 'Take your time.' });
+    expect(made.status).toBe(200);
+    expect(hintOf(made)).toContain('about, where, need: these words stand in `now`');
+    const { id } = jsonBody(made) as { id: string };
+    expect((await topics.readAgenda(id as never, { existing: false }))?.agenda.whereWeAre).toBe(
+      `${CONTEXT}\n\nA door.\n\nIt is bare.\n\nTake your time.\n\nPick one.`,
+    );
   });
 
-  test('a new item that names no task goes back once while a plan of this ferret waits on no item; both reasons in one answer', async () => {
+  test('a new item that names no task is written and told of a plan of this ferret that waits on no item', async () => {
     const WHO = agentIn('ctx-planner');
     await topics.raiseAgenda(
       'board',
@@ -141,55 +164,58 @@ describe('an item that asks says first what it is about', () => {
       { requestId: crypto.randomUUID(), raiseKey: 'board.spec:F12:v1' },
       'ctx-planner',
     );
-    const lone = choice({ now: 'As discussed.\n\nPick one.' });
-    const back = await add(lone, WHO);
-    expect(back.status).toBe(400);
-    expect(sentence(back)).toContain('now is too thin');
-    expect(sentence(back)).toContain('links: {tasks: [F12]}');
-    expect((await add(lone, WHO)).status).toBe(200);
-    // An urgent one is never held, whatever waits beside it.
-    expect((await add(choice({ urgency: 2 }), WHO)).status).toBe(200);
+    const says = async (over: Record<string, unknown>, who: object = WHO) => {
+      const made = await add(choice(over), who);
+      expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
+      return hintOf(made);
+    };
+    const line = 'links: {tasks: [F12]}';
+    // One line at a time: a thin text first, the plan when nothing else is to say.
+    expect(await says({ now: 'As discussed.\n\nPick one.' })).toContain('now is too thin');
+    expect(await says({})).toContain(line);
     // One that names a task says itself what it is about; another ferret has no plan that waits.
-    expect((await add(choice({ links: { tasks: ['F9'] } }), WHO)).status).toBe(200);
-    expect((await add(choice())).status).toBe(200);
-    // On an item it waits alone no more, so nothing goes back.
-    expect((await add(choice({ links: { tasks: ['F12'] } }), WHO)).status).toBe(200);
-    expect((await add(choice(), WHO)).status).toBe(200);
+    expect(await says({ links: { tasks: ['F9'] } })).not.toContain(line);
+    expect(await says({}, agentIn(LEAD))).not.toContain(line);
+    // On an item it waits alone no more, so nothing is said.
+    expect(await says({ links: { tasks: ['F12'] } })).not.toContain(line);
+    expect(await says({})).not.toContain(line);
   });
 
-  test('a poor context goes back once with what is missing, the same item again goes through; an urgent one is never held', async () => {
+  test('a poor context is written, and one line says what is missing; nothing of an urgent one, nor to the owner', async () => {
     const thin = 'P95 on r3 still over the gate, B did not help.';
-    const poor = choice({ now: `${thin}\n\nPick one.`, newTopic: 'Poor context shed' });
-    const back = await add(poor);
-    expect(back.status).toBe(400);
-    expect(sentence(back)).toStartWith('now is too thin for somebody who knows nothing of it');
-    expect((await add(poor)).status).toBe(200);
-    const urgent = choice({ now: `${thin}\n\nPick one.`, urgency: 2, newTopic: 'Urgent shed' });
-    expect((await add(urgent)).status).toBe(200);
-    const owner = choice({ now: `${thin}\n\nPick one.`, newTopic: 'Owner shed' });
-    expect((await add(owner, human)).status).toBe(200);
+    const poor = await add(choice({ now: `${thin}\n\nPick one.` }));
+    expect([poor.status, hintOf(poor)]).toEqual([
+      200,
+      expect.stringMatching(/^now is too thin for somebody who knows nothing of it/u),
+    ]);
+    const urgent = await add(choice({ now: `${thin}\n\nPick one.`, urgency: 2 }));
+    expect([urgent.status, hintOf(urgent)]).toEqual([200, '']);
+    const owner = await add(choice({ now: `${thin}\n\nPick one.` }), human);
+    expect([owner.status, hintOf(owner)]).toEqual([200, '']);
   });
 
-  test('a first tab of too many words is refused, new or anew; what was stored before reads and stays', async () => {
+  test('a first tab of too many words is written whole, new or anew, and told with its count', async () => {
     const long = `${CONTEXT} ${'The door has a lock and a handle. '.repeat(10)}`.trim();
-    const item = choice({ now: `${long}\n\nPick one.`, newTopic: 'Long shed' });
-    const refused = await add(item);
-    expect(refused.status).toBe(400);
-    expect(sentence(refused)).toMatch(/^now has \d+ words and holds about 80/u);
-    // As an item stored before the limit: written by a part of the daemon.
-    const old = await topics.createItem('asks', ItemCreateSchema.parse({ item, newItem: { reason: 'fixture' } }), {
-      requestId: 'long-before',
-      by: LEAD,
-    });
-    const read = await topics.readAgenda(old.id as never, { existing: false });
-    expect(read?.agenda.whereWeAre).toBe(`${long}\n\nPick one.`);
-    const { newTopic: _made, ...rest } = item;
-    const put = async (next: object, stillTrue: readonly string[]) =>
-      await send('PUT', `/v1/agendas/${old.id}`, agentIn(LEAD), {
-        ...{ etag: read?.etag, item: { ...rest, topic: old.topic, ...next } },
-        stillTrue: ['overview', 'options', 'recommendation', ...stillTrue],
+    const { newTopic, ...rest } = choice({ now: `${long}\n\nPick one.` });
+    const made = await add({ ...rest, newTopic });
+    expect([made.status, hintOf(made)]).toEqual([
+      200,
+      expect.stringMatching(/^now has \d+ words: about 80 are read well/u),
+    ]);
+    const { id, topic } = jsonBody(made) as { id: string; topic: string };
+    const read = async () => await topics.readAgenda(id as never, { existing: false });
+    expect((await read())?.agenda.whereWeAre).toBe(`${long}\n\nPick one.`);
+    const put = async (next: object) =>
+      await send('PUT', `/v1/agendas/${id}`, agentIn(LEAD), {
+        ...{ etag: (await read())?.etag, item: { ...rest, topic, ...next } },
+        stillTrue: ['overview', 'options', 'recommendation', 'now'],
       });
-    expect(sentence(await put({ title: 'The door' }, ['now']))).toStartWith('now has ');
-    expect(jsonBody(await put({ now: `${CONTEXT}\n\nPick a colour.` }, []))).toMatchObject({ changed: true });
+    const again = await put({ title: 'The door' });
+    expect([jsonBody(again), hintOf(again)]).toMatchObject([
+      { changed: true },
+      expect.stringMatching(/^now has \d+ words/u),
+    ]);
+    const short = await put({ title: 'The door', now: `${CONTEXT}\n\nPick a colour.` });
+    expect([jsonBody(short), hintOf(short)]).toMatchObject([{ changed: true }, '']);
   });
 });

@@ -28,7 +28,6 @@
  * reaches a page only as the `src` of an HTML `<img>`, as a `data:image/svg+xml,…`
  * URL. Do NOT generalise that to inline SVG, `<object>`, `<embed>`, `<iframe>`,
  * a CSS image or paint consumer, or a blob URL used for anything else.
- * `docs/fy-render.md` cites the ledger.
  *
  * So: weakening a check here is an authoring-feedback regression; changing where
  * these bytes are consumed is a security regression.
@@ -271,7 +270,6 @@ const isNameChar = (code: number): boolean =>
  *
  * `<use>` is on the list bluntly on purpose: a real answer is a reference-cycle
  * detector, and one is not worth building for a chat illustration.
- * `docs/fy-render.md` records that.
  */
 const SVG_FORBIDDEN_ELEMENTS = ['script', 'foreignObject', 'use'] as const;
 
@@ -504,7 +502,7 @@ const CANVAS_LIMIT = `${FY_RENDER_LIMITS.maxDimension} per axis or ${FY_RENDER_L
  *
  * This bounds the CANVAS, not the cost of painting it. A bounded canvas can
  * still be expensive to rasterise, which is why nothing here may be described as
- * a resource boundary — see `docs/fy-render.md`.
+ * a resource boundary.
  */
 export function svgCanvasRefusal(tag: string): string | null {
   const viewBox = parseViewBox(tag);

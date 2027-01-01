@@ -56,8 +56,8 @@ describe('the rules routes: who may read and change which ferret’s rules', () 
     const added = await call(POST, mine, { body: { action: 'add', words: 'keep the logs short' } });
     expect(added.status).toBe(200);
     expect(JSON.parse(added.body).rule.id).toBe('R1');
-    const read = JSON.parse((await call(GET, mine)).body) as { inForce: unknown[]; ended?: unknown[] };
-    expect(read.inForce).toHaveLength(1);
+    const read = JSON.parse((await call(GET, mine)).body) as { waiting: unknown[]; ended?: unknown[] };
+    expect(read.waiting).toHaveLength(1);
     expect(read.ended).toBeUndefined();
     await call(POST, mine, { body: { action: 'drop', id: 'R1' } });
     const all = JSON.parse((await call(GET, mine, { all: true })).body) as { ended?: unknown[] };
@@ -71,11 +71,14 @@ describe('the rules routes: who may read and change which ferret’s rules', () 
     expect(await status(POST, other, { body: { action: 'add', words: 'not yours to keep' } })).toBe(403);
   });
 
-  test('the owner reads any ferret’s rules and removes one, and adds nothing from here (403)', async () => {
+  test('the owner reads any ferret’s rules, approves and removes one, and adds nothing from here (403); a ferret approves none', async () => {
     const { call, status } = world();
     await call(POST, ferretStanding(ME as never), { body: { action: 'add', words: 'keep the logs short' } });
     const owners = ownerStanding('cli');
-    expect(JSON.parse((await call(GET, owners)).body).inForce).toHaveLength(1);
+    expect(JSON.parse((await call(GET, owners)).body).waiting).toHaveLength(1);
+    const yes = { action: 'approve', ids: ['R1'] };
+    expect(await status(POST, ferretStanding(ME as never), { body: yes })).toBe(403);
+    expect(JSON.parse((await call(POST, owners, { body: yes })).body).inForce).toHaveLength(1);
     expect(await status(POST, owners, { body: { action: 'add', words: 'not from here' } })).toBe(403);
     expect(JSON.parse((await call(POST, owners, { body: { action: 'drop', id: 'R1' } })).body).inForce).toEqual([]);
   });

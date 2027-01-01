@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { AgendaListSnapshotSchema, AgendaSnapshotSchema, formWords } from '../../../../contract/index.ts';
 import type { AskDocument } from '../../../../contract/v2/index.ts';
-import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { actorId, askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -70,20 +69,18 @@ const page = async (id: string, query: Record<string, string | undefined>) =>
   );
 
 /**
- * The ferret speaks on its item the one way left: it rewrites the item (a different premise each time) and puts its answer with it,
- * naming every other field that is still true.
+ * The ferret speaks on its item the one way left: it rewrites the item (a different premise each time) and puts its answer with it.
  */
 let spoken = 0;
 const speak = async (ferret: string, id: string, text: string) => {
   const read = jsonBody(await get(ferret, agentIn(ferret), `/${id}/document`)) as { document: AskDocument };
   spoken += 1;
   const document = { ...read.document, why: `${read.document.why} (${spoken})`, answer: text };
-  const unchanged = unchangedFields(comparedOfDocument(read.document), comparedOfDocument(document));
   return await call({
     method: 'PUT',
     path: path(ferret, `/${id}`),
     headers: { ...(agentIn(ferret) as object), 'x-fy-request-id': `speak-${id}-${spoken}` } as never,
-    body: JSON.stringify({ ...document, stillTrue: unchanged }),
+    body: JSON.stringify(document),
   });
 };
 const ADD = {
@@ -126,6 +123,33 @@ describe('the list is the snapshot the app reads', () => {
       .view('asks')
       .show(raised?.id as never);
     expect([shown?.state, shown?.answeredBy]).toEqual(['answered', 'host']);
+  });
+
+  test('the reply of an answer carries what the raiser did with it, and nothing of that kind where it only took it', async () => {
+    const said: unknown[] = [];
+    for (const [n, taken] of [{ did: 'Started: Wren' }, 'applied' as const].entries()) {
+      const raiser = rig.service().view(`starter-${String(n)}`);
+      raiser.registerSource({ apply: async () => taken });
+      const id = await raiser.raise(
+        {
+          kind: 'choice',
+          title: 'Start it?',
+          why: 'w',
+          raisedBy: 'daemon',
+          about: { kind: 'ferret', ref: FERRET },
+          options: [{ label: 'Start' }, { label: 'Not now' }],
+        } as never,
+        { requestId: `start-${String(n)}` },
+      );
+      const reply = await send(FERRET, human, {
+        action: 'resolve',
+        id,
+        response: { kind: 'multiple-choice', choice: 'Start' },
+      });
+      expect(reply.status).toBe(200);
+      said.push((jsonBody(reply) as { did?: string }).did);
+    }
+    expect(said).toEqual(['Started: Wren', undefined]);
   });
 
   test('an answer and a "not needed" say the id their words go to the ferret under; the giver’s device can work it out itself', async () => {
@@ -249,7 +273,7 @@ describe('a removed verb never wakes an item that is put off', () => {
       .view('asks')
       .show(id as never);
     expect(shown?.waiting).toBe('snoozed');
-    // The rig is shared by the file: a ferret holds at most 20 open asks, so this one is closed again.
+    // The rig is shared by the file: a ferret holds only so many open asks, so this one is closed again.
     await send(FERRET, agentIn(FERRET), { action: 'dismiss', id });
   });
 });

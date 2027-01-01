@@ -591,17 +591,36 @@ for (const shell of shells)
       ] as const)
         test(`a folder that takes too long is ended (${how}), also with a program left behind, and tried again when direnv has built there`, () => {
           const w = world();
-          const short = claudeProjectToolsCommand()
-            .replace('timeout -k 1 5 ', 'timeout -k 1 1 ')
-            .replace('sleep 5;', 'sleep 1;');
-          start(w, '', without ? short.replace('command -v timeout', 'false') : short);
-          mode(w, 'bypassPermissions');
+          const limited = (text: string, from: number, to: number): string => {
+            const other = text
+              .replace(`timeout -k 1 ${from} `, `timeout -k 1 ${to} `)
+              .replace(`sleep ${from}; kill -TERM`, `sleep ${to}; kill -TERM`);
+            expect(other).toContain(`timeout -k 1 ${to} `);
+            expect(other).toContain(`sleep ${to}; kill -TERM`);
+            return other;
+          };
+          const command = claudeProjectToolsCommand();
+          const text = without ? command.replace('command -v timeout', 'false') : command;
           const lantern = project(w, 'lantern', '[ -f fast ] || { sleep 40 & sleep 40; }\nexport LAMP=lit');
           const slow =
             'ferretry: tools of lantern not loaded: they take longer than 5 seconds. Run "direnv exec . true" there once; after that they load by themselves.';
-          expect(run(w, 'echo "[$LAMP]"', lantern)).toEqual({ out: '[]', err: slow, code: 0 });
+          // A second is enough for what shall run out, when the file has begun by then. On a full computer it has not: a new start, with twice the time.
+          let seconds = 1;
+          const look = (): void => {
+            start(w, '', limited(text, 5, seconds));
+            mode(w, 'bypassPermissions');
+            expect(run(w, 'echo "[$LAMP]"', lantern)).toEqual({ out: '[]', err: slow, code: 0 });
+          };
+          look();
+          while (count(w, 'runs') === 0 && seconds < 16) {
+            seconds *= 2;
+            look();
+          }
           expect(run(w, 'echo "[$LAMP]"', lantern)).toEqual({ out: '[]', err: '', code: 0 });
           expect(count(w, 'runs')).toBe(1);
+          // What shall load has the time a ferret's own command gives it.
+          writeFileSync(w.envFile, limited(readFileSync(w.envFile, 'utf8'), seconds, 5));
+          mode(w, 'bypassPermissions');
           writeFileSync(join(lantern, 'fast'), '');
           mkdirSync(join(lantern, '.direnv'));
           const later = new Date(Date.now() + 5000);

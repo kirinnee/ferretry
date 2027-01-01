@@ -115,7 +115,9 @@ export interface HeldRequestAsks {
   ): Promise<void>;
   /** Hears the owner's answer to what the kernel raised, before it is recorded: a refusal leaves the item open and is what the owner is told. */
   registerSource?(source: {
-    readonly apply: (answer: ApplyingBypass) => Promise<'applied' | { readonly refused: string }>;
+    readonly apply: (
+      answer: ApplyingBypass,
+    ) => Promise<'applied' | { readonly did: string } | { readonly refused: string }>;
   }): void;
   /** Types one notice into a ferret's pane once (the same `sendId` twice is one message). Present on the kernel's view of Asks. */
   tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;

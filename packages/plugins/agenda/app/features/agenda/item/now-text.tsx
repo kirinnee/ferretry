@@ -5,7 +5,7 @@
  */
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { WorkProse } from '../../../shell.ts';
-import { useMergeCardsHere } from '../merge-cards-here.tsx';
+import { useHoldsBox, useMergeCardsHere } from '../merge-cards-here.tsx';
 import './now-text.css';
 
 /** Folded from this many lines on; what is folded shows ten (`now-text.css`). */
@@ -22,7 +22,8 @@ export function NowText({
   readonly whole: boolean;
 }) {
   const cards = useMergeCardsHere();
-  const whole = wholeAsked || (cards.mergeCards === true && text.includes('%merge:'));
+  const boxed = useHoldsBox(text);
+  const whole = wholeAsked || boxed;
   const body = useId();
   const box = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);

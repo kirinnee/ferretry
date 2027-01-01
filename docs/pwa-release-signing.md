@@ -277,20 +277,23 @@ offline storage you trust.
 A key is added to an installed app only one way: **announced by a release signed with a key it
 already trusts.**
 
-1. Generate the new key pair (above). Do not change the secret yet.
-2. Commit the new public key as `packages/pwa/release-signing-key.next.pub`. The build puts it in
+1. **Try the whole change first**, on a site of its own and with an app that is open and stays open. Nobody has seen yet what the
+   change does to an open app: its worker may lose the release it keeps once the new worker is installed, and its pages then
+   load from the site until every tab is closed.
+2. Generate the new key pair (above). Do not change the secret yet.
+3. Commit the new public key as `packages/pwa/release-signing-key.next.pub`. The build puts it in
    the list as `nextKey`.
-3. Deploy. Every installed copy that accepts this release (signed by the **old** key) now trusts both
+4. Deploy. Every installed copy that accepts this release (signed by the **old** key) now trusts both
    keys.
-4. Give installed copies time to see that release — they check when the app is opened.
-5. Swap: move the new public key to `release-signing-key.pub`, delete `release-signing-key.next.pub`,
+5. Give installed copies time to see that release — they check when the app is opened.
+6. Swap: move the new public key to `release-signing-key.pub`, delete `release-signing-key.next.pub`,
    and replace the secret with the new private key. Deploy. This release also carries a new
    `sw.verified.js`, because its compiled-in key changed; the running worker accepts it as the signed
    worker of a release it trusts.
-6. Once an installed copy accepts a release signed by the new key, it refuses any later release
+7. Once an installed copy accepts a release signed by the new key, it refuses any later release
    signed by the old one. Its next worker carries only the new key.
 
-A copy that was **not opened** between steps 3 and 5 never learned the new key. It refuses the new
+A copy that was **not opened** between steps 4 and 6 never learned the new key. It refuses the new
 releases as "signed with a key this app does not trust". When the browser then installs the new
 worker on its own, that copy reports it as a replaced worker. Then it moves to the new worker, which
 trusts the new key. Clearing the site's data (below) gets there at once.
@@ -336,7 +339,9 @@ update look like a bad deploy (a tampered cached copy is fetched again, not refu
   whatever the site served at that moment, the worker and its key included.
 - **Against a deploy that ships a new service worker.** A browser installs a changed `sw.verified.js`
   on its own schedule, and the worker is the checker, so a deploy that ships its own worker replaces
-  the check itself. The audit described above is the only defence, and it is weak:
+  the check itself. The new worker need not be in charge for that: once the browser has installed it, the worker still in
+  charge may no longer find a release it can verify, and pages then load from the site, although it has recorded the refusal.
+  The audit described above is the only defence, and it is weak:
   - It runs **only if a verified tab is open** while the browser installs the new worker. The browser
     also checks for a new worker on its own (on navigations, on push events, and at least every 24
     hours), so the new worker can be live before the app is next opened, with no audit at all.

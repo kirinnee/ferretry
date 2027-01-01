@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount } from '@ferretry/app/testing';
-import { FY_RENDER_LIMITS } from '@ferretry/plugin-conversation/contract';
 import type { TaskView } from '../../../contract/index.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
@@ -200,11 +199,11 @@ describe('CardEmbed: a list of cards', () => {
   });
 
   it('draws at most the cards a block may hold and says how many more are on the board', async () => {
-    const many = FY_RENDER_LIMITS.embedChildren + 3;
+    const many = 24 + 3;
     const ids = Array.from({ length: many }, (_, index) => `F${index + 1}`);
     const { store } = serving(new Map(ids.map(id => [id, boardTask(id)] as const)));
     const root = await show(store, { kind: 'cards', ids });
-    expect(root.querySelectorAll('.fy-board-card')).toHaveLength(FY_RENDER_LIMITS.embedChildren);
+    expect(root.querySelectorAll('.fy-board-card')).toHaveLength(24);
     expect(text(root)).toContain('3 more on the board.');
   });
 });

@@ -13,7 +13,7 @@ Three pieces keep the chat usable on a slow, lossy phone link: the held tail, an
   only sender. The store, its wipe paths and its honest limit are the shell's:
   [docs/security.md](../../../docs/security.md).
 - **Heavy content on tap** (`tap-to-load/`). When the device's link mode (read from `@ferretry/plugin-connections/contract`,
-  never published here) is `saver`, images, `fy-render` blocks, attached files and terminal previews are one button, "Tap to
+  never published here) is `saver`, images, the parts of a message, attached files and terminal previews are one button, "Tap to
   load (≈ N KB)" (just "Tap to load" when the size is not known). In the normal mode the wrapper returns its children
   untouched. When the link turns slow while the chat is open, a picture, block or file that is drawn or loading stays;
   one that was not asked for yet, or whose read failed, becomes a button.

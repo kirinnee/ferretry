@@ -906,10 +906,16 @@ describe('an item belongs to its ferret: none is joined into another ferret’s 
     expect(await heard(theirs)).toEqual([]);
   });
 
-  test('a lead joins its own with one of a helper below it, and the owner any two', async () => {
+  test('a lead joins its own with none of a helper below it, and two of that helper; the owner any two', async () => {
     facts.theo = { project: 'garden', parent: 'mara' };
     const [own, below] = [await item('mara'), await item('theo')];
-    expect(await join('mara', below, own)).toMatchObject({ joined: [below], open: [] });
+    for (const [from, into] of [
+      [below, own],
+      [own, below],
+    ] as const)
+      expect(await refusal(join('mara', from, into))).toContain('are of two ferrets');
+    expect([await stateOf(own), await stateOf(below)]).toEqual(['open', 'open']);
+    expect(await join('mara', await item('theo'), below)).toMatchObject({ open: [] });
     facts.theo = { project: 'garden' };
     const [mine, theirs] = [await item('mara'), await item('theo')];
     expect(await join('host', mine, theirs)).toMatchObject({ joined: [mine], open: [] });

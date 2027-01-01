@@ -36,6 +36,9 @@ function statusOf(view: DaemonUpdateView): UpdateStatus {
   };
 }
 
+/** The build define (`scripts/release/compile-executable.ts`); absent in a source run, a test and a release. */
+declare const __FY_PUBLIC_NUMBER__: string | undefined;
+
 /**
  * Updates (daemon half, §2.3): works out how this daemon was installed, asks GitHub for the latest release at boot and
  * at most every six hours, and starts the update when nobody has a turn in flight (an automatic update always waits for
@@ -55,6 +58,7 @@ export default implementDaemon(manifest, {
     const userAgent = `${names.daemon}/${port.release}`;
     const preview = new PreviewUpdates({
       stamp: BUILD_TIME,
+      number: typeof __FY_PUBLIC_NUMBER__ === 'string' ? __FY_PUBLIC_NUMBER__ : undefined,
       previewBuild: PREVIEW_BUILD,
       checks: port.checks,
       install,

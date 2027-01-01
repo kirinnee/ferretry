@@ -225,14 +225,22 @@ function useAppliedTheme(
   }, [browser, dark, density, preference, ownerTheme, setLeftOut]);
 }
 
-/** Settings › This device › Motion: `reduced` stills every animation (`<html data-motion="reduced">`, styles/index.css). */
+/**
+ * Settings › This device › Motion: `reduced` stills every animation (`<html data-motion="reduced">`, styles/index.css). A chart of Durian Markdown
+ * moves by its own clock, which no stylesheet stills: `data-dh-motion="off"` is the package's word for the same wish.
+ */
 function useAppliedMotion(browser: ShellWindow): void {
   const { device } = useDeviceControls();
   const motion = device.motion;
   useEffect(() => {
     const root = browser.document.documentElement;
-    if (motion === 'reduced') root.dataset.motion = 'reduced';
-    else delete root.dataset.motion;
+    if (motion === 'reduced') {
+      root.dataset.motion = 'reduced';
+      root.dataset.dhMotion = 'off';
+    } else {
+      delete root.dataset.motion;
+      delete root.dataset.dhMotion;
+    }
   }, [browser, motion]);
 }
 

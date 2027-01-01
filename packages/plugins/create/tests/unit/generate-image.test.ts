@@ -185,7 +185,7 @@ describe('generate_image: a picture, priced first, recorded, and handed over', (
     expect(answer.text).toContain('fal’s price');
     // ONE piece to paste: the cost line, then the block that names the picture in the media folder. No ferret step.
     expect(answer.text).toContain(
-      'Put these lines in your reply:\nflux-schnell · $0.0024 · $0.0024 of $5.00 today\n```fy-render\ntype: image\nalt: a fox in snow\nsrc: media:create-flux-schnell-',
+      'Put these lines in your reply:\nflux-schnell · $0.0024 · $0.0024 of $5.00 today\n![a fox in snow](media:create-flux-schnell-',
     );
     expect(answer.text).not.toContain('cp ');
     expect(answer.text).not.toContain('FY_MEDIA_DIR');
@@ -371,7 +371,7 @@ describe('generate_image: a picture, priced first, recorded, and handed over', (
     const answer = await ask(w);
     expect(answer.text).toContain('over the 1 MB the chat shows');
     expect(answer.text).toContain('flux-schnell · $0.0024');
-    expect(answer.text).not.toContain('fy-render');
+    expect(answer.text).not.toContain('![');
     expect(w.delivered).toHaveLength(1);
   });
 });

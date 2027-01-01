@@ -293,7 +293,7 @@ describe('the app half the shell builds', () => {
     expect(gone.textContent).toContain('&F404');
   });
 
-  it('S-0298 feature board: a card or board block of a chat draws the real card and its lane, named by the ferret', async () => {
+  it('S-0298 feature board: a task named in a message is drawn live with its lane, and the tasks under one in theirs, named by the ferret', async () => {
     const children = await draw<RendererProps>(
       half?.renderers['reference:&board'],
       { value: { kind: 'children', parent: 'F1' } },

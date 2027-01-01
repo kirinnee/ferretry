@@ -186,6 +186,20 @@ export class LessonsService {
     return [...(await this.deps.store.loadFerretLessons())];
   }
 
+  /** The switches of the ferrets that run now: as many as run, however many ended. */
+  async runningFerretLessons(): Promise<readonly FerretLessons[]> {
+    const running = new Set((await this.deps.sessions.list()).filter(fact => fact.running).map(fact => fact.ferretId));
+    return (await this.ferretLessons()).filter(entry => running.has(entry.ferretId));
+  }
+
+  /** The records of the ferrets these lessons speak of, for their names: no more than the lessons quote. */
+  async namedFerretLessons(
+    shown: readonly { readonly evidence: readonly { readonly ferretId: string }[] }[],
+  ): Promise<readonly FerretLessons[]> {
+    const named = new Set(shown.flatMap(lesson => lesson.evidence.map(each => each.ferretId)));
+    return (await this.ferretLessons()).filter(entry => named.has(entry.ferretId));
+  }
+
   /**
    * A new ferret takes the machine default. Called by the start, after the record exists and before the
    * pane launches, so the launch environment already says whether it is instructed.

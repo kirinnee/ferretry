@@ -72,10 +72,10 @@ with `need: not-needed` asks nothing, so it is refused in one sentence that name
 - **With the Topics plugin off an item is on no topic.** It is stored under its OWN id (`topic_id` = the item's id, never empty: an older build
   refuses a rewrite of an empty one), so every read still answers a `topic` and `topic === id` means "none". No topic is made: a file that says
   `newTopic` is taken without it, a Request and a one-off are the item alone. A topic that exists keeps its link when an item names it, and an
-  item written on an archived one still opens it. Nothing moves when topics are switched; a request sent again after the switch finds what it made. While
-  topics are on, a ferret's or the owner's new item names one, as before; a daemon part's question is taken without.
-- The **action** is always present: `got-it`, `later` (today's snooze), `choice` `{options[{id,label,detail}], recommended, why}` or `form` `{fields}`.
-  A choice without options and a recommendation is refused.
+  item written on an archived one still opens it. Nothing moves when topics are switched; a request sent again after the switch finds what it made. A new item
+  that names no topic while topics are on is taken too and stands on none.
+- The **action** is always present: `got-it`, `later` (today's snooze), `choice` `{options[{id,label,detail}], recommended?, why?}` or `form` `{fields}`.
+  A choice without options is refused.
 - Written WHOLE (`PUT /v1/agendas/:id`). Earlier rounds are history and cannot change. While the last round waits it is rewritten in
   place; once it is answered the writer adds ONE round and the agenda waits for the owner again. A write carries no replies: the owner's
   reply is frozen into its round when the thread moves on.
@@ -316,7 +316,7 @@ and stores a `page` key beside it. The shape, the ticks rules and the going-back
 Who owns what: the Topics plugin owns the topic verbs (`plugins/topics/cli`), the screens, the instructions and the switch. The five `/v1/topics…` routes are declared and mounted by Topics, but their handlers stay in core asks (`daemon/lib/routes/topic-routes.ts`) on purpose: they are the doors of the topic store, which stays there with the items it checks and reopens, and a core test that imported the plugin's routes would tie the two together again. With Topics off those five routes answer "off".
 Inside a ferret (`FY_SESSION_ID` set) `fy topic ls` prints `Yours:` — each of its own open topics with the items open on it, `id  [action]  title` — then the newest 20 topics that are not its own as `id  title` and `N more that are not yours`; with none of its own it says so and how to make one (`fy topic new --file t.yaml`). At the owner's terminal it prints every open topic, one `id  title` a line. The CLI reads every page of the list and the open items with the routes above; no route, schema or stored shape changed.
 A ferret is told how to make and rewrite a topic by the Topics plugin (`packages/plugins/topics/instructions/topics.md`, and `agenda-topics.md` for an item's topic, only while the Agenda runs) and, after a compaction, to read its topics again (`daemon/launch-parts.ts` there). With Topics off it is told neither.
-The start text also tells a ferret that the owner reads only the agenda (every answer and question is an item, and an answer stands in the chat too when it was asked there), to split a message into its wishes, and to write a topic's `premise` and `context` as one-line headers: for a ferret's own write the program holds that at 160 characters ([agenda.md](agenda.md#headers-are-one-short-line)).
+The start text also tells a ferret that the owner reads only the agenda (every answer and question is an item, and an answer stands in the chat too when it was asked there), to split a message into its wishes, and to write a topic's `premise` and `context` as one-line headers: a ferret whose header is over 160 characters is told so under its write ([agenda.md](agenda.md#headers-are-one-short-line)).
 `fy request ls` lists the open Requests, soonest expiry first; `fy request end <id> --reason reset|signed-in-elsewhere|resolved|cleared` ends one whose cause ended (the route's rules decide who may).
 
 ## Joining topics
@@ -364,7 +364,7 @@ joined by a ferret above both only when both projects are known and the same; th
 - A raiser whose `apply` never settles leaves its round answering: every owner act on that round, a close and a dismissal included, is then
   refused 409, and the round is settled with the raiser again after a restart. There is no "forget the pending answer" act yet (E16).
 - The CLI sends one request id per call and does not reconcile an unanswered write.
-- A topic read lists at most 50 open agendas (the per-ferret cap is 20 open asks, so a topic would need three ferrets to pass it).
+- A topic read lists at most 50 open agendas (the per-ferret cap is 200 open asks).
 - Topic and agenda reads have no per-reader check beyond the route's own (any operator caller reads any new topic or agenda).
 
 ## Topics mode, per ferret

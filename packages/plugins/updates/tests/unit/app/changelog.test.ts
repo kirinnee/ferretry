@@ -158,6 +158,10 @@ describe('newVersions', () => {
     expect(newVersions(releases, '9.0.0').size).toBe(0);
   });
 
+  it('marks the newest release for a device that came from a test build, whose number is no release’s', () => {
+    expect([...newVersions(releases, '69.14')]).toEqual(['4.92.1']);
+  });
+
   it('marks nothing for a device with no baseline', () => {
     expect(newVersions(releases, null).size).toBe(0);
   });

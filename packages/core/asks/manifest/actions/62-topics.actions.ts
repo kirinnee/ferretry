@@ -32,8 +32,8 @@ const agendaVerbs = (prefix: 'topic agenda' | 'agenda doc') => {
       args: [],
       options: [
         FILE,
-        { flag: '--new', help: 'it is a different agenda from the near open one that refused it (needs --reason)' },
-        { flag: '--reason <why>', help: 'with --new: why it is a different agenda' },
+        { flag: '--new', help: 'it is another agenda than those you have: nothing is compared' },
+        { flag: '--reason <why>', help: 'with --new, if you want: why it is another agenda' },
       ],
     }),
     verb(`${prefix} show <id>`, {
@@ -50,7 +50,10 @@ const agendaVerbs = (prefix: 'topic agenda' | 'agenda doc') => {
       args: [idArg],
       options: [
         FILE,
-        { flag: '--still-true <fields>', help: 'premise, context or whereWeAre left as they were (comma list)' },
+        {
+          flag: '--still-true <fields>',
+          help: 'optional: the parts you left as they were on purpose (premise, context, whereWeAre)',
+        },
       ],
     }),
     verb(`${prefix} answer <id>`, {

@@ -169,10 +169,34 @@ export interface RouteDescriptor extends ScopedRoute, RouteResponseFlags {
 export interface CallStanding {}
 
 /**
+ * THE CARD OF A DOOR THAT HAS MORE TO SAY than an address and a body: who reads it decides on what stands here. The reason of the ferret and the
+ * call as it was sent still stand on it, each in a part of its own.
+ */
+export interface OwnCard {
+  /** One line: who asks for what. */
+  readonly title: string;
+  /** What a press does, in our words alone: nothing of the ferret's, for this part is drawn with links and marks. */
+  readonly why: string;
+  /** Drawn as written, whole, before the general parts. */
+  readonly parts: readonly { readonly name: string; readonly body: string }[];
+  readonly yes: 'Start';
+  readonly no: 'Not now';
+  /**
+   * The kind of thing asked for. A ferret has ONE open question of a kind: a newer one takes its place. It goes with its ferret too, also with
+   * one that has only ended, for nobody waits for it any more.
+   */
+  readonly kind: string;
+  /** What the lead of the ferret that asks is told, once, when the question stands. */
+  readonly leadHears: string;
+}
+
+/**
  * A no that is a plain answer (`{refused: "…"}` with a 200) and that a person's own call would not get. The door says so with
  * {@link CallContext.wouldPass}, and a ferret is offered the way to ask, as for a 403 (docs/bypass.md).
  */
 export interface PersonWouldPass {
+  /** What the owner reads, when the general card would not say it: see {@link OwnCard}. */
+  readonly card?: OwnCard;
   /** The act as the end of "wren asks …": `to run “gh label delete old”`. */
   readonly act: string;
   /** What a yes means, in one sentence. */

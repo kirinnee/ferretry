@@ -25,7 +25,7 @@ import {
 import { PRODUCT_BINARIES } from '../../../packages/core/kernel/host/binaries.ts';
 import { contractHashOf, type Release } from './releases.ts';
 import { finalised } from '../../../packages/core/kernel/contract/http.ts';
-import type { ApiRequest, ApiResponse } from '../../../packages/core/kernel/contract/http.ts';
+import type { ApiRequest } from '../../../packages/core/kernel/contract/http.ts';
 
 /** The client binary name the host's sentences use (the generated fact, never a literal); the rig never runs one. */
 const BINARY = PRODUCT_BINARIES.client;
@@ -80,22 +80,13 @@ const runRecord = async (home: string): Promise<{ host: string; port: number }> 
     'the run record',
   );
 
-/** Reads the admin token Gate minted, waiting for it. */
+/** Reads the admin token Gate minted. Gate has read or written both its tokens before the daemon listens, so it is accepted at once. */
 async function adminTokenOf(home: string): Promise<string> {
-  const token = await until(
+  return await until(
     async () => (await readFile(join(home, 'state', 'gate', 'admin-token'), 'utf8')).trim() || undefined,
     15_000,
     'the admin token',
   );
-  // Gate writes the admin token, then the warden token, and only then accepts either (every bearer is refused until
-  // its load ends). A reader that took the admin file the moment it appeared was refused as anonymous.
-  await until(
-    async () => (await readFile(join(home, 'state', 'gate', 'warden-token'), 'utf8')).trim() || undefined,
-    15_000,
-    'the warden token',
-  );
-  await sleep(100);
-  return token;
 }
 
 /** Polls `read` until it answers, for at most `ms`. */
@@ -269,22 +260,26 @@ const LOG_TAIL = 6000;
 /** The newest entries kept: a rig that never resets must not grow without bound. */
 const METER_KEEP = 20_000;
 
-/** Wraps the host's dispatcher (the one object the session layer and the listener both call) so each carried request is metered. */
-function meterRoutes(host: RunningHost): RouteMeter {
+/**
+ * Wraps the host's dispatcher (the one object the session layer and the listener both call) so each carried request is metered. Whatever else a
+ * call hands over goes on with it: the owner's yes to a held call is one, and without it a press would run the plain call (docs/bypass.md).
+ */
+export function meterRoutes(host: { readonly dispatcher: Pick<RunningHost['dispatcher'], 'dispatch'> }): RouteMeter {
   let entries: RouteEntry[] = [];
-  const dispatcher = host.dispatcher as { dispatch(request: ApiRequest): Promise<ApiResponse> };
+  const { dispatcher } = host;
   const dispatch = dispatcher.dispatch.bind(dispatcher);
-  dispatcher.dispatch = async request => {
-    if (request.arrival.kind === 'local') return await dispatch(request);
+  dispatcher.dispatch = async (request, ...rest) => {
+    if (request.arrival.kind === 'local') return await dispatch(request, ...rest);
     let matched: string | undefined;
     const startedAt = Date.now();
-    const response = await dispatch({
+    const metered: ApiRequest = {
       ...request,
       onRoute: route => {
         matched = route;
         request.onRoute?.(route);
       },
-    });
+    };
+    const response = await dispatch(metered, ...rest);
     const answer = finalised(response);
     entries.push({
       route: matched ?? `${request.method} ${request.path}`,

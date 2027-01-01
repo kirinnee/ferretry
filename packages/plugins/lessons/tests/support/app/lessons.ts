@@ -131,6 +131,8 @@ export interface FakeLessonsDaemon {
     /** What a scan that is started answers with, when it is not the usual running one (a scan with nothing to read ends at once). */
     onStart?: LessonsScanProgress;
     ferrets: FerretLessons[];
+    /** The ids of those that run no more. */
+    ended: readonly string[];
     config: LessonsConfig;
     estimate: LessonsScanEstimate;
     directory: readonly LessonsFerret[];
@@ -148,6 +150,7 @@ export const fakeLessonsDaemon = (lessons: readonly ProposalView[] = [lesson()])
     lessons: [...lessons],
     scan: undefined,
     ferrets: [],
+    ended: [],
     config: config(),
     estimate: estimate(),
     global: { text: '', etag: 'absent' },
@@ -176,7 +179,14 @@ export const fakeLessonsDaemon = (lessons: readonly ProposalView[] = [lesson()])
         return { body: { name: GLOBAL_LESSONS_DOCUMENT, ...state.global, notes: [] } };
       }
       case 'GET /v1/lessons/ferrets':
-        return { body: state.ferrets.filter(entry => query.ferret === undefined || entry.ferretId === query.ferret) };
+        return {
+          body: state.ferrets.filter(({ ferretId }) => {
+            if (query.ferret !== undefined) return ferretId === query.ferret;
+            if (query.which === 'running') return !state.ended.includes(ferretId);
+            if (query.which !== 'named') return true;
+            return state.lessons.some(each => each.evidence.some(evidence => evidence.ferretId === ferretId));
+          }),
+        };
       case 'GET /v1/lessons/directory':
         return { body: state.directory };
       case 'POST /v1/lessons/scan/estimate':

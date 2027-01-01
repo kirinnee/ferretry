@@ -197,7 +197,7 @@ describe('the watch timer: waking (D4, D7)', () => {
     r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock) }));
     await r.fire();
     expect((await r.store.get('F1'))?.brokenReported).toBe(false);
-    r.time.advance(MIN);
+    r.time.advance(60 * MIN);
     failing(r);
     await r.fire();
     await r.fire();

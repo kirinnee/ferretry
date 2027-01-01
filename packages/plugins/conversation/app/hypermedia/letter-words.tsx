@@ -1,3 +1,4 @@
+import type { WhoseWords } from '@ferretry/app';
 import type { ReactNode } from 'react';
 import { lazyModule } from './lazy-module.ts';
 
@@ -18,6 +19,7 @@ export function LetterWords({
   className,
   typed,
   meanwhile,
+  by,
 }: {
   readonly text: string;
   readonly className: string;
@@ -25,8 +27,17 @@ export function LetterWords({
   readonly typed?: string;
   /** Drawn until the reader is here. Absent: the text it is. */
   readonly meanwhile?: ReactNode;
+  /** Whose words they are (`ProseProps.by`). Absent: the program's, or nobody knows. */
+  readonly by?: WhoseWords;
 }) {
   const prose = useProvidedProse(true);
   if (prose === null) return meanwhile ?? <div className={`${className} whitespace-pre-wrap`}>{typed ?? text}</div>;
-  return <prose.ProvidedProse className={className} text={text} {...(typed === undefined ? {} : { typed })} />;
+  return (
+    <prose.ProvidedProse
+      className={className}
+      text={text}
+      {...(typed === undefined ? {} : { typed })}
+      {...(by === undefined ? {} : { by })}
+    />
+  );
 }

@@ -58,11 +58,11 @@ import { StateAuditJournal } from './adapters/audit/state-audit-journal.ts';
 import { StateTokens } from './adapters/tokens/state-tokens.ts';
 import { GateAdmission } from './lib/api/admission.ts';
 import { CredentialWatch } from './lib/api/credential-watch.ts';
-import type { GateTokens } from './lib/api/authentication.ts';
 import { AUDIT_FOLD_WINDOW_MS, AuditLog } from './lib/audit/service.ts';
 import { gateRoutes, grantRoutes } from './lib/routes.ts';
 import { SecuritySettingsService } from './lib/security/service.ts';
 import { FailClosedStepUps } from './lib/step-up/witness.ts';
+import { HostKeys } from './lib/tokens/host-keys.ts';
 
 /** The binary's name, for sentences that name a command (two-name model: the shell owns the real value). */
 const CLIENT_NAME = 'fy';
@@ -78,26 +78,12 @@ export default implementDaemon(manifest, {
     const log = kernel.log.child('gate');
 
     // ─── tokens: loaded before anything is served; until then every bearer is refused (fail closed) ─────────────
-    // ONE load, shared: the eager load and the start job await the same promise, so two loads can never mint twice
-    // and leave the accepted token different from the persisted one (today awaits one credential load). A failed
-    // load is forgotten, so the start job tries again.
-    let tokens: GateTokens | undefined;
+    // `beforeListen` (below) waits for this load, so the daemon does not listen while it would refuse its own key.
     const tokenStore = new StateTokens(kernel.state, { admin: AdminTokenFile, warden: WardenTokenFile });
-    let loading: Promise<void> | undefined;
-    const loadTokens = (): Promise<void> => {
-      loading ??= tokenStore.load().then(
-        loaded => {
-          tokens = loaded;
-        },
-        (error: unknown) => {
-          loading = undefined;
-          throw error;
-        },
-      );
-      return loading;
-    };
-    loadTokens().catch(error => log.error('the daemon tokens could not be loaded', { reason: String(error) }));
-    kernel.jobs.add({ id: 'gate.tokens', schedule: { onceAfterStart: true }, run: loadTokens });
+    const keys = new HostKeys(tokenStore, () => kernel.clock.nowMs());
+    const loadKeys = (): Promise<void> => keys.load();
+    loadKeys().catch(error => log.error('the daemon tokens could not be loaded', { reason: String(error) }));
+    kernel.jobs.add({ id: 'gate.tokens', schedule: { onceAfterStart: true }, run: loadKeys });
 
     // ─── policy: `gate.yaml` in effect; only a missing file is the product default (G6, G152), damage is
     // undetermined (G153, G154): the kernel's `fileState` tells the two apart.
@@ -169,7 +155,8 @@ export default implementDaemon(manifest, {
         .find(({ def }) => (def.shape === 'file' ? def.file === path : path.startsWith(`${def.collection}/`)))?.plugin;
 
     const admission = new GateAdmission({
-      tokens: () => tokens,
+      tokens: () => keys.tokens(),
+      keysUnread: () => keys.unread(),
       ferrets,
       devices,
       members,
@@ -307,6 +294,7 @@ export default implementDaemon(manifest, {
       },
       provides: { gate, admission, hosts, hostLink },
       hooks: { 'session.modes:link': linkMode(hostRegistry) },
+      beforeListen: loadKeys,
     };
   },
 });

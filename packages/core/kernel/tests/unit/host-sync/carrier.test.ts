@@ -134,7 +134,10 @@ test('a replay just under the budget is delivered whole on a fast link', async (
   const rig = await connect(() => [source]);
   await rig.say({ t: 'sync-subscribe', objects: [{ id: 'thing:1', from: { epoch: 1, seq: 0 } }] });
   expect(rig.client.last('stream-close')).toBeUndefined();
-  expect(rig.frames().map(frame => frame.t)).toEqual([...Array(100).fill('sync-change'), 'sync-idle']);
+  // Six rows of this size fill one message, and none of the hundred is missing or out of line.
+  expect(rig.frames().map(frame => frame.t)).toEqual([...Array(17).fill('sync-change'), 'sync-idle']);
+  const items = rig.frames('sync-change').flatMap(frame => (frame.change as { items: string[] }).items);
+  expect(items.map(item => Number(item.split(':')[0]))).toEqual(Array.from({ length: 100 }, (_, n) => n));
 });
 
 test('the most objects a socket may follow all get their reset page on a fast link', async () => {

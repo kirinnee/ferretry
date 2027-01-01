@@ -438,6 +438,13 @@ export interface Runner {
    */
   look?(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerLook | undefined>;
   /**
+   * Additive: the UNIX second each of this runner's terminals last drew, by its handle, from ONE question for all of them
+   * (never one per terminal). The turn watch looks at a quiet terminal seldom, and sooner when this says it drew. Whole
+   * seconds: a reader that looked in that very second cannot tell, so it looks once more. It reads no screen. `undefined`
+   * when there is no answer, or this runner's program keeps no such time. Absent: the runner cannot say.
+   */
+  drewAt?(): Promise<ReadonlyMap<RunnerHandle, number> | undefined>;
+  /**
    * Additive (the move gate, for an agent that keeps no log to read): whether the agent behind `handle` is at rest: no turn, no tool,
    * no question to a person, no message held or being written, no extension call under way. `undefined`: nothing live behind the
    * handle (or it is another ferret's). ABSENT: the runner cannot say, and a caller must read that as NOT at rest, never as free.

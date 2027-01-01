@@ -292,9 +292,10 @@ function Decision({
       {read === null ? null : (
         <WorkProse docKey={`agenda:${summary.id}:now`} text={page === undefined ? read.agenda.whereWeAre : page.now} />
       )}
-      {openIt === undefined && held === false && action?.type === 'choice' ? (
+      {openIt === undefined && held === false && action?.type === 'choice' && action.recommended !== undefined ? (
         <p className="fy-topic__why" data-why="">
-          Recommended: {action.options.find(option => option.id === action.recommended)?.label}. {action.why}
+          Recommended: {action.options.find(option => option.id === action.recommended)?.label}.
+          {action.why === undefined ? '' : ` ${action.why}`}
         </p>
       ) : null}
       {openIt === undefined && onItsPage ? (

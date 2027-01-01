@@ -321,6 +321,22 @@ describe('B187 a ferret that reads as working while a message of ours sits typed
     ).be.empty();
   });
 
+  it("the Warden's own check is no finding while the ferret works, hides no other message, and counts at its prompt", () => {
+    const working = ferret('nelly', { turnState: 'working', turnStateAt: iso(NOW - 50 * MINUTE) });
+    const resting = ferret('nelly', { turnState: 'your-turn', turnStateAt: iso(NOW - 50 * MINUTE) });
+    const check = pointer({
+      sendId: 'warden-nudge:nelly:launch-1:2026-11-02T12:00:00.000Z:try-1',
+      fromName: undefined,
+    });
+    const older = pointer({ attemptAt: iso(NOW - 15 * MINUTE) });
+    const found = (view: typeof working, sends: readonly StuckInputSend[]) =>
+      detectStuckInput([view], new Map([['nelly', sends]]), NOW).map(flag => flag.sendId);
+
+    should(found(working, [check])).be.empty();
+    should(found(working, [older, check])).eql(['send-63']);
+    should(found(resting, [check])).eql([check.sendId]);
+  });
+
   it('B187 a working ferret is never flagged for a delivered pointer the harness took back', () => {
     const working = ferret('nelly', { turnState: 'working', turnStateAt: iso(NOW - 50 * MINUTE) });
     const delivered = pointer({ fate: 'delivered', typedNotSent: undefined });

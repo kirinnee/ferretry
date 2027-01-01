@@ -37,8 +37,8 @@
  * with the component named for its tag, and React keeps an element only while its
  * TYPE is the same function. Renderers written inline were new functions on every
  * render, so any re-render of a message — a rebuilt reference surface, a resolved
- * file path — unmounted and remounted every link, table and `fy-render` block in
- * it: a running interactive page was thrown away and started again, and a table's
+ * file path — unmounted and remounted every link and table in
+ * it: a table's
  * open full-screen sheet closed. The renderers below are defined once; what they
  * need from THIS message reaches them through `MarkdownRenderingContext`.
  *
@@ -135,7 +135,7 @@ export interface MarkdownAstFenceNode {
 
 /**
  * The authored body of an `fy-location` fence, or null for every other `<pre>`.
- * Read from the language class: unlike `fy-render` this block does no harm when an
+ * Read from the language class: this block does no harm when an
  * author writes one, because the chip draws only numbers and one cleaned label.
  *
  * @internal Exported so the read has a focused regression of its own.
@@ -411,8 +411,8 @@ function MarkdownCode({ node: _node, className: fenceClassName, children, ...res
 
 /**
  * A fence: a location block draws as its chip, every other fence is the ordinary `<pre>` (highlighted or escaped by
- * `code`), with a quiet Copy at its corner, or the louder one where the surface asked for it (`copyable`: a command to run). Markdown draws NO illustration: a `fy-render` fence is
- * code here, on every surface; Conversation's `HypermediaProse` is the one reader that draws them.
+ * `code`), with a quiet Copy at its corner, or the louder one where the surface asked for it (`copyable`: a command to run). Markdown draws NO part: every
+ * such fence is code here; Conversation's `HypermediaProse` is the one reader that draws them.
  */
 function MarkdownPre({ node, children, ...rest }: ElementProps<'pre'>) {
   const { copyable } = useMarkdownRendering();

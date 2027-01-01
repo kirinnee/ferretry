@@ -1,10 +1,11 @@
 /**
  * RULES, A TAB LIKE EVERY OTHER, in a real browser over the REAL app: "+" lists it, it opens beside the chat (or in the chat's place on a phone), twenty
- * rules and one of 240 characters scroll in it with nothing sideways, Change opens its field where it can be pressed, and a damaged file marks the
+ * rules, the new ones on top, scroll in it with nothing sideways, Change opens its field where it can be pressed, and a damaged file marks the
  * tab without anybody opening it. Nothing of the rules stands in the ferret's Options.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { settled, visualScene } from '../support/browser/index.ts';
+import { ruleRows } from '../support/browser/rule-rows.ts';
 
 setDefaultTimeout(120_000);
 
@@ -45,6 +46,29 @@ describe('the Rules tab', () => {
             small: [...document.querySelectorAll<HTMLElement>('[data-rule-acts] button')].filter(
               button => button.getBoundingClientRect().height < 44,
             ).length,
+            approved: cards.some(card =>
+              card.querySelector('[data-rule-about]')?.textContent?.includes('Approved by you'),
+            ),
+            overlaps: cards.flatMap(card =>
+              [...card.querySelectorAll('[data-rule-about] > *')].flatMap(label =>
+                [...card.querySelectorAll('[data-rule-acts] button')]
+                  .filter(button => {
+                    const a = label.getBoundingClientRect();
+                    const b = button.getBoundingClientRect();
+                    return (
+                      a.width > 0 &&
+                      a.height > 0 &&
+                      b.width > 0 &&
+                      b.height > 0 &&
+                      a.left < b.right &&
+                      b.left < a.right &&
+                      a.top < b.bottom &&
+                      b.top < a.bottom
+                    );
+                  })
+                  .map(button => `${card.getAttribute('data-rule')}: ${label.textContent} / ${button.textContent}`),
+              ),
+            ),
           };
         });
         expect(read, `${where}: the tab`).toEqual({
@@ -54,7 +78,13 @@ describe('the Rules tab', () => {
           rolls: true,
           sheet: false,
           small: 0,
+          approved: true,
+          overlaps: [],
         });
+        expect(
+          await page.locator('[data-ferret-rules]').evaluate(ruleRows),
+          `${where}: one layout for every rule`,
+        ).toEqual({ above: [], misaligned: [] });
         await run.shot(page, `rules-tab-${where}`);
         const lines = await page.evaluate(() =>
           [...document.querySelectorAll<HTMLElement>('[data-rule-about]')].map(about =>
@@ -65,10 +95,10 @@ describe('the Rules tab', () => {
           Math.max(...lines),
           `${where}: number and writer, then the day, and nothing on a third line`,
         ).toBeLessThan(3);
-        await page.locator('[data-rules-notes] h3').evaluate(heading => heading.scrollIntoView({ block: 'start' }));
+        await page.locator('[data-rules-in-force] h3').evaluate(heading => heading.scrollIntoView({ block: 'start' }));
         await settled(page, { within: 30_000 });
-        await run.shot(page, `rules-tab-${where}-notes`);
-        const last = page.locator('[data-rule="R20"]');
+        await run.shot(page, `rules-tab-${where}-in-force`);
+        const last = page.locator('[data-rule="R12"]');
         await last.getByRole('button', { name: 'Change' }).click();
         await last.locator('textarea').waitFor({ state: 'visible' });
         // The last rule stands at the foot of the tab: its Save and Cancel must be whole on the screen, not under its edge.

@@ -59,7 +59,7 @@ export const BYPASS_QUESTION_KEY = 'bypass:';
 const RIGHT_QUESTIONS: readonly RightQuestion[] = [
   { raiser: 'git-accounts', key: MERGE_QUESTION_KEY, no: ['No', 'no'] },
   { raiser: 'git-accounts', key: GH_QUESTION_KEY, no: ['No'], final: GH_FINAL_QUESTION_KEY },
-  { raiser: 'kernel', key: BYPASS_QUESTION_KEY, no: ['No'] },
+  { raiser: 'kernel', key: BYPASS_QUESTION_KEY, no: ['No', 'Not now'] },
   { raiser: 'board', key: 'board.autonomy:', no: ['ask'] },
   // The yes to a design (`board.design:<task>:v<version>`): the task goes to its spec, and the spec is asked about by its own rules.
   { raiser: 'board', key: 'board.design:', no: ['change', 'not-now'], who: 'owner' },

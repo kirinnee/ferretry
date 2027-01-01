@@ -9,7 +9,7 @@ export { directDial, type SocketLike } from '../session/direct-dial.ts';
 export { RelayPairingRefusedError, RelaySessionError, type RelayPairingOutcome } from '../session/session-client.ts';
 export { WebCryptoRelayCrypto } from '../session/webcrypto.ts';
 export type { PairDirectInput, PairingKey, PairingLeg } from './provides.ts';
-export type { PrivateKeyHandle } from '../session/wire/index.ts';
+export { HEARTBEAT_REQUEST, type PrivateKeyHandle, RELAY_CLOSE_CODES } from '../session/wire/index.ts';
 export type { CarrierDial } from '../session/session-transport.ts';
 
 /**

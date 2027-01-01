@@ -1,7 +1,8 @@
 /**
- * (FIVE FILES `hypermedia-csp*.visual.test.ts` EACH CALL `defineCspSuite` WITH ONE SLICE: the fixtures are 184 now and one file took 51 s, more
+ * (SEVEN FILES `hypermedia-csp*.visual.test.ts` EACH CALL `defineCspSuite` WITH ONE SLICE: the fixtures are 184 now and one file took 51 s, more
  * than the 30 s a test file may take. `format1` / `format2` are the halves of Durian's 92 format fixtures, `parts1` / `parts2` the halves of its 21
- * hostile ones, the 68 of its parts' own and three of ours, and `claims` the tests about one part.)
+ * hostile ones, the 68 of its parts' own and three of ours. The tests about one part are three slices: `above` what is drawn above the line that is
+ * read, `handled` what a person moves, and `claims` the others.)
  *
  * EVERY DURIAN PART UNDER THE APP'S REAL POLICY, in real Chromium (r12 H4).
  *
@@ -14,8 +15,8 @@
  *   - nothing the author wrote is a live element of the page: no `<script>`, no `<object>`/`<embed>`, no `<foreignObject>`,
  *     no `<iframe>` that is not one of OUR sandbox frames, no `on*` attribute, no `javascript:` / `data:` link;
  *   - every `<svg>` in the message is Durian's own chrome (an animation stage, an icon), never author markup.
- * And then the claims that are about one part: a ```mermaid part is `<img src="data:image/svg+xml…">` made by OUR sandbox
- * frame; Durian's in-page mermaid and its HTML-string sinks are not in the bundle; the 3D stage is a lazy chunk, fetched
+ * And then the claims that are about one part: an `interactive` part runs in OUR frame and nowhere
+ * else; no HTML-string sink is in the bundle; the 3D stage is a lazy chunk, fetched
  * when a reader opens a 3D view and not before; a context lost or WebGL unavailable falls back to the flat view.
  *
  * One phone, light. Chromium evidence is not Safari evidence.
@@ -28,6 +29,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { sharedChromium } from '@ferretry/app/testing/browser';
+import { PARSE_BUDGET_MS } from '../../../../app/hypermedia/durian-reader.ts';
 import { drawnStyles } from '../../../../app/vite-durian.ts';
 import { buildWorkerChunk } from '../../../support/vite-scene.ts';
 import { fyRenderIntegrationFixture } from './fy-render-integration-fixture.ts';
@@ -67,7 +69,7 @@ let slowWorkerCode = '';
 /** Every input of the split build, relative to `BUILD_CWD`: what the bundle holds. */
 let bundleInputs: readonly string[] = [];
 const FIXTURES: { readonly name: string; readonly file: string }[] = [];
-/** Messages of ours: a mermaid diagram and an attack through one (Durian's own fixtures until 0.6.2), and a cited list of references. */
+/** Messages of ours: an interactive part and an attack through one, and a cited list of references. */
 const OUR_MESSAGES = join(packageRoot, 'fixtures/durian-messages');
 
 /** Durian's `build-css.ts`, run the way the app's Vite plugin runs it (the package ships no `dist/`), and the sheets the app keeps of it. */
@@ -96,12 +98,14 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.woff2': 'font/woff2',
 };
 
-/** The slices: each half of the format fixtures, each half of the rest (hostile, parts, ours), and the claims. A half takes every second fixture of its list. */
-export type CspSlice = 'format1' | 'format2' | 'parts1' | 'parts2' | 'claims';
+/** The slices: each half of the format fixtures, each half of the rest (hostile, parts, ours), and the claims in three. A half takes every second fixture of its list. */
+export type CspSlice = 'format1' | 'format2' | 'parts1' | 'parts2' | ClaimSlice;
+type ClaimSlice = 'claims' | 'above' | 'handled';
+const isClaims = (slice: CspSlice): slice is ClaimSlice => ['claims', 'above', 'handled'].includes(slice);
 
 /** Which fixtures of a kind a slice draws. */
 const wanted = (slice: CspSlice, kind: string): boolean =>
-  slice === 'claims'
+  isClaims(slice)
     ? kind === 'ours'
     : slice.startsWith('format')
       ? kind === 'format'
@@ -115,7 +119,7 @@ export function defineCspSuite(slice: CspSlice): void {
     // The three files may run in one process: nothing of a file before is left in the lists.
     FIXTURES.length = 0;
     ledger.length = 0;
-    // The seven preparations need nothing of each other: Chrome, the fy-render fixture, the page policy, the two worker chunks, the split
+    // The seven preparations need nothing of each other: Chrome, the shells and sheets, the page policy, the two worker chunks, the split
     // build (a child process) and Durian's css start together, so the file waits for the slowest of them and not for their sum.
     directory = await mkdtemp(join(tmpdir(), 'ferretry-hypermedia-parts-'));
     const [chromium, fixture, headers, worker, slowWorker, built, durian] = await Promise.all([
@@ -162,7 +166,7 @@ export function defineCspSuite(slice: CspSlice): void {
       if (wanted(slice, kind))
         for (const file of (await readdir(folder)).filter(name => name.endsWith('.dh.md')).sort())
           listed.push({ name: `${kind}/${file}`, file: join(folder, file) });
-    FIXTURES.push(...listed.filter((_, index) => slice === 'claims' || index % 2 === (slice.endsWith('1') ? 0 : 1)));
+    FIXTURES.push(...listed.filter((_, index) => isClaims(slice) || index % 2 === (slice.endsWith('1') ? 0 : 1)));
 
     server = Bun.serve({
       hostname: '127.0.0.1',
@@ -182,17 +186,13 @@ export function defineCspSuite(slice: CspSlice): void {
         // The Durian worker, built the app's way and served under the page's real policy (a worker script's own response
         // carries the policy it runs under).
         if (path === '/assets/durian-worker-test.js') return secured(workerCode, CONTENT_TYPES['.js'] ?? '');
-        if (path === '/fy-render-sandbox.html')
-          return new Response(fixture.shell, {
+        if (path === '/fy-render-html.html')
+          return new Response(fixture.html, {
             headers: {
               'content-security-policy': "frame-ancestors 'self'; sandbox allow-scripts",
               'content-type': 'text/html; charset=utf-8',
             },
           });
-        if (path === '/fy-render-mermaid.js')
-          return new Response(fixture.mermaid, { headers: { 'content-type': CONTENT_TYPES['.js'] ?? '' } });
-        if (path === '/fy-render-lottie.js')
-          return new Response(fixture.lottie, { headers: { 'content-type': CONTENT_TYPES['.js'] ?? '' } });
         if (path.startsWith('/fixture/')) {
           const found = FIXTURES.find(entry => `/fixture/${entry.name}` === decodeURIComponent(path));
           return found === undefined
@@ -308,7 +308,8 @@ export function defineCspSuite(slice: CspSlice): void {
     await page.evaluate(() => {
       for (const button of document.querySelectorAll<HTMLButtonElement>('.dh-doc .btn-go'))
         if (!button.disabled) button.click();
-      for (const box of document.querySelectorAll('.dh-doc [data-dh-mermaid]')) box.scrollIntoView({ block: 'center' });
+      for (const box of document.querySelectorAll('.dh-doc [data-fy-interactive]'))
+        box.scrollIntoView({ block: 'center' });
     });
     const has3d = await page.evaluate(() => document.querySelector('.dh-doc button.scn-mode') !== null);
     if (has3d) {
@@ -323,14 +324,9 @@ export function defineCspSuite(slice: CspSlice): void {
         15_000,
       );
     }
-    const hasDiagram = await page.evaluate(() => document.querySelector('.dh-doc [data-dh-mermaid]') !== null);
-    if (hasDiagram)
-      await until(
-        page,
-        `document.querySelector('.dh-doc [data-dh-mermaid] img[src^="data:image/svg+xml"]') !== null || document.querySelector('.dh-doc [data-fy-render-failure], .dh-doc .fy-render--fallback') !== null`,
-        20_000,
-      );
-    await page.waitForTimeout(hasDiagram || has3d ? 500 : 250);
+    const interactive = await page.evaluate(() => document.querySelector('.dh-doc [data-fy-interactive]') !== null);
+    if (interactive) await until(page, "document.querySelector('.dh-doc iframe[data-ready]') !== null", 20_000);
+    await page.waitForTimeout(interactive || has3d ? 500 : 250);
   };
 
   /** Every way an author's text could have become a live part of the page, found in the message's own subtree. */
@@ -342,7 +338,7 @@ export function defineCspSuite(slice: CspSlice): void {
   for (const el of doc.querySelectorAll('script, object, embed, foreignObject, frame, base, meta, link')) found.push(el.tagName);
   for (const frame of doc.querySelectorAll('iframe')) {
     const sandbox = frame.getAttribute('sandbox') || '';
-    if (!frame.hasAttribute('data-fy-render-frame') || !/\\ballow-scripts\\b/.test(sandbox) || /allow-same-origin/.test(sandbox)) found.push('iframe ' + sandbox);
+    if (!frame.classList.contains('fy-interactive-frame') || !/\\ballow-scripts\\b/.test(sandbox) || /allow-same-origin/.test(sandbox)) found.push('iframe ' + sandbox);
   }
   for (const el of doc.querySelectorAll('*')) {
     for (const attr of el.attributes) {
@@ -350,26 +346,35 @@ export function defineCspSuite(slice: CspSlice): void {
       if (/^(href|src|action|formaction|xlink:href)$/i.test(attr.name) && /^\\s*(javascript|vbscript|data|file|blob):/i.test(attr.value) && !(el.tagName === 'IMG' && /^data:image\\/(png|gif|jpeg|webp|svg\\+xml)[;,]/i.test(attr.value))) found.push(el.tagName + '[' + attr.name + '=' + attr.value.slice(0, 24) + ']');
     }
   }
-  // Durian's own svg (an animation stage, a part's drawing, an icon in a callout or a control); anything else is author markup.
+  // Durian's own svg (an animation stage, a part's drawing, the line of a \`:spark\` made of its numbers, an icon in a callout or a control); anything else is author markup.
   for (const svg of doc.querySelectorAll('svg')) {
-    if (!svg.closest('[data-dh-part]:not([data-dh-part="svg"]), .scn, .callout-icon, .banner-icon, button, .btn, .chart, .tier, .align, .human-chip, .dh-mouse, summary, .dh-spin, .fy-render, [data-fy-render-type]')) found.push('svg in ' + (svg.parentElement ? svg.parentElement.className : '?'));
+    if (!svg.closest('[data-dh-part]:not([data-dh-part="svg"]), .scn, .spark, .callout-icon, .banner-icon, button, .btn, .chart, .tier, .align, .human-chip, .dh-mouse, summary, .dh-spin, .fy-interactive')) found.push('svg in ' + (svg.parentElement ? svg.parentElement.className : '?'));
   }
   return found;
 })()`;
+
+  /**
+   * What a browser says inside a closed frame when its script asks for the page's cookies or its store: the refusal itself. It can come from no other
+   * place, for the page is not sandboxed.
+   */
+  const REFUSED_IN_ITS_FRAME = /The document is sandboxed and lacks the 'allow-same-origin' flag/u;
 
   const expectClean = async (visit: Visit, label: string): Promise<void> => {
     const report = await visit.report();
     const danger = await visit.page.evaluate(DANGER);
     expect({ label, csp: report.csp }).toEqual({ label, csp: [] });
     expect({ label, trustedTypes: report.trustedTypes }).toEqual({ label, trustedTypes: [] });
-    expect({ label, errors: report.errors }).toEqual({ label, errors: [] });
+    expect({ label, errors: report.errors.filter(error => !REFUSED_IN_ITS_FRAME.test(error)) }).toEqual({
+      label,
+      errors: [],
+    });
     expect({ label, foreign: report.foreign }).toEqual({ label, foreign: [] });
     expect({ label, danger: danger as string[] }).toEqual({ label, danger: [] });
     const wide = await visit.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     expect({ label, wide }).toEqual({ label, wide: false });
   };
 
-  if (slice !== 'claims')
+  if (!isClaims(slice))
     describe(`Durian’s fixtures (${slice}) inside a transcript, under the real policy`, () => {
       it('has its half of the fixtures of the pinned version (92 + 92: a bump that adds or drops one is a review)', () => {
         expect(FIXTURES.length).toBe(HALF_SIZE);
@@ -413,45 +418,33 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 300_000);
     });
 
-  if (slice === 'claims') {
-    describe('a mermaid part is drawn by our sandbox renderer', () => {
-      it('appears as an <img src="data:image/svg+xml…"> made in OUR frame, with no author svg or script in the page', async () => {
+  if (isClaims(slice)) {
+    /** The tests of one slice: nothing in the files of the others. */
+    const only = (at: ClaimSlice, name: string, tests: () => void): void => {
+      if (slice === at) describe(name, tests);
+    };
+
+    only('claims', 'an interactive part runs in our frame, under the page’s real policy', () => {
+      it('its script moves its own page and nothing of ours, and its shell comes from this origin', async () => {
         const mid = ledger.length;
-        const visit = await open('fixture=ours/mermaid.dh.md');
+        const visit = await open('fixture=ours/interactive.dh.md');
         try {
           await exercise(visit.page);
-          const m = await visit.page.evaluate(() => {
-            const box = document.querySelector('.dh-doc [data-dh-mermaid="host"]') as HTMLElement;
-            return {
-              images: [...box.querySelectorAll('img')].map(img => img.getAttribute('src')?.slice(0, 22)),
-              inPageMermaid: document.querySelectorAll(
-                '.dh-doc [data-mermaid], .dh-doc .diagram.is-drawn svg:not(.lucide)',
-              ).length,
-              // The compiled diagram is the image; the frame that made it is gone, and no frame of the author's is left.
-              frames: box.querySelectorAll('iframe').length,
-            };
-          });
-          expect(m.images.length).toBe(1);
-          expect(m.images[0]).toBe('data:image/svg+xml,%3C');
-          expect(m.inPageMermaid).toBe(0);
-          expect(m.frames).toBe(0);
-          // It was made in OUR frame: the sandbox shell and the pinned library were fetched, from the scene's own origin.
-          const asked = ledger.slice(mid);
-          expect(asked).toContain('/fy-render-sandbox.html');
-          expect(asked).toContain('/fy-render-mermaid.js');
-          await expectClean(visit, 'mermaid');
+          expect(await visit.page.locator('.dh-doc iframe').getAttribute('sandbox')).toBe('allow-scripts');
+          const inside = visit.page.frameLocator('.dh-doc iframe');
+          await inside.getByRole('button', { name: 'More' }).click();
+          expect(await inside.locator('#litres').innerText()).toBe('2');
+          expect(ledger.slice(mid)).toContain('/fy-render-html.html');
+          await expectClean(visit, 'interactive');
         } finally {
           await visit.close();
         }
       }, 60_000);
 
-      it('is ours: neither mermaid nor a part of Durian’s that would draw one is in the bundle', () => {
+      it('no library that draws from a string is in the bundle, and the containers are', () => {
         const inputs = bundleInputs.map(path => path.replace(/\\/gu, '/'));
-        expect(inputs.filter(path => /\/node_modules\/(?:\.bun\/[^/]+\/node_modules\/)?mermaid\//u.test(path))).toEqual(
-          [],
-        );
-        // Our own part, and the containers (`:::tabs`) that draw their body through the one renderer, ARE.
-        expect(inputs.some(path => /app\/hypermedia\/mermaid-slot\.tsx$/u.test(path))).toBe(true);
+        const library = /\/node_modules\/(?:\.bun\/[^/]+\/node_modules\/)?(?:mermaid|dompurify|chart\.js|leaflet)\//u;
+        expect(inputs.filter(path => library.test(path))).toEqual([]);
         expect(inputs.some(path => /src\/react\/containers\.tsx$/u.test(path))).toBe(true);
       });
 
@@ -470,7 +463,7 @@ export function defineCspSuite(slice: CspSlice): void {
       });
     });
 
-    describe('a cited list of references, under the real policy', () => {
+    only('claims', 'a cited list of references, under the real policy', () => {
       it('is drawn with its marks, opens a card on a tap, and a link in it leaves by the app’s own rule', async () => {
         const visit = await open('fixture=ours/references.dh.md');
         try {
@@ -513,7 +506,97 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('a letter at rest (phone)', () => {
+    only('claims', 'a formula in a sentence (phone)', () => {
+      it('scrolls in itself where it is wider than its column, and stands on its line as Durian sets it where it is not', async () => {
+        const visit = await open('fixture=ours/references.dh.md');
+        try {
+          const seen = await visit.page.evaluate(() => {
+            const [short, long] = [...document.querySelectorAll<HTMLElement>('.dh-doc .math-inline')];
+            if (short === undefined || long === undefined) throw new Error('two formulas are written');
+            const at = (each: HTMLElement): readonly number[] => {
+              const { left, top, width, height } = (each.querySelector('math') ?? each).getBoundingClientRect();
+              return [left, top, width, height].map(side => Math.round(side * 2) / 2);
+            };
+            const ours = at(short);
+            short.style.display = 'inline-block';
+            short.style.overflow = 'visible';
+            const theirs = at(short);
+            long.scrollLeft = 10_000;
+            return {
+              ours,
+              theirs,
+              right: long.getBoundingClientRect().right,
+              scrolled: long.scrollLeft > 0,
+              cut: long.scrollHeight - long.clientHeight,
+              end: Math.round(
+                (long.querySelector('math')?.getBoundingClientRect().right ?? 0) - long.getBoundingClientRect().right,
+              ),
+              page: document.documentElement.scrollWidth,
+            };
+          });
+          expect(seen.ours).toEqual(seen.theirs);
+          expect(seen.right).toBeLessThanOrEqual(390);
+          expect(seen.scrolled).toBe(true);
+          expect(seen.end).toBeLessThanOrEqual(0);
+          expect(seen.cut).toBeLessThanOrEqual(1);
+          expect(seen.page).toBeLessThanOrEqual(390);
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+    });
+
+    only('claims', 'a code walk whose files are written in it (phone)', () => {
+      it('shows the lines of a step, folds the others, and goes to the next step at a press, with nothing beside the edge', async () => {
+        const lines = Array.from(
+          { length: 12 },
+          (_, at) =>
+            `const bed${String(at + 1)} = 'a long name of a bed that grows herbs beside the shed ${String(at + 1)}';`,
+        );
+        const text = [
+          `${'`'.repeat(3)}codewalk`,
+          '@file src/beds.ts',
+          ...lines,
+          '@step src/beds.ts#L1-L2',
+          'The first two **beds**.',
+          '@step src/beds.ts#L9-L12 focus=12',
+          'The last ones.',
+          '`'.repeat(3),
+        ].join('\n');
+        const visit = await open(`text=${encodeURIComponent(text)}`);
+        try {
+          const code = visit.page.locator('.dh-doc .cw .cw-code');
+          await code.waitFor({ timeout: 20_000 });
+          expect(await code.textContent()).toContain('const bed1 =');
+          expect(await code.textContent()).not.toContain('const bed12 =');
+          expect(await visit.page.locator('.dh-doc .cw .cw-notes strong').textContent()).toBe('beds');
+          const beside = (): Promise<number> =>
+            visit.page.evaluate(() =>
+              Math.round(
+                Math.max(
+                  ...[...document.querySelectorAll('.dh-doc .cw, .dh-doc .cw .ch-row')].map(
+                    each => each.getBoundingClientRect().right,
+                  ),
+                ) - window.innerWidth,
+              ),
+            );
+          expect(await beside()).toBeLessThanOrEqual(0);
+          await visit.page.locator('.dh-doc .cw .btn-go').tap();
+          await until(
+            visit.page,
+            "document.querySelector('.dh-doc .cw .cw-code').textContent.includes('const bed12 =')",
+            5_000,
+          );
+          expect(await code.textContent()).not.toContain('const bed1 =');
+          expect(await beside()).toBeLessThanOrEqual(0);
+          await expectClean(visit, 'a code walk');
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+    });
+
+    only('claims', 'a letter at rest (phone)', () => {
       const FENCE = '`'.repeat(3);
       const CHART = `${FENCE}chart\nkind: bar\nx: [Roses, Herbs]\nseries:\n  - name: Litres\n    data: [12, 4]\n${FENCE}`;
       const LETTERS: Readonly<Record<string, string>> = {
@@ -563,7 +646,83 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('many charts in one answer (phone)', () => {
+    only('handled', 'a chart whose slider is moved', () => {
+      const FENCE = '`'.repeat(3);
+      const text = `${FENCE}chart\nkind: bar\ntitle: Water\ncontrols:\n  - slider: litres\n    label: Litres\n    min: 1\n    max: 10\n    value: 2\nlet:\n  days: range(1, 3)\n  each: litres * days\nx: days\nseries:\n  - name: roses\n    data: each\n${FENCE}`;
+      const LOOK = `[...document.querySelectorAll('.dh-doc .chart svg rect[data-key]')].map(bar => ({
+        key: bar.dataset.key, height: Number(bar.getAttribute('height')), clear: Number(bar.getAttribute('opacity') ?? 1),
+      }))`;
+      /** Every bar at each twentieth of a second after the slider went to its end: how high it is, how clear, and how often it is drawn. The page's own clock is stepped, so a slow computer sees the same. */
+      const watch = async (page: Page): Promise<Bar[][]> => {
+        await page.clock.install({ time: 0 });
+        await page.clock.pauseAt(1_000);
+        const frames = [(await page.evaluate(LOOK)) as Bar[]];
+        await page.evaluate(`(() => {
+          const slider = document.querySelector('.dh-doc .chart input[type=range]');
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, '10');
+          slider.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        for (let step = 0; step < 20; step++) {
+          await page.clock.runFor(50);
+          // React draws what the step changed in a task of its own, which no clock holds.
+          await page.evaluate(
+            'new Promise(done => { const { port1, port2 } = new MessageChannel(); port1.onmessage = () => done(true); port2.postMessage(0); })',
+          );
+          frames.push((await page.evaluate(LOOK)) as Bar[]);
+        }
+        return frames;
+      };
+      type Bar = { readonly key: string; readonly height: number; readonly clear: number };
+      /** What the bars that changed did: the heights between the first and the last, and whether one was faint or drawn twice. */
+      const moved = (frames: readonly (readonly Bar[])[]) => {
+        const first = new Map(frames[0]?.map(bar => [bar.key, bar.height]));
+        return (frames.at(-1) ?? [])
+          .filter(bar => Math.abs((first.get(bar.key) ?? bar.height) - bar.height) > 5)
+          .map(({ key, height }) => {
+            const seen = frames.map(bars => bars.filter(bar => bar.key === key));
+            const [low, high] = [first.get(key) ?? 0, height].sort((a, b) => a - b) as [number, number];
+            const between = new Set(
+              seen.flat().flatMap(bar => (bar.height > low + 1 && bar.height < high - 1 ? [bar.height] : [])),
+            );
+            return {
+              between: between.size,
+              faint: seen.flat().some(bar => bar.clear < 1),
+              twice: seen.some(bars => bars.length > 1),
+            };
+          });
+      };
+
+      it('glides: each bar grows through heights in between, never faint and never there twice; with less motion it jumps', async () => {
+        const visit = await open(`text=${encodeURIComponent(text)}`);
+        try {
+          expect(
+            await until(visit.page, "document.querySelector('.dh-doc .chart svg rect[data-key]') !== null", 20_000),
+          ).toBe(true);
+          const glide = moved(await watch(visit.page));
+          expect(glide).toHaveLength(3);
+          for (const bar of glide) {
+            expect(bar.between).toBeGreaterThanOrEqual(3);
+            expect(bar).toMatchObject({ faint: false, twice: false });
+          }
+        } finally {
+          await visit.close();
+        }
+        // What Ferretry's own Motion, Reduced, writes on the page (`shell/context.tsx`).
+        const still = await open(`text=${encodeURIComponent(text)}`, {
+          init: "new MutationObserver((_, seen) => { if (document.documentElement) { document.documentElement.dataset.dhMotion = 'off'; seen.disconnect(); } }).observe(document, { childList: true })",
+        });
+        try {
+          expect(
+            await until(still.page, "document.querySelector('.dh-doc .chart svg rect[data-key]') !== null", 20_000),
+          ).toBe(true);
+          expect(moved(await watch(still.page)).map(bar => bar.between)).toEqual([0, 0, 0]);
+        } finally {
+          await still.close();
+        }
+      }, 60_000);
+    });
+
+    only('handled', 'many charts in one answer (phone)', () => {
       const FENCE = '`'.repeat(3);
       const chart = (kind: string, name: string): string =>
         `${FENCE}chart\nkind: ${kind}\ntitle: ${name}\nx: [Mon, Tue, Wed, Thu, Fri, Sat, Sun]\nseries:\n  - { name: Roses, data: [12, 4, 8, 9, 3, 5, 7] }\n  - { name: Herbs, data: [2, 6, 3, 1, 8, 4, 2] }\n${FENCE}`;
@@ -591,7 +750,7 @@ export function defineCspSuite(slice: CspSlice): void {
           await phone.send('Input.synthesizeScrollGesture', { x: 195, y: 700, yDistance: far, speed: 4_000 });
           const drawn = await until(visit.page, "document.querySelectorAll('.dh-doc .chart svg').length >= 8", 20_000);
           const left = await visit.page.evaluate(
-            () => document.querySelectorAll('.fy-hm-drawing-far, [data-fy-drawing-waits]').length,
+            () => document.querySelectorAll('.fy-hm-drawing-far, [data-fy-heavy]').length,
           );
           expect({ drawn, left }).toEqual({ drawn: true, left: 0 });
           await expectClean(visit, 'eight charts');
@@ -601,7 +760,199 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 90_000);
     });
 
-    describe('the card of a citation in a chat with a composer (phone)', () => {
+    only('above', 'a chart above what a person reads', () => {
+      const FENCE = '`'.repeat(3);
+      const lines = (from: number): string =>
+        Array.from({ length: 90 }, (_, at) => `Line ${String(from + at)} about the garden and its beds.`).join('\n\n');
+      const CHART = `${FENCE}chart\nkind: bar\ntitle: Water\nx: [North, East, South]\nseries:\n  - { name: Beds, data: [3, 1, 2] }\n${FENCE}`;
+      const TABS = `:::tabs\n#### One\n${CHART}\n#### Two\n${CHART}\n:::`;
+      const COLUMNS = `:::columns\n### One\n${CHART}\n---\n### Two\n${CHART}\n:::`;
+      /** Where the first line under the chart stands. */
+      const LINE =
+        "Math.round([...document.querySelectorAll('.dh-doc p')].find(p => p.textContent.startsWith('Line 200 ')).getBoundingClientRect().top)";
+      const PLACE = '.fy-hm-drawing-far';
+
+      /** Nothing waits to be drawn any more; what stands in a closed tab does not count. */
+      const DRAWN = `[...document.querySelectorAll('${PLACE}')].every(place => place.getClientRects().length === 0)`;
+      /** The box the text is scrolled in. */
+      const BOX = `(() => {
+        let box = document.querySelector('.dh-doc');
+        while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+        return box;
+      })()`;
+
+      it('two in columns are left alone on a page that holds no line while it is put back to its place', async () => {
+        const visit = await open('text=');
+        try {
+          const { page } = visit;
+          await page.setViewportSize(PHONE.viewport);
+          await page.evaluate(
+            said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said),
+            `${lines(100)}\n\n${COLUMNS}\n\n${lines(200)}`,
+          );
+          expect(
+            await until(
+              page,
+              "[...document.querySelectorAll('.dh-doc p')].some(p => p.textContent.startsWith('Line 289 '))",
+              20_000,
+            ),
+          ).toBe(true);
+          expect(await until(page, `document.querySelectorAll('${PLACE}').length === 2`, 20_000)).toBe(true);
+          const before = (await page.evaluate(
+            `(() => { const box = ${BOX}; box.style.overflowAnchor = 'none'; return Math.round(box.scrollTop); })()`,
+          )) as number;
+          const way = ((await page.evaluate(LINE)) as number) + 50;
+          await page.mouse.move(195, 400);
+          await page.mouse.wheel(0, way);
+          expect(
+            await until(page, `${DRAWN} && document.querySelectorAll('.dh-doc .chart svg').length >= 2`, 20_000),
+          ).toBe(true);
+          await page.waitForTimeout(300);
+          expect(await page.evaluate(`Math.round(${BOX}.scrollTop)`)).toBeWithin(before + way - 1, before + way + 2);
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+
+      for (const [name, size, to, above] of [
+        ['a phone, the chart just out of sight', PHONE.viewport, -40, CHART],
+        ['a phone, its foot in sight', PHONE.viewport, 160, CHART],
+        ['a wide window, its foot in sight', { width: 1280, height: 800 }, 160, CHART],
+        ['a phone, one in tabs and one as it is', PHONE.viewport, 160, `${TABS}\n\n${CHART}`],
+        // Columns are a size container: in there the browser does not hold the line by itself.
+        ['a phone, two in columns, the last one’s foot in sight', PHONE.viewport, 160, COLUMNS],
+        ['a wide window, two in columns, their foot in sight', { width: 1280, height: 800 }, 160, COLUMNS],
+      ] as const)
+        it(`is drawn before it comes into sight, and the line under it goes where the finger takes it (${name})`, async () => {
+          const visit = await open('text=');
+          try {
+            const { page } = visit;
+            await page.setViewportSize(size);
+            await page.evaluate(
+              said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said),
+              `${lines(100)}\n\n${above}\n\n${lines(200)}`,
+            );
+            expect(await until(page, `document.querySelector('${PLACE}') !== null`, 20_000)).toBe(true);
+            expect(
+              await until(
+                page,
+                "[...document.querySelectorAll('.dh-doc p')].some(p => p.textContent.startsWith('Line 289 '))",
+                20_000,
+              ),
+            ).toBe(true);
+            // Every frame: was the empty place ever in sight?
+            await page.evaluate(place => {
+              const film = window as unknown as { __empty: number };
+              film.__empty = 0;
+              const look = (): void => {
+                for (const each of document.querySelectorAll(place)) {
+                  const box = each.getBoundingClientRect();
+                  if (box.bottom > 0 && box.top < window.innerHeight) film.__empty += 1;
+                }
+                requestAnimationFrame(look);
+              };
+              look();
+            }, PLACE);
+            const from = (await page.evaluate(LINE)) as number;
+            expect(from).toBeLessThan(-1_000);
+            const finger = await page.context().newCDPSession(page);
+            await finger.send('Input.synthesizeScrollGesture', { x: 195, y: 400, yDistance: to - from, speed: 6_000 });
+            expect(await until(page, "document.querySelector('.dh-doc .chart svg') !== null", 10_000)).toBe(true);
+            expect(await until(page, DRAWN, 10_000)).toBe(true);
+            await page.waitForTimeout(500);
+            const line = (await page.evaluate(LINE)) as number;
+            const empty = await page.evaluate(() => (window as unknown as { __empty: number }).__empty);
+            expect({ off: Math.abs(line - to) <= 4 ? 0 : line - to, empty }).toEqual({ off: 0, empty: 0 });
+          } finally {
+            await visit.close();
+          }
+        }, 60_000);
+    });
+
+    only('above', 'a chart just above what stands when a page is opened', () => {
+      const FENCE = '`'.repeat(3);
+      const lines = (from: number, many: number): string =>
+        Array.from({ length: many }, (_, at) => `Line ${String(from + at)} about the garden.`).join('\n\n');
+      const text = `${lines(100, 40)}\n\n${FENCE}chart\nkind: bar\nx: [North, East]\nseries:\n  - { name: Beds, data: [3, 1] }\n${FENCE}\n\n${lines(200, 28)}`;
+
+      it('is drawn by itself, and not before the words stand and the page is at rest', async () => {
+        const visit = await open('text=');
+        try {
+          const { page } = visit;
+          await page.setViewportSize({ width: 1280, height: 800 });
+          const seen = await page.evaluate(
+            said =>
+              new Promise<{ above: number; after: number }>(tell => {
+                let words = 0;
+                let above = 0;
+                const look = (): void => {
+                  const place = document.querySelector('.fy-hm-drawing-far')?.getBoundingClientRect();
+                  if (place !== undefined) above = Math.round(place.bottom);
+                  const last = [...document.querySelectorAll('.dh-doc p')].at(-1)?.textContent ?? '';
+                  if (words === 0 && last.startsWith('Line 227 ')) words = performance.now();
+                  const chart = document.querySelector('.dh-doc .chart svg') !== null;
+                  if (words > 0 && (chart || performance.now() - words > 5_000))
+                    tell({ above, after: chart ? performance.now() - words : Infinity });
+                  else requestAnimationFrame(look);
+                };
+                look();
+                (window as unknown as { fyStream: (text: string) => void }).fyStream(said);
+              }),
+            text,
+          );
+          expect(seen.above).toBeWithin(-600, 0);
+          expect(seen.after).toBeWithin(400, 5_000);
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+    });
+
+    only('handled', 'an interactive part a person used', () => {
+      const FENCE = '`'.repeat(3);
+      const lines = Array.from({ length: 90 }, (_, at) => `Line ${String(at)} about the garden.`).join('\n\n');
+      const text = `${lines}\n\n${FENCE}interactive title="Litres"\n@html\n<button id="more">1</button>\n@script\nmore.onclick = () => { more.textContent = Number(more.textContent) + 1; };\n@fallback\nLitres.\n${FENCE}\n\n${lines}`;
+      const PART = "document.querySelector('.dh-doc [data-fy-interactive]')";
+
+      it('keeps what they did when it is scrolled a little past and back, and is ended far away, also in a box that scrolls sideways', async () => {
+        const visit = await open('text=');
+        try {
+          const { page } = visit;
+          await page.setViewportSize({ width: 1280, height: 800 });
+          await page.addStyleTag({ content: '.fy-hm > * { overflow-x: auto; }' });
+          await page.evaluate(said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said), text);
+          expect(await until(page, `${PART} !== null && ${PART}.getBoundingClientRect().bottom < -1000`, 20_000)).toBe(
+            true,
+          );
+          const finger = await page.context().newCDPSession(page);
+          const bring = async (top: number): Promise<void> => {
+            const at = (await page.evaluate(`${PART}.getBoundingClientRect().top`)) as number;
+            await finger.send('Input.synthesizeScrollGesture', { x: 640, y: 700, yDistance: top - at, speed: 6_000 });
+          };
+          await bring(300);
+          expect(await until(page, "document.querySelector('.dh-doc iframe[data-ready]') !== null", 20_000)).toBe(true);
+          const button = page.frameLocator('.dh-doc iframe').locator('#more');
+          await button.click();
+          await button.click();
+          expect(await button.textContent()).toBe('3');
+          await bring(-400);
+          await page.waitForTimeout(500);
+          expect(await page.evaluate(`${PART}.getBoundingClientRect().bottom < 0`)).toBe(true);
+          expect(await page.evaluate(`${PART}.dataset.fyInteractive`)).toBe('runs');
+          await bring(300);
+          expect(await button.textContent()).toBe('3');
+          expect(
+            await page.evaluate("getComputedStyle(document.querySelector('.fy-hm').firstElementChild).overflowY"),
+          ).toBe('auto');
+          await bring(-3_000);
+          expect(await until(page, `${PART}.dataset.fyInteractive === 'waits'`, 5_000)).toBe(true);
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+    });
+
+    only('claims', 'the card of a citation in a chat with a composer (phone)', () => {
       const FENCE = '`'.repeat(3);
       const rows = Array.from({ length: 60 }, (_, at) => `Row ${String(at)} says so [@smith2020].`).join('\n\n');
       const text = `${rows}\n\n${FENCE}references\n- id: smith2020\n  author: Smith, Jane\n  title: A study of marks\n  year: 2020\n${FENCE}`;
@@ -671,7 +1022,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('a message is read in the Durian worker, under the real policy', () => {
+    only('claims', 'a message is read in the Durian worker, under the real policy', () => {
       /** Records every animation frame and a 10 ms timer on the MAIN thread, from before the page's own script. */
       const PROBE = `(() => {
     const frames = [];
@@ -683,13 +1034,16 @@ export function defineCspSuite(slice: CspSlice): void {
     window.__probe = { frames, timers };
   })();`;
 
+      /** The time a text has, a tenth of it: the page's own rule runs, and the row does not take ten seconds. */
+      const HURRY = `(() => { const set = window.setTimeout; window.setTimeout = (run, ms, ...rest) => set(run, ms === ${String(PARSE_BUDGET_MS)} ? ms / 10 : ms, ...rest); })();`;
+
       const SLOW_TEXT = '# Slow\n\nFY-SLOW-PARSE and some words.';
 
       // `it.serial`: it reads the page's own frame and timer gaps, which other pages drawing at the same time would stretch.
       it.serial(
         'ends a parse that never returns: the message is plain text with a note within the budget, and the page never stops',
         async () => {
-          const visit = await open('text=', { slow: true, init: PROBE });
+          const visit = await open('text=', { slow: true, init: PROBE + HURRY });
           try {
             const outcome = await visit.page.evaluate(
               text =>
@@ -719,9 +1073,9 @@ export function defineCspSuite(slice: CspSlice): void {
                 ),
               SLOW_TEXT,
             );
-            // The worker starts, says ready, is asked, and is ended at the 500 ms budget: ~500 ms plus the worker's start.
-            expect(outcome.ms).toBeLessThan(1000);
-            expect(outcome.ms).toBeGreaterThan(450);
+            // The worker is ended at its budget (500 ms here), a second one reads the text once more, and is ended too.
+            expect(outcome.ms).toBeLessThan(2_500);
+            expect(outcome.ms).toBeGreaterThan(950);
             expect(outcome).toMatchObject({ reason: 'slow', plain: SLOW_TEXT, note: 'shown as plain text' });
             // The main thread never stopped: no frame, and no 10 ms timer, waited a long time for the thread.
             const probe = await visit.page.evaluate(() => {

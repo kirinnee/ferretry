@@ -6,6 +6,7 @@ import {
   type PreviewBuild,
   type PreviewWay,
   previewWay,
+  type PublicBuild,
   type UpdateDoor,
   type UpdateReport,
 } from '../../contract/index.ts';
@@ -25,6 +26,8 @@ const SERVICE = 'fyd.service';
 export interface PreviewUpdatesOptions {
   /** The stamp of this daemon's own build. */
   readonly stamp: number;
+  /** Its public number; absent in a release and in a run from source. */
+  readonly number?: string | undefined;
   /** Whether this build is one of the rolling preview. */
   readonly previewBuild: boolean;
   /** Off for a source run and under `FY_UPDATE_CHECK=off`: then nothing is asked, and nothing is known. */
@@ -101,6 +104,7 @@ export class PreviewUpdates {
       behind: way === undefined ? null : this.#behind(),
       running: run?.alive === true,
       last: lastOf(run, report),
+      ...(way === undefined ? {} : buildsOf(this.#options, this.#newest)),
     };
   }
 
@@ -215,6 +219,20 @@ export class PreviewUpdates {
     if (before !== true && this.#behind() === true) this.#options.onBehind?.();
   }
 }
+
+const publicBuild = (build: { readonly stamp: number; readonly number?: string | undefined }): PublicBuild => ({
+  ...(build.number === undefined ? {} : { number: build.number }),
+  at: new Date(build.stamp * 1000).toISOString(),
+});
+
+/** The version that runs, unless this is a run from source, and the newest one once it is known. */
+const buildsOf = (
+  own: Pick<PreviewUpdatesOptions, 'stamp' | 'number'>,
+  newest: PreviewBuild | undefined,
+): Pick<UpdateDoor, 'runs' | 'newest'> => ({
+  ...(own.stamp === 0 ? {} : { runs: publicBuild(own) }),
+  ...(newest === undefined ? {} : { newest: publicBuild(newest) }),
+});
 
 /** The index of the newest start that is not later than `end`, or -1 when none is (the starts are sorted, oldest first). */
 function lastAtOrBefore(starts: readonly number[], end: number): number {

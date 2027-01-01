@@ -6,7 +6,7 @@
  *   ./scripts/ci/preflight.sh              on a test server: remote.sh <lane> <full sha> ./scripts/ci/preflight.sh
  *   bun scripts/ci/preflight.ts --plan     only print what it would run, from the diff (no tests)
  *
- * WHAT IT JUDGES. ALWAYS, whatever the diff (a docs-only one too: doc-paths and no-fy-render read docs):
+ * WHAT IT JUDGES. ALWAYS, whatever the diff (a docs-only one too: doc-paths reads docs):
  *   - THE GATES CI's Static job runs, all but tsc and the builds: each hook of `scripts/ci/gate-hooks.ts quick`, through the same `parallel.sh` and `gate-hook.sh` CI uses,
  *     4 at once (the 5.0 checks, the test tiers, biome, no-sync-io, no-unbounded, the contract registry...), then `scripts/ci/counter-gates.sh`
  *     (CI's Counter Gates job: the blocking-call ledger and the counter tests), and Static's `format` (treefmt) and `guards` (config/static-tests.txt) parts. Each red hook is its own gap: its id, the script it runs, the

@@ -27,7 +27,7 @@ export default fragment({
       audit: { record: FILE_SAVED_AUDIT },
       guard: 'secrets',
     }),
-    // A ferret's MEDIA file as raw bytes, in ranges (docs/fy-render.md rule 11): the same `filesystem` use grant as the
+    // A ferret's MEDIA file as raw bytes, in ranges (docs/hypermedia.md): the same `filesystem` use grant as the
     // JSON read it lifts the 1 MiB cap of, and no new capability (docs/grants.md).
     route('GET /v1/ferrets/:ferretId/fs/media', {
       minimum: 'operator',

@@ -87,7 +87,7 @@ export function refusal(edge: ImportEdge): string | undefined {
     const subpath = edge.specifier.slice('@ferretry/app'.length);
     if (from === 'tests' && TEST_APP_SUBPATHS.includes(subpath)) return undefined;
     if (from === 'app' && ['', '/ui', '/worker'].includes(subpath)) return undefined;
-    // THE PURE SUBPATHS A WORKER CAN IMPORT (r12 H11): the `fy-render` numbers and palette, and the reference grammar. The root
+    // THE PURE SUBPATHS A WORKER CAN IMPORT (r12 H11): the numbers of the frames code runs in, and the reference grammar. The root
     // entry starts the whole shell, which a Web Worker must not carry (`tests/integration/app/durian-worker-bundle.test.ts`
     // holds the Durian worker to it), so these two files of plain data and pure functions have entries of their own.
     if (from === 'app' && ['/fy-render', '/references/grammar'].includes(subpath)) return undefined;

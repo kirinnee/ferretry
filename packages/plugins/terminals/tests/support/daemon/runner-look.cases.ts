@@ -39,6 +39,8 @@ function subject(
   let dead = false;
   let held = false;
   let captureFails = false;
+  /** What tmux answers to a listing of its panes; absent: it cannot be asked. */
+  let listing: { readonly code: number; readonly stdout: string; readonly stderr: string } | undefined;
   /** The next tmux question of each kind waits for its release (`facts`: the pane-facts question). */
   const gates = new Map<'capture-pane' | 'facts', Promise<void>>();
   const gate = async (kind: 'capture-pane' | 'facts') => {
@@ -65,6 +67,10 @@ function subject(
       execute: async args => {
         calls.push(args);
         const format = args.at(-1) ?? '';
+        if (args[0] === 'list-panes') {
+          if (listing === undefined) throw new Error('no server running');
+          return listing;
+        }
         if (args[0] === 'display-message' && format.startsWith('#{pane_id}|')) {
           await gate('facts');
           return {
@@ -134,6 +140,9 @@ function subject(
     hold: () => {
       held = true;
     },
+    lists: (stdout: string, code = 0) => {
+      listing = { code, stdout, stderr: '' };
+    },
     /** The next capture of the screen fails (the pane went away between the question and the capture). */
     failCapture: () => {
       captureFails = true;
@@ -153,6 +162,34 @@ function subject(
  * `adapters/tmux/tmux-runner.ts`. Neither tier keeps a copy.
  */
 export function runnerLookCases(): void {
+  describe('TmuxRunner.drewAt (which terminals drew)', () => {
+    it('asks tmux one question for every pane and reads no screen', async () => {
+      // Arrange
+      const pane = subject();
+      pane.lists('%7 1794132005\n%12 1794132009\n');
+
+      // Act
+      const drew = await pane.runner.drewAt();
+
+      // Assert
+      should([...(drew ?? [])]).deepEqual([
+        ['%7', 1_794_132_005],
+        ['%12', 1_794_132_009],
+      ]);
+      should(pane.calls).deepEqual([['list-panes', '-a', '-F', '#{pane_id} #{window_activity}']]);
+    });
+
+    it('answers nothing when tmux keeps no such time, refuses, or cannot be asked', async () => {
+      const old = subject();
+      old.lists('%7 \n%12 \n');
+      should(await old.runner.drewAt()).be.undefined();
+      const refused = subject();
+      refused.lists('%7 1794132005\n', 1);
+      should(await refused.runner.drewAt()).be.undefined();
+      should(await subject().runner.drewAt()).be.undefined();
+    });
+  });
+
   describe('TmuxRunner.look (U4, the turn watch read)', () => {
     it('#U4 look reads the exact pane inside one read act and masks the screen before it is parsed', async () => {
       // Arrange

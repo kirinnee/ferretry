@@ -32,6 +32,7 @@ import { currentRound, itemDraftKey, type ItemPageView } from '../../../lib/item
 import { Button, WorkProse } from '../../../shell.ts';
 import { useMergeCardsHere } from '../merge-cards-here.tsx';
 import { FromBefore, Options, useTellReply } from '../ask-form.tsx';
+import { ItemFoot } from './item-foot.tsx';
 
 interface SectionsProps {
   readonly read: AgendaRound;
@@ -415,7 +416,7 @@ function SectionsBody({
         : null}
       {undo.line}
       {fields.length === 0 || !open ? null : (
-        <div className="fy-item__foot">
+        <ItemFoot>
           <p className="fy-item__count" data-item-count="" role="status">
             {count.answered} of {count.total} answered
           </p>
@@ -434,7 +435,7 @@ function SectionsBody({
               Send
             </Button>
           )}
-        </div>
+        </ItemFoot>
       )}
     </div>
   );

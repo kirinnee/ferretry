@@ -115,6 +115,26 @@ describe('a ferret stuck behind its own unsent message (B144)', () => {
     should(journalTypes(subject).filter(type => type === 'fleet.warden_input_noticed')).have.length(1);
   });
 
+  it("tells nobody of the Warden's own check left in the box of a ferret that works again, and presses nothing", async () => {
+    const stuckInput = new FakeStuckInput();
+    stuckInput.press = 'refused';
+    const check = { ...pointer, sendId: 'warden-nudge:annabeth:launch-1:2026-11-02T12:00:00.000Z:try-1' };
+    stuckInput.sendsBy = { annabeth: [check] };
+    const fleet = [idle({ turnState: 'working', turnStateAt: iso(NOW - 2 * MINUTE) })];
+    const subject = harness({ config: enabled(), fleet, stuckInput, now: () => NOW });
+
+    const swept = await subject.service.run({ force: false });
+
+    should(swept.anomalies.filter(anomaly => anomaly.kind === 'input_stuck')).be.empty();
+    should([stuckInput.pressed, stuckInput.stalled, [...stuckInput.notices]]).eql([[], [], []]);
+
+    // The same text with the ferret at its prompt: everything sent after it waits behind it.
+    subject.setFleet([idle()]);
+    await subject.service.run({ force: false });
+    should(stuckInput.pressed).eql([`annabeth:${check.sendId}`]);
+    should(stuckInput.notices.size).equal(1);
+  });
+
   it('B187 the sweep flags a working ferret whose typed send the tracker saw, presses once and names it', async () => {
     const stuckInput = new FakeStuckInput();
     stuckInput.sendsBy = { annabeth: [pointer] };

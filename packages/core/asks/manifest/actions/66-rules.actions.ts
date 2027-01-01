@@ -7,7 +7,7 @@ import { manifestFragment, verb } from '@ferretry/kernel/manifest';
 const RULE_ID = { name: 'id', help: 'the rule, like R2' } as const;
 const WORDS = {
   name: 'words',
-  help: "the owner's own words: the one sentence that is the rule (- reads it from standard input)",
+  help: "the owner's own words: the one plain line that is the rule (- reads it from standard input)",
   variadic: true,
 } as const;
 
@@ -23,6 +23,12 @@ export default manifestFragment({
       withPlugin: 'agenda',
       summary: 'the owner said the same subject again: the new words take the place of the older rule',
       args: [RULE_ID, WORDS],
+      options: [],
+    }),
+    verb('agenda rule on <item>', {
+      withPlugin: 'agenda',
+      summary: 'show your rules on one open item you raised yourself',
+      args: [{ name: 'item', help: 'your open item, like A3' }],
       options: [],
     }),
     verb('agenda rule drop <id>', {

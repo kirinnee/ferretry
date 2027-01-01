@@ -9,13 +9,20 @@
 import { z } from 'zod';
 import { UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
 
-const DoorSchema = z.looseObject({
+const BuildSchema = z.looseObject({ number: z.string().optional(), at: z.string() });
+/** One public version: its number, and when it was made. */
+export type PublicBuild = z.infer<typeof BuildSchema>;
+
+export const DoorSchema = z.looseObject({
   door: z.literal(1),
   can: z.enum(['press', 'line']),
   way: z.string(),
   behind: z.boolean().nullable(),
   running: z.boolean(),
   last: z.looseObject({ ok: z.boolean(), ended: z.string() }).nullable(),
+  // Said since the public versions have numbers; a computer of an older build says neither.
+  runs: BuildSchema.optional().catch(undefined),
+  newest: BuildSchema.optional().catch(undefined),
 });
 export type Door = z.infer<typeof DoorSchema>;
 

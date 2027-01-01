@@ -552,7 +552,7 @@ its own).
 - **Every session a ferret starts is its own child.** On its own credential or the admin token naming its session, `POST /v1/ferrets` (`fy start`,
   interactive included, and `fy new`) takes the parent from the credential: a body `parent`
   naming another session is `403 parent_mismatch`, and an absent one is filled in. So a ferret can never start a
-  top-level session, and its sub-ferret limits and depth (and, for `fy new`, the Pack switch) always apply to
+  top-level session by itself (it may ask the owner for exactly one: [pack-mode.md](pack-mode.md#a-start-with-the-owners-yes)), and its sub-ferret limits and depth (and, for `fy new`, the Pack switch) always apply to
   what it starts ([pack-mode.md](pack-mode.md#limits)). A ferret may not give its start the Warden's own label
   (`fleet-warden`, `403 owner_only`): that label exempts a tree from the limits, the resource caps and
   supervision, and only the daemon's Warden spawner sets it; even then the limits are skipped only for a session

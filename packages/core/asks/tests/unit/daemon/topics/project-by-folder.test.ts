@@ -223,7 +223,7 @@ describe('what needs one project, for ferrets whose record names only a folder',
     expect(await said(itemOn('viola', yard, 'Its lock'))).toMatch(NOT_ITS_TOPIC);
   });
 
-  test('a lead joins its own item with its helper’s; not with that of a helper in another project’s checkout', async () => {
+  test('a lead joins its own item with none of a helper’s, in its project or in another’s checkout', async () => {
     const shelves = await topicOf('amber', 'Shelves of the shop');
     const mine = await itemOn('amber', shelves, 'Which shelf');
     const put = async (ferret: string, title: string): Promise<AskId> => {
@@ -242,9 +242,9 @@ describe('what needs one project, for ferrets whose record names only a folder',
       return id;
     };
     const join = async (from: AskId) => await said(topics.joinItems('amber', mine, { from: [from], why: 'one shelf' }));
-    expect(await join(await put('holly', 'Shelf of holly'))).toBe('done');
-    expect(await join(await put('ivy', 'Shelf of ivy'))).toBe('done');
-    expect(await join(await put('kale', 'Shelf of kale'))).toContain('not known to be in one project');
+    for (const helper of ['holly', 'ivy', 'kale'])
+      expect(await join(await put(helper, `Shelf of ${helper}`))).toContain('are of two ferrets');
+    expect(await join(await put('amber', 'Shelf of amber'))).toBe('done');
   });
 
   test('what an ended lead left: a lead of the same folder closes and joins it; one of another folder, or of none, does not', async () => {

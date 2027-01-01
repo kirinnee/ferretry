@@ -37,7 +37,9 @@ import { loginsRealAsksExemption } from './logins-real-asks-exemption.ts';
 import { moveRuntimesSceneExemption } from './move-runtimes-scene-exemption.ts';
 import { ulRealAsksExemption } from './ul-real-asks-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
+import { rulesItemSceneExemption } from './rules-item-scene-exemption.ts';
 import { valueWindowExemption } from './value-window-exemption.ts';
+import { workerCommandsRealExemption } from './worker-commands-real-exemption.ts';
 
 /**
  * THE NARROW TEST-IMPORT EXEMPTIONS of `context-imports`, as a table. Each row is one named, reasoned exception: a test (or one
@@ -65,6 +67,7 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  ({ edge }) => rulesItemSceneExemption(edge), // One real Agenda page and Asks slot registration in the cold rules-item Chrome proof
   // Piece 20: only the named Warden proof and its child launcher may compose MCP's real wrapper.
   // A contract fake cannot prove that a real wrapper keeps serving after the provider expires its token.
   ({ edge, from, to, toPkg }) =>
@@ -95,7 +98,7 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/app/approved-random.test.tsx' &&
     toPkg.name === '@ferretry/plugin-conversation' &&
     to === 'tests' &&
-    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tests/unit/app/hypermedia/fy-render-draw.tsx'),
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tests/unit/app/hypermedia/chat-draw.tsx'),
   // One launch test asks the real rules source, so the pane and the rules a ferret is told cannot read different switches.
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&
@@ -503,6 +506,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => daemonOptionsExemption(edge), // The walks' compiled daemon has the engine options of a real one, from their one place
   ({ edge }) => standingWakeExemption(edge), // The answer that wakes a ferret: Asks' real outbox and drainer over the real Mailbox
   ({ edge }) => wardenWorktreeTrashExemption(edge), // The hourly worktree cleanup's data-safety proof: Warden's feature over Tidy's verdict and Core's trash
+  ({ edge }) => workerCommandsRealExemption(edge), // One command on a worker through the real daemon, the real `fy` and the worker's own program
 ];
 
 /** Whether a narrow exemption lets this edge through. `to` and `toPkg` are the edge's target, known by the caller. */

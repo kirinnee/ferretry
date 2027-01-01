@@ -282,7 +282,7 @@ describe('generate_avatar_video: priced before it is sent, reserved at submit, u
     const w = await world();
     const job = jobOf((await avatar(w)).text);
     w.fake.finish('hv1');
-    expect((await status(w, job)).text).toContain('type: video');
+    expect((await status(w, job)).text).toContain('```video src="media:');
     const paths = w.fake.to('api.heygen.com').map(request => `${request.method} ${request.path}`);
     expect(paths).toEqual(['POST /v3/videos', 'GET /v3/videos/hv1']);
     // and the fake does refuse the old spellings
@@ -437,15 +437,15 @@ describe('avatar_video_status: checking is free; the video is fetched once it is
     expect(w.delivered).toEqual([
       { ferret: 'test-ferret', name: `create-avatar-${job.slice(4)}.mp4`, bytes: MP4.byteLength },
     ]);
-    expect(ready.text).toContain('type: video');
-    expect(ready.text).toContain(`src: media:create-avatar-${job.slice(4)}.mp4`);
+    expect(ready.text).toContain('```video src="media:');
+    expect(ready.text).toContain(`src="media:create-avatar-${job.slice(4)}.mp4"`);
     expect(ready.text).toContain('avatar video, 16:9 · $0.57');
     expect(jobLines(w).at(-1)).toMatchObject({ kind: 'finished', job, outcome: 'delivered' });
     expect(net(w)).toBe(SHORT_COST);
 
     // asked again: the same answer, no new fetch, no new charge
     const again = await status(w, job);
-    expect(again.text).toContain('type: video');
+    expect(again.text).toContain('```video src="media:');
     expect(w.fake.to('resource2.heygen.ai')).toHaveLength(1);
     expect(w.delivered).toHaveLength(1);
     expect(net(w)).toBe(SHORT_COST);
@@ -520,7 +520,7 @@ describe('avatar_video_status: checking is free; the video is fetched once it is
     expect(retry.text).toContain('call avatar_video_status again');
     expect(jobLines(w)).toHaveLength(1);
     w.fake.cdn = 'ok';
-    expect((await status(w, job)).text).toContain('type: video');
+    expect((await status(w, job)).text).toContain('```video src="media:');
 
     const odd = await world();
     const oddJob = jobOf((await avatar(odd)).text);
@@ -559,7 +559,7 @@ describe('avatar_video_status: checking is free; the video is fetched once it is
     second.host.state('create').plant(AVATAR_JOBS, carried);
     second.host.state('create').plant(SPEND_LEDGER, ledger);
     second.fake.videos.set('hv1', { status: 'completed', url: CDN });
-    expect((await status(second, job)).text).toContain('type: video');
+    expect((await status(second, job)).text).toContain('```video src="media:');
     expect(net(second)).toBe(SHORT_COST);
   });
 });
@@ -721,12 +721,12 @@ describe('the reservation is an upper bound, so the spend gates cannot be underc
     w.fake.finish('hv1', { duration: 0 });
     const ready = await status(w, job);
     expect(ready.isError).toBeUndefined();
-    expect(ready.text).toContain('type: video');
+    expect(ready.text).toContain('```video src="media:');
     expect(net(w)).toBe(SHORT_COST);
     expect(ledgerLines(w)).toHaveLength(1);
     expect(jobLines(w).at(-1)).toMatchObject({ kind: 'finished', outcome: 'delivered' });
     const polls = w.fake.to('api.heygen.com', 'GET').length;
-    expect((await status(w, job)).text).toContain('type: video');
+    expect((await status(w, job)).text).toContain('```video src="media:');
     expect(w.fake.to('api.heygen.com', 'GET')).toHaveLength(polls);
   });
 
@@ -828,7 +828,7 @@ describe('avatar_video_status: the edges of the shared queue and the job file', 
     const turnedAway = answers.filter(answer => answer.text.includes('Too many videos'));
     expect(turnedAway).toHaveLength(2);
     expect(turnedAway.every(answer => answer.text.includes('Nothing more was spent'))).toBe(true);
-    expect(answers.filter(answer => answer.text.includes('type: video'))).toHaveLength(4);
+    expect(answers.filter(answer => answer.text.includes('```video src="media:'))).toHaveLength(4);
     expect(w.delivered).toHaveLength(4);
     expect(net(w)).toBe(6 * 5 * PER_SECOND);
   });

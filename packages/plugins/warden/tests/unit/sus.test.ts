@@ -205,7 +205,7 @@ describe('sus classifiers', () => {
     should(findings.map(finding => finding.kind)).eql(['sus_thinking']);
   });
 
-  it('should report both classes when a session is silently thinking and running a long subprocess', () => {
+  it('should call it a command, not a thought, when a long one runs under a silent work indicator', () => {
     // Arrange
     const ledger: WardenLivenessLedger = {
       lastCounterAdvanceAt: ago(5),
@@ -218,7 +218,69 @@ describe('sus classifiers', () => {
     const findings = susFindings(ledger, NOW, options);
 
     // Assert
-    should(findings.map(finding => finding.kind)).eql(['sus_thinking', 'sus_subprocess']);
+    should(findings.map(finding => finding.kind)).eql(['sus_subprocess']);
+  });
+
+  describe('while a real command is seen running and the harness shows its clock', () => {
+    const usual = {
+      susThinkingSeconds: 900,
+      susSubprocessSeconds: 600,
+      tickSeconds: 30,
+      turnState: 'working' as const,
+    };
+    /** The work indicator climbs, tokens stand; the command began, and the rest went quiet, so many minutes ago. */
+    const runs = (began: number, quiet: number, more: WardenLivenessLedger = {}): WardenLivenessLedger => ({
+      lastCounterAdvanceAt: ago(5),
+      lastActiveWorkAt: ago(5),
+      lastSubprocessAt: ago(5),
+      lastRealChildAt: ago(5),
+      subprocessKey: 'pid:40',
+      subprocessSince: ago(began * 60),
+      lastTranscriptAt: ago(quiet * 60),
+      lastMeaningfulPaneAt: ago(quiet * 60),
+      ...more,
+    });
+    const kinds = (ledger: WardenLivenessLedger) => susFindings(ledger, NOW, usual).map(finding => finding.kind);
+
+    it('should say nothing of one that is quiet for sixteen minutes, and call it a stuck command after twenty', () => {
+      // Act / Assert
+      should(kinds(runs(16, 16))).eql([]);
+      should(kinds(runs(21, 21))).eql(['sus_subprocess']);
+    });
+
+    it('should say nothing of one that prints, however long the transcript stands still', () => {
+      // Act / Assert
+      should(kinds(runs(60, 60, { lastMeaningfulPaneAt: ago(20) }))).eql([]);
+    });
+
+    it('should still find a thought that hangs beside a command left in the background', () => {
+      // Act / Assert: one that has run for two hours, and one that starts anew every minute
+      should(kinds(runs(120, 21))).eql(['sus_subprocess']);
+      should(kinds(runs(1, 19))).eql([]);
+      should(kinds(runs(1, 21))).eql(['sus_thinking']);
+    });
+
+    it('should say nothing while the judge of commands waits for its look, and a thought only where the command starts anew for ever', () => {
+      const held = { commandHeld: true as const };
+      // Act / Assert
+      should(kinds(runs(29, 29, held))).eql([]);
+      should(kinds(runs(29, 29))).eql(['sus_subprocess']);
+      should(kinds(runs(1, 79, held))).eql([]);
+      should(kinds(runs(1, 81, held))).eql(['sus_thinking']);
+    });
+
+    it('should not call it a thought in the half minute before the command itself is old enough', () => {
+      // Act / Assert
+      should(kinds(runs(19.5, 20.2))).eql([]);
+    });
+
+    it('should call the thought as early as ever when only the harness’s own footer tells of a shell at rest', () => {
+      // Arrange
+      const { lastRealChildAt: _none, subprocessKey: _noKey, ...footer } = runs(120, 16);
+
+      // Act / Assert
+      should(kinds({ ...footer, lastFooterOnlyAt: ago(5) })).eql(['sus_thinking']);
+    });
   });
 });
 

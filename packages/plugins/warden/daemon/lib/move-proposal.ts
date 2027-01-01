@@ -129,6 +129,9 @@ const askedLine = (reading: string | undefined, why: AskedWhy | undefined): stri
     : 'The Warden moves a ferret by itself only between two logins that both have "Allow automatic moves" on, and here one has it off.';
 };
 
+/** How the reason of a question ends when the login it is about did not start (`failover` writes it). */
+export const DID_NOT_START = ' did not start';
+
 /** What a trigger says of the login the ferret is on, as the first words of the line the owner reads. */
 const LEAD: Readonly<Record<ProposalTrigger, string>> = {
   rate_limited: 'Its login hit its usage limit.',
@@ -205,14 +208,17 @@ export function proposalWords(
       : [
           `${String(standing)} other ferret${standing === 1 ? '' : 's'} stand${standing === 1 ? 's' : ''} on ${clipAtWord(limit, 40)} too and wait behind this question.`,
         ];
+  const firstLine =
+    proposal.trigger === 'verdict' && because.endsWith(DID_NOT_START) ? `${clipAtWord(because, 60)}.` : LEAD[proposal.trigger];
   return {
     because,
     // A list of logins asks where the ferret goes; only a plain yes or no asks about the one login. What to do stands once, in the way to resolve it.
     title: options === undefined ? `Move ${who} to ${to}?` : `Where should ${who} go?`,
+    // A login that did not start is said in the first line, by its name: that line is what stands on the phone.
     why:
       options === undefined
-        ? `${LEAD[proposal.trigger]} It moves to ${clipAtWord(proposal.to, 40)} once you approve.`
-        : LEAD[proposal.trigger],
+        ? `${firstLine} It moves to ${clipAtWord(proposal.to, 40)} once you approve.`
+        : firstLine,
     ...(options === undefined ? {} : { options }),
     details:
       options === undefined

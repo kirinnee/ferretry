@@ -13,7 +13,7 @@
  * request on daemon B's port, however it spells the ask; a half hears only its own plugin's events; the theme and a resize
  * cross as data; a half that throws, stalls or navigates is stopped.
  *
- * WHAT IT STILL DOES NOT CLOSE is `docs/fy-render.md` gap 1: self-navigation, prerender and WebRTC egress from an opaque
+ * WHAT IT STILL DOES NOT CLOSE is `docs/hypermedia.md` ("What the frame does not close"): self-navigation, prerender and WebRTC egress from an opaque
  * frame. The navigation case below is a measurement of that residual, not a claim against it. CHROMIUM ONLY.
  */
 import { mkdtemp, readFile } from 'node:fs/promises';
@@ -614,7 +614,7 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test.concurrent('a half that navigates itself is torn down — and the request it made is MEASURED (docs/fy-render.md gap 1: declared, not closed)', async () => {
+  test.concurrent('a half that navigates itself is torn down — and the request it made is MEASURED (docs/hypermedia.md: declared, not closed)', async () => {
     const site = ownSite();
     const page = await newPage(1280, site);
     try {

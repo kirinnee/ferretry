@@ -173,7 +173,7 @@ Said plainly, because a frame is a speed bump to some things and a wall to other
    frame, trusted by the daemon's signature and the owner's approval. See [pwa-release-signing.md](pwa-release-signing.md#plugins-a-daemon-serves)
    and [security/plugins-from-a-daemon.md](security/plugins-from-a-daemon.md).
 2. **A frame can still leak what it was shown.** Script in an opaque frame can navigate itself, prerender and open WebRTC
-   ([fy-render.md gap 1](fy-render.md#declared-gaps)). The parent tears the frame down on a second `load`; deleting the
+   ([hypermedia.md](hypermedia.md#what-the-frame-does-not-close)). The parent tears the frame down on a second `load`; deleting the
    `RTCPeerConnection` constructors is a speed bump, not a boundary. A malicious approved half can send out what its own
    panel was shown or handed.
 3. **Watchdogs bound wall-clock only.** There is no CPU or memory quota. A half can spin a core until the stall guard (visible

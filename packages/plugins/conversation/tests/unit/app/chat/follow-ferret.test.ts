@@ -19,6 +19,7 @@ import { ferretSummary } from '../../../support/app/ferret-view.ts';
 const VIEW = 'GET /v1/ferrets/:ferretId';
 const LOG_PAGE = 'GET /v1/ferrets/:ferretId/conversation-rows';
 const QUESTION = 'GET /v1/ferrets/:ferretId/question';
+const PROMPT = 'GET /v1/ferrets/:ferretId/prompt';
 
 /** The latest conversation-log page, one assistant row per word said so far (each its own record id). */
 const page = (words: readonly string[]) => ({
@@ -43,6 +44,8 @@ const rig = () => {
     log: ['first'] as string[],
     failing: false,
     noQuestion: false,
+    question: null as unknown,
+    prompt: undefined as unknown,
     gone: false,
     once: [] as Error[],
   };
@@ -60,8 +63,9 @@ const rig = () => {
       [LOG_PAGE]: () => page(said.log),
       [QUESTION]: () => {
         if (said.noQuestion) throw new Error('down');
-        return { question: null };
+        return { question: said.question };
       },
+      [PROMPT]: () => said.prompt ?? {},
     },
     {
       daemon: 'alpha',
@@ -226,6 +230,36 @@ describe('following a ferret with no page', () => {
     expect(r.client.callsTo(QUESTION).length).toBe(asked);
     r.client.emit(QuestionAsked.name, { ferret: 'F1' });
     await until(() => r.client.callsTo(QUESTION).length > asked);
+    expect(latest?.needsInput.question).toBeUndefined();
+  });
+
+  test('a question whose word was lost comes with the next poll while the ferret stands on a person, and goes the same way', async () => {
+    const r = rig();
+    let latest: ConversationAboveComposerProps | undefined;
+    stops.push(
+      followFerret(r.client, 'F1', chat => {
+        latest = chat;
+      }),
+    );
+    await until(() => latest !== undefined);
+    await clock.wait(30_000);
+    expect(r.client.callsTo(QUESTION)).toHaveLength(1);
+
+    r.said.prompt = { turnState: 'needs-input' };
+    r.said.question = {
+      format: 1,
+      toolUseId: 'ask-untold',
+      text: 'Shall I go on?',
+      options: [{ label: 'Yes' }],
+      multiple: false,
+      askedAt: '2026-11-13T18:48:06.695Z',
+    };
+    await clock.wait(10_500);
+    expect(latest?.needsInput.question).toBeDefined();
+
+    r.said.prompt = { turnState: 'your-turn' };
+    r.said.question = null;
+    await clock.wait(10_500);
     expect(latest?.needsInput.question).toBeUndefined();
   });
 

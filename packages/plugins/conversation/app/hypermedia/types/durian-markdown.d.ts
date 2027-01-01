@@ -24,6 +24,8 @@ export declare const VERSION: string;
 export declare const FORMAT_VERSION: number;
 /** Every part's fence or container word. */
 export declare const PART_NAMES: readonly string[];
+/** The parts with a folder of their own in the package. */
+export declare const FOLDER_PART_NAMES: readonly string[];
 
 /** One YAML parser for the front matter and the data parts; the browser has no `Bun.YAML`. */
 export declare function setYamlParser(parse: ((text: string) => unknown) | null): void;
@@ -309,7 +311,7 @@ export interface ReferencesBlock extends PartBase {
 interface PartData {
   readonly errors: readonly { readonly line: number; readonly msg: string }[];
 }
-/** The parts of folders of their own that are drawn (`DRAWN_PART_WORDS` in `@ferretry/std/drawn-parts`), by fence word. */
+/** The parts of folders of their own, by fence word. */
 export type DrawnPart =
   | (PartBase & { type: 'compare'; data: PartData })
   | (PartBase & { type: 'diff'; data: PartData & { readonly plain: boolean } })
@@ -377,6 +379,12 @@ export interface AccordionBlock extends PartBase {
   type: 'accordion';
   items: { title: string; id: string; body: Block[] }[];
 }
+/** Text side by side (`:::columns`). */
+export interface ColumnsBlock extends PartBase {
+  type: 'columns';
+  widths: number[];
+  items: { body: Block[] }[];
+}
 export interface HumanBlock extends PartBase {
   type: 'human';
   body: Block[];
@@ -397,8 +405,8 @@ export interface HostBlock extends PartBase {
 }
 
 /**
- * The blocks a document of ours can hold. Durian has two more, columns and a part a reference stands for, which no text of ours reaches;
- * `tests/unit/app/hypermedia/plain-fences.test.ts` holds the parts that are drawn to its `PART_NAMES`.
+ * The blocks a document of ours can hold. Durian has one more, a part a reference stands for, which no text of ours reaches. A part that a release adds
+ * is drawn without standing here ({@link DrawnPart} names those of today): what the app reads of it is the same for all.
  */
 export type Block =
   | MarkdownBlock
@@ -416,6 +424,7 @@ export type Block =
   | AlignmentBlock
   | TabsBlock
   | AccordionBlock
+  | ColumnsBlock
   | HumanBlock
   | ErrorBlock
   | HostBlock;

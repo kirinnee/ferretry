@@ -14,6 +14,8 @@ export type RuleVerdict =
 
 const PASS: RuleVerdict = { kind: 'pass' };
 const DOUBT: RuleVerdict = { kind: 'doubt' };
+/** What a rule for a changed answer says: the one finding that is new each time. */
+export const CHANGED = 'changed since the last check';
 const hit = (detail: string): RuleVerdict => ({ kind: 'hit', detail });
 
 /**
@@ -56,7 +58,7 @@ export const evaluateRule = (rule: WatchRule, observation: Observation, previous
       if (observation.fingerprint === undefined) return DOUBT;
       // The first good check has nothing to differ from: it sets the baseline rather than waking.
       if (previous.lastFingerprint === undefined) return PASS;
-      return observation.fingerprint === previous.lastFingerprint ? PASS : hit('changed since the last check');
+      return observation.fingerprint === previous.lastFingerprint ? PASS : hit(CHANGED);
     }
   }
 };

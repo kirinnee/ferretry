@@ -38,7 +38,7 @@ const machine = (view: unknown, paths: string[] = []) => {
             ? { id: toBase64Url(Uint8Array.of(0xaa, 0xbb)), createdAt: CREATED, origin: ORIGIN }
             : view,
         '/v1/passkeys/options': {
-          challenge: toBase64Url(Uint8Array.of(9)),
+          challenge: toBase64Url(new Uint8Array(32).fill(9)),
           rp: { id: 'ferretry.pages.dev', name: 'Ferretry' },
           user: { id: toBase64Url(Uint8Array.of(1)), name: 'device-one', displayName: 'device-one' },
           pubKeyCredParams: [{ type: 'public-key', alg: -7 }],

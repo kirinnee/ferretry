@@ -69,7 +69,7 @@ function changedByLine(plugins: readonly string[]): string {
 
 /**
  * The document with every run of PROSE made one plugin-text node. Code, a fence, a link's address, every part (an
- * `fy-render` block among them) and a heading are never touched, so none of them is ever handed to a plugin; a run of nothing but
+ * interactive one among them) and a heading are never touched, so none of them is ever handed to a plugin; a run of nothing but
  * whitespace stays as it is. Pure: the input is not changed. Only a finished message on screen is read this way (`HypermediaDocument`).
  */
 export function withPluginText(

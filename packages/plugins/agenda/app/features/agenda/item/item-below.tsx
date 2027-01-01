@@ -15,6 +15,7 @@ import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
 import type { FerretName } from '../../../lib/ferret-names.ts';
 import { RendererView, WorkProse } from '../../../shell.ts';
 import { useBringIntoView } from './bring-into-view.ts';
+import { useFerretsWordsHere } from '../merge-cards-here.tsx';
 import { answeredCount, ItemHistory } from './item-history.tsx';
 import type { ItemTalkEntry } from '@ferretry/core-asks/contract/v2';
 import './item-below.css';
@@ -87,6 +88,7 @@ export function ItemBelow({
   /** Goes to that message in the chat; absent: no "Show in the chat". */
   readonly onShowInChat?: ((entry: ItemTalkEntry) => void | boolean) | undefined;
 }): ReactNode {
+  const whose = useFerretsWordsHere();
   const tasks = round.agenda.links.tasks;
   const papers = papersOf(round);
   const papersCount = (round.agenda.links.artifacts ?? []).length;
@@ -110,7 +112,7 @@ export function ItemBelow({
       )}
       {papersCount === 0 ? null : (
         <Fold count={papersCount} label="Links" name="links">
-          <WorkProse docKey={`agenda:${round.id}:links`} text={papers} />
+          <WorkProse docKey={`agenda:${round.id}:links`} text={papers} {...whose} />
         </Fold>
       )}
       {talk === 0 ? null : (

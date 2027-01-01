@@ -50,12 +50,13 @@ function TopicTabContent({
   if (isDataTab(tab)) return <DataPage docKey={docKey} tab={tab} />;
   const pieces = splitViews(tab.body);
   if (!pieces.some(piece => piece.kind === 'view'))
-    return <WorkProse docKey={`${docKey}:tab:${tab.id}`} text={tab.body} />;
+    return <WorkProse by="ferret" docKey={`${docKey}:tab:${tab.id}`} text={tab.body} />;
   return (
     <>
       {pieces.map(piece =>
         piece.kind === 'text' ? (
           <WorkProse
+            by="ferret"
             docKey={`${docKey}:tab:${tab.id}:${String(piece.line)}`}
             key={`t${String(piece.line)}`}
             text={piece.text}

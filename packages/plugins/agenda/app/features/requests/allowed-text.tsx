@@ -11,7 +11,7 @@ import type { AskTabText } from '../../lib/ask-view.ts';
 export const TEXT_UNREAD_WORDS = 'The whole text could not be read. Try again.';
 
 /** The labels that give nothing: they never wait, and are drawn calm, never as the first choice. */
-export const NO_LABELS: readonly string[] = ['No', 'no', 'Reject'];
+export const NO_LABELS: readonly string[] = ['No', 'no', 'Not now', 'Reject'];
 
 /** A tab that only tells more about the question stays folded; every other tab holds what is allowed and stands open, inside the text. */
 export const isMoreTab = (tab: AskTabText): boolean => /^more\b/iu.test(tab.name.trim());

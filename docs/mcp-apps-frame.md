@@ -16,7 +16,7 @@ page is the harness's (`docs/ferretry-harness.md`); the daemon routes that serve
 | Host (parent)   | `…/mcp-app-host.tsx`                                                                | Whether to run at all; fetch + hash check; text fallback   |
 | Ports           | `…/mcp-app-ports.ts`                                                                | The four things the host may do; the one daemon adapter    |
 
-## The boundary — the same frame kind as `fy-render` html
+## The boundary — the same frame kind as an interactive part's
 
 `<iframe sandbox="allow-scripts">` and nothing else (opaque origin: no storage, cookies or parent document), a
 response header `frame-ancestors 'self'; sandbox allow-scripts` on `/mcp-app.html` and `/mcp-app`, and an in-document
@@ -199,9 +199,9 @@ A wrapper that guards `localStorage` in `try`/`catch` is enough for most real ap
   never sent by the app, but a person who presses Enter without reading the box sends those words as their own message. The
   "Text from <app> added" note and the `From <server>:` prefix make it visible, and the person is looking at the box; holding an
   app's words while the box is being typed in is **not built** (declared).
-- Self-navigation, prerender and WebRTC egress from an opaque frame — `docs/fy-render.md` gap 1, **not softened**
+- Self-navigation, prerender and WebRTC egress from an opaque frame — [hypermedia.md](hypermedia.md#what-the-frame-does-not-close), **not softened**
   (the navigation test records that the request still left). Handover row 65 stays open.
-- No CPU or memory bound (gap 3). Chromium evidence is not Safari evidence.
+- No CPU or memory bound. Chromium evidence is not Safari evidence.
 - New with MCP Apps: the HTML is written by a **third party** (the MCP server) and can ask for side-effecting tool
   calls; mitigated by one sheet per call, same-server scoping and no network.
 - Deliberate deviation: the spec asks for `allow-scripts allow-same-origin` on a _different_ origin; Ferretry uses an

@@ -142,17 +142,39 @@ describe('a lead above closes the item of its helper', () => {
     expect(stateOf(mine)).toBe('open');
   });
 
-  it('what the owner said on the item is held for its ferret: its lead reads that sentence, not that nothing is there, and the item stands', async () => {
+  it('its lead closes an item the owner wrote on too; a ferret beside it reads that nothing is there', async () => {
     const asked = itemIn(
       await ran('fx-sage', 'agenda', 'add', '--file', await file('rent.yaml', asks('Rent of the cold room'))),
     );
     ofHelper(asked, 'fx-moss');
     await answered(asked, 'ask for the winter price');
-    const sentence = await refused('fx-reed', 'agenda', 'dismiss', asked, '--note', 'not needed any more');
-    expect(sentence).toContain('words of the owner');
-    expect(sentence).not.toContain('not found');
-    // A ferret beside still reads that nothing is there.
+    const before = stateOf(asked);
     expect(await refused('fx-fern', 'agenda', 'dismiss', asked, '--note', 'not needed')).toContain('not found');
-    expect(stateOf(asked)).not.toBe('archived');
+    const closed = await ran('fx-reed', 'agenda', 'dismiss', asked, '--note', 'not needed any more');
+    expect(stateOf(asked)).not.toBe(before);
+    // Nothing is lost: it opens again as it was, with their words.
+    expect(closed).toContain(`fy agenda merge --undo ${asked}`);
+    await ran('fx-reed', 'agenda', 'merge', '--undo', asked);
+    expect(stateOf(asked)).toBe(before);
+    expect((await daemon.call('GET', `/v1/agendas/${asked}`)).text).toContain('ask for the winter price');
   });
+});
+
+it('the owner puts an item off until its time and brings it back; its ferret may do neither', async () => {
+  const mine = itemIn(
+    await ran('fx-sage', 'agenda', 'add', '--file', await file('lamp.yaml', note('Lamp over the door'))),
+  );
+  const sleeps = () =>
+    stored<{ until: string | null }>(`SELECT snoozed_until AS until FROM asks WHERE id = ${mine.slice(1)}`)[0]?.until;
+  const before = Date.now();
+  const said = await ran('owner', 'agenda', 'snooze', mine, '--for', '4h', '--session', 'fx-sage');
+  expect(said).toContain('snoozed until');
+  const until = Date.parse(sleeps() ?? '');
+  expect(until).toBeGreaterThanOrEqual(before + 4 * 3_600_000 - 60_000);
+  expect(until).toBeLessThanOrEqual(Date.now() + 4 * 3_600_000 + 60_000);
+  await refused('fx-sage', 'agenda', 'unsnooze', mine);
+  await ran('owner', 'agenda', 'unsnooze', mine, '--session', 'fx-sage');
+  expect(sleeps()).toBeNull();
+  await refused('fx-sage', 'agenda', 'snooze', mine, '--for', '4h');
+  expect(stateOf(mine)).toBe('open');
 });

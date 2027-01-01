@@ -102,7 +102,7 @@ export const AGENDA_ITEM_WORK_SLOT = 'agenda.item-work' as const;
 /**
  * A small section of notes under the facts at the head of an item's page (who it is from, how it stands): any plugin may say a short thing
  * about the item there. Offered on an item a ferret asks for itself, never on one Ferretry asks (a permission, a merge, a Request): a note may
- * hold a ferret's words. The `subject` is the item's ask id and the props are `{ stamp }`, which changes whenever the item did. Nothing is
+ * hold a ferret's words. The `subject` is the item's ask id and the props are `{ stamp, ferret }`, which changes whenever the item did. Nothing is
  * drawn where no plugin fills it.
  */
 export const AGENDA_ITEM_NOTES_SLOT = 'agenda.item-notes' as const;

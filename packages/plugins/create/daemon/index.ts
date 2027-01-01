@@ -21,7 +21,7 @@ const hostTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZ
  * and an ask over a limit, and one queue, so no two calls can pass the cap together.
  *
  * THE FILE reaches the chat with no step by the ferret: Ferrets' `deliverMedia` seam writes it into the ferret's own
- * `media/` folder (`FY_MEDIA_DIR`), and the answer is one block to paste (`src: media:<name>`) under a cost line.
+ * `media/` folder (`FY_MEDIA_DIR`), and the answer is one part to paste (`src="media:<name>"`) under a cost line.
  */
 export default implementDaemon(manifest, {
   build({ kernel, needs }) {

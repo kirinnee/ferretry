@@ -24,7 +24,7 @@ import { useTabAsked } from '../../hooks/use-doc-place.ts';
 import { useStartState } from '../../hooks/use-start-state.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { useTaskFamily } from '../../hooks/use-task-family.ts';
-import { activityText, hasLinks, laneCategoryOf, laneNameOf, written } from '../../lib/board-detail.ts';
+import { activityText, droppedBy, hasLinks, laneCategoryOf, laneNameOf, written } from '../../lib/board-detail.ts';
 import { taskAsker } from '../../lib/board-human.ts';
 import { runningOn } from '../../lib/board-model.ts';
 import { WORK_KIND_HINT } from '../../lib/board-work-lanes.ts';
@@ -156,7 +156,7 @@ function TaskHead({
       </div>
       {written(task.summary) ? (
         <div className="fy-board-detail__summary" data-section="summary">
-          {taskProse(task.summary)}
+          {taskProse(task.summary, 'ferret')}
         </div>
       ) : null}
       <div className="fy-board-detail__meta">
@@ -206,7 +206,7 @@ function TaskHead({
         <>
           {task.joinedInto === undefined ? (
             <div className="fy-board-detail__quiet" data-state="dropped">
-              Dropped: {taskProse(task.dropped.reason)}
+              Dropped: {taskProse(task.dropped.reason, droppedBy(task.history))}
             </div>
           ) : (
             <WentInto now={now} onItself={onItself} task={task} />
@@ -343,7 +343,7 @@ export function TaskPage({
         ) : null}
         {written(task.brief) ? (
           <DetailSection id="brief" title="Brief">
-            <Prose docKey={`task:${task.id}:brief`} terms={task.terms} text={task.brief} />
+            <Prose by="ferret" docKey={`task:${task.id}:brief`} terms={task.terms} text={task.brief} />
           </DetailSection>
         ) : null}
         <CameWith machine={machine.connection} now={now} onItself={onItself} store={store} task={task} />
@@ -499,14 +499,14 @@ export function TaskPage({
         {written(task.premise) ? (
           <div data-section="premise">
             <SegmentCard label="Premise" short segment="based">
-              {draw(task.premise)}
+              {draw(task.premise, 'ferret')}
             </SegmentCard>
           </div>
         ) : null}
         {written(task.context) ? (
           <div data-section="context">
             <SegmentCard label="Context" short segment="around">
-              {draw(task.context)}
+              {draw(task.context, 'ferret')}
             </SegmentCard>
           </div>
         ) : null}

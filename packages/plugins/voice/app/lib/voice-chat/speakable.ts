@@ -9,7 +9,7 @@
  * ONE PARSER, THE SCREEN'S. The markdown is parsed by `remark-parse` + `remark-gfm` — the very pair the
  * chat's renderer (`components/markdown.tsx`) draws from — and the segments are made by walking that tree.
  * So what the screen shows as code, a table, a quote or a diagram is what the voice describes, at every
- * depth: a `~~~fy-render` block inside a quote, four-space-indented code and a fence inside a list item
+ * depth: a `~~~graph` inside a quote, four-space-indented code and a fence inside a list item
  * are all described, never read. Hand-written line scanning and backtracking regexes over untrusted text
  * are what this replaced: every scan left here is linear, so a reply made of a hundred thousand backticks
  * is as cheap to read as one made of words.
@@ -23,7 +23,7 @@
  *                                      "a code snippet" — never a symbol soup
  *   code fence · indented code         "Code block, 14 lines of TypeScript. It's on screen." — never the code
  *   table                              "A table with 4 rows. Columns: name, status, cost."
- *   fy-render block                    its required `alt`: "A diagram: login flow from browser to daemon."
+ *   a drawn part (graph, chart, …)     its name and its title: "A graph: login flow from browser to daemon."
  *   image                              "An image: {alt}"
  *   [link](url) · bare URL             the link text · "a link to github.com"
  *   @file · :agent · &F12 · !A3 · +x · …  "file.ts" · "ferret dev" · "task F12" · "agenda item A3" · "project my project" (the one
@@ -44,11 +44,11 @@
  * is what a future surface uses to point back at the source.
  */
 
+import { opensDrawnFence } from '@ferretry/std/drawn-parts';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { spokenLines } from '@ferretry/plugin-conversation/contract';
-import { FY_RENDER_FENCE_LANGUAGE, parseFyRender } from '../../shell-voice.ts';
 import { findReferences, parseReferenceToken, type Reference } from '../../shell-voice.ts';
 
 type SpeakableKind = 'text' | 'heading' | 'list' | 'quote' | 'code' | 'table' | 'diagram' | 'image' | 'more';
@@ -354,7 +354,7 @@ const spokenReference = (reference: Reference): string => {
   }
 };
 
-/** `useDictation` → "use dictation", `fy-render` → "fy render", `package.json` → "package dot json". */
+/** `useDictation` → "use dictation", `dry-run` → "dry run", `package.json` → "package dot json". */
 const wordsOf = (token: string): string =>
   token
     .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2')
@@ -555,26 +555,32 @@ const ended = (text: string): string => (TERMINAL.test(text) ? text : `${text}.`
 // Blocks
 // ---------------------------------------------------------------------------------------------------
 
-const describeFyRender = (body: string): string | null => {
-  const parsed = parseFyRender(body);
-  if (!parsed.ok) return null;
-  const { type, alt } = parsed.block;
-  const said = speakInline(alt).slice(0, DESCRIPTION_LIMIT);
-  const label: Readonly<Record<string, string>> = {
-    mermaid: 'A diagram',
-    svg: 'An illustration',
-    html: 'An interactive page',
-    chart: 'A chart',
-    map: 'A map',
-    image: 'An image',
-    video: 'A video',
-    audio: 'An audio clip',
-    pdf: 'A PDF',
-    lottie: 'An animation',
-    card: 'A task',
-    board: 'A board',
-  };
-  const name = label[type] ?? 'A picture';
+/** Parts whose fence word is no word to say. Every other part is said by its own: "A graph", "A timeline". */
+const PART_NAMES: Readonly<Record<string, string>> = {
+  alignment: 'An alignment grid',
+  animation: 'An animation',
+  audio: 'An audio clip',
+  editor: 'An editor',
+  er: 'A diagram of tables',
+  filetree: 'A file tree',
+  http: 'A request and its answer',
+  interactive: 'An interactive part',
+  json: 'Data to open',
+  lottie: 'An animation',
+  math: 'A formula',
+  pdf: 'A PDF',
+  state: 'A state diagram',
+  class: 'A class diagram',
+  sequence: 'A sequence diagram',
+  stats: 'Some numbers',
+  tierlist: 'A tier list',
+};
+
+/** A part that is drawn, by its name and the title its author gave it: on the fence, or on a line of its body as a chart has it. */
+const describePart = (word: string, meta: string, body: string): string => {
+  const name = PART_NAMES[word] ?? `A ${word.replaceAll('-', ' ')}`;
+  const title = /(?:^|\s)title="([^"]*)"/u.exec(meta)?.[1] ?? /^title:[ \t]*(\S[^\n]*)$/mu.exec(body)?.[1] ?? '';
+  const said = speakInline(title).slice(0, DESCRIPTION_LIMIT);
   return said === '' ? `${name}. It's on screen.` : `${name}: ${ended(said)}`;
 };
 
@@ -607,13 +613,10 @@ const describeTable = (table: MdNode): string => {
 type ProseKind = 'text' | 'quote' | 'list';
 
 const describeFence = (node: MdNode): Pick<Block, 'kind' | 'text'> => {
-  // Exactly the renderer's test (Conversation's `fy-render-host.tsx`): the language, and nothing after it.
-  if (node.lang === FY_RENDER_FENCE_LANGUAGE && (node.meta ?? '') === '') {
-    const described = describeFyRender(node.value ?? '');
-    return described === null
-      ? { kind: 'code', text: describeCode('', lineCount(node.value ?? '')) }
-      : { kind: 'diagram', text: described };
-  }
+  const word = node.lang ?? '';
+  const meta = node.meta ?? '';
+  // The renderer's own list of the words that are drawn (`@ferretry/std/drawn-parts`).
+  if (opensDrawnFence(`${word} ${meta}`)) return { kind: 'diagram', text: describePart(word, meta, node.value ?? '') };
   return { kind: 'code', text: describeCode(node.lang ?? '', lineCount(node.value ?? '')) };
 };
 

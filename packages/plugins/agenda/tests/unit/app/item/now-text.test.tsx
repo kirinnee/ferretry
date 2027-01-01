@@ -114,13 +114,16 @@ describe('a very long Now', () => {
     expect(page.text()?.hasAttribute('data-folded')).toBe(false);
   });
 
-  it('one that holds a merge box is never folded; where no box may stand the token is a word like any other', async () => {
+  it('one that holds a merge box or a live task is never folded; where no box may stand the token is a word like any other', async () => {
     // Not the last paragraph: that one is what is asked, and stands over the answers.
-    const says = SAYS.replace('Pick a door.', '%merge:octo-fake/garden#7\n\nPick a door.');
-    const boxed = await draw(40, CHOICE, {}, { says, cards: true });
-    expect(boxed.press()).toBeNull();
-    expect(boxed.text()?.hasAttribute('data-folded')).toBe(false);
-    await mounted?.unmount();
+    const holding = (box: string): string => SAYS.replace('Pick a door.', `${box}\n\nPick a door.`);
+    for (const box of ['[[board:F12]]', '[[task:F12 "The shed"]]', '%merge:octo-fake/garden#7']) {
+      const boxed = await draw(40, CHOICE, {}, { says: holding(box), cards: true });
+      expect(boxed.press(), box).toBeNull();
+      expect(boxed.text()?.hasAttribute('data-folded')).toBe(false);
+      await mounted?.unmount();
+    }
+    const says = holding('%merge:octo-fake/garden#7');
     const plain = await draw(40, CHOICE, {}, { says });
     expect(plain.press()?.textContent).toBe('Show all');
   });

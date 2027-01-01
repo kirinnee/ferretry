@@ -176,9 +176,13 @@ export function bundledReleases(): readonly ChangelogRelease[] {
   return stamped === '' ? [] : parseChangelog(stamped);
 }
 
-/** The versions strictly newer than the last one this device viewed. No baseline means nothing is new. */
+/**
+ * The versions strictly newer than the last one this device viewed. No baseline means nothing is new. A device that came from a test build
+ * has its public number there ("69.14"), which no release can be compared with: then the newest release is what it has not seen.
+ */
 export function newVersions(releases: readonly ChangelogRelease[], lastViewed: string | null): ReadonlySet<string> {
   if (lastViewed === null) return new Set();
+  if (compareVersions(lastViewed, lastViewed) === undefined) return new Set(releases.slice(0, 1).map(r => r.version));
   return new Set(releases.filter(release => compareVersions(release.version, lastViewed) === 1).map(r => r.version));
 }
 
@@ -221,7 +225,10 @@ export function writeLastViewed(storage: ChangelogStorage | undefined, version: 
  * The baseline for a device that has never opened the page: the newest version it already has, so the
  * first release AFTER this one is what shows "New" — thirty old releases are not news.
  */
-export function seedLastViewed(storage: ChangelogStorage | undefined, releases: readonly ChangelogRelease[]): void {
+export function seedLastViewed(
+  storage: ChangelogStorage | undefined,
+  releases: readonly Pick<ChangelogRelease, 'version'>[],
+): void {
   const newest = releases[0]?.version;
   if (newest !== undefined && readLastViewed(storage) === null) writeLastViewed(storage, newest);
 }

@@ -75,9 +75,9 @@ const Entry = ({
     <p className="fy-board-detail__quiet">
       Joined by {from.by} · {ageLabel(from.at, now) ?? ''}: {plainWords(from.why)}
     </p>
-    <Prose text={from.ask.text} />
+    <Prose by="person" text={from.ask.text} />
     <p className="fy-board-detail__quiet">From: {from.ask.source}</p>
-    {written(from.brief) ? <Prose text={from.brief} /> : null}
+    {written(from.brief) ? <Prose by="ferret" text={from.brief} /> : null}
     {from.branch === undefined ? null : <p className="fy-board-detail__quiet">Its branch: {from.branch}</p>}
     {from.ended.map(pr => (
       <p className="fy-board-detail__quiet" key={pr.url}>

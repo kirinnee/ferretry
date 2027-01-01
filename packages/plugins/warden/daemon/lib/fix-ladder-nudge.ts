@@ -8,6 +8,8 @@ import { heldByMachine, NUDGE_BUDGET, recordTry, waitLeftMs } from './fix-ladder
 import type { StuckLadderPorts } from './stuck-ladder.ts';
 import type { WardenRuntimeState } from './state.ts';
 import type { WardenAction } from './protocol.ts';
+/** What the id of every "are you still there?" of the Warden begins with. */
+export const OWN_CHECK_ID = 'warden-nudge:';
 type Write = (state: WardenRuntimeState) => Promise<void>;
 type SendRecord = NonNullable<Awaited<ReturnType<ConversationApi['sendRecord']>>>;
 interface NudgePass {
@@ -142,7 +144,7 @@ export async function runLadderNudge(
     tries: 0,
     phase: 'failed',
     delivery: 'not-delivered',
-    sendId: `warden-nudge:${id}:${launch}:${at}:try-1`,
+    sendId: `${OWN_CHECK_ID}${id}:${launch}:${at}:try-1`,
     message,
     ...(cause === undefined ? {} : { cause }),
   };
@@ -164,7 +166,7 @@ export async function runLadderNudge(
     message,
     phase: 'intended',
     delivery: 'unknown',
-    sendId: `warden-nudge:${id}:${launch}:${same?.at ?? at}:try-${tries}`,
+    sendId: `${OWN_CHECK_ID}${id}:${launch}:${same?.at ?? at}:try-${tries}`,
     ...(cause === undefined ? {} : { cause }),
   };
   let state = await put(retry, id, row, write);

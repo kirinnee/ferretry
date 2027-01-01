@@ -10,5 +10,12 @@ export function MergeCardsHere({ when, children }: { readonly when: boolean; rea
   return <Here.Provider value={when}>{children}</Here.Provider>;
 }
 
-/** The prop for a `WorkProse` that draws the ferret's own words. */
-export const useMergeCardsHere = (): { readonly mergeCards?: true } => (useContext(Here) ? { mergeCards: true } : {});
+/** The props for a `WorkProse` that draws the ferret's own words and may hold such a card. */
+export const useMergeCardsHere = (): { readonly mergeCards?: true; readonly by?: 'ferret' } =>
+  useContext(Here) ? { mergeCards: true, by: 'ferret' } : {};
+
+/** Whether `text` holds a card or a live task where one may stand: such a text is never folded, for the fold would cut it in the middle. */
+export const useHoldsBox = (text: string): boolean => useContext(Here) && /%merge:|\[\[(?:task|board):/u.test(text);
+
+/** The prop for one that draws the ferret's own words and never a card. Anywhere else nobody says whose they are (`ProseProps.by`). */
+export const useFerretsWordsHere = (): { readonly by?: 'ferret' } => (useContext(Here) ? { by: 'ferret' } : {});

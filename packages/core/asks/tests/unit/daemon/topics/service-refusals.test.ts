@@ -43,7 +43,7 @@ describe('the asks service refuses', () => {
     const who = 'f-svc-1';
     await expect(
       rig.service().raise(who, choiceInput(who, 'Pick a hat', ['Red', 'Green']), { requestId: 'svc-1' } as never, {
-        card: undefined,
+        isNew: true,
         reason: 'bad\u0000reason',
       }),
     ).rejects.toThrow(/cannot be stored|unstorable|NUL|control/iu);

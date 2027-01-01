@@ -35,7 +35,7 @@ inside your app. The contract is [plugin-loading.md](../plugin-loading.md); this
 - **A half can see everything its view shows.** What its panel is handed, and every answer its own routes give.
 - **A frame that escapes the policy can send it out.** Script in an opaque frame can navigate itself, prerender and open a
   WebRTC connection. The app tears the frame down when it navigates, and removes the easy WebRTC spellings, but neither is a
-  boundary ([fy-render](../fy-render.md#declared-gaps)). A malicious approved half can send out what its own panel was shown.
+  boundary ([hypermedia](../hypermedia.md#what-the-frame-does-not-close)). A malicious approved half can send out what its own panel was shown.
   What leaves can carry this device's IP address and the time you looked.
 - **"A person is acting" is page-wide, not frame-wide.** A write from a frame asks for your passkey as your own act only while a
   person is acting, and the app reads that from the browser's `navigator.userActivation`, which covers the whole page, not one

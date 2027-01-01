@@ -1,7 +1,7 @@
 /**
  * (The file is named `screen.tsx` so the package's knip entry pattern for lazily loaded views covers it.)
  * ONE MERGE CARD, LIVE: `%merge:octo/demo#7` alone in a paragraph of a ferret's own words (which texts and which paragraphs is the reader's to
- * say: Conversation's `with-merge-cards.ts`), and the question a ferret's `gh pr merge` asks (the agenda mounts the same card). It is read when it comes near the screen, again when the daemon says the project's pull requests
+ * say: Conversation's `with-live-boxes.ts`), and the question a ferret's `gh pr merge` asks (the agenda mounts the same card). It is read when it comes near the screen, again when the daemon says the project's pull requests
  * changed, and on a slow beat while it is open and in sight.
  *
  *  - WHAT IS PRESSED IS WHAT WAS SEEN. A new head, another branch, another way of merging or another number of failed checks under a button that

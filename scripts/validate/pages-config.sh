@@ -32,11 +32,11 @@ rg -q "^  Content-Security-Policy: .*connect-src 'self' https: wss: https://api.
 # (docs/secrets.md, "Device-held speed-up keys"). In 4.x this also held `connect-src` to the provider table
 # in @ferretry/protocol; that table moves into the Voice plugin's contract, and the cross-check returns with it.
 rg -q '^  Permissions-Policy: camera=\(self\), geolocation=\(\), microphone=\(self\)$' "${headers}"
-# The `fy-render` sandbox shell and its two library bundles.
+# The frames code runs in.
 #
 # EVERY CHECK BELOW IS SCOPED TO ITS OWN RULE BLOCK, and that is the point rather
 # than tidiness. A bare `rg` for `Cache-Control: no-cache` passes as long as ANY
-# rule in the file carries it, so deleting one library rule's own header would
+# rule in the file carries it, so deleting one frame rule's own header would
 # still have gone green. This is a contract gate for a policy nothing else tests —
 # `bun test` never reads `_headers` — so a false positive here is release-shaped.
 #
@@ -77,31 +77,23 @@ refuse_in_block() {
 # EACH SHELL NEEDS TWO RULES. Pages' pretty URLs redirect `/<name>.html` to `/<name>`, and
 # `_headers` matches the REQUESTED path, so the document itself is served under the extensionless
 # rule. Shipping only the `.html` rule framed the shell with `frame-ancestors 'none'` in production.
-for shell in /fy-render-sandbox.html /fy-render-sandbox /fy-render-html.html /fy-render-html /mcp-app.html /mcp-app /plugin-frame.html /plugin-frame; do
+for shell in /fy-render-html.html /fy-render-html /mcp-app.html /mcp-app /plugin-frame.html /plugin-frame; do
   require_in_block "${shell}" '^  ! Content-Security-Policy$'
   require_in_block "${shell}" "^  Content-Security-Policy: frame-ancestors 'self'; sandbox allow-scripts$"
   require_in_block "${shell}" '^  X-Content-Type-Options: nosniff$'
   require_in_block "${shell}" '^  Cache-Control: no-cache$'
 done
 
-# A `video`/`audio` block with an https `src:` plays through the app's own <video>/<audio>, which only
-# `media-src https:` allows; nothing but a block the reader pressed Render on creates one. IMAGES ARE
-# NOT WIDENED, deliberately: Markdown renders `![](url)` as an <img> in every surface without a gesture,
-# so `img-src https:` would turn every remote image an agent writes into an automatic request. An https
-# `image` block is fetched and admitted by the parent instead (docs/fy-render.md).
-require_in_block '/*' "media-src 'self' blob: https:;"
-# The ONE https host `img-src` names is the map tile server (docs/fy-render.md, "Maps"): a `map` block is
-# drawn in the page by the reader's press of Render and loads tiles from there and nowhere else. It is pinned
-# exactly, and the refusal below is for a BARE `https:` scheme, which is the widening this guards against.
-require_in_block '/*' "img-src 'self' data: blob: https://tile.openstreetmap.org;"
+# NO ADDRESS OF THE WEB FOR A PICTURE, A SOUND OR A FILM (docs/hypermedia.md, "A file of a ferret's own"): what a text shows is a file of the
+# ferret that wrote it, read as the reader and shown from a `blob:`. A wider source would turn every address a text holds into a request.
+require_in_block '/*' "media-src 'self' blob:;"
+refuse_in_block '/*' "media-src[^;]* https:( |;)" 'widened media-src to https:, which makes every player an automatic request'
+require_in_block '/*' "img-src 'self' data: blob:;"
 refuse_in_block '/*' "img-src[^;]* https:( |;)" 'widened img-src to https:, which makes every Markdown image an automatic request'
 
-# FRAMES: `'self'` (the fy-render sandbox shells and card embeds are same-origin) and ONE third-party path, the
-# Google Maps EMBED API (docs/fy-render.md, "Maps": the opt-in Google map style). It is the origin + `/maps/embed/v1/`
-# prefix, and refused if widened to a bare scheme, a wildcard or the whole google.com origin. `default-src` stays
-# 'self', so nothing else on the page can frame anything.
-require_in_block '/*' "media-src 'self' blob: https:; frame-src 'self' https://www.google.com/maps/embed/v1/; connect-src"
-refuse_in_block '/*' "frame-src[^;]* (https:|\*|https://www\.google\.com/?)( |;)" 'widened frame-src beyond the Google Maps embed path'
+# FRAMES: `'self'` alone (the frames code runs in are same-origin). `default-src` stays 'self', so nothing else on the page can frame anything.
+require_in_block '/*' "media-src 'self' blob:; frame-src 'self'; connect-src"
+refuse_in_block '/*' "frame-src[^;]* (https:|\*)" 'widened frame-src beyond this origin'
 [[ "$(block_of '/*' | rg -o 'frame-src' | wc -l)" -eq 1 ]] || {
   echo "❌ ${headers}: rule /* must carry exactly one frame-src" >&2
   exit 1
@@ -122,15 +114,6 @@ require_in_block '/*' "script-src 'self' 'wasm-unsafe-eval' 'sha256-"
   echo "❌ ${headers}: rule /* names 'wasm-unsafe-eval' somewhere other than once, in script-src" >&2
   exit 1
 }
-
-# Fixed filenames, so each must revalidate on its own line. An immutable stale
-# bundle would fail the shell's hash pin and disable the feature with no way to
-# push a fix until the cache expired.
-for asset in /fy-render-mermaid.js /fy-render-lottie.js; do
-  require_in_block "${asset}" '^  X-Content-Type-Options: nosniff$'
-  require_in_block "${asset}" '^  Cache-Control: no-cache$'
-  refuse_in_block "${asset}" 'immutable' 'is marked immutable, but its filename is not content-addressed'
-done
 
 rg -q '^/index\.html$' "${headers}"
 rg -q '^/sw\.\*$' "${headers}"

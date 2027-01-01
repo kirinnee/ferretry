@@ -3,7 +3,7 @@
  * after its Undo, what waits for the owner stays open, and no yes is carried to another question.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { type AskId, type ItemDocument, readOwnerReply } from '../../../../contract/v2/index.ts';
+import { type AskId, type ItemDocument, MAX_ITEM_TABS, readOwnerReply } from '../../../../contract/v2/index.ts';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
@@ -49,7 +49,7 @@ beforeAll(async () => {
   topics = service();
 });
 afterAll(async () => await rig.dispose());
-// A ferret may have 20 open items at once: those of a test that is over make room.
+// A ferret may have only so many open items at once: those of a test that is over make room.
 afterEach(async () => {
   await rig.store().commit({
     request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
@@ -361,7 +361,7 @@ describe('an answered item goes into another', () => {
     expect(await dump(into, from)).toBe(before);
   });
 
-  test('words that do not fit leave a tab that says where they are; with eight tabs the page names the item; nothing is cut', async () => {
+  test('words that do not fit leave a tab that says where they are; with every tab taken the page names the item; nothing is cut', async () => {
     const on = await topic();
     const long = await item(on, gotIt({ tabs: [{ id: 'a', title: 'A', body: 'x'.repeat(19_990) }] }));
     await answer(long, { type: 'got-it' });
@@ -374,7 +374,11 @@ describe('an answered item goes into another', () => {
     const full = await item(
       on,
       choice({
-        tabs: Array.from({ length: 8 }, (_, n) => ({ id: `t${String(n)}`, title: `T${String(n)}`, body: 'x' })),
+        tabs: Array.from({ length: MAX_ITEM_TABS }, (_, n) => ({
+          id: `t${String(n)}`,
+          title: `T${String(n)}`,
+          body: 'x',
+        })),
       }),
     );
     const small = await item(on, gotIt());
@@ -383,7 +387,7 @@ describe('an answered item goes into another', () => {
     expect(second).toMatchObject({ joined: [small], tabs: 0 });
     expect(second.notes.join(' ')).toContain('no room');
     expect((await read(full)).joinedHere).toEqual([small]);
-    expect(await tabsOf(full)).toHaveLength(8);
+    expect(await tabsOf(full)).toHaveLength(MAX_ITEM_TABS);
     await undo('ferret-a', small);
     expect((await read(full)).joinedHere).toBeUndefined();
   });
@@ -459,7 +463,7 @@ describe('what waits for the owner is never lost and never answered by a join', 
 });
 
 describe('who may join, and what', () => {
-  test('a helper its own, a lead those below it, another lead and a helper on others are told whom to ask', async () => {
+  test('a helper its own, a lead two of one helper; of two ferrets nobody but the owner, a lead above both neither', async () => {
     const mine = await topic('helper-1');
     const [one, two] = [await item(mine, gotIt(), 'helper-1'), await item(mine, gotIt(), 'helper-1')];
     await answer(two, { type: 'got-it' });
@@ -470,17 +474,22 @@ describe('who may join, and what', () => {
     expect(await refusal(join('ferret-b', one, other))).toContain('an item belongs to its ferret');
     expect(await stateOf(other)).toBe('answered');
     const theirs = await item(await topic('ferret-b'), gotIt(), 'ferret-b');
+    const both = await dump(theirs, other);
     told.length = 0;
-    expect(await join('lead-up', theirs, other)).toMatchObject({ joined: [other] });
+    for (const same of [false, true]) {
+      const said = await refusal(join('lead-up', theirs, other, same));
+      expect(said).toContain('are of two ferrets, and an item belongs to its ferret');
+      expect(said).toContain(`fy agenda dismiss ${other}`);
+    }
+    expect([await dump(theirs, other), told]).toEqual([both, []]);
+    expect(await join('host', theirs, other)).toMatchObject({ joined: [other] });
     expect(told.map(each => each.ferret).sort()).toEqual(['ferret-a', 'ferret-b']);
   });
 
-  test('an item the owner wrote on, or answered, is taken from its ferret by no lead: not joined, not closed; its ferret and the owner may', async () => {
+  test('an item the owner wrote on, or answered: a lead joins it too, their words go along whole, and its ferret is told', async () => {
     rig.leads.set('helper-1', 'lead-up');
     const mine = await topic('helper-1');
     const make = async (shape: Shape) => await item(mine, shape, 'helper-1');
-    const dismissed = async (id: string, by: string) =>
-      await rig.service().close('asks', id as AskId, { reason: 'dismissed' }, meta(by));
     const into = await make(gotIt());
     const [answered, spoken, filled, pressed, quiet] = [
       await make(choice()),
@@ -507,21 +516,25 @@ describe('who may join, and what', () => {
     await answer(answered);
     await answer(spoken, { type: 'words', text: 'Not before the rain is over.' });
     await answer(pressed, { type: 'got-it' });
-    for (const id of [answered, spoken, filled]) {
-      const before = await dump(id, into);
-      expect(await refusal(join('lead-up', into, id, true))).toBe(
-        `^${id} holds words of the owner to its ferret: only that ferret or the owner closes or joins it`,
-      );
-      if (id === spoken) expect(await refusal(dismissed(id, 'lead-up'))).toContain('holds words of the owner');
-      expect(await dump(id, into)).toBe(before);
+    for (const [id, theirs] of [
+      [answered, 'only this week'],
+      [spoken, 'Not before the rain is over.'],
+      [filled, 'Twelve'],
+    ] as const) {
+      told.length = 0;
+      expect(await join('lead-up', into, id, true)).toMatchObject({ joined: [id] });
+      expect(JSON.stringify(await tabsOf(into))).toContain(theirs);
+      expect(told.map(each => each.ferret)).toEqual(['helper-1']);
+      expect(told[0]?.text).toContain(`^${id}`);
     }
-    // A bare press on a Got it says nothing, and one the owner only put off is its lead's to put away.
     expect(await join('lead-up', into, pressed)).toMatchObject({ joined: [pressed] });
     await answer(quiet, { type: 'later' });
-    await dismissed(quiet, 'lead-up');
+    await rig.service().close('asks', quiet as AskId, { reason: 'dismissed' }, meta('lead-up'));
     expect(await stateOf(quiet)).toBe('dismissed');
-    expect(await join('helper-1', into, answered)).toMatchObject({ joined: [answered] });
-    expect(await join('host', into, spoken, true)).toMatchObject({ joined: [spoken] });
+    // Each of them comes back by Undo, with what they said.
+    await undo('lead-up', spoken);
+    expect(JSON.stringify(await tabsOf(into))).not.toContain('Not before the rain is over.');
+    expect(JSON.stringify((await read(spoken)).agenda.rounds)).toContain('Not before the rain is over.');
   });
 
   test('a ferret takes back its own old join into the item of a ferret that is gone; another ferret’s it does not', async () => {
@@ -539,16 +552,11 @@ describe('who may join, and what', () => {
     expect(await stateOf(own)).toBe('answered');
   });
 
-  test('two projects, Unfiled, what the owner put away and a call with no reason are refused; the owner may', async () => {
+  test('two ferrets, what the owner put away and a call with no reason are refused; the owner may', async () => {
     const own = await item(await topic(), gotIt());
     await answer(own, { type: 'got-it' });
     const shed = await item(await topic('ferret-c'), gotIt(), 'ferret-c');
-    expect(await refusal(join('lead-up', shed, own))).toContain('not known to be in one project');
-    const [u, v] = [
-      await item(await topic('ferret-u'), gotIt(), 'ferret-u'),
-      await item(await topic('ferret-v'), gotIt(), 'ferret-v'),
-    ];
-    expect(await refusal(join('lead-up', u, v))).toContain('not known to be in one project');
+    expect(await refusal(join('lead-up', shed, own))).toContain('are of two ferrets');
     expect(await refusal(topics.joinItems('ferret-a', own, { from: [own] }))).toContain('into itself');
 
     const [here, away] = [await item(await topic()), await item(await topic())];
@@ -859,7 +867,7 @@ describe('a sentence of a ferret never stands as the owner’s', () => {
       await item(await topic(), gotIt()),
     ];
     await answer(from, { type: 'got-it' });
-    await join('lead-up', into, from);
+    await join('host', into, from);
     told.length = 0;
     const words = `more ${signs()}`;
     await topics.addWords('asks', from, words, meta('device:phone'));
@@ -1208,7 +1216,7 @@ describe('what is refused, and what a failure leaves', () => {
     const deaf = service(rig.store(), async () => {
       throw new Error('gone');
     });
-    expect(await deaf.joinItems('lead-up', into, { from: [from], why: 'x' })).toMatchObject({ joined: [from] });
+    expect(await deaf.joinItems('host', into, { from: [from], why: 'x' })).toMatchObject({ joined: [from] });
     expect(await stateOf(from)).toBe('archived');
   });
 });

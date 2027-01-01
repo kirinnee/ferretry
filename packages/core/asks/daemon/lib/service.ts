@@ -39,6 +39,7 @@ import {
   hungThingOf,
   AskRefusedError,
   type AskRow,
+  type AppliedAnswer,
   type AskSourceV2,
   type AskTab,
   type AskTarget,
@@ -66,7 +67,6 @@ import {
   InMemoryReceipts,
   LATER_DEFAULT_DAYS,
   answerCursor,
-  askReference,
   checkRaiseAuthority,
   digestOf,
   HUNG_ACTS_READ,
@@ -98,6 +98,7 @@ import {
   type ReplyItem,
   type StepsNote,
   toldFerret,
+  tookAnswer,
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
 import { planItemFacts } from '../find/plans.ts';
@@ -118,8 +119,7 @@ import {
 } from './hung/statements.ts';
 import { actsRead } from './hung/reads.ts';
 import { KeyedQueue } from './keyed-queue.ts';
-import { type NearCandidate, NEW_ITEM_REASON, nearItems, nearRefusal } from './near.ts';
-import { changedAnything, comparedOfDocument, stillTrueProblem, unchangedFields } from './unchanged.ts';
+import { type NearCandidate, NEW_ITEM_REASON, openTwin } from './near.ts';
 import type { FerretReach } from './routes/visibility.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
 import {
@@ -130,9 +130,7 @@ import {
   planDismissers,
   planFeed,
   planLastVersion,
-  OWNER_SPOKE,
   planNearOwn,
-  planOwnerSpoke,
   planVersion,
 } from './store/queries.ts';
 import { type AskDb, idNumber, idText, type ItemFacts, toFull } from './store/rows.ts';
@@ -151,6 +149,7 @@ import {
   deleteTabs,
   backfillVersionShape,
   finishAsk,
+  MAX_OPEN_PER_FERRET,
   wordingOf,
 } from './store/statements.ts';
 import {
@@ -225,6 +224,11 @@ interface Decision {
   readonly withItsFerret?: true;
 }
 
+/** What came of an answer, in the raiser's one line for the person who gave it. */
+export interface Did {
+  readonly did?: string;
+}
+
 /** What the giver of a reply hears back: the ferret its words go to, `null` when they go to none. An older machine says nothing. */
 export interface Told {
   readonly told?: string | null;
@@ -240,8 +244,6 @@ const sayingWhom = (decision: Decision): Decision => {
 /** How many times a decision is remade when another writer moved the ask between the read and the guarded write. */
 const ATTEMPTS = 5;
 const MAX_MESSAGE = 2_048;
-/** The most open items of one kind of neighbour a near check reads. */
-const NEAR_LIMIT = 50;
 
 const raisedOf = (row: AskDb) => ({ raisedBy: row.raised_by, from: row.from_ferret, kind: row.kind });
 
@@ -268,7 +270,8 @@ const mark = (id: number): ChangeMark => ({ entity: 'ask', id: idText(id), tombs
  * The verbs of the ask API that do NOT reach the two objects (the Work model): a topic is only ever written WHOLE (`PUT /v1/topics/:id`)
  * and has no turn, no type and no action, so no verb here moves one; an agenda is replied to only through
  * `POST /v1/agendas/:id/answer`, which checks the reply against the round it answers, and rewritten only through `PUT /v1/agendas/:id`.
- * What an agenda may still take here is the raiser's or the owner's clear (`close`, a dismissal), its `say` and the owner's `unsnooze`.
+ * What an agenda may still take here is the raiser's or the owner's clear (`close`, a dismissal), its `say`, and the OWNER putting it off and
+ * bringing it back (`fy agenda snooze`): the same time a Later in the app sets, so it needs no reply to the round ({@link requireToPutOff}).
  */
 const TOPIC_REFUSES: ReadonlySet<string> = new Set([
   'answer',
@@ -284,7 +287,9 @@ const TOPIC_REFUSES: ReadonlySet<string> = new Set([
 /** What a round says to a reply (see {@link AsksService.#roundGate}). */
 type RoundGate = { readonly kind: 'fresh'; readonly answerId: AnswerId } | { readonly kind: 'recorded' };
 
-const AGENDA_REFUSES: ReadonlySet<string> = new Set(['answer', 'snooze', 'patch', 'owner-resolve', 'owner-snooze']);
+/** The verbs that are refused while an answer to the item is out with its raiser. */
+const WAITS_FOR_ANSWER: ReadonlySet<string> = new Set(['close', 'owner-dismiss', 'snooze', 'owner-snooze']);
+const AGENDA_REFUSES: ReadonlySet<string> = new Set(['answer', 'patch', 'owner-resolve']);
 
 /** Refuses a verb of the ask API on a topic or an agenda (see above); the agenda's own reply path (`via: 'agenda'`) is let through for an agenda only. */
 function refuseObject(row: AskDb, verb: string, via: 'agenda' | undefined): void {
@@ -303,6 +308,13 @@ function refuseObject(row: AskDb, verb: string, via: 'agenda' | undefined): void
       `${ref} is an agenda: reply through POST /v1/agendas/${ref}/answer (fy agenda doc answer), which checks the reply against the round`,
       'invalid',
     );
+}
+
+/** Who may put an ITEM off and bring it back by the plain verb: the owner, and off only while it is open. A lead's Later answers a round that asks for one, in the app's road. */
+function requireToPutOff(by: string, row: AskDb, until: string | null): void {
+  if (row.kind !== 'agenda') return;
+  requireOwner(by, 'putting an item off');
+  if (until !== null && row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
 }
 
 /**
@@ -422,7 +434,7 @@ export class AsksService {
       registerSource: source => void this.#sources.set(caller, source),
       ownerAnswerBarrier: () => this.#deps.store.barrier(),
       ownerAction: (action, meta) => this.ownerAction(caller, action, meta),
-      answer: (ref, answer, meta) => this.answer(caller, ref, answer, meta),
+      answer: async (ref, answer, meta) => void (await this.answer(caller, ref, answer, meta)),
       close: (ref, input, meta) => this.close(caller, ref, input, meta),
       closeIfRevision: (ref, revision, input, meta) => this.closeIfRevision(caller, ref, revision, input, meta),
       snooze: (ref, input, meta) => this.snooze(caller, ref, input, meta),
@@ -456,7 +468,7 @@ export class AsksService {
     caller: string,
     input: RaiseInput,
     meta: RaiseMeta,
-    near?: { readonly card: string | undefined; readonly reason?: string | undefined },
+    near?: { readonly isNew: boolean; readonly reason?: string | undefined },
   ): Promise<AskRef> {
     const parsed = RaiseInputSchema.parse(input);
     const { requestId, raiseKey, mode } = RaiseMetaSchema.parse(meta);
@@ -478,9 +490,8 @@ export class AsksService {
         this.#raise(by, requestId, digest, parsed, raiseKey, mode, near),
       )) as AskRef;
     if (near === undefined) return await run();
-    // One at a time per ferret and per card (the card first, always), so two ferrets on one card cannot both pass the check.
-    const byFerret = async (): Promise<AskRef> => await this.#raises.run(`ferret:${by}`, run);
-    return near.card === undefined ? await byFerret() : await this.#raises.run(`card:${near.card}`, byFerret);
+    // One at a time per ferret, so two equal ones at once make one.
+    return await this.#raises.run(`ferret:${by}`, run);
   }
 
   notify(caller: string, input: NoticeInput, meta: RaiseMeta): Promise<AskRef> {
@@ -494,18 +505,15 @@ export class AsksService {
     parsed: RaiseParsed,
     raiseKey: string | undefined,
     mode: 'standing' | undefined,
-    near?: { readonly card: string | undefined; readonly reason?: string | undefined },
+    near?: { readonly isNew: boolean; readonly reason?: string | undefined },
   ): Promise<AskRef> {
     const { store, clock } = this.#deps;
     const replay = await this.#replayed(by, requestId, digest);
     if (replay !== undefined) return (replay as { ask: AskRef }).ask;
-    if (near !== undefined && near.reason === undefined) {
-      const refused = nearRefusal(
-        nearItems({ title: parsed.title, ask: parsed.why, card: near.card }, await this.nearOpen(by)),
-        item => `^${item.id}`,
-        () => 'item',
-      );
-      if (refused !== undefined) throw new AskRefusedError(refused, 'invalid');
+    // The very same question of this ferret is open already: that one is the answer, and nothing new is made.
+    if (near?.isNew === false) {
+      const twin = await this.openTwin(by, parsed);
+      if (twin !== undefined) return twin.id as AskRef;
     }
     const stamp = (ask: AskRef) => ({ caller: by, requestId, digest, result: JSON.stringify({ ask }) });
     for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
@@ -553,10 +561,10 @@ export class AsksService {
       ];
       const done = await store.commit({ request: stamp(ref), statements, changes: [mark(id)] });
       if (!done.ok && done.error.kind === 'stale') {
-        // Statement 0 is the insert (a ferret already holding 20 open asks); any other is the key (somebody raised it first): read again.
+        // Statement 0 is the insert (a ferret already holding the most open asks); any other is the key (somebody raised it first): read again.
         if (done.error.statement === 0)
           throw new AskRefusedError(
-            `${parsed.from ?? 'that ferret'} already has the most open asks it may (20): answer or close one first`,
+            `${parsed.from ?? 'that ferret'} already has the most open asks it may (${String(MAX_OPEN_PER_FERRET)}): answer or close one first`,
             'full',
           );
         continue;
@@ -568,14 +576,14 @@ export class AsksService {
     throw new AskRefusedError('the ask kept changing while it was raised; try again', 'busy');
   }
 
-  async answer(caller: string, ref: AskRef, input: AnswerInput, meta: RequestMeta): Promise<void> {
+  async answer(caller: string, ref: AskRef, input: AnswerInput, meta: RequestMeta): Promise<Did> {
     const answer = AnswerInputSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
-    await this.#act(by, requestId, 'answer', ref, answer, {
+    return (await this.#act(by, requestId, 'answer', ref, answer, {
       authorize: async row => await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'answering'),
       decide: async row => await this.#decideAnswer(by, requestId, row, answer, { ref, durable: false }),
-    });
+    })) as Did;
   }
 
   /**
@@ -816,8 +824,6 @@ export class AsksService {
           // answer or close, its raiser ends it with `end`); every other reason is the owner's or the raiser's.
           if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) {
             if (!isOwner(by) && (await this.#ownerHolds(row))) throw new AskForbiddenError(LEAD_CANNOT_CLOSE);
-            if (!isOwner(by) && by !== row.raiser && (await this.#deps.store.one(planOwnerSpoke(row.id))) !== undefined)
-              throw new AskForbiddenError(`${askReference(idText(row.id))} ${OWNER_SPOKE}`);
             return;
           }
           requireOwnerOrRaiser(by, row.raiser);
@@ -905,6 +911,7 @@ export class AsksService {
     await this.#act(by, requestId, 'snooze', ref, snoozing, {
       authorize: async row => {
         await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'snoozing');
+        requireToPutOff(by, row, snoozing.until);
       },
       decide: row => this.#decideSnooze(row, snoozing.until),
     });
@@ -978,34 +985,12 @@ export class AsksService {
               'invalid',
             );
         }
-        if (options.ferret === true) {
-          const stored = await readDocument(this.#deps.store, row.id);
-          const before = comparedOfDocument((stored as NonNullable<typeof stored>).read.document);
-          const after = comparedOfDocument(document);
-          const moves = changedAnything(before, after) || wordingOf(words) !== row.wording;
-          // An answer with nothing rewritten is possible only when EVERY compared field is named as still true.
-          const unnamed = unchangedFields(before, after).filter(name => !(document.stillTrue ?? []).includes(name));
-          if (document.answer !== undefined && !moves && unnamed.length > 0)
-            throw new AskRefusedError(
-              `an answer goes with a rewrite or with every field named as still true: ${unnamed.join(', ')} ${unnamed.length === 1 ? 'is' : 'are'} neither. Rewrite what changed, or add --still-true ${unnamed.join(',')}`,
-              'invalid',
-            );
-          const problem = stillTrueProblem(
-            unchangedFields(before, after),
-            document.stillTrue ?? [],
-            moves,
-            'fy',
-            idText(row.id),
-            { stored: before, written: after },
-          );
-          if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
-        }
         const moved =
           projection !== undefined &&
           JSON.stringify(projectionOf(await this.#deps.store.one<ObjectDb>(planObject(row.id)))) !==
             JSON.stringify(projection);
         if (wordingOf(words) === row.wording && !moved) {
-          // Nothing rewritten, every field named as still true: the answer alone is written (no new version).
+          // Nothing rewritten: the answer alone is written (no new version).
           if (options.ferret === true && document.answer !== undefined) {
             // The file's etag must be the item's current one: an old file must not answer a question asked since. The version moves
             // with the message, so a concurrent answer to the old turn loses.
@@ -1060,6 +1045,7 @@ export class AsksService {
         const programs = puts && row.about_kind === 'task' && row.from_ferret === null;
         if (row.about_kind !== 'machine' && row.kind !== 'agenda' && !programs)
           throw new AskForbiddenError('these actions belong to the machine agenda');
+        if (parsed.action === 'snooze') requireToPutOff(by, row, parsed.until);
       },
       decide: async row => {
         if (parsed.action === 'snooze') return this.#decideSnooze(row, parsed.until);
@@ -1193,24 +1179,27 @@ export class AsksService {
     return { finished };
   }
 
-  /**
-   * The open items a new ask of `ferret` may repeat: its own, at most 50, by the index `asks_ferret`; no scan.
-   */
-  async nearOpen(ferret: string): Promise<readonly NearCandidate[]> {
+  /** The open one of `ferret` that asks this very question: every word a person reads and every answer they can press. */
+  async openTwin(ferret: string, asked: RaiseInput): Promise<NearCandidate | undefined> {
+    const wording = wordingOf(RaiseInputSchema.parse(asked));
+    const same = (await this.nearOpen(ferret)).filter(item => item.wording === wording);
+    return openTwin({ title: asked.title, ask: asked.why }, same);
+  }
+
+  /** The open items a new ask of `ferret` may repeat: all its own, by the index `asks_ferret`; no scan. */
+  async nearOpen(ferret: string): Promise<readonly (NearCandidate & { readonly wording: string })[]> {
     const { store } = this.#deps;
     type Row = {
       id: number;
       title: string;
       why: string;
-      from_ferret: string | null;
-      about_kind: string;
-      about_ref: string | null;
+      wording: string;
     };
-    return (await store.rows<Row>(planNearOwn(ferret, NEAR_LIMIT))).map(row => ({
+    return (await store.rows<Row>(planNearOwn(ferret, MAX_OPEN_PER_FERRET))).map(row => ({
       id: idText(row.id),
       title: row.title,
       ask: row.why,
-      card: row.about_kind === 'task' ? (row.about_ref ?? undefined) : undefined,
+      wording: row.wording,
     }));
   }
 
@@ -1439,8 +1428,8 @@ export class AsksService {
           // An agenda's answer that was out when the daemon stopped is settled with its raiser before anything else writes the agenda.
           const row = (await this.#settle(found)) ? ((await store.ask(id)) as AskDb) : found;
           refuseObject(row, verb, step.via);
-          // A withdrawal or a dismissal never takes an answer that is out with the raiser.
-          if (row.kind === 'agenda' && (verb === 'close' || verb === 'owner-dismiss')) {
+          // A withdrawal, a dismissal or putting it off never takes an answer that is out with the raiser.
+          if (row.kind === 'agenda' && step.via === undefined && WAITS_FOR_ANSWER.has(verb)) {
             const pending = await this.#pendingAnswer(row.id);
             if (pending !== undefined) throw pendingRefusal();
           }
@@ -1684,10 +1673,9 @@ export class AsksService {
     const holding = options.durable && source?.apply !== undefined;
     if (holding) await this.#markAnswering(row, given);
     const settled = holding
-      ? (running: Promise<'applied' | { readonly refused: string }>): void =>
-          this.#lands(row.id, options.ref, given, running)
+      ? (running: Promise<AppliedAnswer>): void => this.#lands(row.id, options.ref, given, running)
       : undefined;
-    let applied: 'applied' | { readonly refused: string } | undefined;
+    let applied: AppliedAnswer | undefined;
     try {
       applied = await this.#withDeadline(row.raiser, row.id, act.answerId, source?.apply?.(applying), settled);
     } catch (error) {
@@ -1697,11 +1685,11 @@ export class AsksService {
       throw error;
     }
     this.#warned.delete(act.answerId);
-    if (applied !== undefined && applied !== 'applied') {
+    if (!tookAnswer(applied)) {
       if (holding) await this.#unmark(row.id, given.attempt);
       throw new AskRefusedError(applied.refused, 'source_refused');
     }
-    return this.#answered(
+    const decision = this.#answered(
       row,
       by,
       answer,
@@ -1713,6 +1701,8 @@ export class AsksService {
       await this.#choiceLabel(row, answer),
       await this.#itemOf(row),
     );
+    // Kept with the request, so the same press again hears the same.
+    return typeof applied === 'object' ? { ...decision, result: { did: applied.did } satisfies Did } : decision;
   }
 
   /**
@@ -1918,7 +1908,7 @@ export class AsksService {
     const asked = Promise.resolve()
       .then(() => apply(applying))
       .then(
-        value => (value === 'applied' ? ('applied' as const) : ('refused' as const)),
+        value => (tookAnswer(value) ? ('applied' as const) : ('refused' as const)),
         () => 'refused' as const,
       );
     try {
@@ -1981,7 +1971,7 @@ export class AsksService {
       const applied = await this.#withDeadline(row.raiser, row.id, pending.answerId, source.apply(applying), running =>
         this.#lands(row.id, ref, pending, running),
       );
-      outcome = applied === 'applied' ? 'applied' : 'refused';
+      outcome = tookAnswer(applied) ? 'applied' : 'refused';
     } catch (error) {
       if (error instanceof AskRefusedError && error.code === 'source_timeout') throw error;
       outcome = 'refused';
@@ -1991,26 +1981,16 @@ export class AsksService {
   }
 
   /** The raiser's answer to an `apply` that outlived its deadline comes: the round is settled under the ask's queue (a failure is told, never thrown). */
-  #lands(
-    id: number,
-    ref: AskRef,
-    pending: PendingAnswer,
-    running: Promise<'applied' | { readonly refused: string }>,
-  ): void {
+  #lands(id: number, ref: AskRef, pending: PendingAnswer, running: Promise<AppliedAnswer>): void {
     this.#owned.set(id, pending.attempt);
     void this.#landed(id, ref, pending, running).catch((error: unknown) =>
       this.#deps.warn?.(`asks: the late answer to ${ref} could not be recorded: ${String(error)}`),
     );
   }
 
-  async #landed(
-    id: number,
-    ref: AskRef,
-    pending: PendingAnswer,
-    running: Promise<'applied' | { readonly refused: string }>,
-  ): Promise<void> {
+  async #landed(id: number, ref: AskRef, pending: PendingAnswer, running: Promise<AppliedAnswer>): Promise<void> {
     const outcome = await running.then(
-      value => (value === 'applied' ? ('applied' as const) : ('refused' as const)),
+      value => (tookAnswer(value) ? ('applied' as const) : ('refused' as const)),
       () => 'refused' as const,
     );
     try {
@@ -2346,7 +2326,7 @@ export class AsksService {
     return parsed.success ? await this.#deps.store.ask(idNumber(parsed.data)) : undefined;
   }
 
-  /** One ferret's board, whole rows: what is open (at most 20 per ferret exist), and the newest closed ones, answered then dismissed. */
+  /** One ferret's board, whole rows: what is open (at most {@link MAX_OPEN_PER_FERRET} per ferret exist), and the newest closed ones, answered then dismissed. */
   async board(ferret: string, closedLimit: number): Promise<{ open: readonly AskDb[]; closed: readonly AskDb[] }> {
     const { store } = this.#deps;
     const [open, answered, dismissed] = await Promise.all([

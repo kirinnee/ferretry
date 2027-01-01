@@ -503,7 +503,8 @@ export const readPackCall = (call: Pick<ToolCall, 'use' | 'result'>, clientName:
     const parsed = parseArguments(words.slice(start + 2), VALUE_OPTIONS[verb]);
     const json = parsed.flags.has('--json');
     if (verb === 'new') {
-      if (parsed.flags.has('--continue')) continue;
+      // No helper: one lists conversations, the other asks the owner for a ferret with no lead.
+      if (parsed.flags.has('--continue') || parsed.flags.has('--top-level')) continue;
       const brief = typedText(parsed.words);
       const briefFile = parsed.options.get('--prompt-file');
       return {

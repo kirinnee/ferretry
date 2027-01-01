@@ -77,7 +77,7 @@ describe('a lead that was away is told once', () => {
     expect(owedCount(r)).toBe(0);
   });
 
-  test('a different finding in between is told on its own', async () => {
+  test('a different finding in between comes in the same message, by its name', async () => {
     const r = await timerRig();
     await r.start('F1', spec({ everySec: 60 }), true);
     r.failWake();
@@ -95,7 +95,11 @@ describe('a lead that was away is told once', () => {
     r.time.advance(MIN);
     expect(owedCount(r)).toBe(3);
     await back(r);
-    expect(r.woke.length).toBe(2);
+    expect(r.woke).toHaveLength(1);
+    expect(r.woke[0]?.message).toContain('This one: probe failed.');
+    expect(r.woke[0]?.message).toEndWith(
+      '2 earlier checks also found something and could not be sent to you then. Other findings among them: the text held a watched phrase.',
+    );
     expect(owedCount(r)).toBe(0);
   });
 
@@ -118,7 +122,9 @@ describe('a lead that was away is told once', () => {
       message: string;
     }[];
     if (first === undefined) throw new Error('nothing waits');
-    expect(first.message).toContain('While the checks find only this, you hear of it once a day.');
+    expect(first.message).toContain(
+      'While the checks find only this, you hear of it once a day; if it comes and goes, once an hour.',
+    );
     r.db.exec('UPDATE unsent_wakes SET message = ? WHERE tick_at = ?', [older(first.message), first.tick]);
     expect(owedCount(r)).toBe(2);
     await back(r);
@@ -129,29 +135,34 @@ describe('a lead that was away is told once', () => {
   const PHRASE = { kind: 'contains', text: 'ERROR' };
   const ONE_EARLIER = '1 earlier check also found something and could not be sent to you then.';
 
-  test('two exit codes are two findings, the same one twice is one', async () => {
+  const named = (finding: string) => `could not be sent to you then. Other findings among them: ${finding}.`;
+
+  test('two exit codes are two findings in one message, the same one twice is one', async () => {
     const two = await twoOwed([EXIT], [{ exitCode: 1 }, { exitCode: 2 }]);
-    expect(two).toHaveLength(2);
-    expect(two[0]).toContain('This one: exit code 1. ');
-    expect(two[1]).toContain('This one: exit code 2. ');
-    expect(two.join(' ')).not.toContain('earlier');
+    expect(two).toHaveLength(1);
+    expect(two[0]).toContain('This one: exit code 2. ');
+    expect(two[0]).toContain(named('exit code 1'));
 
     const same = await twoOwed([EXIT], [{ exitCode: 1 }, { exitCode: 1 }]);
     expect(same).toHaveLength(1);
     expect(same[0]).toContain(ONE_EARLIER);
+    expect(same[0]).not.toContain('among them');
   });
 
   test('an exit code alone, a phrase alone and both together are three findings', async () => {
     const both = { exitCode: 1, text: 'ERROR boom' };
-    for (const before of [{ exitCode: 1 }, { exitCode: 0, text: 'ERROR boom' }]) {
+    for (const [before, name] of [
+      [{ exitCode: 1 }, 'exit code 1'],
+      [{ exitCode: 0, text: 'ERROR boom' }, 'the text held a watched phrase'],
+    ] as const) {
       const told = await twoOwed([EXIT, PHRASE], [before, both]);
-      expect(told).toHaveLength(2);
-      expect(told[1]).toContain('This one: exit code 1 and the text held a watched phrase. ');
-      expect(told.join(' ')).not.toContain('earlier');
+      expect(told).toHaveLength(1);
+      expect(told[0]).toContain('This one: exit code 1 and the text held a watched phrase. ');
+      expect(told[0]).toContain(named(name));
     }
   });
 
-  test('a message an earlier build kept with the code said twice is the same finding; with two rules it comes on its own and is not lost', async () => {
+  test('a message an earlier build kept with the code said twice is the same finding; with two rules it is named and not lost', async () => {
     const alone = await twoOwed([EXIT], [{ exitCode: 1 }, { exitCode: 1 }], message =>
       message.replace('exit code 1.', 'exit code 1, exit code 1.'),
     );
@@ -162,8 +173,8 @@ describe('a lead that was away is told once', () => {
     const ruled = await twoOwed([EXIT, PHRASE], [both, both], message =>
       message.replace('exit code 1 and the', 'exit code 1, exit code 1, the'),
     );
-    expect(ruled).toHaveLength(2);
-    expect(ruled[0]).toContain('exit code 1, exit code 1, the text held a watched phrase.');
+    expect(ruled).toHaveLength(1);
+    expect(ruled[0]).toContain(named('exit code 1, the text held a watched phrase'));
   });
 
   test('a number past its limit is one finding, whatever it measured', async () => {

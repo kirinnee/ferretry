@@ -6,7 +6,8 @@
 import { isStepUpRefusal } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AsksChangedV2 } from '../../../contract/v2/index.ts';
-import { type AllBoards, type AsksClient, answerAsk, reasonOf } from './asks-api.ts';
+import type { ReadParts } from './ask-parts.tsx';
+import { type AllBoards, type AsksClient, answerAsk, readAskParts, reasonOf } from './asks-api.ts';
 import { type WaitingAsk, answerBody } from './asks-model.ts';
 import type { AgendaResponse } from '../../../contract/index.ts';
 
@@ -23,6 +24,8 @@ export interface AsksView {
   readonly refresh: (loud: boolean) => void;
   /** Send one answer (no response: the bare Done of a task that asks nothing); resolves once it landed and the list is re-read, rejects with the daemon's sentence. */
   readonly answer: (ask: WaitingAsk, response: AgendaResponse | undefined) => Promise<void>;
+  /** The parts of a question that the program asked for a ferret: what a yes lets through. */
+  readonly parts: ReadParts;
 }
 
 export function useAsks(client: AsksClient, load: (quiet: boolean) => Promise<AllBoards>): AsksView {
@@ -58,5 +61,7 @@ export function useAsks(client: AsksClient, load: (quiet: boolean) => Promise<Al
     [client, refresh],
   );
 
-  return { read, refresh, answer };
+  const parts = useCallback<ReadParts>(async ask => await readAskParts(client, ask), [client]);
+
+  return { read, refresh, answer, parts };
 }

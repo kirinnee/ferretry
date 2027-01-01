@@ -38,6 +38,9 @@ export const SYNC_MAX_PENDING_CHANGES = STREAM_CATCH_UP.maxPending;
 /** Objects one socket follows at once; one more is refused with a close, never silently dropped. */
 export const SYNC_MAX_OBJECTS = 64;
 
+/** Objects one socket remembers having told of after they are let go. Over it nothing is joined for one it does not know, so nothing is guessed. */
+export const SYNC_MAX_TOLD = 1024;
+
 /** The longest object id (bytes), kind included. */
 export const SYNC_MAX_ID_BYTES = 128;
 

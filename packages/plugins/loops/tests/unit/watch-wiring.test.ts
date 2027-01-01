@@ -18,6 +18,17 @@ const stream = (text: string) =>
     },
   });
 
+const probeChild = (text: string): ChildHandle => ({
+  pid: 1,
+  stdout: stream(text),
+  stderr: stream(''),
+  write: () => undefined,
+  kill: () => undefined,
+  exited: Promise.resolve(0),
+  pipes: [],
+  closePipes: () => undefined,
+});
+
 const spawn: SpawnPort = {
   run: async () => {
     throw new Error('not used');
@@ -25,17 +36,7 @@ const spawn: SpawnPort = {
   runBytes: async () => {
     throw new Error('not used');
   },
-  start: () =>
-    ({
-      pid: 1,
-      stdout: stream('ERROR boom'),
-      stderr: stream(''),
-      write: () => undefined,
-      kill: () => undefined,
-      exited: Promise.resolve(0),
-      pipes: [],
-      closePipes: () => undefined,
-    }) satisfies ChildHandle,
+  start: () => probeChild('ERROR boom'),
 };
 
 type Sent = { lead: string; label: unknown; message: string; sendId: string };
@@ -44,6 +45,7 @@ async function wired(
   conversation: (sent: Sent[]) => unknown,
   options: {
     decisions?: WatchDecisionApi;
+    spawn?: SpawnPort;
     watch?: Record<string, unknown>;
     board?: unknown;
     asks?: unknown;
@@ -58,7 +60,7 @@ async function wired(
   const kernel = {
     config: { file: () => undefined },
     log: { warn: (message: string, detail: unknown) => warnings.push({ message, detail }) },
-    spawn,
+    spawn: options.spawn ?? spawn,
     clock: time.clock,
     roots: { root: () => folderRoot('/w') },
     jobs: { add: (job: (typeof jobs)[number]) => jobs.push(job) },
@@ -140,6 +142,48 @@ describe('the watch wiring answers each timer question from the kernel ports', (
     await w.watches.timer.settled();
     expect(unsent(w.db)).toBe(1);
     expect(w.warnings).toEqual([]);
+  });
+
+  test('new findings wait while the last wake is queued, typing or being worked on, then reach an idle lead', async () => {
+    let queued: 'queued' | 'typing' | undefined = 'queued';
+    let state = 'idle';
+    let probe = 0;
+    const w = await wired(
+      sent => ({
+        send: async (lead: string, _from: unknown, input: { message: string; sendId: string; label: string }) => {
+          sent.push({ lead, label: input.label, message: input.message, sendId: input.sendId });
+          return ok({});
+        },
+        queue: async () => ({ messages: queued === undefined ? [] : [{ id: sent[0]?.sendId, state: queued }] }),
+      }),
+      {
+        watch: { everySec: 60, rules: [{ kind: 'changed' }] },
+        ferrets: { get: async () => ({ state }) },
+        spawn: { ...spawn, start: () => probeChild(`ERROR finding ${String(++probe)}`) },
+      },
+    );
+    await w.jobs[0]!.run();
+    await w.watches.timer.settled();
+    expect(w.sent).toHaveLength(0);
+    w.time.advance(60_000);
+    await w.jobs[0]!.run();
+    await w.watches.timer.settled();
+    expect(w.sent).toHaveLength(1);
+    for (const next of ['queued', 'typing', 'working'] as const) {
+      queued = next === 'working' ? undefined : next;
+      state = next === 'working' ? 'working' : 'idle';
+      w.time.advance(60_000);
+      await w.jobs[0]!.run();
+      await w.watches.timer.settled();
+      expect(w.sent).toHaveLength(1);
+    }
+    expect(unsent(w.db)).toBeGreaterThan(0);
+    state = 'idle';
+    w.time.advance(1);
+    await w.jobs[0]!.run();
+    await w.watches.timer.settled();
+    expect(w.sent).toHaveLength(2);
+    expect(unsent(w.db)).toBe(0);
   });
 });
 
@@ -252,10 +296,37 @@ describe('who may start a watch on a task: the ferret it wakes, or one above the
     expect(row.task).toBe('F2');
   });
 
-  test('a task of a ferret that is not below it is refused in a sentence', async () => {
+  test('a lead may start a watch that wakes a grandchild on that grandchild’s task', async () => {
+    const w = await wired(() => undefined, {
+      ferrets: { ...lineage, resolve: async () => ({ kind: 'ferret', id: 'fy-grandchild' }) },
+      board: { card: card('fy-grandchild') },
+    });
+    const row = await w.watches.service.start(asker, 'q-wake-grandchild', 'F2', {
+      spec: spec({ wake: 'fy-grandchild' }),
+    });
+    expect(row.task).toBe('F2');
+    expect(await w.watches.active()).toContain('F2');
+  });
+
+  test('a lead is refused a task that is not one of its project or of a ferret below it, in a sentence', async () => {
     const w = await wired(() => undefined, { ferrets: lineage, board: { card: card('fy-stranger') } });
     await expect(
       w.watches.service.start(asker, 'q-stranger', 'F2', { spec: spec({ wake: 'fy-lead' }) }),
-    ).rejects.toThrow('is not a task of yours');
+    ).rejects.toThrow('is not a task of your project');
+  });
+
+  test('a helper is refused a task of a ferret that is not below it, and told to ask its lead', async () => {
+    const helper = {
+      caller: { kind: 'ferret', ferret: 'fy-child' },
+      governance: { governed: true, decide: () => ({ allowed: false, refusal: 'no' }) },
+    } as never;
+    const w = await wired(() => undefined, {
+      ferrets: { ...lineage, resolve: async () => ({ kind: 'ferret', id: 'fy-child' }) },
+      board: { card: card('fy-stranger') },
+    });
+    await expect(
+      w.watches.service.start(helper, 'q-helper', 'F2', { spec: spec({ wake: 'fy-child' }) }),
+    ).rejects.toThrow('ask your lead to start a watch on it');
+    expect(await w.watches.active()).not.toContain('F2');
   });
 });

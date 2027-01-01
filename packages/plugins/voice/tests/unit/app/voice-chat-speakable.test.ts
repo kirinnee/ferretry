@@ -18,7 +18,6 @@ const said = (markdown: string, maxCharacters?: number): string[] =>
   speakableSegments(markdown, maxCharacters === undefined ? {} : { maxCharacters }).segments.map(s => s.text);
 
 const FENCE = '```';
-const FY = (body: string): string => `${FENCE}fy-render\n${body}\n${FENCE}`;
 
 describe('speakableSegments: prose', () => {
   test('reads paragraphs a sentence at a time, headings with a stop after them', () => {
@@ -90,19 +89,20 @@ describe('speakableSegments: described, not read', () => {
     ]);
   });
 
-  test('fy-render: the required alt, by kind', () => {
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
-    expect(said(FY(`type: svg\nalt: A ten by ten square, filled solid\n---\n${svg}`))).toEqual([
-      'An illustration: A ten by ten square, filled solid.',
+  test('a drawn part: its name, and its title from the fence or from its own line', () => {
+    expect(said(`${FENCE}graph title="Login flow from browser to daemon."\na -> b\n${FENCE}`)).toEqual([
+      'A graph: Login flow from browser to daemon.',
     ]);
-    expect(said(FY('type: mermaid\nalt: Login flow from browser to daemon.\n---\ngraph TD; A-->B'))).toEqual([
-      'A diagram: Login flow from browser to daemon.',
+    expect(said(`${FENCE}chart\nkind: bar\ntitle: Rain in May\n${FENCE}`)).toEqual(['A chart: Rain in May.']);
+    expect(said(`${FENCE}filetree\nshed/\n${FENCE}`)).toEqual(["A file tree. It's on screen."]);
+    expect(said(`${FENCE}interactive title="Rain"\n@script\nlet n = 1;\n${FENCE}`)).toEqual([
+      'An interactive part: Rain.',
     ]);
-    expect(said(FY('type: map\nalt: The office\n---\ncenter: [0, 0]'))[0]).toBe('A map: The office.');
   });
 
-  test('a broken fy-render block is what the screen shows it as: a code block', () => {
-    expect(said(FY('type: nonsense\nalt: x\n---\nbody'))).toEqual(["Code block, 4 lines. It's on screen."]);
+  test('a mermaid and an fy-render fence are what the screen shows them as: code', () => {
+    expect(said(`${FENCE}mermaid\ngraph TD\nA-->B\n${FENCE}`)[0]).toMatch(/^Code block, 2 lines/u);
+    expect(said(`${FENCE}fy-render\ntype: svg\nalt: x\n---\nbody\n${FENCE}`)[0]).toMatch(/^Code block, 4 lines/u);
   });
 
   test('images: the alt text, or just "an image"', () => {
@@ -162,8 +162,8 @@ describe('speakableSegments: links, references and ids', () => {
   });
 
   test('inline code: short word-like code is read, paths by file name, the rest is "a code snippet"', () => {
-    expect(said('Call `useDictation` or `snake_case_name` and `fy-render`.')).toEqual([
-      'Call use dictation or snake case name and fy render.',
+    expect(said('Call `useDictation` or `snake_case_name` and `dry-run`.')).toEqual([
+      'Call use dictation or snake case name and dry run.',
     ]);
     expect(said('Edit `packages/pwa/src/hooks/use-dictation.ts` and `package.json`.')).toEqual([
       'Edit use-dictation.ts and package dot json.',
@@ -276,7 +276,7 @@ describe('speakableSegments: golden — a real-looking reply', () => {
     '| --- | --- |',
     '| a.ts | edit |',
     '',
-    FY('type: mermaid\nalt: Browser talks to the daemon.\n---\ngraph TD; A-->B'),
+    `${FENCE}graph title="Browser talks to the daemon"\nA -> B\n${FENCE}`,
     '',
     '- Tests pass',
     '- Docs updated',
@@ -293,7 +293,7 @@ describe('speakableSegments: golden — a real-looking reply', () => {
       ['text', 'See use-dictation.ts.'],
       ['code', "Code block, 2 lines of TypeScript. It's on screen."],
       ['table', 'A table with 1 row. Columns: file, change.'],
-      ['diagram', 'A diagram: Browser talks to the daemon.'],
+      ['diagram', 'A graph: Browser talks to the daemon.'],
       ['list', 'Tests pass.'],
       ['list', 'Docs updated.'],
       ['quote', 'Quote: Ask ferret dev about task F12.'],
@@ -336,7 +336,7 @@ describe('speakableSegments: total', () => {
       '| a |\n|---|\n'.repeat(2000),
       `${'#'.repeat(10)} x`,
       '&#99999999999; &#xD800; &bogus; &amp;',
-      `${FENCE}fy-render\ntype: svg\n${FENCE}`,
+      `${FENCE}chart title="\n${FENCE}`,
       '- '.repeat(50_000),
       'x'.repeat(300_000),
     ];
@@ -600,33 +600,25 @@ describe('speakableSegments: hostile input stays cheap (review round 1, finding 
 });
 
 describe('speakableSegments: nested markdown is described where it sits (finding 2)', () => {
-  const NESTED_FY = (prefix: string): string =>
-    ['~~~fy-render', 'type: mermaid', 'alt: Login flow from browser to daemon', '---', 'graph TD; A-->B', '~~~']
-      .map(line => `${prefix}${line}`)
-      .join('\n');
+  const NESTED = (prefix: string): string =>
+    ['~~~graph title="Login flow from browser to daemon"', 'a -> b', '~~~'].map(line => `${prefix}${line}`).join('\n');
 
-  test('a fy-render block inside a quote says its alt, not its header or payload', () => {
-    const spoken = said(`> Look at this:\n>\n${NESTED_FY('> ')}`);
-    expect(spoken).toEqual(['Quote: Look at this:', 'A diagram: Login flow from browser to daemon.']);
-    expect(spoken.join(' ')).not.toMatch(/graph|type:|mermaid|---/u);
+  test('a drawn part inside a quote says its title, not its source', () => {
+    const spoken = said(`> Look at this:\n>\n${NESTED('> ')}`);
+    expect(spoken).toEqual(['Quote: Look at this:', 'A graph: Login flow from browser to daemon.']);
+    expect(spoken.join(' ')).not.toMatch(/->|title=/u);
   });
 
-  test('a fy-render block that starts a quote is described, with the quote announced first', () => {
-    expect(said(NESTED_FY('> '))).toEqual(['Quote:', 'A diagram: Login flow from browser to daemon.']);
+  test('a drawn part that starts a quote is described, with the quote announced first', () => {
+    expect(said(NESTED('> '))).toEqual(['Quote:', 'A graph: Login flow from browser to daemon.']);
   });
 
-  test('a fy-render block inside a list item says its alt', () => {
-    const body = NESTED_FY('  ');
+  test('a drawn part inside a list item says its title', () => {
+    const body = NESTED('  ');
     expect(said(`- Step one\n\n${body}\n- Step two`)).toEqual([
       'Step one.',
-      'A diagram: Login flow from browser to daemon.',
+      'A graph: Login flow from browser to daemon.',
       'Step two.',
-    ]);
-  });
-
-  test('a fy-render fence with anything after the language is an ordinary code block, as on screen', () => {
-    expect(said('```fy-render notes\ntype: mermaid\nalt: x\n---\nA-->B\n```')).toEqual([
-      "Code block, 4 lines of fy-render. It's on screen.",
     ]);
   });
 

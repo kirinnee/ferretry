@@ -12,7 +12,11 @@ import { ReferenceProofProvider } from './reference-proof.tsx';
 export function OwnText({ body }: { readonly body: string }) {
   const { source, marks } = useMemo(() => asTyped(body), [body]);
   const literal = <LiteralText body={body} />;
-  return marks ? <LetterWords className="fy-own-words" meanwhile={literal} text={source} typed={body} /> : literal;
+  return marks ? (
+    <LetterWords by="person" className="fy-own-words" meanwhile={literal} text={source} typed={body} />
+  ) : (
+    literal
+  );
 }
 
 /**

@@ -41,6 +41,25 @@ test('a cached copy is on screen before the daemon says a word, and is stale unt
   release();
 });
 
+test('an object is awaited while somebody follows it and the machine has not said what it has now', async () => {
+  const { store, transport } = await rig([
+    { id: 'ferret:a', version: v(4), value: { n: 4 }, asOf: 500, more: false, gaps: [], usedAt: 500 },
+  ]);
+  await store.start();
+  expect([store.awaited('ferret:a'), store.awaited('ferret:b')]).toEqual([false, false]);
+  const release = store.follow('ferret:a');
+  store.follow('ferret:b');
+  transport.last.open();
+  expect([store.awaited('ferret:a'), store.awaited('ferret:b')]).toEqual([true, true]);
+  transport.last.frame({ t: 'sync-idle', object: 'ferret:a', version: v(4) });
+  transport.last.frame({ t: 'sync-gone', object: 'ferret:b' });
+  expect([store.awaited('ferret:a'), store.awaited('ferret:b')]).toEqual([false, false]);
+  transport.last.drop('lost');
+  expect(store.awaited('ferret:a')).toBe(true);
+  release();
+  expect(store.awaited('ferret:a')).toBe(false);
+});
+
 test('resume by version: what is held is asked from; a new object is asked from none and a reset fills it', async () => {
   const { store, transport } = await rig();
   await store.start();

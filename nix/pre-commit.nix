@@ -279,13 +279,6 @@ pre-commit-lib.run {
       language = "system";
     };
 
-    # An `fy-render` block renders an illustration in ONE surface — an assistant's own transcript
-    # message — and is inert everywhere else in the app by a defaulted-off prop. In a durable file it
-    # is not inert, it is wrong: a diagram in a document is an ordinary fenced block in that
-    # document's own format. Runs on EVERY file and scans the whole tree, for the same reason the
-    # conflict-markers gate does — the opener reaches `main` through the file nobody was looking at.
-    # The three files that must SHOW the syntax to teach it are exempt by exact path; see
-    # scripts/validate/no-fy-render-in-docs.sh and docs/fy-render.md.
     # Test code never kills by pattern. Suites run from inside live agents' panes, and `pkill -f`
     # matches a regular expression against every command line on the machine — the live tmux server's
     # included. Teardowns kill by pid or by an exact `-S <own temp socket>` argv; see
@@ -445,16 +438,7 @@ pre-commit-lib.run {
       language = "system";
     };
 
-    a-no-fy-render-in-docs = {
-      enable = true;
-      name = "No fy-render fences in durable files";
-      entry = validator "scripts/validate/no-fy-render-in-docs.sh";
-      files = ".*";
-      pass_filenames = false;
-      language = "system";
-    };
-
-    # `docs/fy-render.md` and `docs/reference-standard.md` say where the code is; a path that was moved or deleted
+    # `docs/hypermedia.md` and `docs/reference-standard.md` say where the code is; a path that was moved or deleted
     # turns such a sentence into a trap. Every path they name must be a tracked path. Runs on EVERY file and reads the
     # whole tree, because the file whose move breaks a document is never the document. See scripts/validate/doc-paths.sh.
     a-doc-paths = {

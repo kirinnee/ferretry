@@ -68,27 +68,25 @@ const idOf = (made: Awaited<ReturnType<typeof send>>): string => {
   expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
   return (jsonBody(made) as { id: string }).id;
 };
-const said = (made: Awaited<ReturnType<typeof send>>): string => {
-  expect(made.status).toBe(400);
-  return JSON.stringify(made.body);
-};
+/** What a write says under what it did. */
+const hintOf = (made: Awaited<ReturnType<typeof send>>): string =>
+  String((jsonBody(made) as { hint?: string }).hint ?? '');
 
 describe('the other ferrets of one project', () => {
-  test('a like topic and a like item of another ferret are made with no word of theirs; a double of its own is still stopped', async () => {
+  test('a like topic and a like item of another ferret are made with no word of theirs; of its own a ferret is told', async () => {
     const kitchen = idOf(await topic('f-amber', `Garden fence posts ${SAVED}`));
     const jobs = idOf(await topic('f-birch', 'Posts for the garden fences'));
-    const first = idOf(await item('f-amber', kitchen, 'The kitchen tap is leaking'));
-    const own = idOf(await item('f-birch', jobs, 'The kitchen tap is leaking'));
+    const first = await item('f-amber', kitchen, 'The kitchen tap is leaking');
+    const own = await item('f-birch', jobs, 'The kitchen tap is leaking');
     // On the very topic of the other one neither.
-    const beside = idOf(await item('f-birch', kitchen, 'The attic window rattles'));
-    idOf(await item('f-amber', kitchen, 'The attic window rattles'));
-    const again = said(await item('f-birch', kitchen, 'Fix the leaking tap in the kitchen'));
-    expect(again).toContain(`^${own} «The kitchen tap is leaking»`);
-    expect(again).not.toContain(first);
-    const topicAgain = said(await topic('f-birch', 'Garden fence and its posts'));
-    expect(topicAgain).toContain(`#T${jobs.slice(1)} «Posts for the garden fences»`);
-    expect(topicAgain).not.toContain(`#T${kitchen.slice(1)}`);
-    expect(beside).not.toBe(own);
+    const beside = await item('f-birch', kitchen, 'The attic window rattles');
+    const theirs = await item('f-amber', kitchen, 'The attic window rattles');
+    expect(new Set([first, own, beside, theirs].map(idOf)).size).toBe(4);
+    expect([first, own, beside, theirs].map(hintOf)).toEqual(['', '', '', '']);
+    const again = await topic('f-birch', 'Garden fence and its posts');
+    expect(idOf(again)).not.toBe(jobs);
+    expect(hintOf(again)).toContain(`#T${jobs.slice(1)} «Posts for the garden fences» of yours looks like it`);
+    expect(hintOf(again)).not.toContain(`#T${kitchen.slice(1)}`);
   });
 
   test('the title of an item is masked wherever a topic lists it: the topic, its items, the page of its lead', async () => {

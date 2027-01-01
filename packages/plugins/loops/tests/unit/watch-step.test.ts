@@ -36,7 +36,6 @@ describe('settle: one finished check', () => {
     observation: quiet(clock),
     tick: at(0),
     brokenAfter: 3,
-    told: 0,
     format: pacificTime,
     ...over,
   });
@@ -69,20 +68,33 @@ describe('settle: one finished check', () => {
     const alarm = (fingerprint: string, over: object = {}) => quiet(clock, { exitCode: 1, fingerprint, ...over });
     const run = (rules: unknown[], observations: readonly (readonly [ReturnType<typeof quiet>, number])[]) => {
       let stats = emptyStats(at(0));
-      let last: string | undefined;
+      let log: { tickAt: ReturnType<typeof at>; reason: string }[] = [];
       return observations.map(([observation, minute]) => {
-        const settled = settle(input({ spec: spec({ rules }), stats, observation, tick: at(minute * 60_000), last }));
+        const settled = settle(input({ spec: spec({ rules }), stats, observation, tick: at(minute * 60_000), log }));
         stats = settled.stats;
-        last = settled.reason;
+        log = [{ tickAt: at(minute * 60_000), reason: settled.reason }, ...log];
         expect(settled.outcome === 'wake' || settled.wake === undefined).toBe(true);
         return settled.wake !== undefined;
       });
     };
     const failed = [{ kind: 'exit-nonzero' }];
     const fine = quiet(clock, { fingerprint: 'fine' });
-    // the same failure twice; another failure; a good run; the first failure again
+    // the same failure twice; the same with other words in its output; a good run; the first failure again, within the hour
     const story = [alarm('a'), alarm('a'), alarm('b'), fine, alarm('a')].map((each, i) => [each, i] as const);
-    expect(run(failed, story)).toEqual([true, false, true, false, true]);
+    expect(run(failed, story)).toEqual([true, false, false, false, false]);
+    // another exit code is another failure, and a watch for what changed compares the whole answer
+    expect(
+      run(failed, [
+        [alarm('a'), 0],
+        [alarm('a', { exitCode: 2 }), 1],
+      ]),
+    ).toEqual([true, true]);
+    expect(
+      run(
+        [{ kind: 'changed' }],
+        [fine, alarm('a'), alarm('b'), alarm('b')].map((each, i) => [each, i] as const),
+      ),
+    ).toEqual([false, true, true, false]);
     // still going on the next day: told once more, then quiet again
     expect(
       run(failed, [
@@ -100,8 +112,9 @@ describe('settle: one finished check', () => {
         [slow(831), 1],
         [slow(100), 2],
         [slow(900), 3],
+        [slow(900), 61],
       ]),
-    ).toEqual([true, false, false, true]);
+    ).toEqual([true, false, false, false, true]);
     // two limits: the second one is told although the first is still past, and the wake names both
     const two = [limit[0], { kind: 'threshold', op: 'above', limit: 900 }];
     expect(
@@ -110,8 +123,9 @@ describe('settle: one finished check', () => {
         [slow(950), 1],
         [slow(960), 2],
         [slow(820), 3],
+        [slow(820), 60],
       ]),
-    ).toEqual([true, true, false, true]);
+    ).toEqual([true, true, false, false, true]);
     expect(settle(input({ spec: spec({ rules: two }), observation: slow(950) })).wake).toContain('over 500, over 900');
     // a check that sees again what was told never reads as quiet, and says so in the Log
     const told = settle(input({ spec: spec({ rules: failed }), observation: alarm('a') }));
@@ -122,13 +136,19 @@ describe('settle: one finished check', () => {
       input({
         spec: spec({ rules: failed }),
         stats: told.stats,
-        last: told.reason,
+        log: [{ tickAt: at(0), reason: told.reason }],
         observation: alarm('a'),
         tick: at(60_000),
       }),
     );
     // while a wake is still owed nothing was told yet
-    const away = { stats: told.stats, last: told.reason, observation: alarm('a'), tick: at(60_000), owed: true };
+    const away = {
+      stats: told.stats,
+      log: [{ tickAt: at(0), reason: told.reason }],
+      observation: alarm('a'),
+      tick: at(60_000),
+      owed: true,
+    };
     expect(settle(input({ spec: spec({ rules: failed }), ...away })).wake).toBeDefined();
     expect([again.outcome, again.reason.endsWith('(already reported)')]).toEqual(['wake', true]);
   });
@@ -155,7 +175,6 @@ describe('settle: the filters’ verdicts (E13)', () => {
     observation: quiet(clock),
     tick: at(0),
     brokenAfter: 3,
-    told: 0,
     format: pacificTime,
   };
 

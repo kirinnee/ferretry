@@ -55,7 +55,15 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
    * can merge on. Never set for a text that brings somebody else's words: a file, a page, a comment, an answer. Absent: the token is a link.
    */
   readonly mergeCards?: boolean;
+  /**
+   * WHOSE WORDS THEY ARE, which decides whether an `interactive` part in them runs: a ferret's run at once, a person's never (there the part is code).
+   * Absent, nobody said: the part waits for a press. Every place that knows it says it (`every-place-draws.test.ts` holds the list).
+   */
+  readonly by?: WhoseWords;
 };
+
+/** Who wrote a text. */
+export type WhoseWords = 'ferret' | 'person';
 
 /** Nothing proved, nothing openable, no fence lent. */
 const NOTHING_LENT: ReferenceSurface = {};

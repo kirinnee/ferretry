@@ -13,6 +13,7 @@ import {
   encodeMessage,
 } from '../../contract/index.ts';
 import { registerWorker } from './register-worker.ts';
+import { servedRelay } from './served-relay.ts';
 import { workerMachine } from './worker-machine.ts';
 
 const MAIN = fileURLToPath(new URL('../../agent/main.ts', import.meta.url));
@@ -47,29 +48,8 @@ export async function realWorker(options: {
   const keys = join(root, 'worker');
   await registerWorker(machine, machine.service.mint('full', undefined, 'worker').code, keys);
 
-  type Adapted = ReturnType<typeof machine.bridge.openSocket>;
-  const server = Bun.serve<{ path: string; adapted?: Adapted }>({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: (request, bun) =>
-      bun.upgrade(request, { data: { path: new URL(request.url).pathname } })
-        ? undefined
-        : new Response('no', { status: 400 }),
-    websocket: {
-      open: ws => {
-        const adapted = machine.bridge.openSocket(`https://relay.example${ws.data.path}`);
-        ws.data.adapted = adapted;
-        adapted.onmessage = event => ws.send(new Uint8Array(event.data as ArrayBuffer));
-        adapted.onclose = event => ws.close(event.code >= 1000 && event.code < 5000 ? event.code : 1011, event.reason);
-      },
-      message: (ws, message) => {
-        const bytes = typeof message === 'string' ? new TextEncoder().encode(message) : message;
-        ws.data.adapted?.send(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
-      },
-      close: ws => ws.data.adapted?.close(),
-    },
-  });
-  cleanups.push(() => void server.stop(true));
+  const relay = servedRelay(machine);
+  cleanups.push(relay.stop);
 
   const child: ChildProcess = spawn(process.execPath, ['--preload', PRELOAD, MAIN, 'run', '--offer', 'android'], {
     env: {
@@ -78,7 +58,7 @@ export async function realWorker(options: {
       FYW_HOME: keys,
       FYW_NAME: 'build box',
       ANDROID_HOME: options.androidHome,
-      FYW_TEST_RELAY_PORT: String(server.port),
+      FYW_TEST_RELAY_PORT: String(relay.port),
       ...options.extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],

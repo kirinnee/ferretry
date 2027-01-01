@@ -4,7 +4,7 @@ import type { AnswerInput, RaiseParsed } from '../../../contract/v2/index.ts';
 import { summaryOf } from './rows.ts';
 
 /** At most this many OPEN asks per ferret (v4's `MAX_AGENDA_PER_SESSION`), enforced in the same statement as the insert. */
-export const MAX_OPEN_PER_FERRET = 20;
+export const MAX_OPEN_PER_FERRET = 200;
 /**
  * What counts toward it: an open ask that still wants something. One the owner answered that sleeps with its result on it (`topics/new-need.ts`)
  * asks nothing, so twenty results the owner has not pressed never keep their ferret from asking a real question.

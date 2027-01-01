@@ -149,6 +149,8 @@ function register({
     },
     settled: async () => await autoMoveFailures.reconcile(),
     proposed: async sessionId => await autoMoveFailures.forget(sessionId),
+    waiting: async () => await autoMoveFailures.waiting(),
+    unlist: async sessionId => await autoMoveFailures.forget(sessionId),
     lead: async request => await late.leadTeller.tell(request),
     // A ferret CUT at its limit that no login can take is one open stop of the ladder (056-stops registers after this one, so the
     // ladder is read at CALL time; absent or off it throws, and the old lead telling stands).

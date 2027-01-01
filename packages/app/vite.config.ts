@@ -1,8 +1,8 @@
 /**
  * The app's production bundle and dev server. Copied from today's PWA `vite.config.ts`, narrowed to the shell: the
- * speech workers belong to the plugin that uses them (Voice) and come with its app half. Leaflet's and the markdown
- * decoder's Trusted Types transforms (`scripts/trusted-types-plugins.ts`) and the fy-render sandbox shell and library
- * bundles (`scripts/build-fy-render-libs.ts`, run before every dev server and build) serve Conversation's blocks.
+ * speech workers belong to the plugin that uses them (Voice) and come with its app half. The markdown
+ * decoder's Trusted Types transform (`scripts/trusted-types-plugins.ts`) and the frames code runs in
+ * (`scripts/build-fy-render-libs.ts`, run before every dev server and build) serve Conversation's texts.
  *
  * `outDir`, `assetsDir` and `base` are the Pages deployment's contract: `public/_headers` gives `/assets/*` an
  * immutable year, the landing page owns `/` and the app document is `/app/`, and every chunk stays root-absolute so
@@ -21,7 +21,7 @@ import tailwindConfig from './tailwind.config.ts';
 import { getStartedPagePlugin } from './scripts/get-started-page.ts';
 import { textScalePostcss } from './scripts/text-scale-postcss.ts';
 import { prefetchViewChunks } from './scripts/prefetch-view-chunks.ts';
-import { entityDecoderTrustedTypes, leafletTrustedTypes } from './scripts/trusted-types-plugins.ts';
+import { entityDecoderTrustedTypes } from './scripts/trusted-types-plugins.ts';
 import { HOSTED_RELAY_DIRECTORY_ORIGIN } from '../plugins/connections/contract/hosted-directory.ts';
 import { durianBuild } from '../plugins/conversation/app/vite-durian.ts';
 import { durianDiffBuild } from './scripts/vite-durian-diff.ts';
@@ -90,8 +90,17 @@ const recentChangelog = readFileSync(fileURLToPath(new URL('../../Changelog.md',
  */
 const releaseTag = process.env.FY_RELEASE_TAG ?? '';
 
+/**
+ * THE PUBLIC VERSIONS, newest first, for Updates and "What's new" (`plugins/updates/app/lib/public-versions.ts`). The test build only: a
+ * release is told apart by its own number.
+ */
+const publicVersions = /^v\d+\.\d/u.test(releaseTag)
+  ? ''
+  : readFileSync(fileURLToPath(new URL('../../config/public-versions.txt', import.meta.url)), 'utf8');
+
 export default defineConfig({
   define: {
+    __FY_PUBLIC_VERSIONS__: JSON.stringify(publicVersions),
     __FY_RELEASE_TAG__: JSON.stringify(releaseTag),
     __FY_BUILD_TIME__: JSON.stringify(buildTime),
     __FY_CHANGELOG__: JSON.stringify(recentChangelog),
@@ -104,10 +113,9 @@ export default defineConfig({
     // Durian's diff viewer: a whole copy of the package for it alone, and its own sheet (scripts/vite-durian-diff.ts). BEFORE the chat's plugin, which would
     // otherwise answer for `durian-markdown/diff/view`.
     durianDiffBuild.plugin,
-    // Durian Markdown's source build, its stylesheet and one chart.js / dompurify (plugins/conversation/app/vite-durian.ts).
+    // Durian Markdown's source build, its stylesheet (plugins/conversation/app/vite-durian.ts).
     durianBuild.plugin,
     durianBuild.devWorkerUrlPlugin,
-    leafletTrustedTypes,
     entityDecoderTrustedTypes,
     {
       name: 'fy-release-version',

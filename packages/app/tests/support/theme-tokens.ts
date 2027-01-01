@@ -8,7 +8,7 @@
  * Scope, stated so nobody trusts it for more: only blocks whose whole selector is `:root` plus `data-style` / `data-palette`
  * / `data-mode` attributes count (that is every block that sets a token). At-rules (`@media`) are skipped, so this is the
  * desktop, no-preference baseline (a `@media` override is the browser matrix's to hold, U9, not this static pass).
- * `color-mix` is resolved in sRGB, as `fy-render-theme.ts` resolves it. A colour this file cannot parse is a FAILURE to
+ * `color-mix` is resolved in sRGB. A colour this file cannot parse is a FAILURE to
  * measure, never a pass: callers report it.
  */
 import { luminance, contrastRatio } from './theme-matrix.ts';

@@ -37,6 +37,7 @@ import {
   refusal,
   requestDigest,
   type Serial,
+  shownAs,
   type ToolAnswer,
   unfetched,
 } from './paid-call.ts';
@@ -65,18 +66,9 @@ async function present(
     );
   const shown =
     bytes.byteLength <= MAX_CHAT_MEDIA_BYTES
-      ? [
-          'Put these lines in your reply:',
-          paid.costLine,
-          '```fy-render',
-          'type: audio',
-          `alt: ${made.alt}`,
-          `src: media:${where}`,
-          '---',
-          '```',
-        ]
+      ? ['Put these lines in your reply:', paid.costLine, ...shownAs('audio', made.alt, where)]
       : [
-          `It is ${kib(bytes.byteLength)}, over the 1 MB the chat plays, so there is no player block. Put this line in your reply:`,
+          `It is ${kib(bytes.byteLength)}, over the 1 MB the chat plays, so there is no player. Put this line in your reply:`,
           paid.costLine,
           `The file is in your media folder as ${where}.`,
         ];

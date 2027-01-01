@@ -54,7 +54,7 @@ import type { FerretLaunchLeases } from './launch-leases.ts';
 import { type FollowedRecordChange, withFollowedConversation } from './followed-record.ts';
 import { withLaunch } from './launch-evidence.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
-import { paneEnvironment, partEnvironment, pathBehindShell } from './pane-env.ts';
+import { behindGitSettings, paneEnvironment, partEnvironment, pathBehindShell } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
 import { type BoundRemote, type MachineSeat, resumeOnMachine, startOnMachine, stopOnMachine } from '../remote/index.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
@@ -280,6 +280,8 @@ export interface FerretsPorts {
   runtimeStart?(runtime: string, harness?: string, mode?: 'auto' | 'interactive'): Promise<RuntimeStartResolution>;
   /** Why a start naming this model on this runtime is refused (the runtime does not serve it), or `undefined`. Unbound in a unit fixture. */
   modelRefusal?(runtime: string | undefined, model: string | undefined): Promise<string | undefined>;
+  /** The model this runtime starts on when a start names none, or `undefined` when it cannot say. Unbound in a unit fixture. */
+  defaultModel?(runtime: string): Promise<string | undefined>;
   /**
    * The machine's default runtime, or `undefined` when it has none (Runtimes' `runtime.start`, `defaultRuntime`). A start
    * that names no runtime, login or harness starts on it. Unbound in a unit fixture: such a start is then as it was.
@@ -781,6 +783,19 @@ const refusedBy = (decision: { readonly reason: string; readonly code?: string }
 
 /** The closed list of places a launch can throw from: what the one log line of a failed launch names. */
 type LaunchStep = 'session' | 'runner' | 'prepare' | 'runner-start' | 'pane-open' | 'history' | 'first-turn' | 'revive';
+
+/** A start as the owner is shown it before they say yes: what it would run on, and the request that runs it. */
+export interface SettledStart {
+  readonly request: StartRequest;
+  readonly runtime?: string;
+  readonly login?: string;
+  readonly model?: string;
+  readonly effort?: string;
+  /** Whether it asks before a risky step; absent when its harness can not say. */
+  readonly asksFirst?: boolean;
+  /** Nobody named the login: at the press it may be another one that serves the same model. */
+  readonly open: boolean;
+}
 
 /** The harness and login a runtime launches with, as Runtimes resolved them. */
 type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model' | 'runtime'>;
@@ -3854,6 +3869,70 @@ export class FerretsService
     );
   }
 
+  /**
+   * What a start would run on, read and not started: for a start that waits for the owner's yes. A runtime the caller named stays. Where Ferretry
+   * chooses, the model, effort and harness it chose are held in the request and the choice of the LOGIN is left open, so a press that comes when
+   * that login is full still starts the same thing on another one.
+   */
+  async settleStart(request: StartRequest): Promise<Result<SettledStart, StartFailure>> {
+    const anchor = this.ports.folder(request.folder);
+    if (!anchor.ok) return failed('folder', anchor.error);
+    const picks = await this.chooseFor(request);
+    if (!picks.ok) return picks;
+    let last: StartFailure = { code: 'refused', reason: AUTO_NO_CHOOSER };
+    for (const { request: pick } of picks.value) {
+      const mode = launchMode(pick.options?.mode);
+      const account = await this.resolveRuntime(
+        pick.runtime,
+        { harness: pick.harness, login: pick.login },
+        undefined,
+        mode,
+      );
+      if (!account.ok) {
+        last = account.error;
+        continue;
+      }
+      const runtime = account.value?.runtime ?? pick.runtime;
+      const unserved = await this.ports.modelRefusal?.(runtime, pick.options?.model);
+      if (unserved !== undefined) {
+        last = { code: 'unservable_model', reason: unserved };
+        continue;
+      }
+      // The owner reads which model it is, also where nobody named one.
+      const model =
+        pick.options?.model ??
+        account.value?.model ??
+        (runtime === undefined ? undefined : await this.ports.defaultModel?.(runtime));
+      const open = request.options?.auto === true;
+      const harness = account.value?.harness ?? pick.harness;
+      const login = account.value?.login ?? pick.login;
+      const effort = pick.options?.effort;
+      const asksFirst = this.ports
+        .harness(harness ?? defaultHarnessKey(this.ports.harnessKeys()) ?? ('' as HarnessKey))
+        ?.asksFirst?.();
+      return ok({
+        request: open
+          ? {
+              ...request,
+              ...(harness === undefined ? {} : { harness }),
+              options: {
+                ...request.options,
+                ...(model === undefined ? {} : { model }),
+                ...(effort === undefined ? {} : { effort }),
+              },
+            }
+          : request,
+        ...(pick.runtime === undefined ? {} : { runtime: pick.runtime }),
+        ...(login === undefined ? {} : { login }),
+        ...(model === undefined ? {} : { model }),
+        ...(effort === undefined ? {} : { effort }),
+        ...(asksFirst === undefined ? {} : { asksFirst }),
+        open,
+      });
+    }
+    return err(last);
+  }
+
   /** The default runtime when this start chose nothing (no runtime, login or harness), else none; a failed lookup refuses. */
   private async defaultRuntimeFor(request: StartRequest): Promise<Result<string | undefined, StartFailure>> {
     if (request.runtime !== undefined || request.login !== undefined || request.harness !== undefined)
@@ -4019,15 +4098,7 @@ export class FerretsService
       return own === undefined || own === '' ? this.ports.daemonPath?.() : own;
     });
     if (!contributed.ok) return err(contributed.error);
-    // Git applies GIT_CONFIG_PARAMETERS last, in order: a part's entries are APPENDED to the pane's own, never replacing them.
-    const priorParameters = env['GIT_CONFIG_PARAMETERS'];
-    Object.assign(env, contributed.value);
-    if (
-      priorParameters !== undefined &&
-      priorParameters !== '' &&
-      contributed.value['GIT_CONFIG_PARAMETERS'] !== undefined
-    )
-      env['GIT_CONFIG_PARAMETERS'] = `${priorParameters} ${contributed.value['GIT_CONFIG_PARAMETERS']}`;
+    Object.assign(env, behindGitSettings(env, contributed.value));
     // Mode comes from the record, after parts. Clear any part's value before applying the wrapper's auto-only switch.
     delete env['FY_SESSION_MODE'];
     Object.assign(env, sessionModeSwitch(mode));

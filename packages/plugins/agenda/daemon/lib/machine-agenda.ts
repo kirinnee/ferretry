@@ -1,9 +1,22 @@
 import type { AsksApiV2, AskFull, AskId, AskListSnapshot, AskRow } from '@ferretry/core-asks/contract/v2';
 import { AskIdSchema, RAISE_KINDS } from '@ferretry/core-asks/contract/v2';
+import { AgendaListReadSchema } from '@ferretry/core-asks/contract/list-read';
+import { z } from 'zod';
 import type { DaemonAgenda, DaemonAgendaAction, DaemonAgendaAnswer } from '../../contract/index.ts';
-import { DAEMON_AGENDA_ID } from '../../contract/index.ts';
+import { DAEMON_AGENDA_ID, DaemonAgendaSchema } from '../../contract/index.ts';
 import { readRows } from './find-pages.ts';
 import { wireItem, wireResolved } from './board-wire.ts';
+
+/**
+ * The machine's own list as its route sends it: nobody bounds how many asks the machine raises, and {@link MAX_DETAILED} of them are read, so the
+ * contract's twenty would refuse the whole list for the twenty-first.
+ */
+export const MachineListSchema = DaemonAgendaSchema.safeExtend({ items: AgendaListReadSchema.shape.items });
+/** The same list as the answer to an act of the owner's on it. */
+export const MachineAnswerSchema = z.intersection(
+  MachineListSchema,
+  z.object({ replayed: z.literal(true).optional() }),
+);
 
 export class MachineAgendaError extends Error {
   override readonly name = 'MachineAgendaError';

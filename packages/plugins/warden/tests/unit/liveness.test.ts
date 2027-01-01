@@ -307,6 +307,15 @@ describe('laying the ledger over a ferret’s state', () => {
     should(withLivenessLedger(state, undefined)).equal(state);
   });
 
+  it('should keep a still screen from being read as a turn that never ends while the judge of commands waits for its look', () => {
+    const quiet = { lastMeaningfulPaneAt: at(-40) };
+    should(withLivenessLedger({ status: 'running' }, quiet).frameQuietSince).equal(at(-40));
+    const held = withLivenessLedger({ status: 'running' }, { ...quiet, commandHeld: true });
+    should(held.frameQuietSince).be.undefined();
+    should(held.lastMeaningfulPaneAt).equal(at(-40));
+    should(held.commandHeld).be.true();
+  });
+
   it('should carry the moment the pane last showed the working indicator, the later one winning', () => {
     // Act / Assert
     should(withLivenessLedger({ status: 'running' }, { lastActiveWorkAt: at(-1) }).lastActiveWorkAt).equal(at(-1));
@@ -368,7 +377,7 @@ describe('what Terminals says a live child is', () => {
     should(atRest.ledger.subprocessKey).be.undefined();
     should(back.ledger).match({ subprocessSince: at(0), subprocessKey: key, lastRealChildAt: at(600) });
     should(late.ledger.subprocessSince).equal(at(901));
-    should(gone.realChild).be.undefined();
+    should(gone.realChildren).be.undefined();
     should(afterGone.ledger.subprocessSince).equal(at(210));
   });
 
@@ -387,7 +396,7 @@ describe('what Terminals says a live child is', () => {
     should(unread.ledger.subprocessSince).equal(at(0));
     should(soon.ledger.subprocessSince).equal(at(0));
     should(late.ledger).match({ subprocessSince: at(901), subprocessKey: key, lastRealChildAt: at(901) });
-    should(late.realChild).eql({ key, since: at(901), seenAt: at(901) });
+    should(late.realChildren).eql([{ key, since: at(901), seenAt: at(901) }]);
   });
 
   it('should end the episode when a real command becomes a footer, and when a footer becomes a real command', () => {
@@ -667,13 +676,84 @@ describe('what counts as the screen moving', () => {
 });
 
 describe('one command after another', () => {
-  it('should start a new episode when a different command is the one running', () => {
+  const looks = (steps: readonly (readonly [number, string, string?])[]): LivenessTrack =>
+    steps.reduce<LivenessTrack | undefined>(
+      (from, [second, pid, transcriptHash]) =>
+        foldLivenessSample(
+          from,
+          {
+            subprocessAlive: true,
+            subprocessKey: `pid:${pid}`,
+            ...(transcriptHash === undefined ? {} : { transcriptHash }),
+          },
+          1,
+          NOW + second * 1_000,
+        ),
+      undefined,
+    ) as LivenessTrack;
+  const every30 = (until: number, pid: (look: number) => string) =>
+    Array.from({ length: until / 30 + 1 }, (_, look) => [look * 30, pid(look)] as const);
+
+  it('should keep the clock of a command while a younger one passes by, for one look or at every second one', () => {
+    should(looks([...every30(900, () => '10'), [930, '77']]).ledger).match({
+      subprocessSince: at(0),
+      subprocessKey: 'pid:10',
+      lastRealChildAt: at(930),
+    });
+    should(looks([...every30(900, () => '10'), [930, '77'], [960, '10']]).ledger.subprocessSince).equal(at(0));
+    const flicker = looks(every30(1_200, look => (look % 2 === 0 ? '10' : String(100 + look))));
+    should(flicker.ledger).match({ subprocessSince: at(0), subprocessKey: 'pid:10' });
+  });
+
+  it('should give a command that takes the place of another its own clock: at once with a transcript that moved, else after two minutes', () => {
+    should(
+      looks([
+        [0, '10', 'a'],
+        [30, '10', 'a'],
+        [60, '11', 'b'],
+      ]).ledger,
+    ).match({
+      subprocessSince: at(60),
+      subprocessKey: 'pid:11',
+    });
+    // Two minutes after the old one was last seen it is the one in front, since it was FIRST seen.
+    const alone = [
+      [0, '10'],
+      [30, '10'],
+      [60, '11'],
+      [90, '11'],
+      [120, '11'],
+      [150, '11'],
+    ] as const;
+    should(looks(alone).ledger).match({ subprocessSince: at(0), subprocessKey: 'pid:10' });
+    should(looks([...alone, [180, '11']]).ledger).match({ subprocessSince: at(60), subprocessKey: 'pid:11' });
+  });
+
+  it('should give a command that was behind another for a while its own clock back, and none after a quarter of an hour', () => {
+    const back = (from: number, until: number) =>
+      looks([[0, '10'], ...every30(until, look => (look * 30 < from ? '11' : '10')).slice(1)]).ledger;
+    should(back(600, 600)).match({ subprocessSince: at(0), subprocessKey: 'pid:10' });
+    // Its number may be another program's by then: it counts from when it is seen again, once the other one is gone.
+    should(back(930, 1_050)).match({ subprocessSince: at(930), subprocessKey: 'pid:10' });
+  });
+
+  it('should start a new episode when a different command is the one running and the transcript moved', () => {
     // Arrange
     const first = foldLivenessSample(undefined, { subprocessAlive: true, subprocessKey: 'pid:10' }, 1, NOW);
-    const same = foldLivenessSample(first, { subprocessAlive: true, subprocessKey: 'pid:10' }, 1, NOW + 30_000);
+    const same = foldLivenessSample(
+      first,
+      { subprocessAlive: true, subprocessKey: 'pid:10', transcriptHash: 'a' },
+      1,
+      NOW + 30_000,
+    );
 
     // Act
-    const other = foldLivenessSample(same, { subprocessAlive: true, subprocessKey: 'pid:11' }, 1, NOW + 60_000);
+    const other = foldLivenessSample(
+      same,
+      { subprocessAlive: true, subprocessKey: 'pid:11', transcriptHash: 'b' },
+      1,
+      NOW + 60_000,
+    );
 
     // Assert
     should(same.ledger).match({ subprocessSince: at(0), subprocessKey: 'pid:10' });

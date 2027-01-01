@@ -607,6 +607,16 @@ export function parsePaneIdentityTable(output: string): ReadonlyMap<string, Pane
   return table;
 }
 
+/** Parse the listing of {@link drewAtArguments}. `undefined` when no row holds a time: this tmux keeps none. */
+export function parseDrewAt(output: string): ReadonlyMap<string, number> | undefined {
+  const times = new Map<string, number>();
+  for (const row of output.split('\n')) {
+    const [, pane, second] = /^(%\d+) (\d+)$/u.exec(row.trim()) ?? [];
+    if (pane !== undefined && second !== undefined) times.set(pane, Number(second));
+  }
+  return times.size === 0 ? undefined : times;
+}
+
 /** A pane's tmux id and the pid of the process it runs. */
 export interface PaneIdentity {
   readonly paneId: string;

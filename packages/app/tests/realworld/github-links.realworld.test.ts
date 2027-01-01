@@ -6,10 +6,8 @@
  * it, at the place the link names, while the chat stays; a repository that is not the project's stays a link to GitHub, and so does any press
  * with Ctrl. A link that is only an address reads as its pull request's number and title, one that somebody named keeps its name. At 390: the page is the whole screen, and its Back leads to the chat again. In an item, a topic and a task the same link is one.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Locator, Page } from 'playwright-core';
 import { scopedStyles } from '../../scripts/vite-durian-diff.ts';
@@ -22,30 +20,6 @@ const scene = visualScene({
   shots: 'GITHUB_LINKS',
 });
 const HOME = 'https://github.com/octo-fake/garden';
-/** The two files a mermaid diagram is drawn with (the hash-pinned frame and the library), made as the app's build makes them, in a folder of this run. */
-let shellFiles = '';
-beforeAll(() => {
-  shellFiles = mkdtempSync(join(tmpdir(), 'ferretry-links-shell-'));
-  const builder = resolve(import.meta.dir, '../../scripts/build-fy-render-libs.ts');
-  const script = `import { buildFyRenderShell } from ${JSON.stringify(builder)}; await buildFyRenderShell(${JSON.stringify(shellFiles)});`;
-  execFileSync(process.execPath, ['--eval', script], { env: { PATH: process.env.PATH ?? '' }, stdio: 'pipe' });
-}, 240_000);
-afterAll(() => {
-  if (shellFiles !== '') rmSync(shellFiles, { force: true, recursive: true });
-});
-const diagramShell = async (page: Page) => {
-  await page.route('**/fy-render-{sandbox.html,mermaid.js}', route =>
-    route.fulfill({
-      path: join(shellFiles, new URL(route.request().url()).pathname),
-      headers: route.request().url().endsWith('.html')
-        ? {
-            'content-security-policy': "frame-ancestors 'self'; sandbox allow-scripts",
-            'content-type': 'text/html; charset=utf-8',
-          }
-        : { 'content-type': 'text/javascript' },
-    }),
-  );
-};
 /** Durian's own stylesheet, which Vite makes and a scene lacks: laid under the page's, as in the app, so tables and code look as they do there. */
 const durianStyles = async (page: Page) => {
   const owner = resolve(import.meta.dir, '../../../plugins/conversation');
@@ -89,20 +63,15 @@ const viewerAsItIs = async (viewer: Locator, asked: readonly string[]) => {
   expect(await viewer.locator('.dh-del').first().innerText()).toContain('hand');
   expect(await viewer.locator('.dh-ins').first().innerText()).toContain('timer');
   for (const side of ['old', 'new'])
-    for (const part of ['.fx-list', '.term', '.dh-mermaid', '.stg', '.chart'])
+    for (const part of ['.fx-list', '.term', '.dh-graph', '.stg', '.chart'])
       expect(
         await viewer.locator(`.dh-cell[data-side="${side}"] ${part}`).count(),
         `${part} in the ${side} version`,
       ).toBeGreaterThan(0);
   expect(await viewer.locator('.dh-error').count(), 'a part that is not shown').toBe(0);
-  // Every diagram is drawn, by the renderer of the chat: a picture, not its source.
+  // Every diagram is drawn: a picture with its nodes, not its source.
   for (const at of [0, 1])
-    await viewer
-      .locator('.dh-mermaid')
-      .nth(at)
-      .locator('img[src^="data:image/svg"]')
-      .first()
-      .waitFor({ timeout: 40_000 });
+    await viewer.locator('.dh-graph').nth(at).locator('svg').first().waitFor({ timeout: 40_000 });
   expect(await viewer.locator('.dh-fallback, iframe[src], form, a[data-fy-reference]').count()).toBe(0);
   expect(asked.filter(url => url.includes('example.com'))).toEqual([]);
 };
@@ -333,7 +302,6 @@ describe('the text of a pull request and of an issue', () => {
           if (['warning', 'error'].includes(message.type())) told.push(message.text().slice(0, 300));
         });
         page.on('request', request => asked.push(request.url()));
-        await diagramShell(page);
         await open(page, run.goto, CHAT, scheme);
         await durianStyles(page);
         await durianDiffStyles(page);
@@ -419,7 +387,6 @@ describe('the text of a pull request and of an issue', () => {
             if (['warning', 'error'].includes(message.type())) told.push(message.text().slice(0, 300));
           });
           page.on('request', request => asked.push(request.url()));
-          await diagramShell(page);
           await page.setViewportSize({ width, height: 5_200 });
           await run.goto(`${CHAT}?file=docs/garden.dh.md&${look(scheme)}`);
           await durianStyles(page);

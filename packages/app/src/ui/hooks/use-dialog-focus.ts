@@ -31,7 +31,7 @@ import { type KeyboardEvent, type RefObject, useCallback, useEffect, useLayoutEf
  * choice. A `<details>` summary is focusable natively and carries no `tabindex`, so
  * it matched no arm here — and the trap does not merely fail to REACH such an
  * element, it actively `preventDefault()`s Tab past it while the container claims
- * `aria-modal="true"`. Measured on the `fy-render` failure fold: the focusable list
+ * `aria-modal="true"`. Measured on the fold of a drawing that failed: the focusable list
  * was [Source, Reload, Exit], the summary preceded all three in DOM order, and the
  * wrap from Exit landed on Source — so the fold was skipped in both directions and
  * the only way to open it was a pointer.
@@ -39,7 +39,7 @@ import { type KeyboardEvent, type RefObject, useCallback, useEffect, useLayoutEf
  * Every dialog in this app that contains a `<details>` had the identical hole, which
  * is why the repair belongs here and not in one component.
  *
- * NO `iframe` ENTRY, and that one IS a decision — `fy-render-sandbox.tsx` states it:
+ * NO `iframe` ENTRY, and that one IS a decision — a frame that runs code is one:
  * that frame is a separate document with nothing focusable in it, and focus resting
  * there is what stopped Escape reaching the parent. A scrollport, by contrast, needs
  * an explicit `tabIndex={0}` from its own component, because it carries no attribute

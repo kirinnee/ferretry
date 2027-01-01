@@ -1,3 +1,4 @@
 # What became of a browser-side name that left the program (scripts/validate/browser-keys.ts). One line per name, never deleted.
 # key: as in config/browser-keys.tsv. now: ONE sentence: where the choice went (the new name), or what a person loses.
 key	now
+fy-map-style	The map style chosen in Settings is gone: a map in a text is drawn by Durian Markdown, which has one look for maps and no street tiles.

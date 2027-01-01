@@ -5,6 +5,7 @@ import {
   PanePlacementGuard,
   type PaneStart,
   SECOND_LOOK_MS,
+  THIRD_LOOK_MS,
   outsideSentence,
   StrayPanes,
   runningStrays,
@@ -47,6 +48,8 @@ interface Mode {
   onCall?: (argv: readonly string[]) => void;
   /** Runs at the second look's wait: what tmux did meanwhile. */
   atSecondLook?: () => void;
+  /** Runs at the third look's wait. */
+  atThirdLook?: () => void;
   /** Runs at every wait of the wrapper's 250 ms, with how many there were. */
   atWrapperWait?: (count: number) => void;
   /** The call itself cannot be made (the program is missing): the port throws with these words. */
@@ -121,6 +124,7 @@ function world(mode: Mode = {}) {
     pause: async ms => {
       waited.push(ms);
       if (ms === SECOND_LOOK_MS) mode.atSecondLook?.();
+      if (ms === THIRD_LOOK_MS) mode.atThirdLook?.();
       if (ms === 250) {
         wrapperWaits += 1;
         mode.atWrapperWait?.(wrapperWaits);
@@ -142,7 +146,7 @@ function world(mode: Mode = {}) {
 }
 
 describe('a pane in its ferret scope', () => {
-  it('is looked at twice and left alone', async () => {
+  it('is looked at again after a second and a half and after ten more, and left alone', async () => {
     // Arrange
     const w = world();
 
@@ -152,7 +156,7 @@ describe('a pane in its ferret scope', () => {
     // Assert
     should(outcome).deepEqual({ kind: 'ours' });
     should(w.ran).deepEqual([]);
-    should(w.waited[0]).equal(SECOND_LOOK_MS);
+    should(w.waited).deepEqual([SECOND_LOOK_MS, THIRD_LOOK_MS]);
   });
 });
 
@@ -185,6 +189,31 @@ describe('a pane tmux moved out of its scope', () => {
     );
     should(w.ran[0]?.[8]).equal(agentScopeName('abc', 'fresh1'));
     should(w.cgroupOf.get(PANE)).equal(`${APP}/${SLICE}/${agentScopeName('abc', 'fresh1')}`);
+  });
+
+  it('is put back with what runs under it when tmux takes it out only after the second look', async () => {
+    // Arrange: a full computer, where the manager does what tmux asked seconds after the harness began
+    const w = world({
+      atThirdLook: () => {
+        for (const pid of [PANE, 5001]) w.cgroupOf.set(pid, TMUX);
+      },
+    });
+    w.cgroupOf.set(5001, OURS);
+    w.procs.set(5001, { ppid: PANE, start: '901' });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    const scope = agentScopeName('abc', 'fresh1');
+    should(outcome).deepEqual({ kind: 'moved', scope });
+    should([PANE, 5001].map(pid => w.cgroupOf.get(pid))).deepEqual(Array(2).fill(`${APP}/${SLICE}/${scope}`));
+  });
+
+  it('is not said when the pane ended before the third look', async () => {
+    const w = world({ atThirdLook: () => void w.cgroupOf.delete(PANE) });
+    should(await w.guard.check(w.start)).deepEqual({ kind: 'ended' });
+    should(w.ran).deepEqual([]);
   });
 
   it('moves only what descends from the pane: another process of the same old group stays where it is', async () => {

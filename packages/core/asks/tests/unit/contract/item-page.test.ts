@@ -6,6 +6,7 @@ import {
   ItemDocumentSchema,
   ItemPageBodySchema,
   ItemReplaceSchema,
+  MAX_CONTEXT,
   NOT_NEEDED,
   eitherBody,
   itemOfRead,
@@ -355,9 +356,7 @@ describe('what a ferret is refused for, in a sentence that names the field and t
     expect(problem({ overview: [] })).toContain('overview is empty: write 1 to 3 boxes');
     const line = (label: string, text = 'x') => ({ label, text });
     expect(problem({ overview: [line('A'), line('B'), line('C'), line('D')] })).toContain('at most 3 boxes');
-    expect(problem({ overview: [line('Now'), line('now')] })).toContain('its own label');
     expect(problem({ overview: ['You wanted: a gate'] })).toContain('a box of overview is {label, text}');
-    expect(problem({ overview: [line('Context', '> make it nice')] })).toContain('stand in its `more`');
     expect(problem({ overview: [{ ...line('Context'), more: 'make it nice' }] })).toBe('ACCEPTED');
     expect(problem({ overview: [line('A'.repeat(24), 'x'.repeat(240))] })).toBe('ACCEPTED');
     expect(problem({ overview: [line('A'.repeat(25))] })).not.toBe('ACCEPTED');
@@ -365,20 +364,9 @@ describe('what a ferret is refused for, in a sentence that names the field and t
     expect(problem({ overview: [{ ...line('A'), more: 'x'.repeat(1_001) }] })).not.toBe('ACCEPTED');
     expect(problem({ now: undefined })).toContain('now is missing: write what it is');
     expect(problem({ now: ' ' })).toContain('now is empty: write what it is');
-    expect(problem({ now: 'x'.repeat(2_401) })).toContain('now is over 2400 characters: put the rest in a tab');
-  });
-  test('the parts of before are named with the place their words go to, each file once', () => {
-    for (const [name, word] of Object.entries({
-      about: 'a',
-      where: 'b',
-      need: 'c',
-      context: 'd',
-      basis: 'e',
-      idea: true,
-    })) {
-      expect(problem({ [name]: word })).toContain(`${name} is gone: an item has \`overview\` and \`now\` instead`);
-    }
-    expect(problem({ about: 'a', need: 'c' })).toContain('about, need are gone');
+    expect(problem({ now: 'x'.repeat(MAX_CONTEXT + 1) })).toContain(
+      `now is over ${String(MAX_CONTEXT)} characters: put the rest in a tab`,
+    );
   });
   test('tabs are said or left out in a word', () => {
     expect(problem({ tabs: undefined })).toContain('tabs is missing');
@@ -404,15 +392,6 @@ describe('what a ferret is refused for, in a sentence that names the field and t
         ],
       }),
     ).toContain('belong to a todo');
-    expect(
-      problem({
-        type: 'todo',
-        steps: [
-          { id: 'a', text: 'Same' },
-          { id: 'b', text: 'Same' },
-        ],
-      }),
-    ).toContain('step texts must be unique');
     expect(problem({ type: 'long-form', sections: [{ id: 'a', title: 'A', body: 'x' }] })).toContain(
       'at least one section with a field',
     );

@@ -1,7 +1,6 @@
 /**
- * The two Trusted Types fixes the bundle carries for Conversation's blocks (Leaflet's load-time markup write, the
- * Markdown entity decoder's browser build) and the audit of the chart libraries. Copied from today's PWA
- * `build-contract.test.ts`; the plugins live in `scripts/trusted-types-plugins.ts` and are registered in `vite.config.ts`.
+ * The Trusted Types fix the bundle carries for the texts it draws: the Markdown entity decoder's browser build. The plugin lives in
+ * `scripts/trusted-types-plugins.ts` and is registered in `vite.config.ts`.
  */
 
 import { describe, expect, it } from 'bun:test';
@@ -10,53 +9,12 @@ import {
   ENTITY_DECODER,
   entityDecoderTrustedTypes,
   entityDecoderWithoutDom,
-  leafletTrustedTypes,
 } from '../../scripts/trusted-types-plugins.ts';
 import { loadViteConfig } from '../support/vite-config.ts';
-
-/** Leaflet and the chart libraries are Conversation's dependencies, so they resolve from its folder. */
-const CONVERSATION = join(import.meta.dir, '../../../plugins/conversation');
 
 // The build config, loaded with the two stamp scripts it runs answered by the test (tests/support/vite-config.ts): a unit
 // test starts no process. What the cases below read is the plugin list, which is the same whatever the stamps say.
 const viteConfig = await loadViteConfig();
-
-it('registers both plugins in the bundle', () => {
-  expect(viteConfig.plugins).toContain(leafletTrustedTypes);
-  expect(viteConfig.plugins).toContain(entityDecoderTrustedTypes);
-});
-
-/**
- * Leaflet writes `div.innerHTML = '<svg/>'` while it loads, to learn whether the browser has inline SVG. Under
- * `require-trusted-types-for 'script'` that is a thrown TypeError at import, which would take every map down.
- * The plugin removes the write at build time; these cases pin that it still finds it, and that a Leaflet
- * which changes shape stops the build rather than shipping unaudited.
- */
-describe('the Leaflet Trusted Types transform', () => {
-  const leaflet = '/repo/node_modules/leaflet/dist/leaflet-src.js';
-  const feature =
-    "var inlineSvg = !!svg$1 && (function () { var div = document.createElement('div'); div.innerHTML = '<svg/>'; return (div.firstChild && div.firstChild.namespaceURI) === 'http://www.w3.org/2000/svg'; })();";
-
-  it('removes the load-time markup write from the real Leaflet source', async () => {
-    const source = await Bun.file(Bun.resolveSync('leaflet/dist/leaflet-src.js', CONVERSATION)).text();
-    const out = leafletTrustedTypes.transform(source, leaflet);
-    expect(out).toBeString();
-    expect(out).not.toContain("innerHTML = '<svg/>'");
-    expect(out).toContain('var inlineSvg = !!svg$1;');
-  });
-
-  it('rewrites the ESM build too and ignores a query string', () => {
-    expect(leafletTrustedTypes.transform(feature, '/x/leaflet/dist/leaflet-src.esm.js?v=1')).not.toContain('<svg/>');
-  });
-
-  it('leaves every other module alone', () => {
-    expect(leafletTrustedTypes.transform(feature, '/repo/src/other.js')).toBeUndefined();
-  });
-
-  it('refuses to build when Leaflet no longer has the write it expects', () => {
-    expect(() => leafletTrustedTypes.transform('var nothing;', leaflet)).toThrow(/re-audit/u);
-  });
-});
 
 /**
  * Every markdown body decodes `&amp;`-style references through `decode-named-character-reference`, whose
@@ -114,29 +72,5 @@ describe('the markdown entity decoder', () => {
     };
     expect(decodeNamedCharacterReference('amp')).toBe('&');
     expect(decodeNamedCharacterReference('F142')).toBe(false);
-  });
-});
-
-/**
- * A `chart` is drawn IN THE PAGE (`fy-render-chart-engine.ts`), which is only sound while the three
- * libraries it bundles never write markup, never compile a string into code and never reach the network:
- * the page refuses a string at a script sink (`require-trusted-types-for 'script'`, no default policy),
- * so a library that started doing any of it would either throw at import or — worse — need a policy
- * widened to load. An upgrade that adds one fails here and must be re-audited before it ships.
- */
-describe('the chart libraries', () => {
-  const file = (specifier: string, from = CONVERSATION): string => Bun.resolveSync(specifier, from);
-  const chartJs = file('chart.js');
-  const zoom = file('chartjs-plugin-zoom');
-  const sources = [chartJs, join(dirname(chartJs), 'chunks/index.js'), zoom, file('hammerjs', dirname(zoom))];
-  const SINKS =
-    /\.innerHTML\s*=|\.outerHTML\s*=|insertAdjacentHTML|document\.write|new Function\(|\beval\(|\bfetch\(|XMLHttpRequest|importScripts/u;
-
-  it('write no markup, compile no string and open no request', async () => {
-    for (const path of sources) {
-      const source = await Bun.file(path).text();
-      expect(source.length).toBeGreaterThan(0);
-      expect({ path, sink: SINKS.exec(source)?.[0] ?? null }).toEqual({ path, sink: null });
-    }
   });
 });

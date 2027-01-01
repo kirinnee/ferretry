@@ -73,13 +73,13 @@ describe('the checks of a pull request, read through Pulls', () => {
     expect((await read(rig({ setting: 'unknown' }), true)).ok).toBe(false);
   });
 
-  test('what can never be read is refused at the start with a sentence: not a target, no project, another repository; a repository that only could not be read right now is not refused', async () => {
+  test('what can never be read is refused at the start with a sentence: not a target, no project, a repository of another project; one that only could not be read right now is not refused', async () => {
     const refusal = (r: ReturnType<typeof rig>, target = 'acme/oak#12') => r.reader.refusal?.(target, LEAD);
     expect(await refusal(rig(), 'oak')).toContain('owner/repo#12');
     expect(await refusal(rig({ project: 'unfiled' }))).toContain('no project');
     expect(
       await refusal(rig({ runs: { kind: 'unknown', why: 'that project, repository or account cannot be resolved' } })),
-    ).toContain('only the project');
+    ).toContain("acme/oak is not one of this ferret's project, or no GitHub account is linked to it");
     expect(await refusal(rig({ runs: { kind: 'unknown', why: 'the read did not answer' } }))).toBeUndefined();
     expect(await refusal(rig())).toBeUndefined();
   });
@@ -117,11 +117,5 @@ describe('the checks of a pull request, read through Pulls', () => {
 
   test('a Board that cannot say which project the lead is on reads nothing', async () => {
     expect((await read(rig({ throwsBoard: true }))).ok).toBe(false);
-  });
-
-  test('own: only when the whole read answers', async () => {
-    expect(await rig().reader.own?.('acme/oak#12', LEAD)).toBe(true);
-    expect(await rig({ runs: { kind: 'unknown', why: 'x' } }).reader.own?.('acme/oak#12', LEAD)).toBe(false);
-    expect(await rig({ setting: 'ask' }).reader.own?.('acme/oak#12', LEAD)).toBe(false);
   });
 });

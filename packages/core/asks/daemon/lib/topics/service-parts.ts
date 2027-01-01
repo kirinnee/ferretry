@@ -106,10 +106,10 @@ export interface CreateOptions {
   readonly wake?: number | undefined;
   readonly raiseKey?: string | undefined;
   readonly near?: {
+    /** It came with `--new`: nothing is compared. */
+    readonly isNew: boolean;
     readonly reason: string | undefined;
     readonly sentence: () => Promise<string | undefined>;
-    /** What else is compared with it besides the writer's own items: the topic an agenda is on. Creates on it go one at a time. */
-    readonly scope?: string;
   };
   /** The caller already holds this ferret's create queue (an item with a new topic compares and writes both inside it): do not queue again. */
   readonly queued?: boolean;

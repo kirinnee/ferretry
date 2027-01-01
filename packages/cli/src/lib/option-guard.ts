@@ -63,6 +63,7 @@ const SELF_VALIDATING: ReadonlyMap<string, ReadonlySet<string>> = new Map([
       'request end <id>',
       'agenda rule add <words...>', // the owner's rules: each reads by name, so the shell refuses an unknown option for it
       'agenda rule replace <id> <words...>',
+      'agenda rule on <item>',
       'agenda rule drop <id>',
       'agenda rules',
     ]),

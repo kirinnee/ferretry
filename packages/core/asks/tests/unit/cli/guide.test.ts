@@ -90,9 +90,7 @@ describe('the guide to pages: tabs, links and what a page draws', () => {
       expect(WRITING_GUIDE).toContain(drawn);
     expect(WRITING_GUIDE).toContain('A page draws every part of Durian Markdown, as the chat does');
     expect(WRITING_GUIDE).not.toContain('mermaid');
-    expect(WRITING_GUIDE).toContain(
-      'It does not draw an `fy-render` block, raw HTML or a picture from the web: they show as plain text.',
-    );
+    expect(WRITING_GUIDE).toContain('Raw HTML and a picture from the web are not drawn: they show as plain text.');
   });
 });
 

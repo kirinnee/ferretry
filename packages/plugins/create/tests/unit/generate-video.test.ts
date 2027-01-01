@@ -484,10 +484,8 @@ describe('generation_status: checking is free; the clip is fetched once it is ma
     ]);
     expect(answer.text).toContain('Put these lines in your reply:');
     expect(answer.text).toContain('kling, 5 s · $0.35 · $0.35 of $5.00 today');
-    expect(answer.text).toContain(
-      '```fy-render\ntype: video\nalt: a fox runs through snow\nsrc: media:create-video-kling-',
-    );
-    expect(answer.text).toContain('\n---\n```');
+    expect(answer.text).toContain('```video src="media:create-video-kling-');
+    expect(answer.text).toContain(' title="a fox runs through snow"\n```');
     // the one reservation made at submit is the only spend
     expect(net(w)).toBe(350_000);
     expect(ledgerLines(w)).toHaveLength(1);
@@ -604,7 +602,7 @@ describe('generation_status: checking is free; the clip is fetched once it is ma
     expect(answer.text).toContain('nothing more was spent');
     w.fake.queued.get('req-1')!.statusDrops = false;
     w.fake.finish('req-1');
-    expect((await status(w, job)).text).toContain('type: video');
+    expect((await status(w, job)).text).toContain('```video src="media:');
     expect(net(w)).toBe(350_000);
   });
 });
@@ -691,7 +689,7 @@ describe('a job fal fails is refunded only when fal bills nothing', () => {
       w.fake.queued.get('req-1')!.result = 'ok';
       const done = await status(w, job);
       expect(done.isError).toBeUndefined();
-      expect(done.text).toContain('type: video');
+      expect(done.text).toContain('```video src="media:');
       expect(w.delivered).toHaveLength(1);
       expect(net(w)).toBe(350_000);
       expect(jobLines(w).at(-1)).toMatchObject({ kind: 'finished', outcome: 'delivered' });
@@ -815,7 +813,7 @@ describe('a job fal fails is refunded only when fal bills nothing', () => {
     expect(down.text).toContain('Nothing more is charged');
     expect(jobLines(w).filter(line => line.kind === 'finished')).toHaveLength(0);
     w.fake.cdn = 'ok';
-    expect((await status(w, job)).text).toContain('type: video');
+    expect((await status(w, job)).text).toContain('```video src="media:');
     expect(net(w)).toBe(350_000);
     expect(ledgerLines(w)).toHaveLength(1);
   });
@@ -876,7 +874,7 @@ describe('a daemon restart loses no job and charges nothing twice', () => {
     fake.queued.set('req-1', { endpoint: KLING, status: 'COMPLETED', result: 'ok', statusDrops: false });
     const after = await world({ carried, fake });
     const answer = await status(after, job);
-    expect(answer.text).toContain('type: video');
+    expect(answer.text).toContain('```video src="media:');
     expect(answer.text).toContain('$0.35');
     expect(after.fake.to('queue.fal.run', 'POST')).toHaveLength(0);
     expect(ledgerLines(after)).toHaveLength(1);

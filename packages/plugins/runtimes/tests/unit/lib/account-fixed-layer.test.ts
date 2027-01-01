@@ -721,7 +721,7 @@ describe('hypermedia teaching', () => {
       should(teaching).containEql(part);
     // The app still shows an animation, tabs and an accordion as code (held-fence-parse.ts), so none is taught.
     for (const held of ['animation', ':::tabs', ':::accordion']) should(teaching).not.containEql(held);
-    // The `codewalk` is held as code, and mermaid is no part of Durian Markdown: neither is taught.
+    // The `codewalk` is taught by `fy render guide` alone, and mermaid is no part of Durian Markdown.
     should(teaching).not.containEql('codewalk');
     should(teaching).not.containEql('mermaid');
     // A picture and a chart are Durian's own, and what moves by the reader's hand is a chart with controls.
@@ -745,10 +745,9 @@ describe('hypermedia teaching', () => {
     should(teaching).containEql(
       'Explainers are ADHD-friendly: answer first, one idea per line, plain words, bold only the key point, an example per point.',
     );
-    // fy-render draws in the chat alone (docs/fy-render.md "Where a block renders"), so the teaching promises no other place, and names
-    // only what no part of Durian Markdown does.
+    // Every page draws the same parts (docs/hypermedia.md), so the teaching names no place, and a script only for what no part does.
     should(teaching).containEql(
-      'Chat only, code elsewhere: a fence named exactly fy-render (`type: html|task|board`, `alt: <one line>`, `---`, payload) for your own script or live tasks.',
+      'A script of your own, for what no part does: ```interactive with `@html`, `@css`, `@script`.',
     );
     should(teaching).not.containEql('agenda tabs');
     should(teaching).not.containEql('Renders in chat, agenda');
@@ -793,6 +792,7 @@ describe('Pack mode teaching', () => {
       '`zz status --subtree` instead of asking them',
       'Delegate screenshot review to a sub-ferret and keep only its verdict.',
       '`zz stop children',
+      'If interactive, ask the owner: `zz new --top-level --why',
     ])
       should(teaching).containEql(step);
     for (const code of [

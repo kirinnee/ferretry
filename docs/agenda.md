@@ -570,7 +570,7 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
   1. **"Where we are now" — the main tab**, always first and open by default; its name is fixed and it is never
      renamed, moved or removed. It holds, in this order: the ferret's **answer to the owner's question**
      (`questionAnswer`), **decided so far** (`decided`), **still open** (`stillOpen`), then **`whereWeAre`** — full
-     Markdown (an `fy-render` block stays code on the agenda), as long and as rich as it needs to be (200,000), no longer a short status. In an item's
+     Markdown with every part a chat draws, as long and as rich as it needs to be (200,000), no longer a short status. In an item's
      file it is `now`.
   2. **"The full picture"** (a review's **"Reasoning"**) — `body`: the report, explainer or plan.
      It is unchanged: the gate's How to test, a notice's task and older apps all keep reading `body`. A notice draws
@@ -597,18 +597,9 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
   - **The conversation is only the log.** The ferret answers there briefly and points at the tabs; it never retypes
     a tab into the conversation.
   - **Explainer mode by default, in hypermedia — the parts the agenda draws.** The agenda draws an ask's words with the one
-    Work prose view (`WorkProse`, [hypermedia.md](hypermedia.md#work-text)). The agenda reads a tab as Durian
-    hypermedia with **no `fy-render` door** (the surface table in
-    [fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)): a `fy-render` block written in a tab stays
-    a code fence, so a chart, a picture, an interactive `html` page, a `task` or a `board` block does **not** draw
-    there — it draws only in a chat message. A ` ```mermaid ` part has no door to draw through either and shows its
-    source as code. What draws in a tab is Markdown and, once the agenda reads with Durian hypermedia on that machine,
-    Durian's own parts that need no door (a `terminal`, tabs, an accordion) and a proved `&F12` reference; until then it
-    is the shell's plain Markdown. A reader who needs an illustration gets it in the conversation, and the tab points at
-    it. **Plain Markdown draws no fold** — raw HTML in prose stays inert — and a fold written in `fy-render` `html` is
-    code in a tab, so use Durian's accordion part where Durian reads the tab.
-    **GAP:** a fold written as a plain Markdown block (for example a fenced or directive fold block) is not built; it would
-    take a remark plugin that turns that block into a `<details>` the agenda segment renders, with its own tests.
+    Work prose view (`WorkProse`, [hypermedia.md](hypermedia.md#work-text)). A tab draws every
+    part a chat message draws: a chart, a picture, a graph, an interactive part, tabs, an accordion, a file of the ferret that
+    wrote it, and a proved `&F12` reference. Raw HTML in prose stays the text it is; a fold is the accordion part.
   - `fy agenda guide` shows a good item; the Agenda-mode prompt says the rule in short.
 - **`detail`** is the context explained from zero, for a reader new to the topic; the app draws it
   folded away.
@@ -882,7 +873,8 @@ The owner can put an open item away ("we are waiting for approval"): **for** a w
 4 hours, tomorrow 9:00 in their own time zone, or a time they pick. In the app it is **Snooze** in the open item's ⋯ menu, and the
 clock in a to-test item's head (never a button in the answer row), and on a phone the Inbox swipe-down compass offers the same four choices (one
 list, `snoozePicks`, for both; Custom… asks for the time on a sheet); on the command line `fy agenda snooze <id> --for 4h | --until 17:00`, and
-`fy agenda unsnooze <id>` brings it back now.
+`fy agenda unsnooze <id>` brings it back now (outside a ferret's own terminal both take `--session <ferret>`, as `done` and `dismiss` do).
+Both are the owner's alone, and set the same time a Later in the app sets.
 Every time the app shows (until when an item sleeps, its history, an answer) is on the reader's own clock with the zone named, the same clock a
 Later is picked on (`viewer-time.ts` in the app). The page of an item that sleeps has **Bring back now**, as the menu of its row does.
 
@@ -1016,7 +1008,7 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
       picked it up." in place of "no ferret is assigned".
     - There is no sentence under the notice telling the owner what the buttons do; the buttons say it.
   - `warden:input-stuck` — one item naming every ferret idle with a message of Ferretry's own typed in its box and
-    never submitted, after the Warden's Enter did not submit it (the `input_stuck` flag,
+    never submitted, after the Warden's Enter did not submit it (the Warden's own "are you still there?" counts only once the ferret sits at its prompt; the `input_stuck` flag,
     [message-delivery.md](message-delivery.md#b144-a-ferret-idle-behind-its-own-unsent-message)). A ferret leaves it
     once it takes a turn again; the item resolves when the list is empty.
   - `warden:inbox-stuck` — one item naming every ferret whose messages wait in Ferretry's own queue far past due,
@@ -1213,11 +1205,14 @@ A ferret writes an agenda item as one file and the daemon keeps it twice: the **
 document) that remembers what the plain version cannot: the type, the parts left out, the step ids, the tabs that are references, and his
 ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one pure function that projects an item to the plain version.
 
-- **The file.** `type:` (`todo`, `choice`, `form`, `long-form`, `got-it`), `topic: T12` or `newTopic: "<title>"`, `title`, `overview` (up
-  to three boxes `{label, text, more}`: a label up to 24 characters, a text up to 240 in whole sentences of the ferret's own, and `more` for a person's own words, up to 1,000, seen after a press; left out, the page makes the boxes from `now`), `now` (the first tab, up to 2,400 characters; its last paragraph says what they do, and an item
-  that asks has at least two), `tabs` (or the word `not-needed`), the parts its type owns (`options`, `steps` of 1 to 12, `fields`, `sections`) and `after`. Every other part is
-  said every time. The parts of before (`about`, `context`, `where`, `need`, `basis`, `around`, `idea`) are refused with one sentence that says where their words go now. The
+- **The file.** `type:` (`todo`, `choice`, `form`, `long-form`, `got-it`), `topic: T12` or `newTopic: "<title>"` (or neither: it stands on no topic), `title`, `overview` (up
+  to three boxes `{label, text, more}`: a label up to 24 characters, a text up to 240 in whole sentences of the ferret's own, and `more` for a person's own words, up to 1,000, seen after a press; left out, the page makes the boxes from `now`), `now` (the first tab, about 80 words; its last paragraph says what they do), `tabs` (left out or `not-needed`: none),
+  the parts its type owns (`options` of 2 to 12, `steps` of 1 to 12, `fields`, `sections`) and `after`. The
   plain version stays what an older build reads: `premise` is the text of the first line, `whereWeAre` is `now`; `page.overview` holds the lines.
+- **A file a little out of shape is put in shape, never sent back** (`tidyItem`, `packages/core/asks/contract/v2/item-tidy.ts`, asked by the command and the daemon). A box that does not fit
+  (a fourth one, a long one, a quote, a name used twice) stands whole in `now` before its last paragraph; the parts of before (`about`, `context`, `where`, `need`, `basis`, `around`, `idea`) are read
+  into `now`; two equal steps get a number; a long form whose sections are only pages (`id`, `title`, `body`) is a Got it with its sections as tabs; a pick on anything but a choice stands in `now`. No word
+  is lost, and the answer of the write says what was done: only what is text is moved (a list or a number is written out), and anything else stays where it was, so the check names it. A choice without `recommended` or `why` shows its options and no "My pick".
 - **Tabs** are one of four: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, a Request that waits for him
   `{id, from-request: A12}`, or something of a task
   `{id, from-work: discovery|design|spec|plans|result|cards, task: F12}`. The last three are references: the words stay on the topic or the board and go stale nowhere; the
@@ -1288,7 +1283,7 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   "Open topic" ([topics.md](topics.md)).
 - **Routes.** `POST /v1/agendas {item, newItem?}` and `PUT /v1/agendas/:id {item, etag, stillTrue?}` beside today's body: both together are
   refused, and an item that carries request fields stays on today's body. `newTopic` makes the topic and the item in one request; a repeat
-  after a crash finds its own topic, and a NEW request (the CLI makes one each run) is refused with the half-made topic named (`topic: A..`).
+  after a crash finds its own topic, and a NEW request (the CLI makes one each run) finds it by its name: a `newTopic` that has the name of an open topic of this ferret is that topic.
 - **Verbs.** `fy agenda add --file f` and `fy agenda put <id> --file f` take a file with `type:`; a file without it is today's document (`put`
   keeps working for every item without a page; `add` without `type` is told what a file needs). `fy agenda show <id> --yaml` prints today's
   document and, for an item with a page, the item file with his ticks as a comment. A `fy` talking to a daemon from before the page says
@@ -1327,14 +1322,11 @@ To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yam
 - **The etag is the read-before-write token** (`A<id>.v<version>`; the version moves on every change). A put against an item
   that moved since you read it is refused as _stale_, nothing is written: show it again, edit again, put again. A put that carries an
   `answer:` is checked against the etag first, so an old file cannot answer a question asked since.
-- **Whole writes only (a ferret's own put).** Compared: `why`, `context`, `recommendation`, `options` (as one), `fields` (as one) and each tab
-  by name; not the title, links or `after`. A field word for word what it was must be named (`stillTrue:` in the file, `--still-true premise,context` on the
-  command): an unnamed, unchanged field is refused with the names; naming a field that did change, or `all`, is refused. An
-  **empty** field is never "unchanged": it is never refused and never needs naming. A put that changes nothing and names nothing is a no-op. The owner's put, a
-  plugin's and the machine's are not checked.
+- **What a ferret left as it was is told after the write.** Compared: `why`, `context`, `recommendation`, `options` (as one), `fields` (as one) and each tab
+  by name; not the title, links or `after`. The write goes through, and its answer names the parts that are word for word as before in one line (`Left as before: overview. If that is not true any
+more, write it again.`). `--still-true overview,now` (or `stillTrue:` in the file) says so beforehand, and a part named there is not told. Nothing is told when nothing changed.
 - **His question gets its answer in the same write.** `answer: <text>` in the file is stored as the ferret's message with the
-  rewrite, and the turn is the owner's again (waiting moves back to him). With nothing rewritten, it is accepted only when every compared
-  field is named as still true; then it writes the message and moves the version, no new version row.
+  rewrite, and the turn is the owner's again (waiting moves back to him). With nothing rewritten it writes the message and moves the version, no new version row.
 - **A no-op is not a version.** A file that says what the item already says writes nothing, adds no history row and prints
   `no change`. A real change adds one version row, read back by `history` and the app like any other change. Each version row also records the item's kind and fields, so the Log
   draws an old version as the question it was.
@@ -1345,31 +1337,32 @@ To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yam
   a single long paragraph) warn on a put the same way; they never block it.
 - **Tabs are edited in the document:** add, remove, reorder or rename one by editing the `tabs` list; the list written is the list kept.
 - **Retry is safe:** a put is applied once per request id.
-- **`topic agenda new` and `topic agenda put`** (also run as `agenda doc new` and `agenda doc put`, their home under `fy agenda`: both names are Agenda’s; `fy agenda doc` is the one that is left when Topics is off and `fy topic` is gone) carry the same two checks for an agenda object (near on `new`, `--still-true` on `put`, for premise, context and whereWeAre).
+- **`topic agenda new` and `topic agenda put`** (also run as `agenda doc new` and `agenda doc put`, their home under `fy agenda`: both names are Agenda’s; `fy agenda doc` is the one that is left when Topics is off and `fy topic` is gone) do the same for an agenda object.
 - **Merge** is two steps, no verb: `fy agenda done <from> --reason "merged into ^A<to>"` closes the duplicate (the reason shows in its
   history and it reads as withdrawn), then `put` the target with what the duplicate held.
 - **Splitting** a topic is `add` for the new item and `put` for the old one.
 - **The owner's chat words** go on the item verbatim in a tab named `Conversation` the same way.
 
-### Near items are refused
+### The same question twice
 
 **Your agenda is yours: a ferret looks only for doubles of its own.** Two ferrets that ask the same thing are two items and two answers, each to its ferret: they have
 different work and a different view, and the owner may talk to one of them without the other. So no item or topic of another ferret is ever compared, named or listed when a
-ferret opens one.
+ferret opens one. A ferret may have 200 open items; all of them are compared, and one more is refused until one is answered or closed.
 
-A ferret's `add` (a question or an update: a choice, a yes/no, a form, a reply) that repeats one of its own open items is refused with the command that rewrites it:
-`fy agenda put A12 --file f`. A different question passes with `--new --reason "<why>"`; the reason is the item's first message, written with it, and part of the request.
-`topic new` is checked the same way against the ferret's own open topics; an item file and `topic agenda new` against its own open ones, whatever topic they stand on. A saved
+A ferret that asks or tells (a Got it) what it has open already, **word for word**, said it once: the new one is joined into the older one in the same call (`daemon/lib/topics/twin.ts`), it stands whole on a tab
+there, and the answer says which one it is and how to take it back. Word for word is **all a person reads and can press**: title, boxes, text, tabs, steps, sections, fields, the answers with their details, what
+follows, the links and the topic. Only the ferret's pick and its reason may differ, and then the answer says that the owner still reads the old pick, and how to change it; the same for a question asked again in more haste, which stays as urgent as it was. A Request (an end, a default, a yes that carries something out) is always its own. One yes never stands for two things, so what differs in one word is another question. A Got it they pressed is over: the same words again are a new one, never refused. A topic with the name of its own open topic is that topic. What only **looks alike** is made, and the answer names the ferret's own other
+one. `--new` (with `--reason "<why>"` when it wants to say why: the reason is the item's first message) says beforehand that it is another one: nothing is compared. A saved
 secret in the title of any item a topic lists is masked (`fy topic show`, `fy topic items`, `fy agenda all`), whoever reads.
 
 **What it asks already is shown once.** The same wish in other words is found by no rule, so a ferret that made an item reads under it which of its OWN questions still wait for the
 owner (at most 5, the likeliest first, and how many more), with the one command that joins two of them. The item stands. Nothing is said when it has no other question open, when
-the item only tells, or when `--new --reason` said already why it is another one (`daemon/lib/topics/own-open.ts`).
+the item only tells, or when `--new` said already that it is another one (`daemon/lib/topics/own-open.ts`).
+A Got it that looks like one of its own that the owner has not pressed yet is made too, and its ferret reads one line that names that one, the likeliest: if it tells the same, its words go there and the new one is dismissed.
 
-Notices, approvals, inputs, tasks,
-reviews, a plugin's or the machine's raise and the owner are never compared. A near-looking pair is two titles that share most of their meaningful words (0.6; 0.3 on one task, or one title's words inside the other's);
-two titles that differ in exactly one meaningful word on each side are allowed unless on the same task. **Known miss:** "Allow network access" and "Allow disk access" on one task are refused; pass `--new --reason`. The check runs after a replay of the same request id and one
-ferret's raises (and one task's, and one topic's) go one at a time, so a lost response is replayed and two at once cannot both pass.
+Raises of the other kinds (a plain notice, an approval, an input, a task,
+a review), a plugin's or the machine's raise and the owner are never compared; a Got it written as an item is, as said above. The check runs after a replay of the same request id and one
+ferret's raises go one at a time, so a lost response is replayed and two at once cannot both pass.
 
 **An item on another ferret's topic.** A lead ferret may put its OWN item on a topic of another ferret (`topic: T5`) when it chooses to, as long as the topic is open and a
 ferret of the same project made it; nothing tells it to. **Which project a ferret works in has one answer**, for this and for whose topics a lead tidies: the project its record names, else the one the Board finds for the folder in its record. A helper answers its root lead's project, and only when its own is the same, because the lead chooses its folder. Outside every project, with the Board off, or when it cannot be read, a ferret is in no project and shares none. The topic's text stays its lead's, a plugin's topic takes nobody's item, and neither a sub-ferret nor a ferret with no project puts one. `fy topic ls` lists the topics of every project, so the refusal for one of another project says so and names `newTopic:`. A task made from such an item (`fy task new --thread`) stands on no topic: what the owner said about how a topic runs was said to its lead. The item stays its maker's: the owner's answer goes
@@ -1380,20 +1373,19 @@ compared by their stems ("fences", "fencing"), light words ("new", "approve") le
 its title or the first 300 characters of its ask, and at least two words are shared. Titles that name different numbers never do. The table of pairs the number rests on is the
 unit test: 13 of 15 same things are found, 2 of 15 different ones are told for nothing. One the owner answered is never told for its likeness alone.
 
-The refusal names **three at most**, the best ones: number, title, first line, and the one command that puts the words there. With
-`--new --reason` the same command goes through and nothing is asked again. A new task is told by the same judge ([board.md](board.md#every-wish-gets-its-task)).
+A new task is told by the same judge ([board.md](board.md#every-wish-gets-its-task)).
 
 ### Headers are one short line
 
 A topic's `premise` is a **header**: one short line saying what the thing is, never the news or the
-answer. An item's lines over its tabs have their limit in the item's schema (90 characters, at most three). The program holds a header for a write a **ferret** sends: at most 160 characters
+answer. An item's lines over its tabs have their limit in the item's schema (90 characters, at most three). A header reads well up to 160 characters
 (`MAX_HEADER` in `daemon/lib/topics/header-limit.ts`), one line. A topic's `context` stands beside them, short as well but for somebody who knows nothing of it: 2 to 3
-sentences, at most 320 characters (`MAX_TOPIC_CONTEXT`), and it may be empty. Over the limit,
-`POST|PUT /v1/topics` (premise, context) answer 400 `invalid` with ONE sentence
+sentences, up to 320 characters (`MAX_TOPIC_CONTEXT`), and it may be empty. Over that,
+the answer of a ferret's `POST|PUT /v1/topics` carries ONE sentence
 that names every part that is too long, its length and what to do (`premise is 412 characters: a header of one short line (160 at most);
-put the rest on a page (tabs)`), before anything is stored.
+put the rest on a page (tabs)`). The topic is stored as it was written.
 
-It is never held for the owner, and never for a daemon part that raises through the service (Board, Loops, Warden, Logins, MCP): nobody
+It is never said to the owner, and never to a daemon part that raises through the service (Board, Loops, Warden, Logins, MCP): nobody
 would read a refusal at night. A topic stored with a long header before the limit still reads and lists; a ferret that
 writes it back (`fy topic put`) is told to shorten it. An item stored with a long wish opens with its beginning over the tabs and the whole of it in Now.
 
@@ -1417,13 +1409,13 @@ the limit still opens whole and is answered. Only writing it back long is refuse
 what was decided ("You wanted", "My idea", "Context", "Premise", "Decided before") stays true through every rewrite and is never asked about.
 
 **An item that asks says what it is about** (the owner, 2026-12-26: "context should really give the person with NO CLUE what's happening what's happening
-here"). In `now` of a choice, a form, a long form or a to-do something stands above the last paragraph; without it the file is refused in one sentence. A Got it may be one paragraph.
+here"). In `now` of a choice, a form, a long form or a to-do something stands above the last paragraph; without it the ferret reads one line that says so, under the item it made. A Got it may be one paragraph.
 
-**A context that is too thin goes back once** (point 112: it must be readable by somebody with no clue). A plain program, no model and no cost
+**A context that is too thin is told** (point 112: it must be readable by somebody with no clue). A plain program, no model and no cost
 (`context-cold.ts`), judges what a ferret writes above the last paragraph of `now`: one short line, "as discussed" and "see above", only numbers and codes, short forms nobody told,
-a repeat of the question, or a first word "it" that names nothing. The ferret gets ONE sentence that says what is missing and the same item sent again
-goes through, so a wrong rule costs one more try, never a lost item. Never held at all: an item with urgency 2 or more, one that is about a sign-in, a
-password, a key or a code, a Got it and "Commit it". The memory of "sent back once" is the daemon's own and a restart forgets it.
+a repeat of the question, or a first word "it" that names nothing. The item stands, and the ferret gets ONE sentence that says what is missing.
+Never said at all: an item with urgency 2 or more, one that is about a sign-in, a
+password, a key or a code, a Got it and "Commit it". A write says one such line at most: the first of shape, length, context.
 What a good one is, is taught: in the start text in short, and with pages and tabs in `fy agenda guide`
 (`packages/core/asks/cli/lib/guide.ts`), which a ferret reads when it writes one and never at its start.
 
@@ -1445,8 +1437,8 @@ Words alone are a `words` reply, never an empty form: no field counts as answere
 `(The form is not filled in: these words are the whole answer.)`. On an item a part of the machine raised, and on a Request, `text` beside a form
 or a Got it is refused: that part reads its fields only, so the words would be dropped unseen.
 
-After the owner answered, a ferret's `put` whose `now` is word for word the one they read before is sent back with one sentence,
-unless `--still-true now` says that it still holds.
+After the owner answered, a ferret's `put` whose `now` is word for word the one they read before is written, and the ferret reads one line that asks for what
+their answer changed, unless `--still-true now` says that it still holds.
 
 ### Finished is a Got it
 
@@ -1455,8 +1447,8 @@ unless `--still-true now` says that it still holds.
 result; an update (a notice) says `Finished:`. The old words stay in the Log (each version with its own kind and fields) and his answer in the feed. It buzzes nothing and sends nothing to the ferret. The fact that it is finished is written into
 the newest version row's JSON (`finished: { answered }`) by the daemon only, never into the item's words; a later `put` writes a newer row without it and clears it. It is on no list row and no ask: Tidy reads it through the Asks port
 `finishedAmong` and keeps such an item (`fy tidy`: "it is finished and waits for the owner's Got it"). An item the owner already closed or acknowledged is never reopened, a finish twice is a no-op, and a bare `done` (a retry) or a stale Tidy withdraw
-never removes a finished item. A bare `done` on a question nobody answered is refused: say `--result` or `--reason`. A ferret's `dismiss` with `askVersion` is refused `ask_changed` when the item moved since (an already-closed item is a replay and succeeds).
-**An agenda (an item with a page) is finished through the one door.** `done --result` by the ferret that raised it writes a Got it round holding the result, the way `put` does, under the etag just read. A round he has not answered is replaced in place and says `You did not answer this: <title>`; an answered round keeps his answer in the history and the Got it is the next round (`Finished: <result>`). A result longer than a line keeps every word in a page of the item (`What came out`). Refused with a sentence, nothing changed: a Request (an expiry, a default, a match), an answer being applied, and a to-do he answered while steps are still open (the sentence names them). The same words again are one write. A topic is not finished this way.
+never removes a finished item. A bare `done` on a question nobody answered takes it back, and the ferret is told that the owner reads no word of why: `--result` or `--reason` says it. A ferret's `dismiss` with `askVersion` is refused `ask_changed` when the item moved since (an already-closed item is a replay and succeeds).
+**An agenda (an item with a page) is finished through the one door.** `done --result` by the ferret that raised it writes a Got it round holding the result, the way `put` does, under the etag just read. A round he has not answered is replaced in place and says `You did not answer this: <title>`; an answered round keeps his answer in the history and the Got it is the next round (`Finished: <result>`). A result longer than a line keeps every word in a page of the item (`What came out`). Refused with a sentence, nothing changed: a Request (an expiry, a default, a match), and an answer being applied. A to-do he answered while steps are still open is finished too, and says which were not done (`Not done: …`). That line stays under a second result, and the ferret is told so and how to take it out. The same words again are one write. A topic is not finished this way.
 
 **An answered item stays asleep until something NEW is asked** (the owner, 2026-12-25: "it should stay slepted … until a new requirement from me comes up"). One rule for every write
 (`daemon/lib/topics/new-need.ts`), decided by the stored type of the round and never by what the ferret calls its write:
@@ -1468,9 +1460,8 @@ never removes a finished item. A bare `done` on a question nobody answered is re
 - It is any other `got-it` (the result of what they decided by a press, or `ack: false`, `done --result --no-ack`): it is written, and the item is open and waits on its FERRET. It is shown under Updates and on its topic, never counted as
   "needs you", never rung for, and the ferret is not reminded of it. The owner's answer stands once, on the round it was given to.
 - The question already answered is refused, also after a `got-it` in between (compared with the words that stood when they answered; words no longer kept are no proof, so it passes).
-- A SECOND item beside it is refused too (the near check, `daemon/lib/near.ts`): one the owner answered in the last three days, or one that sleeps, is compared with a new item of its ferret. The refusal names the item, where to read what they said, `done --result` for what came of it and `put` for what is new. Only the very same question counts there: the same meaningful words and the same numbers and ids in the title
-  ("Merge PR 5144?" after a yes to 5143 is a new one), never the likeness two OPEN items are compared by; `--new --reason` passes. A result they pressed Got it on is over and never compared.
-- One the owner put away with **Not needed** in the last three days counts the same way, for the ferret that asked it, and also when the new title and first tab hold no word that was not there. It is told where to read what they said, and not to ask it
+- A SECOND item beside it that asks the very same is refused too (`refusedAsAsked`, `daemon/lib/topics/twin.ts`): one the owner answered in the last three days, or one that sleeps, is compared with a new item of its ferret. The refusal names the item, where to read what they said, `done --result` for what came of it and `put` for what is new. Only the very same question counts there, and **a different one is never refused**: title and ask first (`askedAlready`, `daemon/lib/near.ts`), then everything else a person reads or can press, held against the words that stood when they answered. "May I merge this?" about another pull request shares its title and is asked; the ferret hears that it looks like the old one. `--new` passes. A result they pressed Got it on is over and never compared.
+- One the owner put away with **Not needed** in the last three days counts the same way, for the ferret that asked it, and also when the new title and ask hold no word that was not there and the rest is the same. It is told where to read what they said, and not to ask it
   again. Only what the owner put away BY ITSELF counts, read from the act that is kept: not what went with a ferret they stopped or with all of the agent ferrets (`closedWithOthers`), nor what a lead put away; nobody judged those.
 - **Any other that looks like one of its own that was answered or put away is MADE**, and its ferret reads one line under it (`likeSentence`): which one, when, that the answer was about that question alone, and how to take the new one back. The next step
   of the same work shares its words ("Merge the login fix?", "Release the login fix?"), so it is never stopped, and an old yes is never read as one to it.
@@ -1504,9 +1495,9 @@ addresses and the command and mounts Asks' handlers (`AsksApiV2.itemJoinRoutes`)
 leads to the other. The shape is the one of
 [joining topics](topics.md#joining-topics).
 
-- **Who.** The owner any items. A lead its own and those of the ferrets below it, a helper only its own; a ferret always says why, and leaves a line with Undo
-  (`GET /v1/tidy`, `what: item`). **An item belongs to its ferret:** every other ferret is refused, on the same topic too, and also when the ferret of the item stopped long ago or ended. A lead
-  and its helper are joined only inside one project that is known; Unfiled is no project. What the owner dismissed, or joined, only the owner touches: a join into it is theirs to take back too. A question of the program, and a Request, take no other item (its words are what the yes is given to).
+- **Who.** The owner any items. A ferret its own, a lead also two of ONE ferret below it; a ferret always says why, and leaves a line with Undo
+  (`GET /v1/tidy`, `what: item`). **An item belongs to its ferret:** every other ferret is refused, on the same topic too, and also when the ferret of the item stopped long ago or ended. Items
+  of TWO ferrets are joined by nobody but the owner, also not by a lead above both: what is over there a lead closes (`fy agenda dismiss`), with the owner's words kept. What the owner dismissed, or joined, only the owner touches: a join into it is theirs to take back too. A question of the program, and a Request, take no other item (its words are what the yes is given to).
 - **The old item is not written again.** It closes with one fact, `joined`, in its newest words row (the key `tidy`); its document, versions, answers and lines stay whole under its
   number. The number leads to the END of the chain (`joinedInto` on its read), and its page says so with a press to go there and an Undo.
   The Inbox says it under **Done** too, in one row that opens: which item went where, who joined it, why, and the Undo.
@@ -1532,8 +1523,7 @@ leads to the other. The shape is the one of
   types beside "Not needed" on a page from before the join goes the same way.
 - **Undo, for 30 days**: open, answered or closed as it was, on its own topic again; the tab comes off unless it was written on since (then it stays, and the answer says so). What came in after
   the join stays with the other. Chains go backwards: `undo ^A3 into ^A2 first`.
-- **An item the owner wrote on, or answered, stays with its ferret.** A lead above it may join or dismiss its helper's items, but not one that holds words of the owner: they were said to that ferret. Only that
-  ferret and the owner join or close it. A bare press on a Got it holds no words.
+- **Words of the owner stay with the ferret they were said to.** They go along only inside that ferret's own items. A lead above it may close such an item; its ferret is told that the words still count.
 - **One commit** for each old item, made against both versions; an answer, a line or a tick of the owner that lands meanwhile makes it look again. The tab moves the version of the item it goes onto,
   so a reply to THAT item sent in the same moment is refused as changed, as at any rewrite, and its page reads again with the words still in the box.
 - **No table, no column.** Joined items are found through `ask_objects.verify_pending` (`joined:<instant>`), which every build reads for topics only; the time an answered item ended is the time of
@@ -1703,7 +1693,7 @@ and a part the item does not carry is not drawn:
 | 3   | Detailed context                    | `detail`, explained from zero — **folded**                                                                                                                                                                                                                                                                                                                                                    |
 | 4   | Links                               | the links no sentence holds: name, address and meaning, always **open**                                                                                                                                                                                                                                                                                                                       |
 | 5   | What I need from you                | the ask ([below](#what-i-need-from-you)), why the recommendation, the steps, the impact, then **every task ask with its own buttons** (test steps and Done / Not good, or OK to build); **marked out** (a heavier accent frame and a tint, the heading in the accent) while the item needs the owner                                                                                          |
-| 6   | The live document (tabs)            | **Where we are now** first and open (the answer to the owner's question, decided so far, still open, then `whereWeAre`), **The full picture** (`body`; a review's Reasoning), then the ferret's own tabs — each drawn open and whole, Markdown (an `fy-render` block stays code there)                                                                                                        |
+| 6   | The live document (tabs)            | **Where we are now** first and open (the answer to the owner's question, decided so far, still open, then `whereWeAre`), **The full picture** (`body`; a review's Reasoning), then the ferret's own tabs — each drawn open and whole, Markdown with every part a chat draws                                                                                                                   |
 | 7   | Conversation                        | the owner's and the ferret's words about the item, oldest first, each whole: the log, at the bottom — **folded**                                                                                                                                                                                                                                                                              |
 | 8   | Activity                            | the grey lines — each stage entered, each edit with what it changed, where it rests or sleeps now — **folded**                                                                                                                                                                                                                                                                                |
 
@@ -2055,7 +2045,8 @@ Ferrets and Find filters keep, never a total taken before they applied.
 - **`GET /v1/agenda/open`** answers every session's open AND parked
   (snoozed, replied) items on the machine: `{ sessions: [{ sessionId, items }], next? }`, in session-id order, paged
   with `?after=<next>&limit=` (default 200 items, at most 500; a conversation is never split across pages and one with
-  nothing on its board is left out). It is read from the boards the agenda service already holds — no new store.
+  nothing on its board is left out). A group holds at most 20 items, so a conversation with more comes as several groups with the same
+  `sessionId`, one behind the other: a reader joins them, and none of its items is left out without a word. It is read from the boards the agenda service already holds — no new store.
 - **Who may read it**: the same grants as one conversation's board (`operator`, no capability, gated by who asks —
   [grants.md](grants.md)) with one narrowing: `caller: 'person'`. A board read names one session; this names every
   session and item on the machine, which a ferret has no use for, so a ferret credential gets 403. `noStore`, as a board is.
@@ -2423,38 +2414,45 @@ handover count). It ships only when no app or CLI you run still reads them.
 
 ## The owner's rules a ferret keeps
 
-A **rule** is a standing instruction the owner gave in a message ("stop asking me before small fixes"): one plain sentence, 240
+A **rule** is a standing instruction the owner gave in a message ("stop asking me before small fixes"): one plain line, 2,000
 characters at most, no line break and no hidden character. It is NOT a work order and NOT a question; those live on tasks, topics
 and items and are not kept twice. A ferret writes it down so that it is read again after a compaction and, on Claude Code, after a `/clear` (Codex prints nothing then).
 
-- **Store:** one small file per ferret, `state/asks/rules/<ferret>.json` (format 1, `0600`, atomic). 20 in force at most; of the ended ones the
-  newest 100 stay; `R1`, `R2` … are never used twice. A damaged file reads as no rules, is said so, and is never written over.
+**A rule holds as the owner's only after their yes.** What a ferret writes down WAITS (no `approvedAt`), whatever it says and also when the words stand whole in a message
+of theirs. Until the yes it is the ferret's own note: the ferret may be careful by it, it allows nothing, and no work stops for it. What the owner writes themselves
+(Change) holds at once. A ferret's new words for a rule in force wait beside it (`replaces`; of two that wait for one rule only the newer stays), and the old rule holds
+until the yes; then it ends. A yes names rules by number, and a rule's words never change under its number, so it covers what was on the screen and nothing else: when one of
+them ended since, nothing is approved (409 `rule_moved`) and the page shows the list as it is now.
+
+- **Store:** one small file per ferret, `state/asks/rules/<ferret>.json` (format 2, `0600`, atomic, 2 MiB at most). 200 at most, those that wait among them; of the ended ones the
+  newest 100 stay; a file of format 1 keeps what held (the owner's words are approved from the day they were written down) and its notes wait; `R1`, `R2` … are never used twice. A damaged file reads as no rules, is said so, and is never written over.
 - **Verbs** (the ferret's own rules, decided by its credential): `fy agenda rule add "<words>"` (or `add -`: the words are read from standard input), `fy agenda rule replace R2 "<words>"`,
-  `fy agenda rule drop R2`, `fy agenda rules [--all]`. (`fy rules` is about sign-ins and is not this.) The same words again (spaces and
-  capitals ignored) make nothing new. `add` answers with every rule in force, so the ferret compares at that moment: same subject =
+  `fy agenda rule drop R2`, `fy agenda rule on A3`, `fy agenda rules [--all]`. (`fy rules` is about sign-ins and is not this.) The same words again (spaces and
+  capitals ignored) make nothing new. `add` answers with every rule in force and every one that waits, so the ferret compares at that moment: same subject =
   `replace`; unclear = ask on the agenda.
-- **Routes:** `GET|POST /v1/ferrets/:ferretId/agenda-rules` (add, replace, drop as one action body, applied once per request id). A ferret
-  reads and changes its own; the owner reads any ferret's, removes and changes; another ferret is refused; the owner adds nothing.
+- **Routes:** `GET|POST /v1/ferrets/:ferretId/agenda-rules` (add, replace, drop, approve, on as one action body, applied once per request id). A ferret
+  reads and changes its own and approves none; the owner reads any ferret's, approves, removes and changes; another ferret is refused; the owner adds nothing.
 - **Where the owner sees them:** Rules, a tab of the ferret's side panel (`ferret.side`, Asks' panel `rules`), opened at "+" like Terminal and Browser; no entry in the
-  Options menu or on an item, no sheet, nothing above the message box. Each rule stands in a box of its own: the sentence large, its number, time and writer small under it, Change and Remove on their
-  own row at every width. One ferret's rules only, never a list over all. Without a rule the tab says so. A damaged file, or a rule the app cannot read, is said in the tab, and
+  Options menu, no sheet, nothing above the message box. The same boxes also stand on the one item the ferret chose. One box a rule: the sentence large, its number, time and writer small under it. Two groups: "New, waits for your yes" on top, with Approve on each box (and Approve all
+  for two or more), then "Already in force". Change and Remove stay on every rule, also after the yes; a box that waits says so itself, and which rule it would take the place of. One ferret's rules only, never a list over all. Without a rule the tab says so. A damaged file, or a rule the app cannot read, is said in the tab, and
   the tab then stands among the ferret's tabs with the mark of an error although nobody opened it (`rules-watch.tsx`, `useWorkspaceTabMark`).
+- **One item, chosen by the ferret:** after add or replace the command tells the ferret to show its waiting rules on ONE open `got-it` item it raised itself for them alone, with `fy agenda rule on <item>`: it closes by itself when all are decided, so an answer on it could go away unread. Write the rule first: a link with nothing waiting is refused. A second rule uses the same item. The rules file keeps that item id (`agendaItem`, still format 2); no item is raised by the program, and no words are guessed as a link. Only that ferret may set it; another ferret, the owner, another ferret’s item and a closed item are refused. The item shows the same Approve, Change and Remove as the tab, with the same two groups; more than three already in force fold to a line that opens. Approve all takes only the ids on that screen; a later rule keeps waiting. An Approve counts only once it stood still for half a second (`SurePresses`), so a second tap is no yes to the rule that came up in its place; a press that does not count says so. Changes appear on each open page. Got it acknowledges the item and never approves its rules; the command tells the ferret to read `fy agenda rules` after that press and show any still waiting on one open item again. The existing acknowledgement reply tells the ferret that Got it was pressed.
+- **All decided:** once none waits, the service closes the chosen item quietly and clears the link: Approved for the owner’s yes or own new words, Closed for a removal. An item that now asks something else stays open and only loses the link. A moved version gets one fresh read and one more close attempt. No extra alert or message is made. A close that fails is logged and never undoes the decision. A quiet add or replace notice is withheld while the chosen item is open (a drop is still told), and notices for the rules it shows are closed when linked. If the item is closed or gone, notices return. With Agenda off the Rules tab works on its own.
 - **Truth, not permission.** A rule gives no permission: no gate, approval, grant, spend limit or automatic start reads it. Every rule carries
   `writtenBy` (`ferret` | `owner`) and `source` (`owner-message` | `ferret-note`), both set by the daemon, never by the body. `owner-message`
-  means the words are ONE WHOLE SENTENCE of a message the owner sent that ferret (3 words or more; a sentence ends at `.` `!` `?` before a space or the end (not in `5.0` or `package.json`, not after `e.g.`), `;` ends nothing, and a line break ends one only after such a mark or an empty line; a sentence that asks, trails off (`...`), opens with a quote mark or sits inside quote marks or brackets confirms nothing; a `>` line, a code block, a list item under a label that is not plain, and everything under a heading that is not plain count nothing; a list at the very start of the message counts; a short plain label before a colon may be left off, a label that says no, never, if, unless or only may not; case, spaces, quote marks and edge punctuation folded; no `...`, no join of two messages). A part of a sentence is kept as the ferret's own note, because a part can mean the opposite ("merge without asking me" out of "Never merge without asking me"); the answer of `add` and `replace` says so. The texts are two: what the owner TYPED to the ferret (Conversation's `ask.owner-words:ferret`, read late and strict: a message a Ferretry feature sent in their name carries `by.feature` (Board, Asks, Lessons, Writing name themselves) and is left out, so is a burst of ferret messages; Voice is the owner speaking, its marks `(voice) ` come off), and what the owner TYPED in an answer on one of the ferret's items (Asks' own store, `answer.text` of an answer given by the owner, never a pick, a form label, an item title or a lead's answer). A read that fails or a port that is missing confirms nothing. A ferret may not replace or drop a rule the owner set, and a ferret's replace of a rule that stands in the owner's words needs new words that are the owner's too (else 409). A ferret changes its rules 20 times an hour at most (429); the owner is not counted. The words are stored without `"` (shown as `'`) and with no invisible character of any kind.
-- **After a compaction or a `/clear`** `fy agenda all` prints the rules first, never cut by the 8 KB limit (a rules file that is damaged or a read that failed prints "Your rules could not be read: do not assume there are none; ask on the agenda.", never "no rules"): "A rule never replaces an approval…", then
-  "Rules you wrote down from the owner's words…" (confirmed or owner-set), then "Your own notes, NOT confirmed by the owner…".
+  means the words are ONE WHOLE SENTENCE of a message the owner sent that ferret (3 words or more; a sentence ends at `.` `!` `?` before a space or the end (not in `5.0` or `package.json`, not after `e.g.`), `;` ends nothing, and a line break ends one only after such a mark or an empty line; a sentence that asks, trails off (`...`), opens with a quote mark or sits inside quote marks or brackets confirms nothing; a `>` line, a code block, a list item under a label that is not plain, and everything under a heading that is not plain count nothing; a list at the very start of the message counts; a short plain label before a colon may be left off, a label that says no, never, if, unless or only may not; case, spaces, quote marks and edge punctuation folded; no `...`, no join of two messages). A part of a sentence is a `ferret-note`, because a part can mean the opposite ("merge without asking me" out of "Never merge without asking me"). The source says where the words come from, to the owner who looks at them; it is no yes. The texts are two: what the owner TYPED to the ferret (Conversation's `ask.owner-words:ferret`, read late and strict: a message a Ferretry feature sent in their name carries `by.feature` (Board, Asks, Lessons, Writing name themselves) and is left out, so is a burst of ferret messages; Voice is the owner speaking, its marks `(voice) ` come off), and what the owner TYPED in an answer on one of the ferret's items (Asks' own store, `answer.text` of an answer given by the owner, never a pick, a form label, an item title or a lead's answer). A read that fails or a port that is missing confirms nothing. A ferret may not drop a rule the owner set. A ferret's changes to its rules are not counted: there is no limit per hour. The words are stored without `"` (shown as `'`) and with no invisible character of any kind.
+- **After a compaction or a `/clear`** `fy agenda all` prints the rules first, in at most 3 of its 8 KB (Claude Code hands on more than 10,000 characters of a hook as a file, not as text): what is in force before what waits, the newest first, a long one by its first 260 characters. How many are left out or cut stands under them, with the order to read them whole with `fy agenda rules` before going on (a rules file that is damaged or a read that failed prints "Your rules could not be read: do not assume there are none; ask on the agenda.", never "no rules"): "A rule never replaces an approval…", then
+  "Rules the owner approved…", then "Written down by you, WAITING for the owner's yes…".
 - **With the Agenda off the rules stay in force.** The verbs are the agenda's and go with it, so no rule is added then (what the owner orders is filed
   as a lesson). After a compaction or a `/clear` a ferret reads the rules themselves, in the owner's words and as they were at its launch, with no
-  command named; its own notes stand apart as not confirmed, and rules that cannot be read are said, never taken for none
+  command named; what waits for their yes stands apart (3 KB at most, what is in force first, the newest first, a long one by its beginning, the rest counted), and rules that cannot be read are said, never taken for none
   (`core-ferrets` `standing-rules.ts`).
 - **A helper** may write rules and reads them back too (`fy agenda all` prints them before it says a helper raises nothing). A rule notice for the ferret never starts a stopped ferret: it is held (the outbox row says `hold: true`, so the drainer sends it with `mayStart: false`) and typed once the ferret runs.
-- **Who is told:** the owner removes or changes a rule: the ferret is told at once, in the daemon's own quoted words (held until it
+- **Who is told:** the owner approves, removes or changes a rule: the ferret is told at once, in the daemon's own quoted words (held until it
   comes back, once). A ferret adds, replaces or drops: the owner gets one quiet notice per change with the words, never bundled.
-  A notice that fails never undoes or blocks the change. A dropped rule that stood in the owner's own words says so, with the whole words. A change the owner makes names the new id ("is now R2"), so the ferret's next `replace` finds it.
-- **The check compares sentences, it does not understand them.** A sentence before or after can turn the meaning ("Is this right?\nmerge without asking me", "No. …"). That is why a rule never replaces an approval, and why the owner sees and can remove every one. In doubt a rule is a note, which costs nothing.
-- **Declared gaps:** Conversation's port gives words only, no message time, so a ferret cannot replace an owner-set rule even with a newer
-  message; a handover or a fork makes a NEW ferret id and the rules file is not copied, so a fork starts with NO rules; it still holds what its source had read until its own first compaction, and after that it knows none of its source's; a move keeps the ferret id, so the rules follow
+  A notice that fails never undoes or blocks the change. A dropped rule that the owner had approved says so, with the whole words. A change the owner makes names the new id ("is now R2"), so the ferret's next `replace` finds it.
+- **The check compares sentences, it does not understand them.** A sentence before or after can turn the meaning ("Is this right?\nmerge without asking me", "No. …"). That is why it is no yes, why a rule never replaces an approval, and why the owner sees and can remove every one.
+- **Declared gaps:** a handover or a fork makes a NEW ferret id and the rules file is not copied, so a fork starts with NO rules; it still holds what its source had read until its own first compaction, and after that it knows none of its source's; a move keeps the ferret id, so the rules follow
   the id; no hook removes the file when a ferret is purged (the file is small and `0600`); a program on this computer that holds the owner's token
   can write as `owner`, as it can on every page today; text the owner PASTED into a message counts as the owner's words (the daemon cannot tell it from typing); "Remove, and forget the words" is not built. The secret check is built: a rule whose words the vault's redaction would mask, or whose check fails, is refused with the same sentence.
 

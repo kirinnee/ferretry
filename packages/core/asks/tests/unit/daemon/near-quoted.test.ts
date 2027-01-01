@@ -3,11 +3,10 @@
  * to refuse a new item. The pairs are made-up shop work and were written before anything was counted.
  */
 import { describe, expect, it } from 'bun:test';
-import { likenessTo, type NearText, nearItems, type Quoting } from '../../../daemon/lib/near.ts';
+import { likenessTo, likeOpen, type NearText, type Quoting } from '../../../daemon/lib/near.ts';
 
 const text = (title: string, ask: string, said = ''): Quoting => ({ title, ask, said });
-const told = (one: NearText, other: NearText): boolean =>
-  nearItems({ ...one, card: undefined }, [{ ...other, id: 'A8', card: undefined }]).length > 0;
+const told = (one: NearText, other: NearText): boolean => likeOpen(one, [{ ...other, id: 'A8' }]) !== undefined;
 const near = (one: Quoting, other: Quoting): number => Number(likenessTo(one)(other).toFixed(2));
 
 type Words = readonly [title: string, ask: string, said: string];

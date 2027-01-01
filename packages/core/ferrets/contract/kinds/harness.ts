@@ -355,6 +355,11 @@ export interface HarnessFacts {
   readonly catalogHalf: string;
   /** The history pool the harness writes to, as the conversation lease names it (`claude`, `codex`). Absent: none the daemon can name, so nothing is leased. */
   readonly historyPool?: string;
+  /**
+   * Its sandbox puts a `GIT_CONFIG_PARAMETERS` of its own in the place of the pane's and keeps `GIT_CONFIG_COUNT` with its numbered pairs.
+   * Absent: the pane's stands. A shell that takes every variable with KEY in its name away then stops Git at the count.
+   */
+  readonly sandboxKeepsNumberedGitSettingsOnly?: true;
   /** Whether the pane footer reports background terminals (only Codex's does). Absent: none is counted. */
   readonly paneReportsBackgroundTerminals?: boolean;
   /**
@@ -498,6 +503,8 @@ export interface Harness extends HarnessBackground {
   discover(): Promise<HarnessInstall | HarnessMissing>;
   /** Why this host cannot honour an AUTO launch. Absent: no known refusal; rejection refuses AUTO only. */
   autoLaunchRefusal?(): Promise<string | undefined>;
+  /** Whether a ferret it starts now asks before a risky step (`true`), or does everything by itself. Absent: this harness can not say. */
+  asksFirst?(): boolean;
   update?(): Promise<UpdateResult>;
   /** Which login kinds it can spend. */
   readonly accepts: readonly LoginKindKey[];

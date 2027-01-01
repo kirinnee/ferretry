@@ -32,12 +32,7 @@ describe('the limits are the ones chosen', () => {
 const NAMES = Array.from({ length: 60 }, (_, n) => `garden_bed_${n}`);
 const TREE = [`${FENCE}filetree`, 'shed/', ...NAMES.map(name => `  ${name}.sql  # rows of ${name}`), FENCE].join('\n');
 const TABLE = ['| name | holds |', '| --- | --- |', ...NAMES.map(name => `| ${name} | the ${name} rows |`)].join('\n');
-const DIAGRAM = [
-  `${FENCE}mermaid`,
-  'flowchart TB',
-  ...Array.from({ length: 40 }, (_, n) => `  a${n}[Bed ${n}] --> b${n}[Row ${n}]`),
-  FENCE,
-].join('\n');
+const DIAGRAM = [`${FENCE}graph`, ...Array.from({ length: 40 }, (_, n) => `bed${n} -> row${n}`), FENCE].join('\n');
 const LINKS = times('[a](https://example.com) ', 60);
 const DESIGN = [
   '# The garden plan',
@@ -54,7 +49,7 @@ describe('a page of many names is drawn, never turned into plain text', () => {
   for (const [name, text, type] of [
     ['a file tree of 60 names with an underscore', TREE, 'filetree'],
     ['a table of 60 such names', TABLE, 'markdown'],
-    ['a diagram with 80 boxes', DIAGRAM, 'host'],
+    ['a diagram with 80 boxes', DIAGRAM, 'graph'],
     ['60 links in one paragraph', LINKS, 'markdown'],
   ] as const)
     it(`reads ${name}`, () => {
@@ -67,7 +62,7 @@ describe('a page of many names is drawn, never turned into plain text', () => {
       'markdown',
       'filetree',
       'markdown',
-      'host',
+      'graph',
       'markdown',
     ]);
   });

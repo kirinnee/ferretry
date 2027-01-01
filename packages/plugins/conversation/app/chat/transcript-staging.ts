@@ -20,8 +20,8 @@ import { PENDING_READING_ATTRIBUTE } from '../hypermedia/plain-fallback.tsx';
 export const STAGED_MARKER_CLASS = 'fy-transcript-staged';
 
 /**
- * The longest an older page is held back for its readings. Each message is read in turn with a 500 ms budget of its own, so a
- * page of slow messages could otherwise be held for many seconds; past this the page goes on screen as it is, and a row still
+ * The longest an older page is held back for its readings. Each message is read in turn and a slow one may take seconds (`durian-reader.ts`), so a
+ * page of slow messages could otherwise be held for long; past this the page goes on screen as it is, and a row still
  * reading may then change height once, as before.
  */
 const STAGING_PATIENCE_MS = 2_000;

@@ -477,6 +477,9 @@ challenge is single-use and bound to one device and `appSession`).
   cannot both land and the later one cannot rewind it. A stuck, rewound or out-raced counter refuses
   (`not-verified`) and is written to the grant journal as `passkey.counter-refused=<deviceId>` until the
   audit log (C) lands.
+- **The page signs a daemon's challenge only when it is exactly 32 bytes** (`assertPasskey`), and refuses any other
+  before the browser opens its prompt. Every daemon draws 32. So a signature that is meant for somebody other than the
+  daemon can be asked for over a longer challenge, and no daemon can then get one by calling it an unlock.
 - Issued challenges are swept on every issue: an unanswered one lives at most its two minutes, so a
   device that opens a session per fresh `appSession` and asks once cannot grow the ledger without bound.
 - A verified **unlock** is held by the daemon for the `deviceId` — every page of it — for

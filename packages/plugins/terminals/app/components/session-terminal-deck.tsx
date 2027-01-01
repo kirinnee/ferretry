@@ -42,6 +42,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import {
   describeSurfaceOwnership,
@@ -55,6 +56,7 @@ import {
   usePanelIntent,
   useViewPlace,
   useWorkspaceInstanceList,
+  useWorkspaceInstances,
 } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import {
@@ -148,14 +150,28 @@ export interface TerminalDeckDependencies {
   ): () => void;
   /**
    * "A shell of this session opened" (the daemon's `TerminalChanged` event, change `opened`); returns how to stop. The deck lists it at
-   * once instead of on its next 5 s poll, so a tab a chat link or a ferret reveals is there when asked for. Absent: the poll.
+   * once instead of on its next poll, so a tab a chat link or a ferret reveals is there when asked for. Absent: the poll.
    */
   onTerminalOpened?(
     daemon: DaemonConnection,
     scope: DaemonSessionScope,
     listener: (terminalId: string) => void,
   ): () => void;
+  /**
+   * "Somebody's hands on a shell of this session changed" (the same event: taken over, handed back, handed over, or the person is asked for
+   * theirs); returns how to stop. The tab says it at once, also while another tab is on screen. Absent: the next poll.
+   */
+  onTerminalHands?(daemon: DaemonConnection, scope: DaemonSessionScope, listener: () => void): () => void;
 }
+
+/** The deck's panel, as the page's tab row names it. */
+const PANEL = 'terminals.terminals';
+/** How often the listing is read while the deck is on screen. */
+const LIST_POLL_MS = 5_000;
+/** How often behind another tab: enough to keep the tab's name honest, for what opens, ends or changes hands is told. */
+const LIST_BACKGROUND_POLL_MS = 15_000;
+const noListen = (): (() => void) => () => undefined;
+const noTab = (): string => PANEL;
 
 /** The parts of a deck's dependencies that are this browser's, not the daemon's: emulator, theme, dialogs, clipboard. */
 export type TerminalDeckHost = Pick<
@@ -763,7 +779,12 @@ export function SessionTerminalDeck({
   intent,
 }: SessionTerminalDeckProps) {
   // Not on screen is not attached: a hidden tab or a backgrounded page holds no stream.
-  const streaming = useDocumentVisible() && onScreen;
+  const pageVisible = useDocumentVisible();
+  const streaming = pageVisible && onScreen;
+  // Outside a shell there is no other tab to stand behind.
+  const shell = useWorkspaceInstances();
+  const tab = useSyncExternalStore(shell?.subscribe ?? noListen, shell?.active ?? noTab);
+  const looked = streaming && (tab === PANEL || tab.startsWith(`${PANEL}:`));
   const [list, setList] = useState<TerminalListView | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [link, setLink] = useState<Record<string, TerminalLinkState>>({});
@@ -819,9 +840,9 @@ export function SessionTerminalDeck({
 
   useEffect(() => {
     void refresh();
-    const timer = setInterval(() => void refresh(), 5_000);
+    const timer = setInterval(() => void refresh(), looked ? LIST_POLL_MS : LIST_BACKGROUND_POLL_MS);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, looked]);
 
   // A shell that ended while another tab was selected: keep its last view as an ended tab (its canvas stays mounted, so the
   // scrollback stays readable) until the person clears it. A close this deck is doing itself is not an ended shell.
@@ -846,13 +867,18 @@ export function SessionTerminalDeck({
       if (!listRef.current?.terminals.some(terminal => terminal.id === id)) void refresh();
     });
   }, [connection, onTerminalOpened, scope, refresh]);
+  const onTerminalHands = dependencies.onTerminalHands;
+  useEffect(
+    () => onTerminalHands?.(connection, scope, () => void refresh()),
+    [connection, onTerminalHands, scope, refresh],
+  );
 
   const live = list?.terminals ?? [];
   const listed = [...live, ...Object.values(endedTerminals).filter(gone => !live.some(item => item.id === gone.id))];
   // An ended shell is ended whichever way it was learnt (its own stream, or the daemon's event while its canvas was detached).
   const linkOf = (id: string): TerminalLinkState => (id in endedTerminals ? 'ended' : (link[id] ?? 'idle'));
   const workspace = useWorkspaceInstanceList(
-    'terminals.terminals',
+    PANEL,
     listed.map(item => terminalInstance(item, linkOf(item.id) === 'ended', linkOf(item.id))),
     {
       select: setActiveId,

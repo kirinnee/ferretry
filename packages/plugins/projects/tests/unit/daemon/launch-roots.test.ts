@@ -48,3 +48,9 @@ describe('the secure-browser default a started folder gets', () => {
     expect(await roots(broken).secureBrowser?.(['/home/k/scratch/wt'])).toBe(false);
   });
 });
+
+test('a folder is called by the project that holds it, by either spelling, and one nobody owns has no name', async () => {
+  const none = roots(async () => undefined);
+  expect(await none.projectName?.(['/tmp/link', '/work/repo/src'])).toBe('repo');
+  expect(await none.projectName?.(['/nowhere'])).toBeUndefined();
+});

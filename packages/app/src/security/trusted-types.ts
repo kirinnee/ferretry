@@ -24,14 +24,6 @@
  *   or its dev-server `/@fs` address), and Conversation's Durian worker (`/assets/durian-worker-<hash>.js`, or its dev-server `/@fs` address, which reads
  *   a message off the main thread so a slow parse can be stopped). A registration and a `new Worker` are script sinks to the browser, so
  *   without a policy neither could start at all.
- * - `fy-fragment` exists for ONE caller, the `fy-render` html fragment sanitizer
- *   (`components/fy-render-fragment.tsx`), and it is handed to DOMPurify as its parsing policy and
- *   to nothing else. DOMPurify has to parse an agent's markup into an inert document before it can
- *   remove anything, and that parse is itself a script sink. The policy does not judge the markup —
- *   it cannot, the sanitizer is the judge — so the value it makes never reaches a live sink: DOMPurify
- *   returns a sanitized DOM fragment, appended as nodes into a closed shadow root. A second caller
- *   would be a second unsanitized sink, which is why `fy-render-opt-in.test.ts` holds the importers
- *   of {@link fragmentParsingPolicy} at one.
  *
  * Where the browser has no Trusted Types (Safari, Firefox, the unit tests) both helpers return the
  * same string, checked by the same rules, so behaviour never forks on the engine.
@@ -158,33 +150,3 @@ export const trustedHighlight = (markup: string): TrustedHTML | string => truste
 
 /** The app's own worker URL, ready for `navigator.serviceWorker.register` or `new Worker`. */
 export const trustedWorkerUrl = (url: string): string => trustedTypes().scriptUrl(url);
-
-/** The slice of a policy DOMPurify's `TRUSTED_TYPES_POLICY` option reads. */
-export interface FragmentParsingPolicy {
-  createHTML(input: string): string;
-  createScriptURL(input: string): string;
-}
-
-/** One policy per factory: a browser refuses a second policy of the same name. */
-const fragmentPolicies = new WeakMap<TrustedTypePolicyFactoryLike, FragmentParsingPolicy>();
-
-/**
- * The `fy-fragment` policy for DOMPurify's own parse, or `null` where the browser has no Trusted Types
- * (DOMPurify then parses the plain string, which nothing enforces there). Created once per factory:
- * a browser refuses a second policy of the same name. It makes NO script URL — DOMPurify asks for one only to
- * carry a sanitized `<script>`, and a fragment never keeps one.
- */
-export const fragmentParsingPolicy = (
-  factory: TrustedTypePolicyFactoryLike | undefined = (globalThis as { trustedTypes?: TrustedTypePolicyFactoryLike })
-    .trustedTypes,
-): FragmentParsingPolicy | null => {
-  if (factory === undefined) return null;
-  const known = fragmentPolicies.get(factory);
-  if (known !== undefined) return known;
-  const made = factory.createPolicy('fy-fragment', {
-    createHTML: input => input,
-    createScriptURL: () => refuse('a script URL inside an html fragment'),
-  }) as unknown as FragmentParsingPolicy;
-  fragmentPolicies.set(factory, made);
-  return made;
-};

@@ -112,7 +112,11 @@ export function CommentThread({
         // biome-ignore lint/suspicious/noArrayIndexKey: what was said has no name; it is only ever added at the end
         <div className="fy-doc-comment__say" data-by={say.by} key={index}>
           {say.by === 'ferret' ? <span className="fy-doc-comment__who">Its ferret</span> : null}
-          <WorkProse docKey={`comment:${number}:${index}`} text={say.words} />
+          <WorkProse
+            by={say.by === 'owner' ? 'person' : 'ferret'}
+            docKey={`comment:${number}:${index}`}
+            text={say.words}
+          />
         </div>
       ))}
       {writing !== null ? (

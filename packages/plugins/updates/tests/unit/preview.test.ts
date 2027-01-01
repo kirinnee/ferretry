@@ -40,6 +40,12 @@ describe('which build is the newest preview', () => {
       commit: COMMIT,
       stamp: 1_798_300_000,
     });
+    expect(parsePreviewText(`commit=${COMMIT}\nstamp=1798300000\nversion=5.0.0\nnumber=69.13\n`)?.number).toBe('69.13');
+    // A number nobody can read takes nothing else away.
+    expect(parsePreviewText(`commit=${COMMIT}\nstamp=1798300000\nnumber=soon\n`)).toEqual({
+      commit: COMMIT,
+      stamp: 1_798_300_000,
+    });
     for (const text of [
       `commit=${COMMIT}\nversion=5.0.0\n`,
       `commit=${COMMIT}\nstamp=0`,
@@ -164,19 +170,41 @@ function updates(
   return { it, world };
 }
 
+/** The version that runs and the newest one, as the door ends with them. */
+const BUILDS = '"runs":{"at":"1970-01-01T00:01:40.000Z"},"newest":{"at":"1970-01-01T00:03:20.000Z"}';
+
 describe('the door of a computer on the preview', () => {
+  test('it names the version that runs and the newest one, each by its number and when it was made', async () => {
+    const { it, world } = updates({ number: '69.12' });
+    world.newest = { commit: COMMIT, stamp: 200, number: '69.13' };
+    expect(await it.door()).toMatchObject({
+      runs: { number: '69.12', at: '1970-01-01T00:01:40.000Z' },
+      newest: { number: '69.13', at: '1970-01-01T00:03:20.000Z' },
+    });
+  });
+
+  test('it names nothing that is not known: GitHub not reached, a run from source, a computer that does not follow the preview', async () => {
+    const unreached = updates({ number: '69.12' });
+    unreached.world.newest = undefined;
+    expect(await unreached.it.door()).not.toHaveProperty('newest');
+    expect(await updates({ stamp: 0 }).it.door()).not.toHaveProperty('runs');
+    const release = await updates({ number: '69.12', previewBuild: false }).it.door();
+    expect(release).not.toHaveProperty('runs');
+    expect(release).not.toHaveProperty('newest');
+  });
+
   test('THE FROZEN FORM: an app of any later build reads exactly this', async () => {
     const { it, world } = updates();
     expect(JSON.stringify(await it.door())).toBe(
-      '{"door":1,"can":"press","way":"installer","behind":true,"running":false,"last":null}',
+      `{"door":1,"can":"press","way":"installer","behind":true,"running":false,"last":null,${BUILDS}}`,
     );
     expect(JSON.stringify(await it.start())).toBe(
-      '{"door":1,"can":"press","way":"installer","behind":true,"running":true,"last":null}',
+      `{"door":1,"can":"press","way":"installer","behind":true,"running":true,"last":null,${BUILDS}}`,
     );
     world.run = { at: '2026-12-26T16:00:00.000Z', alive: false };
     world.report = report('succeeded');
     expect(JSON.stringify(await it.door())).toBe(
-      '{"door":1,"can":"press","way":"installer","behind":true,"running":false,"last":{"ok":true,"ended":"2026-12-26T16:01:00.000Z"}}',
+      `{"door":1,"can":"press","way":"installer","behind":true,"running":false,"last":{"ok":true,"ended":"2026-12-26T16:01:00.000Z"},${BUILDS}}`,
     );
   });
 

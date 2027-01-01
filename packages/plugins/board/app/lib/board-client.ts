@@ -15,7 +15,8 @@
  * There is no answer verb: a task never asks (#1552), so there is no route to answer one.
  */
 
-import { type AskListSnapshot, AskListSnapshotSchema } from '@ferretry/core-asks/contract/v2';
+import { AgendaListReadSchema } from '@ferretry/core-asks/contract/list-read';
+import type { AskListSnapshot } from '@ferretry/core-asks/contract/v2';
 import { andKeep, fromKept, keptFirst } from '@ferretry/app';
 import type { ReadPress } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -470,7 +471,7 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
   agenda: async (_daemon, ferret) => {
     try {
       const answer = await client.call<unknown>('GET /v1/ferrets/:ferretId/agenda', { params: { ferretId: ferret } });
-      const parsed = AskListSnapshotSchema.safeParse(answer);
+      const parsed = AgendaListReadSchema.safeParse(answer);
       return parsed.success ? parsed.data : null;
     } catch {
       return null;

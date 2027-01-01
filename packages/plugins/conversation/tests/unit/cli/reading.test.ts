@@ -218,11 +218,21 @@ describe('the reading verbs', () => {
     expect(out.join('')).toBe(human);
   });
 
-  test('render guide teaches the parts the app draws, accordion answers with tabs, and no topic for a part held as code', async () => {
+  test('render guide teaches the parts the app draws, accordion answers with tabs, and no topic for a word that is no part', async () => {
     const { verbs, out, err } = harness();
     expect(await run(verbs['render guide'], [])).toBe(0);
     const overview = out.join('');
-    for (const part of ['filetree', 'editor', 'animation', 'tierlist', 'alignment', 'tabs', 'graph', 'chart']) {
+    for (const part of [
+      'filetree',
+      'editor',
+      'codewalk',
+      'animation',
+      'tierlist',
+      'alignment',
+      'tabs',
+      'graph',
+      'chart',
+    ]) {
       expect(RENDER_GUIDE_TOPICS as readonly string[]).toContain(part);
       expect(overview).toContain(`fy render guide ${part}`);
     }
@@ -232,28 +242,12 @@ describe('the reading verbs', () => {
     out.length = 0;
     expect(await run(verbs['render guide'], ['accordion'])).toBe(0);
     expect(out.join('')).toBe(tabs);
-    // The code walk is drawn as code, and mermaid is no part of Durian Markdown: no topic of their own.
-    expect(await run(verbs['render guide'], ['codewalk'])).toBe(2);
-    expect(err.join('')).toContain('no topic codewalk');
     expect(await run(verbs['render guide'], ['mermaid'])).toBe(2);
+    expect(err.join('')).toContain('no topic mermaid');
     out.length = 0;
     await run(verbs['render guide'], ['chart']);
     expect(out.join('')).toContain('controls:');
     expect(out.join('')).not.toContain('fy-render');
-  });
-
-  test('render guide answers for the task and board types', async () => {
-    const { verbs, out } = harness();
-    expect(await run(verbs['render guide'], [])).toBe(0);
-    expect(out.join('')).toContain('fy render guide task');
-    expect(out.join('')).not.toContain('fy render guide card');
-    out.length = 0;
-    expect(await run(verbs['render guide'], ['task'])).toBe(0);
-    const task = out.join('');
-    expect(task).toContain('`task` and `board` point at tasks on the board');
-    out.length = 0;
-    expect(await run(verbs['render guide'], ['board'])).toBe(0);
-    expect(out.join('')).toBe(task);
   });
 
   test('search takes task for --kind', async () => {

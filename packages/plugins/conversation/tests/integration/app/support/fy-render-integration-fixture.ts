@@ -46,11 +46,11 @@ import { isAbsolute, join, resolve } from 'node:path';
 /** The app shell's package (`packages/app`), whose scripts build the fy-render fixture. */
 const packageRoot = resolve(import.meta.dir, '../../../../../../app');
 const builder = resolve(packageRoot, 'scripts/build-fy-render-integration-fixture.ts');
-/** Conversation's own visual scene, handed to the app's builder (it never guesses a path in this package). */
-const scene = resolve(import.meta.dir, '../fixtures/fy-render-visual-scene.tsx');
+/** What the builder bundles beside the app's own sheets: the sheets of this package a page of the chat wears. */
+const scene = resolve(import.meta.dir, '../fixtures/chat-sheets.ts');
 
 /**
- * Generous, because it bounds a real Mermaid bundle on a loaded shared machine — but
+ * Generous, because it bounds a real bundle on a loaded shared machine — but
  * finite, because the failure this whole design removes was an unbounded wait. A
  * wedge must be a loud failure with a reaped child, never a consumed job timeout.
  */
@@ -71,9 +71,6 @@ const EXPECTED_FILENAMES = {
   appJs: 'app.js',
   html: 'fy-render-html.html',
   mcpApp: 'mcp-app.html',
-  lottie: 'fy-render-lottie.js',
-  mermaid: 'fy-render-mermaid.js',
-  shell: 'fy-render-sandbox.html',
 } as const;
 
 type ArtifactKey = keyof typeof EXPECTED_FILENAMES;
@@ -104,7 +101,7 @@ export type FyRenderFixtureBytes = Readonly<Record<ArtifactKey, string>>;
  * ours from ever being served while claiming freshness — never the number of lines
  * on stdout. Weakening any of them (`.at(-1)` → `.at(0)`, or exact equality → a
  * `startsWith` prefix test) would break the guarantee, which is why each has its own
- * planted case in `fy-render-sandbox.security.test.ts`.
+ * planted case in `fixture-loader.test.ts`.
  */
 const parseManifest = (stdout: string, expectedDirectory: string): Readonly<Record<ArtifactKey, string>> => {
   const line = stdout

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readConfigText } from '@ferretry/std/yaml';
 import { FILL_IN, namesFile, oldAddRefusal } from '../../../cli/lib/old-add.ts';
-import { ItemCreateSchema, needOf, paragraphs } from '../../../contract/v2/index.ts';
+import { ItemCreateSchema, MAX_OPTIONS, needOf, paragraphs } from '../../../contract/v2/index.ts';
 import { firstTabProblem } from '../../../daemon/lib/topics/first-tab-words.ts';
 
 /** The refusal in its three parts: the sentence, the command with the item under it, and what has no place in an item. */
@@ -17,6 +17,10 @@ function answered(...raw: string[]) {
     after: lines.slice(end + 1).join('\n'),
   };
 }
+
+/** A label longer than a button takes, and as many options as a choice may have. */
+const LONG_LABEL = `The light blue one ${'of them '.repeat(20)}`.trim();
+const MANY = Array.from({ length: MAX_OPTIONS }, (_, at) => `B${String(at)}`);
 
 const BRIEF = ['--premise', 'The badge is plain', '--context', 'It ships Friday, with the new sign.'];
 
@@ -63,28 +67,25 @@ const TYPED: readonly (readonly [name: string, raw: readonly string[], item: Rec
   [
     'labels longer than a button: no word of them is lost',
     [
-      ...['Which one?', '-t', 'Badge', '-o', 'The light blue one: calm', '-o', 'Red'],
-      ...['--recommend', 'The light blue one', '--recommend-why', 'It fits.', ...BRIEF],
+      ...['Which one?', '-t', 'Badge', '-o', `${LONG_LABEL}: calm`, '-o', 'The light blue one'],
+      ...['--recommend', LONG_LABEL, '--recommend-why', 'It fits.', ...BRIEF],
     ],
     {
       type: 'choice',
-      options: [{ label: 'Option 1', detail: 'The light blue one: calm' }, { label: 'Red' }],
+      options: [{ label: 'Option 1', detail: `${LONG_LABEL}: calm` }, { label: 'The light blue one' }],
       recommended: 'Option 1',
     },
   ],
   [
-    'four options are a form with one pick',
-    ['Which one?', '-t', 'Badge', '-o', 'A: first', '-o', 'B', '-o', 'C', '-o', 'D', ...BRIEF],
+    'as many options as were typed are a choice',
+    [
+      ...['Which one?', '-t', 'Badge', '-o', 'A: first', ...MANY.slice(1).flatMap(label => ['-o', label])],
+      ...['--recommend', 'A', '--recommend-why', 'It fits.', ...BRIEF],
+    ],
     {
-      type: 'form',
-      fields: [
-        {
-          id: 'pick',
-          type: 'one',
-          label: 'Which one?',
-          options: [{ label: 'A', description: 'first' }, { label: 'B' }, { label: 'C' }, { label: 'D' }],
-        },
-      ],
+      type: 'choice',
+      options: [{ label: 'A', detail: 'first' }, ...MANY.slice(1).map(label => ({ label }))],
+      recommended: 'A',
     },
   ],
   [
@@ -276,6 +277,11 @@ describe('fy agenda add with the flags it had before', () => {
       ['Is box 13 up?'],
     ],
     [
+      'more options than a choice holds',
+      ['Which?', ...Array.from({ length: 13 }, (_, at) => ['-o', `Box ${at + 1}: by wall ${at + 1}`]).flat()],
+      ['Box 13', 'by wall 13'],
+    ],
+    [
       'a pick that is no option',
       ['Which?', '-o', 'Blue', '-o', 'Red', '--recommend', 'Green', '--recommend-why', 'It fits'],
       ['Green', 'It fits'],
@@ -336,7 +342,7 @@ describe('fy agenda add with the flags it had before', () => {
     expect(answered('Which?', '--new', '--reason', "it's another one").command).toBe(
       `fy agenda add --new --reason 'it'\\''s another one' --file - <<'E'`,
     );
-    expect(answered('Which?', '--new').command).toContain(`--reason '${FILL_IN}why it is different'`);
+    expect(answered('Which?', '--new').command).toBe(`fy agenda add --new --file - <<'E'`);
     expect(needOf(answered('--', '--json', 'is', 'what?').item.now as string)).toBe('--json is what?');
   });
 

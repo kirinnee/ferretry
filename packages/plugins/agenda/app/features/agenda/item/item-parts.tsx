@@ -903,7 +903,7 @@ export function ItemParts({
               }}
               written={tab.body}
             >
-              <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
+              <WorkProse by="ferret" docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
             </ShownWhole>
             <PlanPages
               onOpen={pick}

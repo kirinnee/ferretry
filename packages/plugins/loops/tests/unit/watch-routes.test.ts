@@ -42,10 +42,12 @@ describe('start, approve, stop and show over the routes', () => {
     await w.host.stop();
   });
 
-  test('a watch that is running is not started over; stop first, then it can be started again clean', async () => {
+  test('a second start on a running watch replaces it and says so; after a stop it can be started again clean', async () => {
     const w = await world();
     expect((await w.call('POST', '/v1/watches/F1', { spec: SPEC })).status).toBe(200);
-    expect((await w.call('POST', '/v1/watches/F1', { spec: SPEC })).status).toBe(409);
+    const second = await w.call<WatchRow>('POST', '/v1/watches/F1', { spec: SPEC });
+    expect(second.status).toBe(200);
+    expect(second.json.note).toContain('replaced by this one');
     const stopped = await w.call<WatchRow>('POST', '/v1/watches/F1/stop', {});
     expect(stopped.json.state).toBe('stopped');
     expect(stopped.json.stats.stoppedAt).toBeDefined();
@@ -53,6 +55,7 @@ describe('start, approve, stop and show over the routes', () => {
     const again = await w.call<WatchRow>('POST', '/v1/watches/F1', { spec: SPEC });
     expect(again.json.state).toBe('active');
     expect(again.json.stats.stoppedAt).toBeUndefined();
+    expect(again.json.note).toBeUndefined();
     await w.host.stop();
   });
 

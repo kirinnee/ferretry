@@ -1723,6 +1723,8 @@ async function bootLocked(
   const sayFailure = onceEach(log.child('dispatch'), 'error', () => clock.nowMs());
   const bindings = {
     admission: () => bound.admission,
+    admissionDamage: () =>
+      providerHalf(AdmissionPort as PortToken<unknown>)?.record.damage.map(({ file }) => file) ?? [],
     outputGuard: () => bound.outputGuard,
     version: options.version,
     build: bootBuild(options.version, options.build),

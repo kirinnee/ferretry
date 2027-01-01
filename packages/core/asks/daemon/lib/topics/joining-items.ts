@@ -1,6 +1,6 @@
 /**
- * JOINING AGENDA ITEMS (the owner, 2026-12-29: "allow them to ... merge"). A ferret joins items of its own (a lead also those of the ferrets
- * below it) into one, and the join can be taken back. The old item is never written again:
+ * JOINING AGENDA ITEMS. Items of ONE ferret are joined into one, by that ferret or a lead above it, and the join can be taken back; items of two ferrets
+ * only by the owner. The old item is never written again:
  *
  *  - it closes (`archived`, the word every build reads) with ONE fact, kind `joined` of the key `tidy` every tidy-up shares (`tidy.ts`), in its newest
  *    `ask_versions` row; its document, versions, answers and lines stay as they are, and its number leads to the END of the chain;
@@ -49,7 +49,7 @@ import { receiptKey, replyPayload } from '../agenda-answers.ts';
 import { openActsSql, planOpenActs } from '../hung/statements.ts';
 import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
-import { OWNER_SPOKE, planOwnerSpoke } from '../store/queries.ts';
+import { planOwnerSpoke } from '../store/queries.ts';
 import { insertMessage } from '../store/statements.ts';
 import type { Told } from '../service.ts';
 import type { TopicsContext } from './context.ts';
@@ -71,8 +71,6 @@ import { type ObjectDb, type ObjectWrite, planObject, rewriteObject, sizeProblem
 import { tellWhileStopped } from './tidied-while-stopped.ts';
 import { tidyFact, tidyFactOf, tidyFactsOf, writeTidy } from './tidy.ts';
 
-/** The board of everything that is in no project: not a project two leads can share. */
-const UNFILED = 'unfiled';
 /** The longest chain of joins followed. */
 const MAX_CHAIN = 32;
 /** How often an act is decided again when an item moved under it. */
@@ -226,23 +224,17 @@ export async function mayJoin(ctx: TopicsContext, by: string, row: AskDb): Promi
   return by;
 }
 
-/** One project only, unless the owner does it: the words of one would be read by the ferrets of the other. Unfiled is no project. */
-async function requireOneProject(ctx: TopicsContext, by: string, from: AskDb, into: AskDb): Promise<void> {
-  const [left, right] = [leadOf(from), leadOf(into)];
-  if (isOwner(by) || left === right) return;
-  const projectOf = async (lead: string | undefined) =>
-    lead === undefined ? undefined : await ctx.deps.projectOf?.(lead).catch((): undefined => undefined);
-  const [one, two] = [await projectOf(left), await projectOf(right)];
-  if (one === undefined || one !== two || one === UNFILED)
-    throw new AskForbiddenError(
-      `${refOf(from.id)} and ${refOf(into.id)} are not known to be in one project: only the owner joins items of two projects`,
-    );
+/** An item belongs to its ferret: those of two ferrets are joined by nobody but the owner, a lead above both neither. */
+function requireOneFerret(by: string, from: AskDb, into: AskDb): void {
+  if (isOwner(by) || leadOf(from) === leadOf(into)) return;
+  throw new AskForbiddenError(
+    `${refOf(from.id)} and ${refOf(into.id)} are of two ferrets, and an item belongs to its ferret: only items of one ferret are joined. One that is over is closed: fy agenda dismiss ${idText(from.id)} --note "<why>"`,
+  );
 }
 
-/** What the owner wrote or answered on an item was said to its ferret: no lead takes that item from it. */
-export async function refuseOwnersWords(ctx: TopicsContext, by: string, row: AskDb): Promise<void> {
-  if (isOwner(by) || leadOf(row) === by || (await ctx.deps.store.one(planOwnerSpoke(row.id))) === undefined) return;
-  throw new AskForbiddenError(`${refOf(row.id)} ${OWNER_SPOKE}`);
+/** Whether the owner wrote or answered on an item: what a lead that closes it tells its ferret to read. */
+export async function hasOwnersWords(ctx: TopicsContext, row: AskDb): Promise<boolean> {
+  return (await ctx.deps.store.one(planOwnerSpoke(row.id))) !== undefined;
 }
 
 /** What the owner put away themselves, only the owner touches. */
@@ -675,7 +667,7 @@ const moveTopic = (id: number, was: number, set: number): Statement => ({
   expectChanges: 1,
 });
 
-/** Every check that refuses a join: who, one project, the owner's own closes, itself, and what cannot take another item. */
+/** Every check that refuses a join: who, one ferret, the owner's own closes, itself, and what cannot take another item. */
 async function allowed(
   ctx: TopicsContext,
   by: string,
@@ -690,10 +682,9 @@ async function allowed(
   await mayJoin(ctx, by, into);
   if (ferret !== undefined && (input.why === undefined || input.why.trim() === ''))
     throw new AskRefusedError('say why: joining items takes --why', 'invalid');
-  await requireOneProject(ctx, by, from, into);
+  requireOneFerret(by, from, into);
   await refuseOwnersClose(ctx, by, from);
   await refuseOwnersClose(ctx, by, into);
-  await refuseOwnersWords(ctx, by, from);
   // A yes is given to its words as they stand: nothing is added to a question of the program, nor to what a lead made a Request.
   if (into.raised_by === 'daemon' || isRequest(target))
     throw new AskRefusedError(

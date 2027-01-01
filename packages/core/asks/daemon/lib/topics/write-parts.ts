@@ -23,7 +23,7 @@ import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import { clipText } from '../../../contract/v2/text.ts';
 import { NEW_ITEM_REASON } from '../near.ts';
-import { insertMessage } from '../store/statements.ts';
+import { insertMessage, MAX_OPEN_PER_FERRET } from '../store/statements.ts';
 import { insertOffers } from '../hung/statements.ts';
 import { existingPatch, keepingGoal, projectionOfTopic } from './existing.ts';
 import {
@@ -103,16 +103,14 @@ export async function createdOf(
       const made = await insertObjectOf(ctx, { caller: by, requestId, digest }, write, who, options);
       if (made === undefined)
         throw new AskRefusedError(
-          `${who.from ?? 'that ferret'} already has the most open asks it may (20): answer or close one first`,
+          `${who.from ?? 'that ferret'} already has the most open asks it may (${String(MAX_OPEN_PER_FERRET)}): answer or close one first`,
           'full',
         );
       return made;
     })) as Made;
   // A ferret's creates go one at a time, so two at once cannot both pass the near check before either is written.
-  const near = options.near;
-  if (near === undefined || options.queued === true) return await run();
-  const byFerret = async () => await ctx.creates.run(`ferret:${by}`, run);
-  return near.scope === undefined ? await byFerret() : await ctx.creates.run(`topic:${near.scope}`, byFerret);
+  if (options.near === undefined || options.queued === true) return await run();
+  return await ctx.creates.run(`ferret:${by}`, run);
 }
 
 /** The one INSERT of an object; `undefined` when a statement's guard refused it (the ferret's cap, or a key somebody took first). */
@@ -142,7 +140,7 @@ async function insertObjectOf(
     }
   }
   // After the replay: a lost response finds its own item, never refuses it.
-  if (options.near !== undefined && options.near.reason === undefined) {
+  if (options.near !== undefined && !options.near.isNew) {
     const sentence = await options.near.sentence();
     if (sentence !== undefined) throw new AskRefusedError(sentence, 'invalid');
   }
@@ -182,7 +180,7 @@ async function insertObjectOf(
         });
       throw new AskRefusedError(`${idText(wake)} is no longer an open topic: read it again`, 'stale');
     }
-    // Statement 0 is the insert (a ferret already holding 20 open asks); the raise key's own is a request somebody made first.
+    // Statement 0 is the insert (a ferret already holding the most open asks); the raise key's own is a request somebody made first.
     return undefined;
   }
   const answer = unwrap(done);

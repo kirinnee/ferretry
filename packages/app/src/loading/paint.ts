@@ -3,7 +3,7 @@ import type { FramePaint } from './wall-wire.ts';
 
 /**
  * WHAT A WALLED PLUGIN FRAME PAINTS ITSELF WITH: the reader's mode and the app's theme tokens (the same listed set the
- * interactive fy-render shell is sent, `html-kit.ts`) as computed where the frame sits, plus the column's ink and font.
+ * shell of an `interactive` part is sent, `html-kit.ts`) as computed where the frame sits, plus the column's ink and font.
  * Values only — data the shell admits one by one; never a stylesheet, never a resource, nothing of the app beyond what is
  * already on screen. Re-read on every theme switch.
  */

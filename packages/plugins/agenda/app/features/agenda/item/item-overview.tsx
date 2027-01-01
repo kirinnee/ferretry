@@ -42,7 +42,7 @@ function Card({
           )}
           {open ? (
             <blockquote className="fy-item-card__more" id={more}>
-              <WorkProse docKey={`${docKey}:more`} text={card.more} />
+              <WorkProse by="person" docKey={`${docKey}:more`} text={card.more} />
             </blockquote>
           ) : null}
         </>

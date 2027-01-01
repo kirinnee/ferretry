@@ -528,6 +528,93 @@ describe('a standing recovery task', () => {
   });
 });
 
+describe('a question the program asks for a ferret, whose yes lets something through', () => {
+  const START = {
+    kind: 'choice' as const,
+    title: 'Wren asks to start a top-level ferret',
+    why: 'Start runs exactly this, once, as you.',
+    options: [{ label: 'Start' }, { label: 'Not now' }],
+    tabs: [
+      { name: 'What starts', body: 'Folder: /work/garden\n\nLook after the garden, all of it.' },
+      { name: 'More: the call it sent', body: 'POST /v1/ferrets' },
+    ],
+    about: { kind: 'ferret' as const, ref: 'f1' },
+    raisedBy: 'daemon' as const,
+    urgency: 2 as const,
+  };
+  const asked = async () => {
+    const w = await world();
+    await w.raise('f1', CHOICE);
+    await w.half.asksV2For('kernel').raise(START, { requestId: 'start-1', raiseKey: 'bypass:1' });
+    /** What the next read of the parts waits for. */
+    const parts: { hold: Promise<void> | undefined } = { hold: undefined };
+    const client = {
+      ...w.client,
+      call: async (route: string, init?: object) => {
+        if (route.endsWith('/document')) await parts.hold;
+        return await w.client.call(route, init);
+      },
+    } as typeof w.client;
+    const shows = async () => {
+      mounted = await mount(
+        <WithAppHooks provided={{}}>
+          <FerretAsksPanel client={client} daemon="alpha" ferret="f1" />
+        </WithAppHooks>,
+      );
+      await settle();
+    };
+    const card = () =>
+      must(
+        [...must(mounted, 'the page').container.querySelectorAll('[data-ask]')].find(each =>
+          each.textContent?.includes(START.title),
+        ),
+        'the card',
+      );
+    const held = (label: string) =>
+      must(
+        [...card().querySelectorAll('button')].find(each => each.textContent?.trim() === label),
+        label,
+      ).disabled;
+    return { w, parts, shows, card, held };
+  };
+
+  it('shows the whole text, and a yes waits until it stands there; a no never waits', async () => {
+    const a = await asked();
+    let read = (): void => undefined;
+    a.parts.hold = new Promise(resolve => {
+      read = resolve;
+    });
+    await a.shows();
+    expect([a.held('Start'), a.held('Not now')]).toEqual([true, false]);
+    expect(a.card().textContent).not.toContain('Look after the garden');
+    read();
+    await settle();
+    expect(a.card().textContent).toContain('Look after the garden, all of it.');
+    expect(a.held('Start')).toBe(false);
+    // The raw call says it a second time: it stays folded, so the buttons are not pushed out of reach.
+    const folds = [...a.card().querySelectorAll('details')];
+    expect(folds.map(fold => [fold.open, fold.textContent])).toEqual([
+      [false, 'More: the call it sentPOST /v1/ferrets'],
+    ]);
+    expect(a.card().querySelector('section')?.textContent).toContain('Look after the garden');
+    // A question in the ferret's own words holds all of them already: nothing more is read for it.
+    expect(a.w.calls.filter(call => call.route.endsWith('/document'))).toHaveLength(1);
+  });
+
+  it('a text that could not be read leaves nothing to allow, says so, and Try again reads it', async () => {
+    const a = await asked();
+    a.parts.hold = Promise.reject(new Error('the machine is away'));
+    a.parts.hold.catch(() => undefined);
+    await a.shows();
+    expect(a.card().textContent).toContain('The whole text could not be read: the machine is away');
+    expect([a.held('Start'), a.held('Not now')]).toEqual([true, false]);
+    a.parts.hold = undefined;
+    await press(a.card(), 'Try again');
+    expect(a.card().textContent).toContain('Look after the garden, all of it.');
+    expect(a.held('Start')).toBe(false);
+  });
+});
+
 describe('an old link to this address', () => {
   it("goes on to the Inbox (the Agenda's page) by itself when the Agenda is on, and Back does not lead here again", async () => {
     // Arrange

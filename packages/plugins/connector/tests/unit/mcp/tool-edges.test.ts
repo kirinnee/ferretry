@@ -204,6 +204,19 @@ describe('answer_attention — beyond the first page, and the machine board', ()
     should(sent?.path).equal('/v1/machine/agenda');
     should(sent?.body).eql({ action: 'resolve', id: 'A3', note: 'ok then' });
   });
+
+  it('answers an item where more than twenty are open: what went through is never said to have failed', async () => {
+    const r = rig();
+    const many = Array.from({ length: 23 }, (_, at) => agendaItem({ id: `A${at + 1}`, subject: 's', why: 'w' }));
+    const list = { ...snapshot('machine-agenda'), items: many, count: many.length };
+    r.delegate
+      .on(ferretsRoute([view('working')]))
+      .on(call => (call.path === '/v1/agenda/open' ? ok({ sessions: [] }) : undefined))
+      .on(call => (call.path === '/v1/machine/agenda' ? ok(list) : undefined));
+    // A23 stands on the machine's own list alone, and the answer to the act is that list again.
+    should((await tool(r, 'answer_attention', { item: 'A23', answer: 'ok then' })).isError).be.false();
+    should(r.delegate.calls.filter(c => c.call.method === 'POST').length).equal(1);
+  });
 });
 
 describe('shapeAnswer — what cannot be answered by voice', () => {

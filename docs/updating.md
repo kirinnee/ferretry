@@ -139,6 +139,12 @@ button and `fy update` take it, with the copy and the way back of every update.
 Every preview is `5.0.0`, so a version says nothing. Each program carries the time of the commit it was built from (`BUILD_TIME`), and
 `preview.txt` names the same number as `stamp=`: a computer is behind when that one is greater than its own.
 
+**The number a person sees** is the first word of `config/public-versions.txt`: one line for each public version, newest first,
+`<number> | <time it came out, or - while it is not out> | <title>`. Whoever puts a version out adds its line on top and the time of the one before. Every
+build reads the file: the programs and the app carry the number, `preview.txt` names it as `number=`, and "What's new" shows the list. Settings ›
+Updates, and the computer's first page, name the version that runs and the one that waits; `/v1/update-door` says both as `runs` and `newest`, which an
+older computer leaves out. Nothing compares this number. A release carries none: it goes by its own.
+
 - **Who follows the preview:** a program built as one (`FY_RELEASE_TAG=v5-preview`, `PREVIEW_BUILD`), or a Nix profile entry whose own address names the
   branch `rebuild/preview`. A release build never does, neither in the app nor in `fy update`.
 - **What it trusts:** GitHub over TLS and the checksums there, no signature. A Nix entry trusts the
@@ -799,7 +805,10 @@ failing (`packages/protocol/src/lib/daemon-restart.ts`):
   mounts its routes, and until then answers every route `503` with code `daemon_starting` ("the daemon
   is starting (<boot step>); ask again shortly"). It ran nothing, so `fy` and the MCP tools alike read
   that answer as a refusal and keep waiting (`daemonStartingOf`); only a caller that does not wait sees
-  the sentence.
+  the sentence. A call with a key gets the same answer while the daemon has not read its own key files (it
+  waits for them at most 5 seconds before it listens). Key files it can **not** read, or not within a
+  minute, are nothing to wait for: `503` with code `admission_unavailable` and, for a caller on the same
+  machine, a sentence that names the file. Nobody is let in by either.
 - **A timeout, a cancellation and any other HTTP answer are never waited on.** The daemon answered, or
   the caller left.
 

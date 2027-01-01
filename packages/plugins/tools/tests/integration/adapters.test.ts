@@ -617,7 +617,7 @@ describe('the agenda half of a tool request', () => {
   test('a ferret with too many open asks is told in the agenda’s own sentence; a failure that is not a refusal is thrown', async () => {
     const store = new StubAsksV2Store();
     const needs = new AsksNeeds(store.view('tools'), approvals);
-    for (let n = 0; n < 20; n += 1)
+    for (let n = 0; n < 200; n += 1)
       await store
         .view('tools')
         .raise(sampleRaise(n + 1, { from: 'f1', raisedBy: 'daemon' }), { requestId: `fill-${String(n)}` });

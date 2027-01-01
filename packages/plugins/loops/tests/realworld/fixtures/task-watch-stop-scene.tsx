@@ -56,7 +56,6 @@ const watchRow = (extra: Record<string, unknown>, command: string) => ({
   stats: { checks: 0, wakes: 0, quietRun: 0, startedAt: '2026-12-23T18:00:00.000Z', failuresInARow: 0 },
   brokenReported: false,
   window: { state: 'running', canProve: false },
-  messagesToday: 0,
   recent: [],
   ...extra,
 });

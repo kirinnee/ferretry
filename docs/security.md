@@ -177,6 +177,10 @@ full path-by-path check is [cross-daemon.md](cross-daemon.md).
   your phone, and a tap on A's notification only opens A's pages.
 - **Write files outside B's setup folder through Clone.** Odd paths are refused before anything is
   planned.
+- **Open a worker computer.** A worker that takes commands checks your passkey itself, over its id, the name it calls itself, what it reaches, the ferret and the
+  time. A hacked machine can use a yes you gave **while it lasts** (it says which ferret is asking), and can not make one, make one longer, or use it
+  on another computer ([how](remotes.md#commands-on-a-worker)). **End** goes through that machine too, and so does the word that a yes was not
+  taken. If the machine is hacked, end it at the worker: `fyw yes-from --remove`, or stop `fyw`.
 - **Run code in the app** with the data it sends. The app blocks inline scripts, shows text as text,
   and runs drawings and HTML previews in locked-down frames. On Chrome and Edge, Trusted Types also make
   the browser refuse any markup the app's own highlighter didn't write. No path was found.
@@ -290,6 +294,9 @@ see [the credential-link threat model](secrets.md#a-harness-sign-in-file-in-a-fe
 
 Said plainly, because "zero trust" sounds like more than it is:
 
+- **What an agent does on a worker computer after your yes.** It can do there all that the user it runs as may do, until the time is over, and
+  what it changed stays. Commands and the worker run as the same user today, so one that means harm can read the worker's key or start
+  something the end does not find. Give the worker a user of its own, and put your passkey's line there with `sudo`.
 - **The rolling 5.0 preview is unsigned.** Its update, by `fy update` or one press in the app, trusts GitHub over TLS and the checksums there; a release
   demands a signature and never takes a preview ([updating](updating.md#one-press-on-the-preview)).
 - **A test build asks no passkey (try instances and the owner's 5.0 preview).** Compiled in, never switched on: a release build can
@@ -348,12 +355,13 @@ Said plainly, because "zero trust" sounds like more than it is:
   from Ferretry", and the question closes ([audit](audit.md#a-yes-nobody-gave)).
 - **Someone at the machine.** `fy` with the token file is never limited. Anyone at an unlocked keyboard
   has the machine.
-- **A yes that gives a right comes from the app, but a program of your own user can still get round it.** Three questions take a yes
-  only from a paired device, which is the app, on this computer too: may this ferret merge, may it push to the default branch, and
+- **A yes that gives a right comes from the app, but a program of your own user can still get round it.** Four questions take a yes
+  only from a paired device, which is the app, on this computer too: may this ferret merge, may it push to the default branch, may
+  it start a ferret with no lead (an interactive one only, with the whole brief and its rights on the Request: [pack-mode.md](pack-mode.md#a-start-with-the-owners-yes)), and
   should a topic keep going on its own (its lead then merges without asking). `fy`, the MCP server, the Warden and a ferret are
   refused, and the question stays open; a no is taken from anywhere it was before. **GAP:** a ferret runs as your user, so it can use the
-  machine's own token file. With it, `fy topic autonomy <topic> own` and turning Topics on for a ferret still work as they do for you at
-  a terminal, and it could pair itself as a device. The three questions do not close that.
+  machine's own token file. With it, `fy topic autonomy <topic> own`, turning Topics on for a ferret and a start with no lead still work as they do for you at
+  a terminal, and it could pair itself as a device. The four questions do not close that.
 - **The 30-day idle window.** A device used once a month never expires. Revoke devices you stopped
   using.
 - **Relay metadata.** The relay sees your machine's fingerprint, IP addresses, timing and sizes.

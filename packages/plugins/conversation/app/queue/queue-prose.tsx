@@ -20,7 +20,7 @@ export function QueueProse({
     <OwnText body={text} />
   ) : (
     <WrittenBy ferret={from}>
-      <LetterWords className="min-w-0" text={text} />
+      <LetterWords className="min-w-0" text={text} {...(from === undefined ? {} : { by: 'ferret' as const })} />
     </WrittenBy>
   );
 }

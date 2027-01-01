@@ -3,9 +3,8 @@
  * `overview` has its limit in its own schema). A topic's `context` stands beside them and has 2 to 3 short sentences: enough for somebody who knows nothing of it. It says what the thing IS, never the news or the answer, so one short line holds it; the rest goes on
  * a page of the topic (tabs).
  *
- * The routes call {@link headerProblem} for a write a FERRET sends, before anything is stored. It is never called for the owner nor
- * for a daemon part that raises through the service (Board, Loops, Warden, Logins, MCP): nobody would read a refusal at night. A
- * topic or item stored long before the limit still reads and is answered; only writing it back long is refused.
+ * The routes say {@link headerProblem} under a write a FERRET sent: the topic is stored as it was written, and the line says what would read better. It is
+ * never said to the owner nor to a daemon part that raises through the service (Board, Loops, Warden, Logins, MCP).
  */
 
 /** The most characters of a header, counted on its trimmed text. */
@@ -39,7 +38,7 @@ function tooLong(value: string): string | undefined {
 
 /**
  * One plain sentence about every header of `headers` that is too long (over {@link MAX_HEADER} characters, or more than one line; a context over {@link MAX_TOPIC_CONTEXT}), or
- * `undefined` when all fit. It names each part with its length and says what to do, so a ferret can fix them all in one try:
+ * `undefined` when all fit. It names each part with its length and says what would read better:
  *
  *     premise is 412 characters: a header of one short line (160 at most); put the rest on a page (tabs)
  *     context is 412 characters: 2 to 3 short sentences (320 at most); put the rest on a page (tabs)

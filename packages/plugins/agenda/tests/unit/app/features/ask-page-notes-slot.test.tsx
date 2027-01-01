@@ -80,7 +80,7 @@ describe('the notes slot of an item', () => {
       ((first?.compareDocumentPosition(second as Node) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     expect(follows(root.querySelector('.fy-ask-state'), note)).toBe(true);
     expect(follows(note, root.querySelector('.fy-ask-parts'))).toBe(true);
-    expect(seen.at(-1)).toMatchObject({ subject: 'A1' });
+    expect(seen.at(-1)).toMatchObject({ subject: 'A1', ferret: 'ferret-1' });
     expect(typeof seen.at(-1)?.stamp).toBe('string');
   });
 

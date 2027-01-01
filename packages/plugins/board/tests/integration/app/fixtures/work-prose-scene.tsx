@@ -1,6 +1,6 @@
 /**
  * The browser entry for "Work text is Durian hypermedia": the REAL task detail (a spec with a table, a `&F4` reference and a
- * fence) and an agenda tab (`WorkProse`, in a surface that lends the chat's fence door) over the registry's real halves, so
+ * fence) and an agenda tab (`WorkProse`, in a surface that proves a task) over the registry's real halves, so
  * Conversation's Durian view draws them as it draws the chat.
  *
  *   ?theme=<family>-<mode>
@@ -111,10 +111,8 @@ createRoot(document.getElementById('root') as HTMLElement).render(
       />
     ) : (
       <main className="mx-auto max-w-prose p-4">
-        {/* The chat's door is lent here on purpose: Work text must draw the fence as code whatever surface it sits in. */}
         <ReferenceSurfaceProvider
           surface={{
-            fences: { draw: () => <div data-door-drawn="">a chat illustration</div> },
             taskReferenceResolver: id => id === 'F4',
             onTaskOpen: () => undefined,
           }}

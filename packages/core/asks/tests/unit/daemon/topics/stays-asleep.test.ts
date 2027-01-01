@@ -7,6 +7,7 @@ import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { ASKED_TAIL } from '../../../../contract/v2/reply-part.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
+import { MAX_OPEN_PER_FERRET } from '../../../../daemon/lib/store/statements.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
@@ -373,14 +374,14 @@ test('results that sleep never keep their ferret from asking: they do not count 
     .id;
   const ask = async (n: number) =>
     (await ok(send('POST', '/v1/agendas', other, { item: pick(`Job number ${n}?`, { topic: own }) }))).id;
-  for (let n = 0; n < 20; n += 1) {
+  for (let n = 0; n < MAX_OPEN_PER_FERRET; n += 1) {
     const id = await ask(n);
     await answer(id, { type: 'choice', choice: 'yes' });
     await topics.finishAgenda(id as never, 'It is done.', { requestId: `many-${n}`, by: 'f-asleep-many' });
   }
-  const real = await ask(20);
+  const real = await ask(MAX_OPEN_PER_FERRET);
   expect(await turn(real)).toEqual(NEEDS_THE_OWNER);
-});
+}, 60_000);
 
 describe('a second item beside the one they answered', () => {
   // The door as the daemon opens it: with the check on a second item, which the other rows of this file leave out.
@@ -394,7 +395,7 @@ describe('a second item beside the one they answered', () => {
     if (done.status === 200) made.push((jsonBody(done) as { id: string }).id);
     return done;
   };
-  // A ferret may have twenty open: what a row here left open is taken back.
+  // What a row here left open is taken back, so no later one goes onto it.
   const made: string[] = [];
   afterEach(async () => {
     for (const id of made.splice(0))
@@ -412,18 +413,20 @@ describe('a second item beside the one they answered', () => {
     return [done.status, String((jsonBody(done) as { error?: string }).error)];
   };
 
-  test('is refused for the same question and for its result, just answered or asleep; a reason passes, a different question too', async () => {
+  test('is refused for the same question, just answered or asleep; its result, a reason and a different question pass', async () => {
     const id = await raise(pick('Move the bird house to the oak?'));
     await answer(id, { type: 'choice', choice: 'yes' });
     const told = [
       400,
-      expect.stringContaining(`^${id} «Move the bird house to the oak?», which the owner already answered`),
+      expect.stringContaining(
+        `The owner answered ^${id} «Move the bird house to the oak?»: fy agenda show ${id}. What came of it goes on it: fy agenda done ${id} --result`,
+      ),
     ];
     expect(await refusal(pick('Move the bird house to the oak?'))).toEqual(told);
-    expect(await refusal(got('Move the bird house to the oak', 'It hangs there.'))).toEqual(told);
     await ok(put(id, got('Move the bird house to the oak?', 'It hangs there.')));
     expect(await refusal(pick('Move the bird house to the oak?'))).toEqual(told);
     await ok(add(pick('Move the bird bath to the lawn?')));
+    await ok(add(got('Move the bird house to the oak', 'It hangs there.')));
     await ok(add(pick('Move the bird house to the oak?'), { newItem: { reason: 'a second bird house' } }));
   });
 
@@ -500,8 +503,9 @@ describe('a second item beside the one they answered', () => {
     for (const title of ['Where do we put the rain barrel?', 'The rain barrel: where do we put the barrel?']) {
       const [status, said] = await refusal(pick(title));
       expect([title, status]).toEqual([title, 400]);
-      expect(said).toContain(`^${id} «Where do we put the rain barrel?», which the owner put away as not needed`);
-      expect(said).toContain(`What they said: fy agenda show ${id}. Do not ask it again.`);
+      expect(said).toContain(
+        `The owner put ^${id} «Where do we put the rain barrel?» away as not needed: fy agenda show ${id}. If yours is another question: add it with --new.`,
+      );
       expect(said).not.toContain('agenda done');
     }
     await ok(

@@ -13,12 +13,12 @@
  */
 import {
   AgendaActionRequestSchema,
-  AgendaListSnapshotSchema,
   MACHINE_AGENDA_ID,
   isMachineAgendaId,
   isUnkeptReplay,
 } from '@ferretry/core-asks/contract';
 import type { AgendaItem, AgendaListSnapshot, AgendaResponse } from '@ferretry/core-asks/contract';
+import { AgendaListReadSchema } from '@ferretry/core-asks/contract/list-read';
 import { ANSWER_IN_APP, type AgendaReplyInput } from '@ferretry/core-asks/contract/v2';
 import {
   type FerretSummary,
@@ -237,7 +237,7 @@ export class FleetGateway {
     // The roll-up leaves out the machine's own list, so it is read from its own route; a failure there leaves the ferrets'
     // boards as they are, but "the connector is off" and a refusal are never swallowed.
     try {
-      const machine = await this.json({ method: 'GET', path: '/v1/machine/agenda' }, AgendaListSnapshotSchema);
+      const machine = await this.json({ method: 'GET', path: '/v1/machine/agenda' }, AgendaListReadSchema);
       for (const item of machine.items)
         if (!found.some(known => known.sessionId === MACHINE_AGENDA_ID && known.item.id === item.id))
           found.push({ sessionId: MACHINE_AGENDA_ID, item });
@@ -278,10 +278,10 @@ export class FleetGateway {
     return await this.act(
       { path, body },
       answer => {
-        expected(AgendaListSnapshotSchema, answer);
+        expected(AgendaListReadSchema, answer);
         return undefined;
       },
-      async () => await this.json({ method: 'GET', path }, AgendaListSnapshotSchema),
+      async () => await this.json({ method: 'GET', path }, AgendaListReadSchema),
     );
   }
 

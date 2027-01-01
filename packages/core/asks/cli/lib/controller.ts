@@ -93,7 +93,7 @@ export class AsksController {
     this.out.success(
       documentYaml({ ...document }, [
         `${agendaReference(id)} as one document: edit it, then \`fy agenda put ${id} --file <this file>\`.`,
-        'Rewrite every field for now. A field left word for word as it was is named back: rewrite it, or list it that still holds: --still-true premise,context.',
+        'Rewrite every field for now. What you left word for word as it was is told after the write.',
         'To answer the owner\'s question, add a line  answer: "<text>"  in the same file.',
         'Change any words, options, tabs (add, remove, reorder, rename). `etag` and `kind` are the read-before-write token and what it is: leave them.',
         'A key that is not here is refused, so nothing is silently ignored.',

@@ -1,4 +1,4 @@
-import { NOT_NEEDED } from '../v2/item-page.ts';
+import { NOT_NEEDED } from '../v2/index.ts';
 import { paragraphs } from '../v2/item-words.ts';
 
 /** The words a test names of an item, each by what it says. A missing one is not said. */

@@ -28,6 +28,15 @@ export const launchRoots = (
     }
     return false;
   },
+  projectName: async folders => {
+    const projects = await registry.list();
+    const at = await home?.().catch(() => undefined);
+    for (const folder of folders) {
+      const owner = projectOwningFolder(projects, folder, await commonDirectoryOf(folder).catch(() => undefined), at);
+      if (owner !== undefined) return owner.name;
+    }
+    return undefined;
+  },
   // The repository list is asked by project id; the directory is the one registration recorded, never a caller's.
   repository: async (project, commonDirectory) => {
     const found = await registry.find(project as ProjectId);

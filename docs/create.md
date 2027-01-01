@@ -7,7 +7,7 @@ dear call. This page is the contract; the code is `packages/plugins/create`.
 
 Built: the core (tools, price table, ledger, daily cap, the ask), `generate_image`, the sound tools
 (`generate_speech`, `generate_sfx`, `generate_music`), and video (`generate_video` + `generation_status`, below). A
-clip is played from the media folder through the streamed byte route ([fy-render.md](fy-render.md) rule 11), up to
+clip is played from the media folder through the streamed byte route ([grants.md](grants.md#media-bytes)), up to
 32 MiB.
 
 ## Turning it on
@@ -39,18 +39,18 @@ changing `timeZone`, loosens spend, so the edit is held for the owner ([config-f
 
 `generate_image(prompt, model?, size?)`: one picture. `model` is `flux-schnell` (default), `flux-dev` or `flux-pro`;
 `size` is one of fal's named shapes, each at or just over one megapixel (default `landscape_4_3`, 1024×768). The
-answer is **one piece to paste**: a cost line (`flux-schnell · $0.002 · $0.05 of $5 today`) and the `fy-render` block
+answer is **one piece to paste**: a cost line (`flux-schnell · $0.002 · $0.05 of $5 today`) and the picture’s line
 that shows the picture, under "Put these lines in your reply:".
 
 **The picture reaches the chat with no step by the ferret.** Ferrets' `deliverMedia` seam (the harness seam beside
 `deliverFiles`) writes it into the ferret's own `media/` folder (`FY_MEDIA_DIR`, `0700` folder, `0600` file, through a
-handle scoped to that folder alone), and the block names it `src: media:<name>`. The chat shows an image of at most
-1 MiB ([fy-render.md](fy-render.md)); a larger one is kept in the media folder and the answer gives only the cost line.
+handle scoped to that folder alone), and the line names it `![…](media:<name>)`. The chat shows an image of at most
+1 MiB ([hypermedia.md](hypermedia.md#a-file-of-a-ferrets-own)); a larger one is kept in the media folder and the answer gives only the cost line.
 
 ### The sound tools
 
-All three answer the same way as a picture: **one piece to paste**, a cost line and a `fy-render` block, here
-`type: audio`, so the chat plays it with its own player. Every sound is asked for as MP3 at 64 kbit/s (8 000 bytes a
+All three answer the same way as a picture: **one piece to paste**, a cost line and a part, here
+` ```audio src="media:…" `, so the chat plays it with its own player. Every sound is asked for as MP3 at 64 kbit/s (8 000 bytes a
 second, so a minute is under 0.5 MiB), and a file over the chat's **1 MiB** is kept in the media folder with only the
 cost line, as a large picture is.
 
@@ -184,7 +184,7 @@ as a talking-head video (`16:9` default, or `9:16`, 720p, made by HeyGen's **Ava
 there is no default, so none is invented. It goes through the **same** steps as every creative tool: the one daily cap, the
 ask over $1, the reservation in the one ledger before HeyGen is called, the one queue. It answers a job id; the video is
 made in minutes. `avatar_video_status(job)` is free: while it is made it says so, and when it is made it fetches the file
-from HeyGen's storage with no key, saves it to the ferret's media folder and answers the `fy-render` block under the cost
+from HeyGen's storage with no key, saves it to the ferret's media folder and answers a `video` part under the cost
 line. The job is kept in `state/create/avatar-jobs.jsonl` (owner-only) so a restart loses nothing.
 
 **The price is a table** (HeyGen has no price endpoint). HeyGen bills per generated second and per engine, so the request

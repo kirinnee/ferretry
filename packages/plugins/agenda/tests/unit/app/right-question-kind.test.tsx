@@ -14,7 +14,8 @@ import {
   footButtons,
   WithViewPlace,
 } from '@ferretry/app/testing';
-import { NOT_HERE_WORDS, type RequestKind, STOOD_STILL, useRequestKinds } from '@ferretry/app';
+import { NOT_HERE_WORDS, RequestBody, type RequestKind, STOOD_STILL, useRequestKinds } from '@ferretry/app';
+import { useState } from 'react';
 import {
   MOST_CARDS,
   RightQuestionCard,
@@ -233,6 +234,56 @@ describe('the card', () => {
     expect(mounted.container.querySelector('[data-right-question-sent]')?.textContent).toBe('Sent: No');
     expect(mounted.container.querySelectorAll('[data-right-question-answer]')).toHaveLength(0);
     expect(sent).toHaveLength(1);
+  });
+
+  it('says what the machine did with the answer, in place of what was sent, when it has a line for it', async () => {
+    mounted = await mount(
+      <RightQuestionCard
+        daemon="made-up"
+        ask={WHOLE.A3 as AskFull}
+        give={async (_ask, _body, onDid) => onDid?.('Started: Wren')}
+        onDone={never}
+        onRefresh={never}
+        tabs={[]}
+      />,
+    );
+    await interact(() =>
+      mounted?.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.click(),
+    );
+    expect(mounted.container.querySelector('[data-right-question-sent]')?.textContent).toBe('Started: Wren');
+  });
+
+  it('with its answers at the foot of the window, what was sent stands there too, never behind the words that scroll', async () => {
+    const took = { answers: { give: async () => 'sent' } } as never;
+    const [card] = await rightQuestionKind('made-up', scripted([GH]).client as never, took).list();
+    if (card === undefined) throw new Error('no card');
+    const Window = () => {
+      const [foot, setFoot] = useState<HTMLElement | null>(null);
+      return (
+        <>
+          <main>
+            <RequestBody
+              buttonsAt={foot}
+              card={card}
+              live
+              onDone={never}
+              onRefresh={never}
+              stillMs={0}
+              surface="window"
+            />
+          </main>
+          <footer ref={setFoot} />
+        </>
+      );
+    };
+    mounted = await mount(<Window />);
+    const { container } = mounted;
+    const no = container.querySelector<HTMLButtonElement>('footer [data-right-question-answer="No"]');
+    expect(no).not.toBeNull();
+    await interact(() => no?.click());
+    expect(container.querySelector('footer [data-right-question-sent]')?.textContent).toBe('Sent: No');
+    expect(container.querySelector('main [data-right-question-sent]')).toBeNull();
+    expect(container.querySelectorAll('[data-right-question-answer]')).toHaveLength(0);
   });
 
   it('every card the kind lists leaves by itself a few seconds after it was decided', async () => {
@@ -536,6 +587,43 @@ describe('how a yes is drawn', () => {
       each.getAttribute('data-right-question-answer'),
     );
     expect(strong).toEqual(['Allow once']);
+  });
+});
+
+describe('a start with no lead', () => {
+  it('Start is the strong one and waits for the text; Not now is a no and never waits; the raw call stays folded', async () => {
+    const draw = async (tabsRead: boolean) => {
+      await mounted?.unmount();
+      mounted = await mount(
+        <RightQuestionCard
+          daemon="made-up"
+          ask={{
+            ...(WHOLE.A4 as AskFull),
+            raiser: 'kernel',
+            raiseKey: 'bypass:1',
+            options: [{ label: 'Start' }, { label: 'Not now' }],
+          }}
+          give={async () => 'sent'}
+          onDone={never}
+          onRefresh={never}
+          tabs={[
+            { name: 'What starts', body: 'Look after the garden.' },
+            { name: 'More: the call it sent', body: 'POST /v1/ferrets' },
+          ]}
+          tabsRead={tabsRead}
+        />,
+      );
+      return mounted.container;
+    };
+    const held = (view: Element, label: string) =>
+      view.querySelector<HTMLButtonElement>(`[data-right-question-answer="${label}"]`)?.disabled;
+    const unread = await draw(false);
+    expect([held(unread, 'Start'), held(unread, 'Not now')]).toEqual([true, false]);
+    const view = await draw(true);
+    expect(held(view, 'Start')).toBe(false);
+    expect(view.querySelector('[data-right-question-strong]')?.textContent).toContain('Start');
+    expect(view.querySelector('details')?.textContent).toContain('POST /v1/ferrets');
+    expect(view.querySelector('section')?.textContent).toContain('Look after the garden.');
   });
 });
 

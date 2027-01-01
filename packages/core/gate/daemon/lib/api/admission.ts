@@ -87,6 +87,7 @@ import { judgeAgentCall, judgeLooseningWrite } from '../policy/config-judge.ts';
 import { judgeConfigAccess } from '../policy/config-access.ts';
 import { judgeRootWrite } from '../policy/root-write.ts';
 import type { FailClosedStepUps } from '../step-up/witness.ts';
+import type { KeysUnread } from '../tokens/host-keys.ts';
 import { resolveApiActor } from './actor.ts';
 import {
   type Authentication,
@@ -112,6 +113,8 @@ const WARDEN_CAPABILITY_HEADER = 'x-fy-warden-capability';
 export interface GateAdmissionDeps {
   /** The host's tokens; `undefined` until they are loaded, which refuses every bearer (fail closed). */
   readonly tokens: () => GateTokens | undefined;
+  /** Why there are none, for the words of the refusal alone; `undefined` once they are known. */
+  readonly keysUnread?: () => KeysUnread | undefined;
   /** `bearers:ferret`, or `undefined` while Ferrets is off: no ferret token authenticates. */
   readonly ferrets: () => FerretBearerDirectory | undefined;
   /** `credentials:device` / `credentials:member`, or `undefined` while the taking plugin is off (R605). */
@@ -512,14 +515,22 @@ export class GateAdmission implements Admission {
     }
   }
 
-  /** A ferret bearer Ferrets has not loaded its tokens to judge yet: retryable, and never the 401 a pane's pump counts. */
-  #stillStarting(request: ApiRequest): ApiResponse | undefined {
+  /**
+   * A bearer nobody can judge yet: this daemon's own keys are not read, or Ferrets has not loaded the ferrets'. Retryable, and never the
+   * 401 a pane's pump counts. Keys that can NOT be read are said once and plainly, with the file, and are nothing to wait for. Only a
+   * caller on this machine is told either; it stays refused all the same.
+   */
+  #notJudged(request: ApiRequest): ApiResponse | undefined {
     if (request.arrival.kind === 'door') return undefined;
     const bearer = bearerToken(headerValue(request, 'authorization'));
-    const undecided = ferretBearerUndecided(this.deps.ferrets(), {
-      ...(bearer === undefined ? {} : { bearer }),
-      privilegedLocal: request.arrival.kind === 'local' && request.arrival.privileged,
-    });
+    const privilegedLocal = request.arrival.kind === 'local' && request.arrival.privileged;
+    const byKey = bearer !== undefined && arrivedLocal(request) && request.principal === undefined;
+    const unread = byKey ? this.deps.keysUnread?.() : undefined;
+    if (unread?.kind === 'unreadable')
+      return jsonResponse({ error: unread.sentence, code: 'admission_unavailable' }, 503);
+    const undecided =
+      unread !== undefined ||
+      ferretBearerUndecided(this.deps.ferrets(), { ...(bearer === undefined ? {} : { bearer }), privilegedLocal });
     return undecided
       ? jsonResponse({ error: 'the daemon is still starting; try again in a moment', code: 'daemon_starting' }, 503, {
           'retry-after': '2',
@@ -584,7 +595,7 @@ export class GateAdmission implements Admission {
     }
 
     const authentication = this.#authenticate(request);
-    if (authentication.kind === 'anonymous') return refused(this.#stillStarting(request) ?? UNAUTHORIZED());
+    if (authentication.kind === 'anonymous') return refused(this.#notJudged(request) ?? UNAUTHORIZED());
 
     // A FERRET TOKEN NAMES ITS OWN FERRET, so a header naming any other one is a forged attribution.
     if (authentication.tokenClass === 'ferret') {

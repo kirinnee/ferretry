@@ -135,11 +135,12 @@ describe('a lead that stopped', () => {
     expect(await stateOf(question)).toBe('open');
     // The owner says it themselves.
     expect(await joinSame('host', question)).toMatchObject({ joined: [question] });
-    // A ferret above it, for its helper.
+    // A ferret above it joins none of its helper's with its own either: what is over it closes.
     facts.pip = living({ parent: 'nora' });
     const below = await itemOf('pip', await topicOf('pip'));
     facts.pip = stopped(1, { parent: 'nora' });
-    expect(await joinSame('nora', below)).toMatchObject({ joined: [below] });
+    expect(await refusal(joinSame('nora', below))).toContain('are of two ferrets');
+    expect(await stateOf(below)).toBe('open');
   });
 
   test('deleting stays for one that ended for good', async () => {

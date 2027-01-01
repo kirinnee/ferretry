@@ -387,14 +387,19 @@ export function WithDeviceTheme({
   );
 }
 
-/** The shell root's `useAppliedMotion`, for a scene: the device's motion pick on `<html data-motion>`. */
+/** The shell root's `useAppliedMotion`, for a scene: the device's motion pick on `<html data-motion>`, and Durian's word for it. */
 function AppliedMotion(): null {
   const { device } = useDeviceControls();
   const motion = device.motion;
   useEffect(() => {
     const root = document.documentElement;
-    if (motion === 'reduced') root.dataset.motion = 'reduced';
-    else delete root.dataset.motion;
+    if (motion === 'reduced') {
+      root.dataset.motion = 'reduced';
+      root.dataset.dhMotion = 'off';
+    } else {
+      delete root.dataset.motion;
+      delete root.dataset.dhMotion;
+    }
   }, [motion]);
   return null;
 }

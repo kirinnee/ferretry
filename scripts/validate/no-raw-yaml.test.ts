@@ -23,12 +23,7 @@ const planted = (text: string, path = PATH): readonly string[] => findings([{ pa
  * The files on the ledger that are still there after the five plugin readers (logins, browsers, usage x2, voice) were
  * routed through the shared reader: the reader itself, board's write-only `stringify`, and the two chart fences.
  */
-const ORIGINAL_LEDGER = [
-  'packages/std/src/yaml-text.ts',
-  'packages/plugins/board/cli/lib/patch-document.ts',
-  'packages/plugins/conversation/app/render/fy-render-chart-model.ts',
-  'packages/plugins/conversation/app/render/fy-render-map-model.ts',
-];
+const ORIGINAL_LEDGER = ['packages/std/src/yaml-text.ts', 'packages/plugins/board/cli/lib/patch-document.ts'];
 
 /**
  * The whole-tree scan parses every tracked product file (~8000) into a syntax tree: about 3 s on a developer machine

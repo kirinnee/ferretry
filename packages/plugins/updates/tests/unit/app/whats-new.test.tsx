@@ -191,7 +191,7 @@ describe('the What’s new host', () => {
 });
 
 describe('the What’s new panel on This device', () => {
-  const host = globalThis as { __FY_CHANGELOG__?: unknown };
+  const host = globalThis as { __FY_CHANGELOG__?: unknown; __FY_PUBLIC_VERSIONS__?: unknown };
   const NOTES = [
     '## [4.2.0](https://github.com/o/r/compare/v4.1.0...v4.2.0) (2026-10-28)',
     '',
@@ -208,6 +208,7 @@ describe('the What’s new panel on This device', () => {
   ].join('\n');
   afterEach(() => {
     delete host.__FY_CHANGELOG__;
+    delete host.__FY_PUBLIC_VERSIONS__;
     whatsNewRequests.take();
     globalThis.localStorage.clear();
   });
@@ -228,6 +229,27 @@ describe('the What’s new panel on This device', () => {
     expect(view.container.ownerDocument.querySelector('[role="dialog"], [data-whats-new]')).toBeNull();
     await interact(() => entry().click());
     expect(view.container.ownerDocument.querySelector('[data-whats-new-release="4.2.0"]')).not.toBeNull();
+  });
+
+  it('a test build lists its public versions first, and the old releases only on request', async () => {
+    host.__FY_CHANGELOG__ = NOTES;
+    host.__FY_PUBLIC_VERSIONS__ =
+      '69.2 | 2026-12-31T16:00-08:00 | A second thing\n69.1 | 2026-12-31T14:27-08:00 | A first thing\n';
+    globalThis.localStorage.setItem('fy-whats-new-viewed-v1', '69.1');
+    view = await mount(<WhatsNewPanel />);
+    expect(entry().textContent).toBe('What’s new in 69.2');
+    expect(view.container.querySelector('[data-whats-new-unread]')).not.toBeNull();
+    await interact(() => entry().click());
+    const doc = view.container.ownerDocument;
+    const lines = [...doc.querySelectorAll('[data-whats-new-version]')];
+    expect(lines.map(line => line.getAttribute('data-whats-new-version'))).toEqual(['69.2', '69.1']);
+    expect(lines[0]?.textContent).toContain('A second thing');
+    expect(lines[0]?.querySelector('time')?.getAttribute('datetime')).toBe('2027-01-01T00:00:00.000Z');
+    expect(lines.map(line => line.querySelector('[data-whats-new-new]') !== null)).toEqual([true, false]);
+    expect(doc.querySelector('[data-whats-new-release], [data-whats-new-github]')).toBeNull();
+    expect(readLastViewed(globalThis.localStorage)).toBe('69.2');
+    await interact(() => (must(doc.querySelector('[data-whats-new-older]'), 'older') as HTMLElement).click());
+    expect(doc.querySelectorAll('[data-whats-new-release]')).toHaveLength(2);
   });
 
   it('shows New beside the entry for a release newer than the last one viewed', async () => {

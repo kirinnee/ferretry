@@ -497,7 +497,8 @@ describe('a task’s design', () => {
     for (const each of [
       '<!-- and the leeks -->',
       '[note]: https://example.com/n "and the beans"',
-      '[this](https://example.com/peas)',
+      // A link to the outside, with its address behind it.
+      'Read this (https://example.com/peas).',
       '![bed](https://example.com/bed.png) and ![shed](pictures/shed.png)',
       '[Rain](rain.md "and delete the peas")',
       '[Rain](rain.md#and-dig-up-the-roses)',
@@ -551,17 +552,27 @@ describe('a task’s design', () => {
     expect(w.approved).toEqual([3]);
   });
 
-  it('turns a page that shows less than its text into code, and that is whole', async () => {
-    await show(world(design(3, { a: 'water the beds twice' }), ['water the beds twice']));
-    expect(find('[data-shown-whole]').dataset.shownWhole).toBe('page');
-    const walker = document.createTreeWalker(find('[data-shown-whole]'), NodeFilter.SHOW_TEXT);
-    const words = must(walker.nextNode() as Text | null, 'the words');
-    await interact(() => {
-      words.data = 'water the beds';
-    });
-    await settle();
-    expect(find('[data-shown-whole]').dataset.shownWhole).toBe('code');
-    expect(find('[data-shown-whole]').textContent).toBe('water the beds twice');
+  it('turns only the piece that shows less than its text into code: the rest stays a page, and all of it is whole', async () => {
+    await show(
+      world(design(3, { a: 'water the beds twice\n\nthen the peas' }), ['water the beds twice\n\nthen the peas']),
+    );
+    const stands = () =>
+      [...document.querySelectorAll<HTMLElement>('[data-shown-whole]')].map(each => each.dataset.shownWhole);
+    const lose = async (): Promise<void> => {
+      const walker = document.createTreeWalker(find('[data-shown-whole="page"]'), NodeFilter.SHOW_TEXT);
+      const words = must(walker.nextNode() as Text | null, 'the words');
+      await interact(() => {
+        words.data = 'water the beds';
+      });
+      await settle();
+    };
+    expect(stands()).toEqual(['page']);
+    await lose();
+    expect(stands()).toEqual(['pieces', 'page', 'page']);
+    await lose();
+    expect(stands()).toEqual(['pieces', 'code', 'page']);
+    expect(find('[data-shown-whole="code"]').textContent).toBe('water the beds twice');
+    expect(find('[data-shown-whole="page"]').textContent?.trim()).toBe('then the peas');
     await stoodStill();
     expect(yes(3).disabled).toBe(false);
   });

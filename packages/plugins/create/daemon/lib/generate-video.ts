@@ -50,6 +50,7 @@ import {
   refusal,
   requestDigest,
   type Serial,
+  shownAs,
   type ToolAnswer,
 } from './paid-call.ts';
 
@@ -137,19 +138,10 @@ function bodyFor(
       };
 }
 
-/** The piece to paste: the cost line and the `fy-render` block that plays the clip. */
+/** The piece to paste: the cost line and the part that plays the clip. */
 function pasteOf(job: Submitted, where: string): string[] {
-  // A clip over the chat's bound is never delivered (download refuses it), so every delivered clip has a player block.
-  return [
-    'Put these lines in your reply:',
-    job.costLine,
-    '```fy-render',
-    'type: video',
-    `alt: ${job.alt}`,
-    `src: media:${where}`,
-    '---',
-    '```',
-  ];
+  // A clip over the chat's bound is never delivered (download refuses it), so every delivered clip has a player.
+  return ['Put these lines in your reply:', job.costLine, ...shownAs('video', job.alt, where)];
 }
 
 function generateVideo(deps: GenerateVideoDeps) {

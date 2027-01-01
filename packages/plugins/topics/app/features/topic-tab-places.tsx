@@ -84,7 +84,7 @@ function NowBody({ daemon, client, read }: TopicTabPlaceProps) {
             <SegmentSign segment={wanted} />
             {wanted.name}
           </h2>
-          <WorkProse docKey={`topic:${read.id}:premise`} text={topic.premise} />
+          <WorkProse by="ferret" docKey={`topic:${read.id}:premise`} text={topic.premise} />
         </section>
         {topic.context === '' ? null : (
           <section className="fy-topic__section" data-seg={around.id}>
@@ -92,7 +92,7 @@ function NowBody({ daemon, client, read }: TopicTabPlaceProps) {
               <SegmentSign segment={around} />
               {around.name}
             </h2>
-            <WorkProse docKey={`topic:${read.id}:context`} text={topic.context} />
+            <WorkProse by="ferret" docKey={`topic:${read.id}:context`} text={topic.context} />
           </section>
         )}
       </div>

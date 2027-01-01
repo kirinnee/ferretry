@@ -324,7 +324,7 @@ export async function download(
   }
 }
 
-/** One line, no control characters, ≤ 200: what `alt:` takes. */
+/** One line, no control characters, ≤ 200: the words of a picture, or the title of a player. */
 export const altOf = (text: string): string => {
   const line = text
     .replace(/\p{Cc}+/gu, ' ')
@@ -332,6 +332,12 @@ export const altOf = (text: string): string => {
     .trim();
   return line.length <= 200 ? line : `${line.slice(0, 199)}…`;
 };
+
+/** What was made, as Durian Markdown draws it: a picture by its own line, a sound or a film by its part. The words lose the signs that would end them. */
+export const shownAs = (kind: 'picture' | 'audio' | 'video', words: string, file: string): readonly string[] =>
+  kind === 'picture'
+    ? [`![${words.replace(/[\\[\]`]/gu, ' ')}](media:${file})`]
+    : [`\`\`\`${kind} src="media:${file}" title="${words.replace(/["\\`]/gu, "'")}"`, '```'];
 
 export const kib = (bytes: number): string => `${Math.max(1, Math.round(bytes / 1024))} KB`;
 

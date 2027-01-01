@@ -34,6 +34,8 @@ export const sceneInputPatterns: readonly string[] = [
   'packages/core/*/tests/{unit,support}/**',
   'packages/plugins/*/tests/unit/**',
   'packages/plugins/*/{daemon,worker}/{lib,src}/**',
+  // Access's passkey check, which a page that makes a passkey for a worker computer reads (`@ferretry/plugin-access/passkey-check`).
+  'packages/plugins/access/daemon/adapters/passkeys/**',
   'packages/core/*/*.ts',
   'packages/core/*/package.json',
   'packages/plugins/*/{app,contract}/**',

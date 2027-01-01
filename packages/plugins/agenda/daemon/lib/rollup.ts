@@ -19,15 +19,15 @@ const without = <Shape extends object>(value: Shape): Shape => {
 // A row-built item carries no revisions (a v2 row has none), so the summary is just the item without its long prose.
 const summaryRow = (item: AskItem): AskItem => without(item);
 
-/** The most items one ferret carries in a roll-up page (the wire schema's bound). */
-const MAX_PER_FERRET = 20;
+/** The most items one GROUP of a page carries: the wire schema's bound, which every reader out there checks. */
+const GROUP_MAX = 20;
 
 /**
  * EVERY FERRET'S OPEN ASKS, ONE PAGE AT A TIME (docs/agenda.md § The roll-up).
  *
  * Built from v2 `find` pages (open asks, at most {@link MAX_FIND_PAGES} × 200 rows per request), grouped by the ferret that
  * raised them and answered in ferret-id order, so a page names where it stopped and the next one starts after it. A ferret
- * is never split across pages. Asks about the machine itself (no ferret) are the machine agenda's, not rolled up here.
+ * is never split across pages; one with more than {@link GROUP_MAX} asks comes as several groups, one behind the other, so that none of its asks is left out. Asks about the machine itself (no ferret) are the machine agenda's, not rolled up here.
  * The items are v1-shaped but built from rows, so they say less than a board did (see `board-wire.ts`). Only reads.
  */
 export class AgendaRollup {
@@ -55,12 +55,14 @@ export class AgendaRollup {
     for (const id of ids) {
       if (carried >= limit) return { sessions, next: last as string, ...cut };
       last = id;
-      const rows = (byFerret.get(id) ?? []).slice(0, MAX_PER_FERRET);
-      if (rows.length === 0) continue;
-      sessions.push({
-        sessionId: id,
-        items: rows.map(row => (summary ? summaryRow(wireItem(row)) : wireItem(row))) as AgendaOpenSession['items'],
-      });
+      const rows = byFerret.get(id) ?? [];
+      for (let at = 0; at < rows.length; at += GROUP_MAX)
+        sessions.push({
+          sessionId: id,
+          items: rows
+            .slice(at, at + GROUP_MAX)
+            .map(row => (summary ? summaryRow(wireItem(row)) : wireItem(row))) as AgendaOpenSession['items'],
+        });
       carried += rows.length;
     }
     return { sessions, ...cut };

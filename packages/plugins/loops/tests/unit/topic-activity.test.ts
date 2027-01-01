@@ -53,12 +53,14 @@ describe('Loops’ half of topic.activity (key loops)', () => {
     await w.host.stop();
   });
 
-  test('a watch that starts publishes board.task-work-started once; a start that is refused publishes nothing', async () => {
+  test('each start that is stored publishes board.task-work-started (a second start on the same task replaces the first and does too); a start that is refused publishes nothing', async () => {
     const w = await boot();
     expect((await w.call('POST', '/v1/watches/F1', { spec: SPEC })).status).toBe(200);
     expect(w.started()).toEqual([{ task: 'F1' }]);
-    expect((await w.call('POST', '/v1/watches/F1', { spec: SPEC })).status).toBe(409);
-    expect(w.started()).toEqual([{ task: 'F1' }]);
+    expect((await w.call('POST', '/v1/watches/F1', { spec: SPEC })).status).toBe(200);
+    expect(w.started()).toEqual([{ task: 'F1' }, { task: 'F1' }]);
+    expect((await w.call('POST', '/v1/watches/F2', { spec: { ...SPEC, everySec: 1 } })).status).toBe(400);
+    expect(w.started()).toEqual([{ task: 'F1' }, { task: 'F1' }]);
     await w.host.stop();
   });
 });

@@ -10,7 +10,7 @@ test('E-24 pre-request browser failure reports only classification and still ref
       return schema.parse(
         path === '/v1/passkeys/options'
           ? {
-              challenge: 'AQID',
+              challenge: 'CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA',
               timeout: 60000,
               excludeCredentials: [],
               rp: { id: 'synthetic.example', name: 'Synthetic' },
@@ -40,7 +40,7 @@ test('E-24 unlock cancellation reports a fixed classification without browser ex
       return schema.parse(
         path === '/v1/unlock/options'
           ? {
-              challenge: 'AQID',
+              challenge: 'CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA',
               rpId: 'synthetic.example',
               allowCredentials: [{ type: 'public-key', id: 'AQID' }],
               timeout: 60000,

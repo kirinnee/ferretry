@@ -72,6 +72,8 @@ export interface WardenLivenessLedger {
   readonly subprocessSince?: string;
   /** Which tool command the current episode is — a different one is a different episode. */
   readonly subprocessKey?: string;
+  /** The judge of long commands still waits for its next look at it (`LongVerdict`): until then it is called neither stuck nor a thought. */
+  readonly commandHeld?: true;
 }
 
 /** The persisted configuration fields the warden reads. */
@@ -131,6 +133,7 @@ export interface WardenSessionState {
   readonly lastSubprocessAt?: string;
   readonly subprocessSince?: string;
   readonly subprocessKey?: string;
+  readonly commandHeld?: true;
   /** Any visible frame change in the pane. */
   readonly lastPaneAt?: string;
   /** A frame change that is not the harness's own spinner, clock or status line. */
@@ -176,6 +179,7 @@ export function livenessLedgerOf(state: WardenSessionState): WardenLivenessLedge
     lastRealChildAt: state.lastRealChildAt,
     subprocessSince: state.subprocessSince,
     subprocessKey: state.subprocessKey,
+    ...(state.commandHeld === undefined ? {} : { commandHeld: state.commandHeld }),
   };
 }
 

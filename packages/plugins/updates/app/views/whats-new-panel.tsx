@@ -20,10 +20,13 @@ import {
   seedLastViewed,
   writeLastViewed,
 } from '../lib/changelog.ts';
+import { bundledPublicVersions, newPublicVersions, type PublicVersion } from '../lib/public-versions.ts';
 import { whatsNewRequests } from '../lib/whats-new-requests.ts';
 import { WhatsNewSheet } from './whats-new-sheet.tsx';
 
 export interface WhatsNewHost {
+  /** The public versions of a test build; none in a release. */
+  readonly versions: readonly PublicVersion[];
   readonly releases: readonly ChangelogRelease[];
   /** A release newer than the last one this device viewed exists. */
   readonly unread: boolean;
@@ -38,14 +41,21 @@ export interface WhatsNewHost {
 export function useWhatsNewHost(
   releases: readonly ChangelogRelease[] = bundledReleases(),
   storage: ChangelogStorage | undefined = browserChangelogStorage(),
+  listed?: readonly PublicVersion[],
 ): WhatsNewHost {
+  const [versions] = useState(() => listed ?? bundledPublicVersions());
   const [lastViewed, setLastViewed] = useState<string | null>(() => {
-    seedLastViewed(storage, releases);
+    seedLastViewed(storage, versions[0] === undefined ? releases : [{ version: versions[0].number }]);
     return readLastViewed(storage);
   });
   const [since, setSince] = useState<{ readonly at: string | null } | null>(null);
-  const latest = releases[0]?.version;
-  const unread = useMemo(() => newVersions(releases, lastViewed).size > 0, [releases, lastViewed]);
+  const latest = versions[0]?.number ?? releases[0]?.version;
+  const newSince = useCallback(
+    (viewed: string | null) =>
+      versions.length === 0 ? newVersions(releases, viewed) : newPublicVersions(versions, viewed),
+    [releases, versions],
+  );
+  const unread = useMemo(() => newSince(lastViewed).size > 0, [newSince, lastViewed]);
   const open = useCallback(() => {
     setSince({ at: lastViewed });
     if (latest !== undefined) {
@@ -54,8 +64,8 @@ export function useWhatsNewHost(
     }
   }, [lastViewed, latest, storage]);
   const close = useCallback(() => setSince(null), []);
-  const fresh = useMemo(() => newVersions(releases, since?.at ?? null), [releases, since]);
-  return { releases, unread, latest, fresh, shown: since !== null, open, close };
+  const fresh = useMemo(() => newSince(since?.at ?? null), [newSince, since]);
+  return { versions, releases, unread, latest, fresh, shown: since !== null, open, close };
 }
 
 /** Settings › This device › What's new: the entry, and the sheet it opens. */
@@ -92,6 +102,7 @@ export function WhatsNewPanel() {
       <WhatsNewSheet
         open={host.shown}
         onClose={host.close}
+        versions={host.versions}
         releases={host.releases}
         fresh={host.fresh}
         presentation={phone ? 'sheet' : 'dialog'}

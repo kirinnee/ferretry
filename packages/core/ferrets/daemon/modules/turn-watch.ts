@@ -105,6 +105,8 @@ export interface TurnWatchDeps {
   readonly every: (intervalMs: number, tick: () => void) => () => void;
   /** Hands the event loop back between two panes (`kernel.clock`). */
   readonly yieldToLoop: () => Promise<void>;
+  /** Waits so long (`kernel.clock.sleep`): the bound on the one question which terminals drew. Absent: it is never asked. */
+  readonly sleep?: (ms: number) => Promise<void>;
   readonly log: Pick<Log, 'warn'>;
 }
 
@@ -121,6 +123,9 @@ const OUTCOME_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 's
 
 /** How often every live ferret is asked whether its terminal is still there, whatever its document says. */
 const GONE_SWEEP_MS = 30_000;
+
+/** How long a tick waits for the one answer which terminals drew. Later than this, the quiet ones keep their wait. */
+const DREW_WAIT_MS = 500;
 
 /** The sentence a part that is not mounted in this build rejects with. */
 const notMounted = (part: string): Error => new Error(`${part} is not mounted in this version of Ferretry.`);
@@ -243,6 +248,49 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
     if (look === undefined) noticeGone(record);
     if (look !== undefined) deps.tailLook?.(record.id, look);
     return look === undefined ? undefined : turnPaneEvidenceOfLook(look);
+  };
+  /**
+   * When the panes of these ferrets last drew: each runner is asked ONCE for all of its panes. A runner still busy with the
+   * question before is not asked again. No answer in time is no answer: the quiet panes keep their wait, and that is said once.
+   */
+  const askedRunners = new Set<string>();
+  let drewSilenceTold = false;
+  const drewAt = async (ids: readonly SessionId[]): Promise<ReadonlyMap<SessionId, number>> => {
+    // By the runner's name: what answers for it may be another object at every asking.
+    const panesOf = new Map<
+      string,
+      { readonly id: SessionId; readonly handle: RunnerHandle; readonly of: FerretId }[]
+    >();
+    for (const id of ids) {
+      const record = ferretOf(id);
+      if (record?.handle === undefined || record.machine !== undefined) continue;
+      const pane = { id, handle: record.handle as RunnerHandle, of: record.id };
+      const panes = panesOf.get(record.runner);
+      if (panes === undefined) panesOf.set(record.runner, [pane]);
+      else panes.push(pane);
+    }
+    const times = new Map<SessionId, number>();
+    for (const [name, panes] of panesOf) {
+      const runner = deps.runner(panes[0]!.of);
+      if (runner?.drewAt === undefined || askedRunners.has(name)) continue;
+      askedRunners.add(name);
+      const answer = runner
+        .drewAt()
+        .catch(() => undefined)
+        .finally(() => askedRunners.delete(name));
+      const drew = await Promise.race([answer, deps.sleep?.(DREW_WAIT_MS).then(() => undefined)]);
+      if (drew === undefined && !drewSilenceTold) {
+        drewSilenceTold = true;
+        deps.log.warn(
+          'The terminals could not say which of them drew. A quiet ferret is looked at every 10 seconds instead, so a question it asks can show that much later.',
+        );
+      }
+      for (const { id, handle } of panes) {
+        const at = drew?.get(handle);
+        if (at !== undefined) times.set(id, at);
+      }
+    }
+    return times;
   };
   // A pane no look can read may be a pane that is not there: a tmux session killed by hand, or lost with its server, left
   // the registry saying `working` for ever (the boot exit pass runs once). Or it may be a pane tmux KEPT with its program
@@ -373,6 +421,7 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
               return launchedAt === undefined ? session : { ...session, state: { ...session.state, launchedAt } };
             }),
           yieldToLoop: deps.yieldToLoop,
+          ...(deps.sleep === undefined ? {} : { drewAt }),
           // An open question is a person being asked: the look reads it as `needs-input`, as it does a recorded one.
           ...(deps.questionOpen === undefined
             ? {}

@@ -13,7 +13,7 @@ import { jsonOf, requestOf } from '../../support/requests.ts';
 import { FakeRootPinner, FakeSessionGit, textFile, treeOf, type FakeNode } from '../../session/filesystem/support.ts';
 
 /**
- * `GET /v1/ferrets/:ferretId/fs/media`: one file of the ferret's MEDIA folder as raw bytes, in ranges (docs/fy-render.md
+ * `GET /v1/ferrets/:ferretId/fs/media`: one file of the ferret's MEDIA folder as raw bytes, in ranges (docs/hypermedia.md
  * rule 11). It is the JSON read's walk and gates with a larger cap, so what is proved here is what is NEW: the bytes
  * and the headers they leave with, `Range`, the bare-name rule, the type allowlist, and the secrets rule.
  */

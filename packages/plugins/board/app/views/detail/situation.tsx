@@ -21,7 +21,7 @@ export function Situation({
       {progress.map(part => (
         <div className="fy-card__status-part" data-progress-part={part.key} key={part.key}>
           <h4 className="fy-card__status-label">{part.label}</h4>
-          {renderProse(part.text)}
+          {renderProse(part.text, 'ferret')}
         </div>
       ))}
     </div>

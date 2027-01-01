@@ -1,6 +1,5 @@
-import { type ProseProps, ReferenceSurfaceProvider, useReferenceSurface } from '@ferretry/app';
-import { useMemo } from 'react';
-import { HypermediaDocument, HypermediaProse } from './hypermedia-prose.tsx';
+import type { ProseProps } from '@ferretry/app';
+import { HypermediaProse } from './hypermedia-prose.tsx';
 import { useWarmedDurianReader } from './use-durian-reading.ts';
 
 /**
@@ -10,7 +9,6 @@ import { useWarmedDurianReader } from './use-durian-reading.ts';
  */
 export function ProvidedProse({
   postProcessing,
-  typed,
   ...own
 }: ProseProps & {
   /** What a person typed, where `text` is made of it for the reader (`as-typed.ts`). */
@@ -18,20 +16,5 @@ export function ProvidedProse({
 }) {
   // A Work view is entered: the worker that reads its text is started now, if it is not already (the app also does at idle).
   useWarmedDurianReader();
-  // The door for a drawing of another kind than Durian's is the chat's alone, whatever this stands in.
-  const around = useReferenceSurface();
-  const surface = useMemo(() => {
-    const { fences: _door, ...lent } = around;
-    return lent;
-  }, [around]);
-  return (
-    <ReferenceSurfaceProvider surface={surface}>
-      {/* Asked FIRST: a stranger's `<voice>`, and one a person typed, is the text it is: nothing is cut out of it as a spoken line, and no plugin is handed it. */}
-      {own.strangers === undefined && typed === undefined ? (
-        <HypermediaProse {...own} {...(postProcessing === undefined ? {} : { plugins: postProcessing })} />
-      ) : (
-        <HypermediaDocument {...own} {...(typed === undefined ? {} : { typed })} />
-      )}
-    </ReferenceSurfaceProvider>
-  );
+  return <HypermediaProse {...own} {...(postProcessing === undefined ? {} : { plugins: postProcessing })} />;
 }

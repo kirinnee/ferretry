@@ -13,7 +13,7 @@
  * the half's own `build({ manifest, client })` with a client backed by the port, and mounts one panel with the shell's own
  * copy of React (`globalThis.fyFrame.react`: a half that bundled React of its own may draw only components without hooks).
  *
- * WHAT IT DOES NOT CLOSE, stated rather than implied (docs/fy-render.md gap 1): script in an opaque frame can still
+ * WHAT IT DOES NOT CLOSE, stated rather than implied (docs/hypermedia.md, "What the frame does not close"): script in an opaque frame can still
  * navigate the frame, prerender and open WebRTC. The parent tears the frame down on a second `load`; deleting the RTC
  * constructors below removes the easy spelling and is a speed bump, no more. Half code shares this realm, so nothing in
  * this file is a gate: the parent is.

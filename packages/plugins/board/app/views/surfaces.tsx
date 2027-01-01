@@ -149,7 +149,7 @@ const taskProgress = (runtime: BoardRuntime): AppComponent<PanelProps> =>
           {parts.map(part => (
             <div className="fy-card__status-part" data-progress-part={part.key} key={part.key}>
               <h5 className="fy-card__status-label">{part.label}</h5>
-              {taskProse(part.text)}
+              {taskProse(part.text, 'ferret')}
             </div>
           ))}
         </section>
@@ -205,13 +205,17 @@ function TaskRow({ id, state }: { readonly id: string; readonly state: BoardTask
   );
 }
 
-/** `reference:&board` — a `task` or `board` block in chat: the mini board and its lanes, drawn from the board. */
+/** `reference:&board`: a task, or the tasks under one, live in a ferret's message or item (`embed.tsx`). */
 const taskEmbedRenderer = (runtime: BoardRuntime): AppComponent<RendererProps> =>
   function TaskEmbedRenderer({ value }: RendererProps): ReactNode {
     const callsigns = useCallsigns(useFerrets(runtime));
     const names = useMemo(() => ferretNamer(callsigns), [callsigns]);
     const spec = embedSpecOf(value);
-    return spec === null ? null : <TaskEmbed names={names} spec={spec} store={runtime.store} />;
+    return spec === null ? null : (
+      <div className="fy-card-embed">
+        <TaskEmbed names={names} spec={spec} store={runtime.store} />
+      </div>
+    );
   };
 
 export interface BoardSurfaces {

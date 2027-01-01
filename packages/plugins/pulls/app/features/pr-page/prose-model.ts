@@ -8,7 +8,7 @@
  *  - A LINK is kept only for `https:` with no credentials; anything else (`http:`, `javascript:`, `data:`, `file:`,
  *    `fy:`) is its text.
  *  - FERRETRY'S REFERENCES (`&F1`, `:agent`, `%terminal:x`, `^A3`, `@file`) are not read at all: they stay text.
- *  - A fence's language (`fy-render`, `html`) is never read either: every fence is code, shown as text.
+ *  - A fence's language (`interactive`, `html`) is never read either: every fence is code, shown as text.
  *
  * Bounded: a quote nests at most three deep, a line is read once, an inline span is read once (no nesting beyond bold
  * over italic), so no input makes this slow or deep.

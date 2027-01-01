@@ -1,7 +1,7 @@
 /** One press for one plan, over the real store: an item that shows a waiting plan and asks "Build it?" beside it keeps the buttons of the plan alone. */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
-import { type AskId, itemOfRead } from '../../../../contract/v2/index.ts';
+import { type AskId, itemOfRead, MAX_CONTEXT } from '../../../../contract/v2/index.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -267,7 +267,8 @@ test('an item that would not fit, or that does not read, stays as it is and hold
   const long = await write({
     title: 'The door is red',
     tabs: showing('F2'),
-    now: `${'word '.repeat(476)}end.\n\nPick one.`,
+    // It has room for its own last paragraph, and none for the longer one the plan would put there.
+    now: `${'word '.repeat((MAX_CONTEXT - 50) / 5)}end.\n\nPick one.`,
   });
   const broken = await write({ title: 'The roof leaks', tabs: showing('F3') });
   await left(broken, `'$.page.tabs', 7, '$.page.was', json('{"fromWork":"spec"}')`);
