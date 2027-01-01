@@ -33,7 +33,7 @@ beforeAll(async () => {
         claudeAiOauth: { accessToken: 'test-access', refreshToken: 'test-refresh', expiresAt: 4_102_444_800_000 },
       }),
       // This one is held to secure browsing.
-      [`state/ferrets/${OTHER.id}/details.json`]: JSON.stringify({ options: { secureBrowser: true } }),
+      [`state/ferrets/${OTHER.id}/details.json`]: JSON.stringify({ format: 1, options: { secureBrowser: true } }),
       'config/packs.yaml': 'routing:\n  prompt: "Everyday coding: claude-opus-5-5."\n',
     },
     { programs: { claude: '#!/bin/sh\nexec sleep 600\n' } },
