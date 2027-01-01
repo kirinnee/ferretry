@@ -296,8 +296,10 @@ describe('a sideways row that has more tabs than room', () => {
       await sized(0);
       await scrolled(strip);
       expect(arrows(root)).toEqual(before);
-      // A browser may bring it back at its beginning.
+      // A browser may bring it back at its beginning, and tell of that slide before it tells of the size.
       state.left = 0;
+      state.width = 164;
+      await scrolled(strip);
       await sized(164);
       expect(state.left).toBe(336);
     });
