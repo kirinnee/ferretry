@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  AROUND,
   browserScrollMemoryStorage,
   chatScrollSlot,
   elementAtPath,
@@ -54,6 +55,17 @@ describe('ScrollMemory pages', () => {
     subject.rememberPage('entry-1', '', 30);
     // Assert
     expect(subject.page('entry-1')).toEqual({ '': 30, '0.1': 20 });
+  });
+
+  it('says that the reader came back only when the place was there as the entry came on screen', () => {
+    const memory = new ScrollMemory(memoryStorage());
+    expect(memory.arrive('a')).toBeNull();
+    memory.rememberPage('a', AROUND, 120);
+    expect(memory.cameBack('a')).toBe(false);
+    memory.arrive('b');
+    expect(memory.arrive('a')).toEqual({ around: 120 });
+    expect(memory.cameBack('a')).toBe(true);
+    expect(memory.cameBack('b')).toBe(false);
   });
 
   it('clamps a negative offset to zero', () => {
