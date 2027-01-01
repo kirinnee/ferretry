@@ -68,6 +68,7 @@ import {
   pickSpread,
   pruneAutoMoveMemory,
   rankMoveTargets,
+  isWardenWork,
   rateLimitedSubjects,
   runtimeNamed,
   owedJobs,
@@ -382,6 +383,9 @@ export class WardenAutoMoveService {
     const { fleet, config, nowMs } = input;
     const limited = rateLimitedSubjects(fleet, config);
     const live = new Set(fleet.map(view => view.config.id));
+    // Moves between logins are switched off: the ferrets that stand still at a usage limit wait where they are, and the ONE list of waiting
+    // ferrets says so (their line there is the only thing the owner reads of them), for as long as they wait.
+    if (config.enabled && !config.autoMove.enabled) await this.listWaitingAtLimit(fleet, config, nowMs);
     const result = await this.exclusive(async () => {
       this.limiter.begin();
       this.lookFacts = undefined;
@@ -3496,6 +3500,29 @@ export class WardenAutoMoveService {
     }
   }
 
+  /** Switched off: each ferret at a usage limit is listed as waiting for its login (until its reset, when a reading gave one). Total. */
+  private async listWaitingAtLimit(
+    fleet: readonly WardenSessionView[],
+    config: WardenConfig,
+    nowMs: number,
+  ): Promise<void> {
+    for (const view of fleet) {
+      if (view.state.status !== 'rate_limited' || isWardenWork(view)) continue;
+      const subject = subjectOf(view, 'rate_limited');
+      if (subject === undefined) continue;
+      const facts = await this.limitFacts(subject, config).catch(() => undefined);
+      if (facts === undefined) continue;
+      const episode = episodeOf(subject, nowMs);
+      await this.tell(
+        subject,
+        `${subject.id} is waiting for its login`,
+        `Not moved: moves between logins are switched off, so it stays on ${subject.agent}.`,
+        `off|${subject.id}|${episode}`,
+        { ...facts, episode },
+      ).catch(() => false);
+    }
+  }
+
   /**
    * The words of a login's own item, made from who waits NOW and from nothing else: the ferret that found it is named while it still waits,
    * the others are counted, and once it has gone on the item says so (nobody is named, and nothing says that a ferret has stopped).
@@ -3669,8 +3696,8 @@ export class WardenAutoMoveService {
    * The facts of a ferret that waits for a login: when its limit resets (a reading's own time), whether the Warden resumes it by
    * itself then, and which other logins were looked at (none when there was no other login set up).
    */
-  private async limitFacts(subject: AutoMoveSubject, config: WardenConfig, cause: LeadCause): Promise<FailedFacts> {
-    const triedRaw = cause.kind === 'cannot_move' && cause.why.code === 'no_login' ? cause.why.tried : undefined;
+  private async limitFacts(subject: AutoMoveSubject, config: WardenConfig, cause?: LeadCause): Promise<FailedFacts> {
+    const triedRaw = cause?.kind === 'cannot_move' && cause.why.code === 'no_login' ? cause.why.tried : undefined;
     // "No other login is set up" is said only when the ferret's own login really is the only one of its program (counted by family);
     // if that cannot be read, or another login of the family exists, nothing is said about the logins that were looked at.
     const tried =
