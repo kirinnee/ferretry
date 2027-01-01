@@ -31,8 +31,10 @@ too**, in a chunk of its own (`late-chart.tsx`), its marks in the palette's colo
 the page for what is drawn; so what is drawn is bounded: 1,000 values a chart, 12 steps, 3,000 values for all the charts of a text. `fy render check` holds a
 chart and an animation to the same numbers (`PART_LIMITS` in `contract/durian-fences.ts`). One that does not read as a chart, or
 is past that, is the code it is, that one alone. An `svg` fence, which Durian refuses,
-and a `codewalk`, which reads the files of a repository, are the code they are, and so are a `mermaid` and an `fy-render` fence, which older texts hold; a formula in
-dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are (but for [a live task](reference-standard.md))
+and a `codewalk`, which reads the files of a repository, are the code they are, and so are a `mermaid` and an `fy-render` fence, which older texts hold; a
+`[[type:name]]` is the words it is (but for [a live task](reference-standard.md)). A formula in dollar signs and a `:spark[…]` are drawn in a sentence. Durian's rule for
+dollar signs would read `$HOME/bin:$PATH` as one, so ours stands before it for every text (`app/hypermedia/durian-shims/dollars.ts`): nothing may touch a formula, `$$` stands on lines
+of its own, and what cannot be read stays as written
 (`@ferretry/std/drawn-parts`; a test fails when a release adds a part nobody decided about). A ferret that writes one of the two old fences is told what to
 write instead: in the answer of the command that took its item, task, spec, design, plan, comment or topic, which keeps the text as it is
 (`packages/cli/src/lib/old-drawings-line.ts`), and once in its chat ([a note that goes with the next message](message-delivery.md#a-note-that-goes-with-the-next-message)). The [`interactive`](#the-interactive-part) part is the one
@@ -125,6 +127,8 @@ A script of your own, for what no part does: ```interactive with `@html`, `@css`
 A message is Durian Markdown (`dh.md` and `dmd` mean the same): Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. It is drawn the same everywhere: chat, an agenda item, a topic, a task, a design, a file. A part is a fence named for it: `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `graph`, `sequence`, `state`, `chart`, `animation`, `interactive`. Prose parts are containers, a line `:::tabs` or `:::accordion` closed by a line `:::`. A line `:::human` closed by a line `:::` is text for people, and `:::llm` after a part is the text another agent reads. Any other fence (`ts`, `sh`, a `diff` with no `@@` line) is plain code — and so is a `codewalk`, which the app does not draw. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source, so check that it drew.
 
 A picture is Markdown's own: `![what it shows](media:bed.png)`, a file of your own (see `### media`). Durian Markdown has more parts than are taught here, and all of them draw: `gantt`, `timeline`, `sankey`, `stats`, `trace`, `math`, `class`, `er`, `gallery`, `map`.
+
+In a sentence: a formula stands in dollar signs, `$E = mc^2$` (a long one on lines of its own in `$$`, where it scrolls), and a small line of numbers is `:spark[3,5,2,8,9]` or `:spark[3,5,2,8,9 bar good]`. A dollar sign that touches a word or a number (`$HOME`, `$5`) is a dollar sign. Durian's `[[type:name]]` for a part of another file is not read here: write the part itself.
 
 For something no part does, an `interactive` fence runs a script of yours: see `### interactive`. A task or an item you name (`&F12`, `^A3`) is a link; it needs no part. To show a task LIVE (its lane, progress and pull requests) write `[[task:F12]]` alone in a paragraph of your message or your own agenda item; `[[board:F12]]` shows the tasks under it, in their lanes.
 

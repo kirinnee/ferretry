@@ -71,7 +71,7 @@ function graph(entries: readonly string[]) {
 }
 
 const ENGINE = /^(?:engine\/|core\/(?:scene|stage|stage-part|stage-(?!budget)[\w-]+)\.ts$)/u;
-const FIRST = ['glossary', 'references'];
+const FIRST = ['glossary', 'math', 'references', 'spark'];
 const LATE = LATE_PARTS;
 /** The parts of the package `files` hold beside `drawn`, by their folder; not the plain limits every one of them states. */
 const otherParts = (files: readonly string[], drawn: readonly string[]): string[] =>
@@ -212,8 +212,12 @@ describe('partList', () => {
       expect(exported.length).toBeGreaterThan(0);
       for (const each of exported)
         expect(theirs).toMatch(new RegExp(`export (?:const|\\{[^}]*\\b)\\s*${each}\\b`, 'u'));
-      for (const { from } of importsOf(ours)) expect(fileOf(join(dirname(file), from)), from).toBeDefined();
+      for (const { from } of importsOf(ours))
+        expect(fileOf(from.startsWith('/') ? from : join(dirname(file), from)), from).toBeDefined();
     }
+    // No formula is read but through our rule for dollar signs.
+    const registry = partList(join(src, 'parts/generated/registry.ts')) ?? '';
+    expect(registry).toContain('[glossaryInline, onlyFormulas(mathInline), referencesInline, sparkInline]');
     expect(partList(join(src, 'parts/generated/limits.ts'))).toBeNull();
     expect(partList('/elsewhere/registry.ts')).toBeNull();
   });

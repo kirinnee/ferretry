@@ -107,6 +107,7 @@ const insideDurian = (importer: string, root: string): boolean => importer.start
 
 /** Our stand-ins for Durian's own modules (`hypermedia/durian-shims/`, headers there). Each path is written whole: knip follows no built one. */
 const CHART_GLIDE = fileURLToPath(new URL('./hypermedia/durian-shims/chart-glide.ts', import.meta.url));
+const DOLLARS = fileURLToPath(new URL('./hypermedia/durian-shims/dollars.ts', import.meta.url));
 const DIAGRAM_SCENE = fileURLToPath(new URL('./hypermedia/durian-shims/diagram-scene.ts', import.meta.url));
 const FRAME_BOX = fileURLToPath(new URL('./hypermedia/durian-shims/frame-box.ts', import.meta.url));
 const HELD_ENGINES = fileURLToPath(new URL('./hypermedia/durian-shims/held-engines.ts', import.meta.url));
@@ -196,7 +197,7 @@ const named = (part: string): string => part.replace(/-(\w)/gu, (_, letter: stri
 
 /**
  * DURIAN'S LISTS OF ITS PARTS, with only the parts of a message in them. The three it generates (`src/parts/generated/`) hold the words of our
- * word list (`glossary`), the list of references with its citations and, for the parser, {@link LATE_PARTS}. The files are lists and nothing
+ * word list (`glossary`), the sparkline and the formula in a sentence, the list of references with its citations and, for the parser, {@link LATE_PARTS}. The files are lists and nothing
  * else, so each is given these lines in its place, where every other part's code would be imported by its first line. The fourth is the
  * package's entry with every part of it (`durian-markdown/react`): the page asks it for {@link LATE_PARTS}, so it holds those and no other.
  */
@@ -204,19 +205,26 @@ const PART_LISTS: Readonly<Record<string, string>> = {
   'registry.ts': `import references from '../references/part';
 ${LATE_PARTS.map(name => `import ${named(name)} from '../${name}/part';`).join('\n')}
 import glossaryInline from '../glossary/inline';
+import mathInline from '../math/inline';
 import referencesInline from '../references/inline';
+import sparkInline from '../spark/inline';
+import { onlyFormulas } from ${JSON.stringify(DOLLARS)};
 export const FOLDER_PARTS = { references, ${LATE_PARTS.map(name => `'${name}': ${named(name)}`).join(', ')} };
 export const FOLDER_PART_DEFS = FOLDER_PARTS;
 export const FOLDER_PART_NAMES = ['references', ${LATE_PARTS.map(name => `'${name}'`).join(', ')}];
-export const INLINE_PARTS = [glossaryInline, referencesInline];
-export const INLINE_PART_NAMES = ['glossary', 'references'];
+export const INLINE_PARTS = [glossaryInline, onlyFormulas(mathInline), referencesInline, sparkInline];
+export const INLINE_PART_NAMES = ['glossary', 'math', 'references', 'spark'];
 `,
   'inline.tsx': `import { inlineComponent } from '../inline-react';
 import Glossary from '../glossary/inline-view';
+import Math from '../math/inline-view';
 import References from '../references/inline-view';
+import Spark from '../spark/inline-view';
 export const FOLDER_INLINE_COMPONENTS = {
   glossary: inlineComponent('glossary', Glossary),
+  math: inlineComponent('math', Math),
   references: inlineComponent('references', References),
+  spark: inlineComponent('spark', Spark),
 };
 `,
   'react.tsx': `import { partComponent } from '../react';
@@ -256,6 +264,8 @@ const SHEETS: ReadonlyMap<string, boolean> = new Map(
       'hold.css (scoped)',
     ],
     ...['parts/kit/kit.css (scoped)', 'parts/glossary/style.css (scoped)', 'parts/references/style.css (scoped)'],
+    // A formula and a sparkline stand in a sentence, so in any text.
+    ...['parts/math/style.css (scoped)', 'parts/spark/style.css (scoped)'],
     // The full-screen view of a picture in a sentence is the gallery's.
     'parts/gallery/style.css (scoped)',
     ...["dh.css (the package's own rules)"],

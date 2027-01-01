@@ -3,7 +3,7 @@
  * only where there is no doubt about it, and all the rest stays text, letter for letter:
  *
  *  - A DRAWING is a part of Durian Markdown: a closed block at the edge of the page whose words name one (`opensDrawnFence`: a file tree, a chart, a diagram, a
- *    table of tiers …), or tabs and rows that open (`:::tabs`), from their first line to their last. Where a block begins and ends is told by the one
+ *    table of tiers …), a formula between two lines `$$`, or tabs and rows that open (`:::tabs`), from their first line to their last. Where a block begins and ends is told by the one
  *    reader of an approved text (`writtenLines`), so a block that only quotes another stays the code it is. Its `source` is what the page would
  *    show of it as text, and a sign nobody sees stands in it by its number, in the drawing too.
  *  - A PICTURE is a line of its own, `![words](pictures/bed.png)`, that names a picture of this very version.
@@ -67,6 +67,19 @@ const boxEnd = (written: readonly WrittenLine[], raw: readonly string[], from: n
   return undefined;
 };
 
+/** The line alone that begins a formula and ends it. */
+const FORMULA = /^\$\$[ \t]*$/u;
+
+/** The place in `written` of the line that ends the formula `from` begins; undefined: none does before an empty line, or nothing stands in it. */
+const formulaEnd = (written: readonly WrittenLine[], raw: readonly string[], from: number): number | undefined => {
+  for (let index = from + 1; index < written.length; index += 1) {
+    const own = raw[written[index]?.at ?? -1] ?? '';
+    if (own.trim() === '') return undefined;
+    if (FORMULA.test(own)) return index > from + 1 ? index : undefined;
+  }
+  return undefined;
+};
+
 export const pageParts = <P extends Named = DesignPicture>(
   markdown: string,
   live: Parameters<typeof letterForLetter>[1],
@@ -121,7 +134,13 @@ export const pageParts = <P extends Named = DesignPicture>(
       continue;
     }
     const own = raw[line.at] ?? '';
-    const box = hidden || !opensDrawnBox(own) ? undefined : boxEnd(written, raw, index);
+    const box = hidden
+      ? undefined
+      : opensDrawnBox(own)
+        ? boxEnd(written, raw, index)
+        : FORMULA.test(own) && blank(line.at - 1)
+          ? formulaEnd(written, raw, index)
+          : undefined;
     if (box !== undefined) {
       draw(index, box, raw.slice(line.at, (written[box] as WrittenLine).at + 1).join('\n'));
       index = box;

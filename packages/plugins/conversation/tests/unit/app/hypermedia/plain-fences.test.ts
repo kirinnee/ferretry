@@ -1,6 +1,6 @@
 /**
  * A MESSAGE WRITTEN BEFORE DURIAN 0.12.0 IS DRAWN AS IT WAS. The release made parts of ordinary code words (`diff`, `log`, `http`, `class`
- * …), refuses two more, and reads `$…$`, `[[type:name]]`, `[@id]` in prose. None of that is drawn here, so a fence of such a word is the
+ * …), refuses two more, and reads `[[type:name]]` and `[@id]` in prose. None of that is drawn here, so a fence of such a word is the
  * code block it always was, with its own language, and the marks stay the words they are. Read through `readMessage`, over the real parser.
  */
 import { describe, expect, it } from 'bun:test';
@@ -127,9 +127,8 @@ describe('a fence of a word Durian made a part since', () => {
 describe('marks in prose that Durian reads since stay words', () => {
   for (const line of [
     'It costs $5 and then $10 more.',
-    'Euler wrote $e^{i\\pi}$ once.',
     'See [[page:home]] for it.',
-    'A line :spark[1,2,3] here.',
+    'A line :spark[1] here, with one number.',
     'As shown [@smith2020] and [^1].',
     'Mail [@team] about `$x$`.',
   ])
@@ -137,9 +136,16 @@ describe('marks in prose that Durian reads since stay words', () => {
       const md = mdOf(line);
       expect(md).toHaveLength(1);
       expect(md[0]?.t).toBe('p');
-      expect(wordsOf(md)).toBe(line.replaceAll('`', '').replace('\\pi', '\\pi'));
+      expect(wordsOf(md)).toBe(line.replaceAll('`', ''));
       expect(JSON.stringify(md)).not.toMatch(/"name":"(?:math|spark|references)"|"t":"reference"/u);
     });
+
+  it('but a formula in dollar signs and a sparkline are drawn, in a sentence, a list, a cell and a link', () => {
+    const text =
+      'Euler wrote $e^{i\\pi}$ and :spark[1,2,3].\n\n- a **$x$**\n\n| $y$ |\n|---|\n| [$z$](https://example.com) |';
+    const drawn = JSON.stringify(mdOf(text));
+    expect(drawn.match(/"name":"(?:math|spark)"/gu)).toHaveLength(5);
+  });
 
   it('a [[type:name]] on a line of its own does not cut the text in two', () => {
     const blocks = blocksOf('One.\n\n[[page:home]]\n\nTwo.');

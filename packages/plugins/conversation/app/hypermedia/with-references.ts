@@ -31,9 +31,8 @@ import { writtenLanguage } from '../../contract/durian-fences.ts';
 
 /** The inline name our chip is registered under (`HypermediaProse` passes it as the document's one `inlines` entry). */
 export const REFERENCE_INLINE = 'fy-ref';
-/** Durian's own names for a word of the word list and for a formula or spark line. */
+/** Durian's own name for a word of the word list. */
 const WORD_INLINE = 'glossary';
-const UNDRAWN_INLINES: ReadonlySet<unknown> = new Set(['math', 'spark']);
 
 /** What a reference node carries: the lexical reading, never a proof. */
 export interface ReferenceData {
@@ -121,10 +120,7 @@ function splitRun(run: readonly Inline[], { ambiguous, escapes }: Message): read
 }
 
 /** A node Durian made of what we do not draw, as the text it was written as; any other node as it is. */
-const asWritten = (node: Inline): Inline =>
-  node.t === 'reference' || (node.t === 'ref' && UNDRAWN_INLINES.has(node.name))
-    ? { t: 'text', v: textOf(node) }
-    : node;
+const asWritten = (node: Inline): Inline => (node.t === 'reference' ? { t: 'text', v: textOf(node) } : node);
 
 /** Reads one run of adjacent text nodes and answers what stands for it: the run itself, or its pieces. */
 type RunReader = (run: readonly Inline[]) => readonly Inline[];

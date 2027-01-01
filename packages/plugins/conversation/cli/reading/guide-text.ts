@@ -16,6 +16,8 @@ A message is Durian Markdown (\`dh.md\` and \`dmd\` mean the same): Markdown (Gi
 
 A picture is Markdown's own: \`![what it shows](media:bed.png)\`, a file of your own (see \`### media\`). Durian Markdown has more parts than are taught here, and all of them draw: \`gantt\`, \`timeline\`, \`sankey\`, \`stats\`, \`trace\`, \`math\`, \`class\`, \`er\`, \`gallery\`, \`map\`.
 
+In a sentence: a formula stands in dollar signs, \`$E = mc^2$\` (a long one on lines of its own in \`$$\`, where it scrolls), and a small line of numbers is \`:spark[3,5,2,8,9]\` or \`:spark[3,5,2,8,9 bar good]\`. A dollar sign that touches a word or a number (\`$HOME\`, \`$5\`) is a dollar sign. Durian's \`[[type:name]]\` for a part of another file is not read here: write the part itself.
+
 For something no part does, an \`interactive\` fence runs a script of yours: see \`### interactive\`. A task or an item you name (\`&F12\`, \`^A3\`) is a link; it needs no part. To show a task LIVE (its lane, progress and pull requests) write \`[[task:F12]]\` alone in a paragraph of your message or your own agenda item; \`[[board:F12]]\` shows the tasks under it, in their lanes.
 
 Raw HTML in Markdown is shown as text. A link may go to \`https://\`, \`mailto:\` or a heading of the same message, and nothing else. A message has no front matter: a first line \`---\` is just a line. A message over 300,000 bytes is shown as text. Run \`fy render check\` on what you wrote first.

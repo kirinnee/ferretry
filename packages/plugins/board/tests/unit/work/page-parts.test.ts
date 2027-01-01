@@ -40,6 +40,26 @@ describe('the parts of a page of a design', () => {
     ).toBe(letterForLetter(page));
   });
 
+  it('are a formula between two lines of dollar signs too, with its source, and no other dollar sign', () => {
+    const formula = '$$\n\\frac{1}{3}\n$$';
+    expect(parts(`Before.\n\n${formula}\n\nAfter.`)).toMatchObject([
+      { kind: 'text' },
+      { kind: 'drawing', block: formula, plain: formula, lines: 1, source: letterForLetter(formula) },
+      { kind: 'text' },
+    ]);
+    for (const text of [
+      'It is $a + b$ here.',
+      `words\n${formula}`,
+      '$$\n\n$$',
+      '$$\na\n\nb\n$$',
+      '$$\n$$',
+      '$$\na',
+      `<!--\n\n${formula}\n\n-->`,
+      `${FENCE}\n\n${formula}\n\n${FENCE}`,
+    ])
+      expect(kinds(text), text).toEqual(['text']);
+  });
+
   it('of a text with no pictures of its own are its ferret’s files too: a line of its own with such an address, and no other', () => {
     const own = (text: string): readonly PagePart[] => pageParts(text, {}, undefined);
     const page = 'Before.\n\n![A dry bed](media:bed.png)\n\nAfter.\n\n![](@shots/wet.png)';
