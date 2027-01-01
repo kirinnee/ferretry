@@ -6,11 +6,11 @@ import {
   inPlace,
   LEAVE_HERE,
   MOVED_MS,
-  type MovingCard,
-  MovingCards,
+  type MovingItem,
+  MovingItems,
   movingWords,
   pickedMove,
-} from '../../../app/lib/moving-cards.ts';
+} from '../../../app/lib/moving-items.ts';
 import { row } from '../../support/app/ask-world.ts';
 
 const card = row(4, {
@@ -25,7 +25,7 @@ const act = (choice: string) =>
     route: 'act',
     body: { action: 'resolve', id: 'A4', response: { kind: 'multiple-choice', choice } },
   }) as const;
-const moving = (over: Partial<MovingCard> = {}): MovingCard => ({
+const moving = (over: Partial<MovingItem> = {}): MovingItem => ({
   daemonId: 'd',
   row: card,
   pick: 'spare-login',
@@ -33,8 +33,8 @@ const moving = (over: Partial<MovingCard> = {}): MovingCard => ({
   ...over,
 });
 
-describe('a move he picked', () => {
-  it('is only the pick of a login on the Warden’s own card', () => {
+describe('a move the owner picked', () => {
+  it('is only the pick of a login in the Warden’s own question', () => {
     expect(pickedMove(card, act('spare-login'))).toBe('spare-login');
     expect(pickedMove(card, act(LEAVE_HERE))).toBeUndefined();
     expect(pickedMove({ ...card, raiser: 'f1', raisedBy: 'agent' }, act('spare-login'))).toBeUndefined();
@@ -73,7 +73,7 @@ describe('a move he picked', () => {
     let out: readonly AgendaOutboxStanding[] = [];
     let changed: () => void = () => undefined;
     const timers: { run: () => void; ms: number }[] = [];
-    const cards = new MovingCards(
+    const cards = new MovingItems(
       {
         snapshot: () => out,
         subscribe: listener => {

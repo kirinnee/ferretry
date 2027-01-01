@@ -606,7 +606,7 @@ describe('the Inbox', () => {
     expect(waiting.root.querySelector('[data-asks-empty]')?.textContent).toBe('Nothing else needs an answer.');
   });
 
-  describe('a move he picked', () => {
+  describe('a move the owner picked', () => {
     const ACT = 'POST /v1/ferrets/:ferretId/agenda';
     const card = (n: number, over: Partial<AskRow> = {}) =>
       row(n, {
@@ -624,8 +624,12 @@ describe('the Inbox', () => {
         route: 'act',
         body: { action: 'resolve', id: 'A4', response: { kind: 'multiple-choice', choice } },
       }) as const;
-    /** The card among two others, picked; the machine answers when the test says so. */
-    const picked = async (choice: string, lists: PlacesLists = { open: [row(6, { urgency: 2 }), card(4), row(3)] }) => {
+    /** The question among two others, picked; the machine answers when the test says so. */
+    const picked = async (
+      choice: string,
+      lists: PlacesLists = { open: [row(6, { urgency: 2 }), card(4), row(3)] },
+      over: Partial<AskRow> = {},
+    ) => {
       let yes: (answer: unknown) => void = () => undefined;
       let no: (failure: unknown) => void = () => undefined;
       const drawn = await draw(lists, world => {
@@ -639,7 +643,7 @@ describe('the Inbox', () => {
         };
       });
       drawn.table.ferrets = [{ id: 'f1', name: 'Fern' }] as never;
-      await drawn.table.answers.post(DAEMON as never, card(4), pick(choice));
+      await drawn.table.answers.post(DAEMON as never, card(4, over), pick(choice));
       await spin();
       const ended = async (end: () => void) => {
         await interact(end);
@@ -656,7 +660,7 @@ describe('the Inbox', () => {
     const moving = (root: ParentNode) => root.querySelector('[data-moving]');
     const empty = (root: ParentNode) => root.querySelector('[data-asks-empty]')?.textContent;
 
-    it('stays in the place of its card with nothing to press, in no count, until the computer has answered', async () => {
+    it('stays in the place of its question with nothing to press, in no count, until the computer has answered', async () => {
       const { root, yes } = await picked('spare-login');
       expect(titles(root, 'inbox')).toEqual(['Ask 6', expect.stringMatching(/^Moving .+ to spare-login…$/u), 'Ask 3']);
       expect(moving(root)?.querySelector('button')).toBeNull();
@@ -676,7 +680,7 @@ describe('the Inbox', () => {
       expect(empty(root)).toBeUndefined();
     });
 
-    it('goes at once for the new card of the same ferret, and comes back as its card with the reason when it is refused', async () => {
+    it('goes at once for a new question about the same ferret, and comes back as its question with the reason when it is refused', async () => {
       const lists: PlacesLists = { open: [card(4)] };
       const { root, yes, world } = await picked('spare-login', lists);
       lists.open = [card(7, { title: 'Fern did not start there. Where now?' })];
@@ -691,6 +695,28 @@ describe('the Inbox', () => {
       expect(moving(refused.root)).toBeNull();
       expect(titles(refused.root, 'inbox')).toContain('Where should Fern go?');
       expect(refused.root.textContent).toContain('That login is full.');
+    });
+
+    it('stands there too when the question was put off and is answered from Later', async () => {
+      const later = { waiting: 'snoozed', snoozedUntil: '2099-01-01T10:00:00.000Z' } as const;
+      const { root } = await picked('spare-login', { open: [card(4, later)] }, later);
+      expect(titles(root, 'inbox')).toEqual([expect.stringMatching(/^Moving .+ to spare-login…$/u)]);
+      expect(empty(root)).toBeUndefined();
+    });
+
+    it('the end of a deck says that a move is still being made, never that nothing is left', async () => {
+      const world = deckWorld([QUESTION]);
+      const { root, table } = await draw(
+        {},
+        each => {
+          each.daemon.routes = { ...each.daemon.routes, [ACT]: () => new Promise(() => undefined) };
+        },
+        world,
+      );
+      await table.answers.post(DAEMON as never, card(4), pick('spare-login'));
+      await spin();
+      await skipTheOnlyCard(root);
+      expect(root.querySelector('[data-deck-elsewhere]')?.textContent).toBe('1 move is still being made.');
     });
 
     it('a pick that moves nothing leaves at the press, as every other answer does', async () => {

@@ -7,26 +7,26 @@
 import type { AskRow } from '../../contract/index.ts';
 import type { AgendaOutbox, AgendaOutboxEntry, AgendaOutboxRequest } from '../features/outbox/agenda-outbox.ts';
 
-/** The pick of the Warden's card that moves nothing. A row of this plugin's tests reads it from the Warden, so the two never part. */
+/** The pick in the Warden's question that moves nothing. A row of this plugin's tests reads it from the Warden, so the two never part. */
 export const LEAVE_HERE = 'Leave it here';
 /** How long "Moved" stands. */
 export const MOVED_MS = 10_000;
 
-/** Whether a row is the Warden's card that asks where a ferret shall go: the one question with options it raises. */
-export const isMoveCard = (row: Partial<Pick<AskRow, 'raiser' | 'type' | 'raisedBy'>>): boolean =>
+/** Whether a row is the Warden's question where a ferret shall go: the one question with options it raises. */
+export const isMoveQuestion = (row: Partial<Pick<AskRow, 'raiser' | 'type' | 'raisedBy'>>): boolean =>
   row.raiser === 'warden' && row.raisedBy === 'daemon' && row.type === 'choice';
 
-/** The pick an answer to a move card makes, as the card says it; `undefined` for any other item, and for a pick that moves nothing. */
+/** The pick an answer to that question makes, in its own words; `undefined` for any other item, and for a pick that moves nothing. */
 export const pickedMove = (
   row: Partial<Pick<AskRow, 'raiser' | 'type' | 'raisedBy'>>,
   request: AgendaOutboxRequest,
 ): string | undefined => {
-  if (!isMoveCard(row) || request.route !== 'act') return undefined;
+  if (!isMoveQuestion(row) || request.route !== 'act') return undefined;
   const { response } = request.body as { readonly response?: { readonly choice?: unknown } };
   return typeof response?.choice === 'string' && response.choice !== LEAVE_HERE ? response.choice : undefined;
 };
 
-export interface MovingCard {
+export interface MovingItem {
   readonly daemonId: string;
   readonly row: AskRow;
   readonly pick: string;
@@ -34,15 +34,15 @@ export interface MovingCard {
   readonly done: boolean;
 }
 
-const cardOf = (entry: AgendaOutboxEntry, done: boolean): MovingCard | undefined => {
+const moveOf = (entry: AgendaOutboxEntry, done: boolean): MovingItem | undefined => {
   const pick = entry.stays === undefined ? undefined : pickedMove(entry.stays, entry.request);
   return entry.stays === undefined || pick === undefined
     ? undefined
     : { daemonId: entry.daemonId, row: entry.stays, pick, done };
 };
 
-/** What one card says. `name` is the ferret's; a card about every ferret of a login names them in its own title. */
-export const movingWords = ({ row, pick, done }: MovingCard, name: string | undefined, sent: boolean): string => {
+/** What one row says. `name` is the ferret's; a question about every ferret of a login names them in its own title. */
+export const movingWords = ({ row, pick, done }: MovingItem, name: string | undefined, sent: boolean): string => {
   const others = / and the other (\d+ ferrets?)$/u.exec(pick);
   const login = others === null ? pick : pick.slice(0, others.index);
   const who =
@@ -62,10 +62,10 @@ export const inPlace = (rows: readonly AskRow[], row: AskRow): readonly AskRow[]
 };
 
 /** The moves this device asked for that are on their way or were just made. */
-export class MovingCards {
-  readonly #moved = new Map<string, MovingCard>();
+export class MovingItems {
+  readonly #moved = new Map<string, MovingItem>();
   readonly #listeners = new Set<() => void>();
-  #shown: readonly MovingCard[] = [];
+  #shown: readonly MovingItem[] = [];
 
   constructor(
     private readonly outbox: Pick<AgendaOutbox, 'snapshot' | 'subscribe'>,
@@ -80,13 +80,13 @@ export class MovingCards {
   };
 
   /** The same array until something changes. */
-  snapshot = (): readonly MovingCard[] => this.#shown;
+  snapshot = (): readonly MovingItem[] => this.#shown;
 
   /** The try of an answer is over, told before it leaves the outbox. */
   over(entry: AgendaOutboxEntry, sure: boolean): void {
-    const card = sure ? cardOf(entry, true) : undefined;
-    if (card === undefined) return;
-    this.#moved.set(entry.id, card);
+    const move = sure ? moveOf(entry, true) : undefined;
+    if (move === undefined) return;
+    this.#moved.set(entry.id, move);
     this.setTimer(() => {
       this.#moved.delete(entry.id);
       this.#publish();
@@ -96,8 +96,8 @@ export class MovingCards {
   #publish(): void {
     const away = this.outbox
       .snapshot()
-      .flatMap(entry => (this.#moved.has(entry.id) ? [] : [cardOf(entry, false)]))
-      .filter(card => card !== undefined);
+      .flatMap(entry => (this.#moved.has(entry.id) ? [] : [moveOf(entry, false)]))
+      .filter(move => move !== undefined);
     const next = [...away, ...this.#moved.values()];
     if (next.length === 0 && this.#shown.length === 0) return;
     this.#shown = next;

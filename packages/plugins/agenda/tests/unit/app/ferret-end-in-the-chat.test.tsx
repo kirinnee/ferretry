@@ -60,6 +60,7 @@ const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toIS
  */
 const open = async (start: readonly AskRow[], path = chatOf('ferret-1'), alone = false) => {
   let rows = [...start];
+  let held: Promise<void> | undefined;
   let refusal: { readonly status: number; readonly code: string; readonly message: string } | undefined;
   const world = askWorld();
   world.daemon.pagesFor = query => {
@@ -81,7 +82,8 @@ const open = async (start: readonly AskRow[], path = chatOf('ferret-1'), alone =
   };
   know(rows);
   world.daemon.routes = {
-    'POST /v1/ferrets/:ferretId/agenda': init => {
+    'POST /v1/ferrets/:ferretId/agenda': async init => {
+      await held;
       if (refusal !== undefined) throw Object.assign(new Error(refusal.message), refusal);
       const body = (init as { body?: { id?: string; action?: string; until?: string; snoozeUntil?: string } }).body;
       const until = body?.until ?? body?.snoozeUntil;
@@ -138,6 +140,12 @@ const open = async (start: readonly AskRow[], path = chatOf('ferret-1'), alone =
   return {
     root,
     table,
+    /** From now on the machine takes its time, until what this gives back is called. */
+    hold: (): (() => void) => {
+      const gate = Promise.withResolvers<void>();
+      held = gate.promise;
+      return gate.resolve;
+    },
     /** From now on the machine takes no answer. */
     refuse: () => {
       refusal = { status: 409, code: 'ask_changed', message: 'It changed.' };
@@ -284,6 +292,17 @@ describe('the end of one ferret’s items', () => {
     await go(chatOf('ferret-2'));
     await go(chatOf('ferret-1'));
     expect(shown(root)).toBe('A1');
+  });
+
+  it('says that nothing more comes only when the move the owner picked was made', async () => {
+    const { root, hold } = await open([mine(1, { raisedBy: 'daemon', raiser: 'warden' })]);
+    const made = hold();
+    await answer(root);
+    await spin();
+    expect(end(root)).toBeNull();
+    await interact(made);
+    await spin();
+    expect(end(root)?.textContent).toBe('Nothing more from Nova.');
   });
 
   it('says that nothing more comes once the one he skipped is answered over the box', async () => {

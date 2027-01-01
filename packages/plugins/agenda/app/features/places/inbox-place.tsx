@@ -14,7 +14,7 @@ import { useRowAnswers } from '../../hooks/use-row-answers.ts';
 import { useSeenRows } from '../../hooks/use-seen-notices.ts';
 import { ferretOf } from '../../lib/ask-answer.ts';
 import { manyFlags } from '../../lib/group-asks.ts';
-import { inPlace, isMoveCard, movingWords } from '../../lib/moving-cards.ts';
+import { inPlace, isMoveQuestion, movingWords } from '../../lib/moving-items.ts';
 import { refusedFirst } from '../../lib/refused-first.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import { CLOSED_QUERY, countLabel, doneOf, type InboxFilter, inboxRows, olderNotices } from '../../lib/places.ts';
@@ -110,7 +110,7 @@ export function InboxPlace({
       ? doneOf(closed.list.rows, open.list.held ? [] : open.list.rows)
       : refusedFirst(inboxRows(open.list.rows, filter), kept);
   const piled = filter === 'updates' ? olderNotices(rows) : filter === 'needs' ? manyFlags(rows) : [];
-  // A move he picked stays in its place until the computer has answered. One that was made goes at once when the same ferret is asked about again.
+  // A move the owner picked stays in its place until the computer has answered. One that was made goes at once when the same ferret is asked about again.
   const { moving } = runtime.answers;
   const allMoving = useSyncExternalStore(moving.subscribe, moving.snapshot, moving.snapshot);
   const moves =
@@ -118,7 +118,7 @@ export function InboxPlace({
       ? allMoving.filter(
           ({ daemonId, row, done }) =>
             daemonId === runtime.connection.daemonId &&
-            !(done && open.list.rows.some(each => isMoveCard(each) && ferretOf(each) === ferretOf(row))),
+            !(done && open.list.rows.some(each => isMoveQuestion(each) && ferretOf(each) === ferretOf(row))),
         )
       : [];
   const pile = filter === 'updates' ? OLDER : FLAGS;
