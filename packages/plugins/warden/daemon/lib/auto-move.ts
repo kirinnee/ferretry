@@ -555,6 +555,31 @@ export interface AutoMoveSessionMemory {
   /** The limit reset (an ISO instant) this ferret was already resumed at: one automatic resume per reset. */
   readonly resumed?: string;
   /**
+   * A move LANDED on `on` and failed there (its claude ended at the start, its turn could not be typed): the ferret stands on `on`, and the card with the
+   * logins is drawn from there. Written down with the hold so that a miss (the facts did not answer, a restart) is tried again at the next look; after
+   * three misses the owner is told as before. `others` is how many other ferrets stood at the limit of `subject.agent` when it went wrong.
+   */
+  readonly landed?: {
+    readonly on: string;
+    readonly reason: string;
+    readonly because: string;
+    readonly at: string;
+    readonly tries: number;
+    readonly others: number;
+    readonly oldAskId?: string;
+    readonly subject: {
+      readonly id: string;
+      readonly agent: string;
+      readonly harness: string;
+      readonly model?: string;
+      readonly effort?: string;
+      readonly mode: 'auto' | 'interactive';
+      readonly name?: string;
+      readonly trigger: WardenAutoMoveTrigger;
+      readonly resetAt?: number;
+    };
+  };
+  /**
    * The reset (an ISO instant) a ferret with nowhere to go is waiting for. Ferrets stops reporting a pane limit the
    * moment its reset passes, so this is how the Warden finds the ferret again then ({@link waitingFerrets}).
    */
@@ -595,7 +620,33 @@ export interface AutoMoveMemory {
    * so a new key. Forgotten after two days. Absent: none.
    */
   readonly loginNo?: Readonly<Record<string, { readonly at: string }>>;
+  /**
+   * The logins a move LANDED on and failed on, by login (its runtime wrapper): for every ferret, the Warden moves nobody there by itself, and every
+   * card marks it "just failed" and never recommends it. A person may still pick it. Ends when a move there works, or after an hour. Absent: none.
+   */
+  readonly loginFailed?: Readonly<Record<string, { readonly at: string; readonly reason: string }>>;
 }
+
+/** How long a login a move landed on and failed on stays marked. */
+export const LOGIN_FAILED_MS = HOUR_MS;
+
+/** Whether a move onto `login` landed and failed within the hour before `nowMs`. */
+export const loginFailedNow = (memory: AutoMoveMemory, login: string, nowMs: number): boolean => {
+  const failed = memory.loginFailed?.[login];
+  return failed !== undefined && nowMs - (instantMs(failed.at) ?? 0) < LOGIN_FAILED_MS;
+};
+
+export const withLoginFailed = (memory: AutoMoveMemory, login: string, reason: string, nowMs: number): AutoMoveMemory => ({
+  ...memory,
+  loginFailed: { ...memory.loginFailed, [login]: { at: new Date(nowMs).toISOString(), reason } },
+});
+
+export const withoutLoginFailed = (memory: AutoMoveMemory, login: string): AutoMoveMemory => {
+  if (memory.loginFailed?.[login] === undefined) return memory;
+  const { [login]: _gone, ...rest } = memory.loginFailed;
+  const { loginFailed: _old, ...others } = memory;
+  return Object.keys(rest).length === 0 ? others : { ...others, loginFailed: rest };
+};
 
 /** The key of {@link AutoMoveMemory.loginYes}: the login the ferret stands on and the end it is in (its episode without a stay suffix). */
 export const loginYesKey = (from: string, episode: string): string =>
@@ -708,6 +759,7 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
       session.held === undefined &&
       session.failedMoves === undefined &&
       session.proposed === undefined &&
+      session.landed === undefined &&
       session.resumed === undefined &&
       session.waiting === undefined &&
       (session.retry === undefined || nowMs >= session.retry.after)
@@ -727,8 +779,12 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
   const loginNo = Object.fromEntries(
     Object.entries(memory.loginNo ?? {}).filter(([, no]) => nowMs - (instantMs(no.at) ?? 0) < 48 * HOUR_MS),
   );
+  const loginFailed = Object.fromEntries(
+    Object.entries(memory.loginFailed ?? {}).filter(([, failed]) => nowMs - (instantMs(failed.at) ?? 0) < LOGIN_FAILED_MS),
+  );
   return {
     sessions,
+    ...(Object.keys(loginFailed).length === 0 ? {} : { loginFailed }),
     ...(Object.keys(ends).length === 0 ? {} : { ends }),
     ...(Object.keys(loginYes).length === 0 ? {} : { loginYes }),
     ...(Object.keys(loginNo).length === 0 ? {} : { loginNo }),
@@ -756,12 +812,35 @@ const AutoMoveMemorySchema = z.object({
   ends: z.record(z.string(), LoginEndRecordSchema).optional(),
   loginYes: z.record(z.string(), z.object({ to: z.string().min(1), at: Instant })).optional(),
   loginNo: z.record(z.string(), z.object({ at: Instant })).optional(),
+  loginFailed: z.record(z.string(), z.object({ at: Instant, reason: z.string() })).optional(),
   sessions: z.record(
     z.string(),
     z.object({
       moves: z.array(Instant).default([]),
       stay: z.object({ from: z.string().min(1), since: Instant }).optional(),
       vetoTold: z.string().min(1).optional(),
+      landed: z
+        .object({
+          on: z.string().min(1),
+          reason: z.string(),
+          because: z.string(),
+          at: Instant,
+          tries: z.number().int().nonnegative(),
+          others: z.number().int().nonnegative(),
+          oldAskId: z.string().min(1).optional(),
+          subject: z.object({
+            id: z.string().min(1),
+            agent: z.string().min(1),
+            harness: z.string().min(1),
+            model: z.string().optional(),
+            effort: z.string().optional(),
+            mode: z.enum(['auto', 'interactive']),
+            name: z.string().optional(),
+            trigger: WardenAutoMoveTriggerSchema,
+            resetAt: z.number().optional(),
+          }),
+        })
+        .optional(),
       asked: z
         .object({
           at: Instant,

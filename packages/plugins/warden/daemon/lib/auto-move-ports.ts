@@ -171,6 +171,8 @@ export interface WardenAutoMovePorts {
     why?: AskedWhy,
     /** The logins the owner may pick in the card, best first (`move-proposal.ts`): given, the question is a choice, not a yes or no. */
     logins?: readonly LoginChoice[],
+    /** The login the limit is on, when the card is drawn from where the ferret stands after a move that failed. */
+    limitLogin?: string,
   ): Promise<'raised' | { readonly refused: string }>;
   /**
    * Put the ferret on the ONE machine notice of ferrets that wait for a login or could not move (never a notice of its own).

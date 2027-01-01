@@ -255,3 +255,29 @@ describe('what the card recommends and calls "most room"', () => {
     should(words.recommendation).equal('Move it to claude-c-wrapper.');
   });
 });
+
+describe('the words of a card drawn from where a ferret stands', () => {
+  it('should speak of the login of the limit, and of the ferrets still on it, not of the login the ferret stands on', () => {
+    const drawn: MoveProposal = { ...proposal, from: 'claude-b-wrapper', to: 'claude-c-wrapper' };
+    const words = proposalWords(drawn, 'Willow', 'it hit its limit', undefined, 2, undefined, undefined, [
+      { wrapper: 'claude-c-wrapper', room: '40% left', best: true as const, mostRoom: true as const },
+      { wrapper: 'claude-a-wrapper', room: 'the login it left', mark: 'put it back', back: true as const },
+    ], 'claude-a-wrapper');
+
+    should(words.options?.find(option => option.label.includes(' and the other '))?.description).containEql('on claude-a-wrapper');
+    should(words.options?.some(option => option.label === 'Leave it here')).equal(false);
+    should(words.details?.join(' ')).not.containEql('claude-b-wrapper');
+  });
+
+  it('should say the LOGIN that ended, not the one the ferret stands on, and put it back instead of leaving it', () => {
+    const drawn: MoveProposal = { ...proposal, trigger: 'login_ended', episode: 'e3', from: 'claude-b-wrapper', to: 'claude-c-wrapper' };
+    const words = proposalWords(drawn, 'Willow', 'claude-a-wrapper ended', undefined, 2, undefined, undefined, [
+      { wrapper: 'claude-c-wrapper', room: '40% left', best: true as const },
+      { wrapper: 'claude-a-wrapper', room: 'the login it left', mark: 'put it back', back: true as const },
+    ], 'claude-a-wrapper');
+
+    should(words.title).equal('Move claude-a-wrapper ferrets to claude-c-wrapper?');
+    should(words.why).startWith('claude-a-wrapper ended');
+    should(words.howToResolve).not.containEql('Leave it here');
+  });
+});

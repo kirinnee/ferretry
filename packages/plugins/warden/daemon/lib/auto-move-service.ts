@@ -78,6 +78,9 @@ import {
   withSession,
   withStoppedJobs,
   headroomRefusal,
+  loginFailedNow,
+  withLoginFailed,
+  withoutLoginFailed,
 } from './auto-move.ts';
 import type { WardenMoveCandidates } from './prompt.ts';
 import { dayTimeOf, instantMs, isoFromMs, pacificOf, resetKey } from './time.ts';
@@ -395,6 +398,7 @@ export class WardenAutoMoveService {
       for (const each of subjects)
         if (each.trigger !== 'login_ended') atLimit.set(each.agent, (atLimit.get(each.agent) ?? 0) + 1);
       this.lookAtLimit = atLimit;
+      this.lastAtLimit = atLimit;
       // The owner's No to the question about an ended login is kept for the login and its end BEFORE anything is pruned: the ferret it was
       // asked about may have stopped since, and its own memory goes with it.
       const known = await this.rememberNo(read, opened.wave, nowMs);
@@ -407,6 +411,12 @@ export class WardenAutoMoveService {
       const moved = new Set<string>();
       const resumed = new Set<string>();
       // The owner's Yes that waits for background jobs: carried on first, and the ferrets it holds are left alone by every road below.
+      // A ferret that stands dead after a move that landed and failed has its card drawn here if the first try missed (or Ferretry started again).
+      const pending = Object.entries(memory.sessions).filter(([, each]) => each.landed !== undefined);
+      if (pending.length > 0) {
+        for (const [id] of pending) await this.drawLanded(id, config, nowMs);
+        memory = await this.load();
+      }
       const waits = await this.continueWaits(await this.waitsNow(), subjects, fleet, config, nowMs, memory);
       memory = waits.memory;
       actions.push(...waits.actions);
@@ -1339,7 +1349,10 @@ export class WardenAutoMoveService {
           ? withoutTerminal(ranked.ready, facts)
           : nearTargets(withoutTerminal(ranked.ready, facts), facts, subject, config, this.nearPlaced);
       const failed = failedTargets(memory, subject);
-      const untried = ready.filter(runtime => !hasFailed(failed, runtime));
+      // A login a move landed on and failed on stays out for every ferret for an hour: the Warden sends nobody there by itself.
+      const untried = ready.filter(
+        runtime => !hasFailed(failed, runtime) && !loginFailedNow(memory, runtime.wrapper, nowMs),
+      );
       // A marked target with a fresh number comes first (and the spread is among THEM): one login whose number stays old, because its
       // read fails, must neither hold the others back (the pause below) nor be picked for the room its old number shows (a question).
       // Near the limit the target was already judged by its OWN 90 s rule (`nearTargets`): usableNow's 30 s rule would put a marked login
@@ -1718,6 +1731,9 @@ export class WardenAutoMoveService {
     }
   >();
 
+  /** How many ferrets the last look found at the limit of each login (kept after the look, for a card drawn outside one). */
+  private lastAtLimit: ReadonlyMap<string, number> = new Map();
+
   /** The owner's list of targets of the card being drawn (empty: every login). */
   private cardTargets: readonly string[] = [];
 
@@ -1730,7 +1746,7 @@ export class WardenAutoMoveService {
     because: string,
     reading?: string,
     why?: AskedWhy,
-    cameFrom?: string,
+    cameFrom?: { readonly login: string; readonly others: number },
   ): Promise<Considered> {
     // Asked already for this ferret on this login, by whichever trigger saw it first: one approval, not two.
     if (proposedFrom(memory, subject)) return { memory, moved: false };
@@ -1746,10 +1762,17 @@ export class WardenAutoMoveService {
     const seen = await this.freshForCard(subject, wanted, nowMs);
     const failed = this.justFailed.get(subject.id);
     const failedNow = failed !== undefined && nowMs - failed.atMs < FAILED_SAID_MS ? failed : undefined;
-    // The login that just failed is never the one recommended: it stands at the end of the list, and the card is about the next.
+    // The login that just failed is never the one recommended: it stands at the end of the list, and the card is about the next. A login a move
+    // just failed onto is so for EVERY ferret (for an hour, or until a move onto it worked), not only the one that failed.
+    const recentlyFailed = (login: string): boolean => {
+      return loginFailedNow(memory, login, nowMs);
+    };
+    const failedLogin =
+      failedNow?.login ??
+      (seen === undefined ? undefined : this.loginRuntimes(subject, seen, wanted).find(runtime => recentlyFailed(runtime.wrapper))?.wrapper);
     const target =
-      failedNow?.login === wanted.wrapper && seen !== undefined
-        ? (this.loginRuntimes(subject, seen, wanted).find(runtime => runtime.wrapper !== failedNow.login) ?? wanted)
+      failedLogin === wanted.wrapper && seen !== undefined
+        ? (this.loginRuntimes(subject, seen, wanted).find(runtime => runtime.wrapper !== failedLogin) ?? wanted)
         : wanted;
     const readingNow = subject.near === undefined && seen !== undefined ? noFreshReading(target, seen) : reading;
     this.lastCard.set(subject.id, {
@@ -1759,15 +1782,15 @@ export class WardenAutoMoveService {
       ...(reading === undefined ? {} : { reading }),
       ...(why === undefined ? {} : { why }),
     });
-    const choices = seen === undefined ? undefined : this.loginChoices(subject, seen, target, failedNow?.login);
+    const choices = seen === undefined ? undefined : this.loginChoices(subject, seen, target, failedLogin);
     const logins =
       choices === undefined || cameFrom === undefined
         ? choices
         : [
-            ...choices.filter(login => login.wrapper !== cameFrom),
+            ...choices.filter(login => login.wrapper !== cameFrom.login),
             {
-              wrapper: cameFrom,
-              room: choices.find(login => login.wrapper === cameFrom)?.room ?? 'the login it left',
+              wrapper: cameFrom.login,
+              room: choices.find(login => login.wrapper === cameFrom.login)?.room ?? 'the login it left',
               mark: 'put it back',
               back: true as const,
             },
@@ -1793,7 +1816,7 @@ export class WardenAutoMoveService {
     };
     const pending = withSession(memory, subject.id, entry => ({
       ...entry,
-      proposed: this.proposalIntent(proposal, nowMs, because, reading, cameFrom),
+      proposed: this.proposalIntent(proposal, nowMs, because, reading, cameFrom?.login),
     }));
     await this.ports.ledger.write(pending);
     const outcome = await this.ports
@@ -1803,7 +1826,7 @@ export class WardenAutoMoveService {
         readingNow,
         subject.trigger === 'login_ended'
           ? this.lookEnded.get(subject.agent)
-          : Math.max(0, (this.lookAtLimit.get(cameFrom ?? subject.agent) ?? 1) - 1),
+          : (cameFrom?.others ?? Math.max(0, (this.lookAtLimit.get(subject.agent) ?? 1) - 1)),
         failedNow !== undefined
           ? (failedNow.words ?? `The move to ${failedNow.login} did not work: ${failedNow.reason}`)
           : earlier === undefined || earlier.over === true
@@ -1811,6 +1834,7 @@ export class WardenAutoMoveService {
             : `Your earlier Yes ran out after ${String(APPROVED_WAIT_MINUTES)} minutes${earlier.jobs === undefined ? '' : `: its background jobs still ran (${earlier.jobs})`}.`,
         why,
         logins,
+        cameFrom?.login,
       )
       .catch(error => ({ refused: failureMessage(error) }));
     if (outcome !== 'raised') {
@@ -2178,75 +2202,92 @@ export class WardenAutoMoveService {
       : result;
   }
 
+  /** A move landed and failed: a moment later (the answer being applied has ended) the card is drawn from where the ferret stands. */
+  private afterLanded(sessionId: string, config: WardenConfig, nowMs: number): void {
+    this.ports.after?.(FAILED_REDRAW_MS, () => {
+      void this.exclusive(async () => await this.drawLanded(sessionId, config, nowMs + FAILED_REDRAW_MS)).catch(
+        () => undefined,
+      );
+    });
+  }
+
   /**
-   * A move LANDED and then failed: the ferret stands on `landedOn`. A moment later (the answer being applied has ended) the card with the logins is
-   * drawn from where it stands now: the short reason, the login it landed on is the one it is on (its failure is in the first line), the login it
-   * came from is a pick ("put it back"), and the old card, if there was one, goes after the new one stands. The others of the limit stay tied to the
-   * login the limit was on. With nothing to pick, the owner gets the notice.
+   * The card with the logins, drawn from where a ferret stands after a move that LANDED and failed (its ledger says so: `landed`). Called a moment
+   * after the failure and at every look, so a miss (the facts did not answer, Ferretry started again) is tried again; after three misses the owner is told
+   * on the notice, as before there was a card. The old card (if the person pressed) goes after the new one stands. The others of the limit stay tied to the
+   * login the limit was on.
    */
-  private cardFromHere(
-    subject: AutoMoveSubject,
-    landedOn: string,
-    reason: string,
-    because: string,
-    config: WardenConfig,
-    nowMs: number,
-    oldAskId?: string,
-  ): void {
-    const before = this.justFailed.get(subject.id);
-    this.justFailed.set(subject.id, {
-      login: landedOn,
-      reason: clipAtWord(reason, 160),
+  private async drawLanded(sessionId: string, config: WardenConfig, nowMs: number): Promise<void> {
+    const memory = await this.load();
+    const entry = sessionMemory(memory, sessionId);
+    const landed = entry.landed;
+    if (landed === undefined) return;
+    const drop = (from: AutoMoveMemory): AutoMoveMemory =>
+      withSession(from, sessionId, current => {
+        const { landed: _done, ...rest } = current;
+        return rest;
+      });
+    const subject = landed.subject as AutoMoveSubject;
+    const miss = async (why: string): Promise<void> => {
+      const tries = landed.tries + 1;
+      this.ports.journal.record('fleet.warden_landed_card_missed', { sessionId, why, tries });
+      if (tries < 3) {
+        await this.ports.ledger.write(withSession(memory, sessionId, current => ({ ...current, landed: { ...landed, tries } })));
+        return;
+      }
+      await this.tell(
+        subject,
+        `Moving ${sessionId} failed`,
+        `Tried to move it from ${subject.agent}, and the move did not take: ${landed.reason}. It stands on ${landed.on} now, and no card could be drawn.`,
+        undefined,
+        { kind: 'failed' },
+      );
+      await this.ports.ledger.write(drop(memory));
+    };
+    const current = await this.ports.agentOf(sessionId).catch(() => undefined);
+    // It is no longer there (put back, moved on by a person): nothing to ask.
+    if (current !== undefined && current !== landed.on) {
+      await this.ports.ledger.write(drop(memory));
+      return;
+    }
+    // A card from where it stands is open: done.
+    const standing = entry.proposed;
+    if (standing?.limitLogin !== undefined && standing.askId !== undefined && standing.rejected !== true && standing.from === landed.on) {
+      await this.ports.ledger.write(drop(memory));
+      return;
+    }
+    if (current === undefined) return await miss('the login it stands on could not be read');
+    const facts = await this.ports.facts().catch(() => undefined);
+    if (facts === undefined) return await miss('the logins could not be read');
+    const hereRuntime = facts.runtimes.find(runtime => runtimeNamed(runtime, current));
+    const here: AutoMoveSubject = { ...subject, agent: current };
+    const cameFrom = facts.runtimes.find(runtime => runtimeNamed(runtime, subject.agent));
+    this.cardTargets = config.autoMove.targets;
+    const wanted = (hereRuntime === undefined ? undefined : this.loginRuntimes(here, facts, hereRuntime)[0]) ?? cameFrom;
+    if (wanted === undefined) return await miss('no login to ask about');
+    const before = this.justFailed.get(sessionId);
+    this.justFailed.set(sessionId, {
+      login: landed.on,
+      reason: landed.reason,
       count: (before?.count ?? 0) + 1,
       atMs: nowMs,
-      words: `${landedOn} did not start.`,
+      words: `${landed.on} did not start.`,
     });
-    this.ports.after?.(FAILED_REDRAW_MS, () => {
-      void this.exclusive(async () => {
-        const current = await this.ports.agentOf(subject.id).catch(() => undefined);
-        if (current === undefined || current === subject.agent) return;
-        const facts = await this.ports.facts();
-        const hereRuntime = facts.runtimes.find(runtime => runtimeNamed(runtime, current));
-        const here: AutoMoveSubject = { ...subject, agent: current };
-        const cameFrom = facts.runtimes.find(runtime => runtimeNamed(runtime, subject.agent));
-        this.cardTargets = config.autoMove.targets;
-        const wanted =
-          (hereRuntime === undefined ? undefined : this.loginRuntimes(here, facts, hereRuntime)[0]) ?? cameFrom;
-        const memory = await this.load();
-        if (wanted === undefined) return;
-        const cleared = withSession(memory, subject.id, entry => {
-          const { proposed: _closed, held: _held, ...rest } = entry;
-          // The ferret stands on another login now: its stay there begins here, or the answer to this card would be read as one of an older stay.
-          return { ...rest, stay: { from: current, since: isoFromMs(nowMs) } };
-        });
-        this.limiter.begin();
-        const drawn = await this.propose(
-          here,
-          config,
-          wanted,
-          cleared,
-          nowMs + FAILED_REDRAW_MS,
-          because,
-          undefined,
-          undefined,
-          subject.agent,
-        );
-        if (drawn.raised !== true) {
-          await this.tell(
-            subject,
-            `Moving ${subject.id} failed`,
-            `Tried to move it from ${subject.agent}, and the move did not take: ${reason}. It stands on ${current} now, and no card could be drawn.`,
-            undefined,
-            { kind: 'failed' },
-          );
-          return;
-        }
-        if (oldAskId !== undefined)
-          await this.ports.withdraw?.(subject.id, subject.agent, oldAskId).catch(() => undefined);
-        if (!sameMemory(drawn.memory, memory))
-          await this.ports.ledger.write(drawn.memory, drawn.action === undefined ? [] : [drawn.action]);
-      }).catch(() => undefined);
+    const cleared = withSession(memory, sessionId, current2 => {
+      const { proposed: _closed, held: _held, ...rest } = current2;
+      // The ferret stands on another login now: its stay there begins here, or the answer to this card would be read as one of an older stay.
+      return { ...rest, stay: { from: current, since: isoFromMs(nowMs) } };
     });
+    this.limiter.begin();
+    const drawn = await this.propose(here, config, wanted, cleared, nowMs, landed.because, undefined, undefined, {
+      login: subject.agent,
+      others: landed.others,
+    });
+    if (drawn.raised !== true)
+      return await miss(drawn.action?.detail ?? 'the question was not raised (held, or Asks refused it)');
+    if (landed.oldAskId !== undefined)
+      await this.ports.withdraw?.(sessionId, subject.agent, landed.oldAskId).catch(() => undefined);
+    await this.ports.ledger.write(drop(drawn.memory), drawn.action === undefined ? [] : [drawn.action]);
   }
 
   /**
@@ -3211,8 +3252,12 @@ export class WardenAutoMoveService {
     } catch (error) {
       // A DEFINITE refusal takes exactly this one count out of the ledger as it stands NOW (never a copy from before the move); a time-out
       // or any other end is not known to be clean, so the count stays (a move counted that was not made costs an hour; two moves cost more).
-      if (yes?.resume !== undefined && nothingMoved(error)) await this.markMaking(subject.id, undefined);
-      const own = nothingMoved(error) ? withoutMove(counting, subject.id, isoFromMs(nowMs)) : counting;
+      // WHERE THE FERRET STANDS says whether the move landed, whatever the error is called: the port answers a refusal ("the ferret was relaunched, but
+      // its new turn could not be typed") also for a move that DID happen. Read before anything is taken back.
+      const standsOn = await this.ports.agentOf(subject.id).catch(() => undefined);
+      const landedNow = standsOn !== undefined && standsOn !== subject.agent;
+      if (yes?.resume !== undefined && nothingMoved(error) && !landedNow) await this.markMaking(subject.id, undefined);
+      const own = nothingMoved(error) && !landedNow ? withoutMove(counting, subject.id, isoFromMs(nowMs)) : counting;
       const start = ownEntryOn(await this.load(), own, subject.id);
       // The callers write only an answer that differs from what they held before the move, so the ledger is written here, once.
       await this.ports.ledger.write(start);
@@ -3246,11 +3291,42 @@ export class WardenAutoMoveService {
       }
       // The move LANDED and then failed (the claude ended at its start, its turn could not be typed): the ferret stands on the new login, and a
       // dead ferret is no place to leave it. The card with the logins is drawn from where it stands now, and nothing moves it meanwhile.
-      const landedOn = nothingMoved(error) ? undefined : await this.ports.agentOf(subject.id).catch(() => undefined);
-      if (landedOn !== undefined && landedOn !== subject.agent) {
+      const landedOn = standsOn;
+      if (landedNow && landedOn !== undefined) {
         const reason = failureMessage(error);
-        this.cardFromHere(subject, landedOn, reason, because, config, nowMs, askId);
-        const held = withSession(start, subject.id, entry => ({ ...entry, held: autoMoveHoldKey(subject, 'failed') }));
+        const others = Math.max(0, (this.lookAtLimit.get(subject.agent) ?? this.lastAtLimit.get(subject.agent) ?? 1) - 1);
+        const short = clipAtWord(reason, 160);
+        // Written down WITH the hold: a miss (the facts did not answer, Ferretry started again) is tried again at the next look, and the login is marked for every ferret.
+        const held = withLoginFailed(
+          withSession(start, subject.id, entry => ({
+            ...entry,
+            held: autoMoveHoldKey(subject, 'failed'),
+            landed: {
+              on: landedOn,
+              reason: short,
+              because,
+              at: isoFromMs(nowMs),
+              tries: 0,
+              others,
+              ...(askId === undefined ? {} : { oldAskId: askId }),
+              subject: {
+                id: subject.id,
+                agent: subject.agent,
+                harness: subject.harness,
+                ...(subject.model === undefined ? {} : { model: subject.model }),
+                ...(subject.effort === undefined ? {} : { effort: subject.effort }),
+                mode: subject.mode,
+                ...(subject.name === undefined ? {} : { name: subject.name }),
+                trigger: subject.trigger,
+                ...(subject.resetAt === undefined ? {} : { resetAt: subject.resetAt }),
+              },
+            },
+          })),
+          landedOn,
+          short,
+          nowMs,
+        );
+        this.afterLanded(subject.id, config, nowMs);
         const landed = `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${reason}. It stands on ${landedOn} now; the Warden asks you where it goes.`;
         return {
           memory: held,
@@ -3337,7 +3413,7 @@ export class WardenAutoMoveService {
       stay: sessionMemory(memory, subject.id).stay,
       ...(subject.near === undefined || owed.length === 0 ? {} : { stoppedJobs: owed }),
     }));
-    const moved = observeStay(counted, subject.id, target.wrapper, nowMs);
+    const moved = withoutLoginFailed(observeStay(counted, subject.id, target.wrapper, nowMs), target.wrapper);
     // Its lead may wait for what one of those jobs would have made. It alone hears it: the owner has the row under Recent actions.
     if (stopped.length > 0)
       await this.toLead(
@@ -3504,7 +3580,9 @@ export class WardenAutoMoveService {
       recorded?.phase === 'intent' ? choice.ready.find(runtime => runtime.wrapper === recorded.to) : undefined;
     const failed = failedTargets(memory, subject);
     const available = withoutTerminal(choice.ready, wave.facts);
-    const untried = available.filter(runtime => !hasFailed(failed, runtime));
+    const untried = available.filter(
+      runtime => !hasFailed(failed, runtime) && !loginFailedNow(memory, runtime.wrapper, nowMs),
+    );
     // As at a limit: a marked target with a fresh number first, so a login whose read fails never takes the ferret's place in the spread.
     const usable = usableNow(untried, wave.facts, subject.agent);
     const yesTo = memory.loginYes?.[loginYesKey(subject.agent, episodeOf(subject, nowMs))]?.to;
