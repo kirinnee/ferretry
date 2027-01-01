@@ -13,12 +13,10 @@ import {
   WithViewPlace,
 } from '@ferretry/app/testing';
 import {
-  COMING_DRAWING_ATTRIBUTE,
-  DRAWING_PLACE_ATTRIBUTE,
-  END_LOOKS,
-  END_STAYS_MS,
+  type ComposerExtras,
   forgetStoodPress,
   publishRequestFeed,
+  registerComposerQuoteTarget,
   RequestButtons,
   type RequestCard,
   STOOD_STILL,
@@ -49,48 +47,28 @@ const settle = async (): Promise<void> => {
 
 /** The half second in which a button that has just become the yes stays off, ended by a test instead of by the clock. */
 const halves = new Map<unknown, () => void>();
-/** The moment the end of a text with a drawing has to stay in sight, ended the same way. */
-const stays = new Map<unknown, () => void>();
-/** The looks at the last line while the yes waits: a test says when one goes by. */
-const looks = new Map<unknown, () => void>();
 beforeEach(() => {
-  const { setTimeout: later, clearTimeout: drop, setInterval: every, clearInterval: end } = globalThis;
-  globalThis.setInterval = ((run: () => void, ms?: number, ...rest: unknown[]) => {
-    if (ms !== END_STAYS_MS / END_LOOKS) return every(run, ms, ...(rest as []));
-    const handle = {};
-    looks.set(handle, run);
-    return handle;
-  }) as unknown as typeof setInterval;
-  globalThis.clearInterval = ((handle: ReturnType<typeof setInterval>) => {
-    if (!looks.delete(handle)) end(handle);
-  }) as typeof clearInterval;
+  const { setTimeout: later, clearTimeout: drop } = globalThis;
   globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
     const handle = later(run, ms, ...(rest as []));
     if (ms === 500) halves.set(handle, run);
-    if (ms === END_STAYS_MS / END_LOOKS) stays.set(handle, run);
     return handle;
   }) as unknown as typeof setTimeout;
   globalThis.clearTimeout = ((handle: ReturnType<typeof setTimeout>) => {
     halves.delete(handle);
-    stays.delete(handle);
     drop(handle);
   }) as typeof clearTimeout;
   giveBack = () => {
     globalThis.setTimeout = later;
     globalThis.clearTimeout = drop;
-    globalThis.setInterval = every;
-    globalThis.clearInterval = end;
-    looks.clear();
     halves.clear();
-    stays.clear();
   };
 });
 let giveBack = (): void => undefined;
 afterEach(() => giveBack());
 
-/** The end of a text comes into sight when a test says so; `far` holds it below the edge. */
+/** What is watched for stands on the screen at once; `far` holds it below the edge. */
 const Real = globalThis.IntersectionObserver;
-const watched = new Set<() => void>();
 let far = false;
 beforeEach(() => {
   far = false;
@@ -102,16 +80,12 @@ beforeEach(() => {
         hear([{ isIntersecting: !far, intersectionRatio: far ? 0 : 1, intersectionRect: box, rootBounds: box }]);
     }
     observe(): void {
-      watched.add(this.tell);
       queueMicrotask(this.tell);
     }
-    disconnect(): void {
-      watched.delete(this.tell);
-    }
+    disconnect(): void {}
   } as unknown as typeof IntersectionObserver;
 });
 afterEach(() => {
-  watched.clear();
   globalThis.IntersectionObserver = Real;
 });
 
@@ -156,6 +130,8 @@ const open = async (
     /** Conversation's view draws the words. */
     readonly boxes?: boolean;
     readonly talk?: object;
+    /** The answers of an act's question that take words, as the machine says it. */
+    readonly wordsWith?: readonly string[];
     readonly onItem?: (row: { readonly id: string }) => void;
     /** The machine refuses this device every answer. */
     readonly mayNot?: boolean;
@@ -203,6 +179,7 @@ const open = async (
       rounds: [{ action: CHOICE, after: 'Work starts.' }],
     },
     action: CHOICE,
+    ...(options.wordsWith === undefined ? {} : { wordsWith: options.wordsWith }),
   });
   if (options.note !== 'fails')
     for (const each of hung as readonly { id: string }[]) world.daemon.agendas[each.id] = question(each.id);
@@ -214,7 +191,6 @@ const open = async (
   };
   world.daemon.routes = {
     'POST /v1/agendas/:id/answer': hear('answer'),
-    'POST /v1/agendas/:id/show-button': hear('show'),
     ...(options.talk === undefined ? {} : { 'GET /v1/agendas/:id/talk': () => options.talk }),
   };
   const table = tableOf(world);
@@ -352,7 +328,7 @@ describe('a merge box on an item with an act', () => {
     await settle();
     const said = page.find('[data-item-talk-ferret] [data-probe-boxes]');
     expect([said?.textContent, said?.dataset.probeBoxes]).toEqual([token, 'never']);
-    await click(page.root, '[data-answer="act:read"]');
+    await page.tab('The work of F1');
     await settle();
     const note = page.find('[data-act-note="F1"] [data-probe-boxes]');
     expect([note?.textContent, note?.dataset.probeBoxes]).toEqual([token, 'never']);
@@ -360,20 +336,14 @@ describe('a merge box on an item with an act', () => {
 });
 
 describe('one act: the bottom button', () => {
-  it('is the way to the spec first, then the yes, sent once with the version that was read', async () => {
+  it('is the yes from the start, whatever of the spec was opened, sent once with the version the item names', async () => {
     const page = await open(['F1'], [act('F1')]);
-    expect(page.find('[data-answer="act:yes"]')).toBeNull();
-    expect(page.root.textContent).not.toContain('Got it');
-    await click(page.root, '[data-answer="act:read"]');
-    await settle();
-    // What the program says to look at first stands over the document.
-    expect(page.find('[data-act-note="F1"]')?.textContent).toContain('a grey box stands there');
-    expect(page.find('[data-act-note="F1"]')?.textContent).toContain('Work starts.');
-    // A finger that was on its way to "Read the spec" approves nothing.
+    expect(page.root.textContent).not.toMatch(/Got it|Read the spec|Read to the end/u);
+    // A finger that was on its way to something else approves nothing.
     expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(true);
     await page.ripen();
     const yes = page.find('[data-answer="act:yes"]');
-    expect(yes?.disabled).toBe(false);
+    expect([yes?.textContent, yes?.disabled]).toEqual(['Approve the spec', false]);
     await interact(() => {
       yes?.click();
       yes?.click();
@@ -386,209 +356,26 @@ describe('one act: the bottom button', () => {
     expect(page.find('[data-dock-act]')?.textContent).toContain('✓ Approved');
     expect(page.find('[data-answer="act:yes"]')).toBeNull();
   });
-  it('the yes waits for the end of the text, and says so', async () => {
-    far = true;
+  it('stands under the text with nothing to read to its end, and what to look at first stands over the document', async () => {
     const page = await open(['F1'], [act('F1')]);
-    await click(page.root, '[data-answer="act:read"]');
+    await page.tab('The work of F1');
+    expect(page.find('[data-act-note="F1"]')?.textContent).toContain('a grey box stands there');
+    expect(page.find('[data-act-note="F1"]')?.textContent).toContain('Work starts.');
     await page.ripen();
-    const yes = () => page.find('[data-answer="act:yes"]');
-    expect([yes()?.textContent, yes()?.disabled]).toEqual(['Read to the end first', true]);
-    // A mere re-read of the item leaves him where he reads.
-    const sheet = page.root.querySelector<HTMLElement>('.fy-ask-sheet');
-    if (sheet === null) throw new Error('no sheet');
-    sheet.scrollTop = 40;
-    await page.becomes([act('F1')]);
-    expect(sheet.scrollTop).toBe(40);
-    far = false;
-    await interact(() => {
-      for (const tell of [...watched]) tell();
-    });
-    await page.ripen();
-    expect([yes()?.textContent, yes()?.disabled]).toEqual(['Approve the spec', false]);
-    // Another question, for another text: it begins at its top, and asks for its own end.
-    far = true;
-    await page.becomes([act('F1', { id: 'A11', asked: 1 })]);
-    await page.ripen();
-    expect([yes()?.textContent, yes()?.disabled, sheet.scrollTop]).toEqual(['Read to the end first', true, 0]);
+    expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(false);
   });
-  it('a drawing on its way holds the end back, and the end it pushed out of sight was only a blink', async () => {
-    far = true;
-    const page = await open(['F1'], [act('F1')], {
-      text: (
-        <div {...{ [DRAWING_PLACE_ATTRIBUTE]: '' }}>
-          <figure {...{ [COMING_DRAWING_ATTRIBUTE]: '' }} />
-        </div>
-      ),
-    });
-    await click(page.root, '[data-answer="act:read"]');
-    await page.ripen();
-    const says = () => page.find('[data-answer="act:yes"]')?.textContent;
-    const look = async (inSight: boolean) =>
-      await interact(() => {
-        far = !inSight;
-        for (const tell of [...watched]) tell();
-      });
-    /** So many looks go by; answers whether anything still looks. */
-    const pass = async (looksGone: number) => {
-      for (let gone = 0; gone < looksGone; gone += 1)
-        await interact(() => {
-          for (const [handle, run] of [...stays]) {
-            clearTimeout(handle as never);
-            run();
-          }
-        });
-      await page.ripen();
-      return stays.size > 0;
-    };
-    await look(true);
-    expect(await pass(2 * END_LOOKS)).toBe(true);
-    expect(says(), 'the drawing is not there yet').toBe('Read to the end first');
-    // It comes, and pushes the end down.
-    await interact(() => page.find(`[${COMING_DRAWING_ATTRIBUTE}]`)?.removeAttribute(COMING_DRAWING_ATTRIBUTE));
-    expect(await pass(END_LOOKS - 1), 'the end stays for a whole new moment').toBe(true);
-    await look(false);
-    expect(await pass(END_LOOKS), 'nothing looks any more').toBe(false);
-    expect(says()).toBe('Read to the end first');
-    await look(true);
-    expect(says(), 'not at the first sight of it').toBe('Read to the end first');
-    await pass(END_LOOKS - 1);
-    expect(says()).toBe('Read to the end first');
-    await pass(1);
-    expect(says()).toBe('Approve the spec');
-  });
-  it('the end in sight is not enough while the last line before it is not: it is asked until it is', async () => {
-    far = true;
+  it('stays after he wrote, and is taken: also where a computer of before says that it rests', async () => {
     const page = await open(['F1'], [act('F1')]);
-    await click(page.root, '[data-answer="act:read"]');
+    await page.becomes([act('F1', { state: 'resting' })], { waiting: 'ferret' });
     await page.ripen();
-    const says = () => page.find('[data-answer="act:yes"]')?.textContent;
-    const text = page.root.querySelector('.fy-act__end')?.previousElementSibling;
-    if (text == null) throw new Error('no text before the end');
-    // It has a size, and none of its lines is on the screen.
-    text.getBoundingClientRect = () =>
-      ({ width: 300, height: 900, top: -900, bottom: 0, left: 0, right: 300 }) as DOMRect;
-    await interact(() => {
-      far = false;
-      for (const tell of [...watched]) tell();
-    });
-    await page.ripen();
-    expect(says()).toBe('Read to the end first');
-    text.getBoundingClientRect = () => new DOMRect();
-    await interact(() => {
-      for (const run of [...stays.values()]) run();
-    });
-    await page.ripen();
-    expect(says()).toBe('Approve the spec');
-  });
-  it('asks the words of the document for their last line, not the list of pages beside them', async () => {
-    far = true;
-    const page = await open(['F1'], [act('F1')], {
-      text: (
-        <>
-          <nav>A page far down the list</nav>
-          <div className="fy-work-doc__text">
-            <p data-words="">One short line.</p>
-            <span>3 notes</span>
-          </div>
-        </>
-      ),
-    });
-    await click(page.root, '[data-answer="act:read"]');
-    await page.ripen();
-    const says = () => page.find('[data-answer="act:yes"]')?.textContent;
-    const sized = (element: Element | null | undefined, width: number): void => {
-      if (element == null) throw new Error('nothing there to give a size');
-      element.getBoundingClientRect = () =>
-        ({ width, height: 900, top: -900, bottom: 0, left: 0, right: width }) as DOMRect;
-    };
-    // The view as a whole has a size and no line of it is on the screen; the words themselves are asked first.
-    sized(page.root.querySelector('.fy-act__end')?.previousElementSibling, 300);
-    sized(page.root.querySelector('[data-words]'), 300);
-    const tellAll = async () => {
-      await interact(() => {
-        far = false;
-        for (const tell of [...watched]) tell();
-      });
-      await page.ripen();
-    };
-    await tellAll();
-    expect(says()).toBe('Read to the end first');
-    sized(page.root.querySelector('[data-words]'), 0);
-    await tellAll();
-    expect(says()).toBe('Approve the spec');
-  });
-  it('the last line counts from any one look, for the end under a tall view may never stand on the screen beside it', async () => {
-    far = true;
-    const page = await open(['F1'], [act('F1')], {
-      text: (
-        <div className="fy-work-doc__text">
-          <p data-words="">One short line.</p>
-        </div>
-      ),
-    });
-    await click(page.root, '[data-answer="act:read"]');
-    await page.ripen();
-    const says = () => page.find('[data-answer="act:yes"]')?.textContent;
-    const words = page.root.querySelector('[data-words]');
-    if (words === null) throw new Error('no words');
-    const goesBy = (height: number): void => {
-      words.getBoundingClientRect = () =>
-        ({ width: 300, height, top: -900, bottom: 0, left: 0, right: 300 }) as DOMRect;
-    };
-    const lookOnce = async () =>
-      await interact(() => {
-        expect(looks.size).toBe(1);
-        for (const run of looks.values()) run();
-      });
-    // A look goes by with the line in sight, and the end is still far below.
-    await lookOnce();
-    expect(says()).toBe('Read to the end first');
-    // Text that came after that look was not seen.
-    goesBy(40);
-    const tellAll = async () => {
-      await interact(() => {
-        far = false;
-        for (const tell of [...watched]) tell();
-      });
-      await page.ripen();
-    };
-    await tellAll();
-    expect(says()).toBe('Read to the end first');
-    // The line comes into sight once, goes behind the head again, and then the end is reached.
-    words.getBoundingClientRect = () => ({ width: 0, height: 40, top: 0, bottom: 40, left: 0, right: 0 }) as DOMRect;
-    far = true;
-    await interact(() => {
-      for (const tell of [...watched]) tell();
-    });
-    await lookOnce();
-    goesBy(40);
-    expect(says()).toBe('Read to the end first');
-    await tellAll();
-    expect(says()).toBe('Approve the spec');
-  });
-  it('a text read to its end before asks for no second reading, and the first reading is told to the board', async () => {
-    far = true;
-    const before = await open(['F1'], [act('F1')], { says: { read: true } });
-    await click(before.root, '[data-answer="act:read"]');
-    await before.ripen();
-    const yes = before.find('[data-answer="act:yes"]');
-    expect([yes?.textContent, yes?.disabled]).toEqual(['Approve the spec', false]);
-    await mounted?.unmount();
-    const ends: string[] = [];
-    const now = await open(['F1'], [act('F1')], { says: { read: false, onEnd: () => void ends.push('end') } });
-    await click(now.root, '[data-answer="act:read"]');
-    await now.ripen();
-    expect([now.find('[data-answer="act:yes"]')?.textContent, ends.length]).toEqual(['Read to the end first', 0]);
-    await interact(() => {
-      far = false;
-      for (const tell of [...watched]) tell();
-    });
-    await now.ripen();
-    expect([now.find('[data-answer="act:yes"]')?.textContent, ends.length]).toEqual(['Approve the spec', 1]);
+    expect(page.root.textContent).not.toContain('Your ferret reads it first');
+    await click(page.root, '[data-answer="act:yes"]');
+    await settle();
+    expect(page.pressed.map(({ id, route }) => [id, route])).toEqual([['A10', 'answer']]);
   });
   it('the Board has not heard yet which question asks: the yes stands here all the same, and nothing leads away', async () => {
     const page = await open(['F1'], [act('F1')], { says: { asks: undefined } });
-    await click(page.root, '[data-answer="act:read"]');
+    await page.tab('The work of F1');
     await page.ripen();
     expect(page.root.textContent).toContain('Look first: a grey box stands there.');
     expect(page.root.textContent).not.toContain('on the page of');
@@ -596,13 +383,12 @@ describe('one act: the bottom button', () => {
     await settle();
     expect(page.pressed.map(each => each.id)).toEqual(['A10']);
   });
-  it('the yes stays off while what to look at first could not be read', async () => {
+  it('what to look at first could not be read: its place says so, and the yes stands', async () => {
     const page = await open(['F1'], [act('F1')], { note: 'fails' });
-    await click(page.root, '[data-answer="act:read"]');
-    await settle();
+    await page.tab('The work of F1');
     await page.ripen();
     expect(page.find('[data-act-note-failed]')).not.toBeNull();
-    expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(true);
+    expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(false);
   });
   it('says no at once, without the spec', async () => {
     const page = await open(['F1'], [act('F1')]);
@@ -625,34 +411,179 @@ describe('one act: the bottom button', () => {
     }
     expect(page.pressed).toHaveLength(3);
   });
+  it('refused because a newer version came: the page draws that one, and says beside its button why nothing was sent', async () => {
+    const page = await open(['F1'], [act('F1')]);
+    page.refuseWith(Object.assign(new Error('x'), { status: 409, code: 'ask_changed' }));
+    await click(page.root, '[data-answer="act:no"]');
+    await page.becomes([act('F1', { id: 'A11', version: 2, asked: 1 })]);
+    expect(page.find('[data-act-line="F1"]')?.textContent).toContain('It changed while you read it. Look again');
+    page.refuseWith(undefined);
+    await click(page.root, '[data-answer="act:no"]');
+    await settle();
+    expect(page.pressed.map(each => each.id)).toEqual(['A10', 'A11']);
+    expect(page.find('[data-act-line="F1"]')).toBeNull();
+  });
   it('another version on the screen than the one asked about takes no yes', async () => {
     const page = await open(['F1'], [act('F1')], { says: { newest: 2 } });
-    await click(page.root, '[data-answer="act:read"]');
+    await page.tab('The work of F1');
     await page.ripen();
     expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(true);
     expect(page.find('[data-act-line="F1"]')?.textContent).toContain('is being rewritten');
   });
   it('the version he is asked about came while he read the one before: the yes says which to read', async () => {
     const page = await open(['F1'], [act('F1', { version: 2 })], { says: { newest: 2 } });
-    await click(page.root, '[data-answer="act:read"]');
+    await page.tab('The work of F1');
     await page.ripen();
     const yes = page.find('[data-answer="act:yes"]');
     expect([yes?.textContent, yes?.disabled]).toEqual(['Read version 2 first', true]);
   });
   it('its owner takes no yes now: the button is off and says so', async () => {
     const page = await open(['F1'], [act('F1')], { says: { canApprove: false } });
-    await click(page.root, '[data-answer="act:read"]');
+    await page.tab('The work of F1');
     await page.ripen();
     expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(true);
     expect(page.find('[data-act-line="F1"]')?.textContent).toContain('takes no yes');
   });
-  it('rests while the ferret reads what was written; one press brings the button back', async () => {
-    const page = await open(['F1'], [act('F1', { state: 'resting' })]);
-    expect(page.find('[data-act-rests="F1"]')?.textContent).toContain('Your ferret reads it first');
-    expect(page.find('[data-answer="act:yes"]')).toBeNull();
-    await click(page.root, '[data-act-show]');
+});
+
+describe('what stands in the message box goes with the press of an act', () => {
+  const WORDS = 'but keep the "grey" footer\n> it\'s the one on the shop page';
+  const SPEC = ['approve', 'change', 'not-now'];
+  let release = (): void => undefined;
+  afterEach(() => release());
+  /** The item's message box, as Conversation's registers itself: what it holds, and what it sent as a message. */
+  const boxOf = (page: Awaited<ReturnType<typeof open>>, draft: string, more?: ComposerExtras) => {
+    const box = { draft, more, sent: [] as { readonly words: string; readonly after: number }[] };
+    release = registerComposerQuoteTarget({
+      daemonId: page.daemon,
+      ferretId: 'ferret-1',
+      item: 'A9',
+      draft: () => box.draft,
+      holdsMore: () => box.more !== undefined,
+      extras: () => box.more ?? { words: '' },
+      clearExtras: () => {
+        box.more = undefined;
+      },
+      messageWith: () => {
+        const words = box.draft;
+        return () => {
+          box.sent.push({ words, after: page.pressed.length });
+          box.draft = '';
+          box.more = undefined;
+        };
+      },
+      replaceDraft: next => {
+        box.draft = next;
+      },
+    });
+    return box;
+  };
+  const replies = (page: Awaited<ReturnType<typeof open>>) =>
+    page.pressed.map(each => (each.body as { readonly reply: object }).reply);
+  const yes = async (page: Awaited<ReturnType<typeof open>>) => {
+    await page.ripen();
+    await click(page.root, '[data-answer="act:yes"]');
     await settle();
-    expect(page.pressed).toEqual([{ id: 'A10', route: 'show', body: {} }]);
+  };
+
+  it('in the answer itself where its question takes words: one press, one answer with both, and the box is empty', async () => {
+    for (const [button, choice] of [
+      ['act:yes', 'approve'],
+      ['act:no', 'not-now'],
+    ] as const) {
+      const page = await open(['F1'], [act('F1')], { wordsWith: SPEC });
+      const box = boxOf(page, WORDS);
+      await page.ripen();
+      await click(page.root, `[data-answer="${button}"]`);
+      await settle();
+      expect(replies(page)).toEqual([{ type: 'choice', choice, text: WORDS }]);
+      expect([box.draft, box.sent]).toEqual(['', []]);
+      release();
+      await leave();
+    }
+  });
+  it('a design takes them with its yes; its "Not now" has no place for them, so they follow as a message, once', async () => {
+    const design = { kind: 'design', title: 'Approve the design: The work of F1' };
+    const page = await open([], [act('F1', design)], { wordsWith: ['approve', 'change'] });
+    const box = boxOf(page, WORDS);
+    await click(page.root, '[data-answer="act:no"]');
+    await settle();
+    expect(replies(page)).toEqual([{ type: 'choice', choice: 'not-now' }]);
+    expect([box.draft, box.sent]).toEqual(['', [{ words: WORDS, after: 1 }]]);
+    box.draft = WORDS;
+    await yes(page);
+    expect(replies(page)[1]).toEqual({ type: 'choice', choice: 'approve', text: WORDS });
+    expect([box.draft, box.sent.length]).toEqual(['', 1]);
+  });
+  it('refused, or nobody knows whether it arrived: the words stand in the box, nothing follows, and the next press takes them', async () => {
+    for (const wordsWith of [SPEC, undefined]) {
+      const page = await open(['F1'], [act('F1')], wordsWith === undefined ? {} : { wordsWith });
+      const box = boxOf(page, WORDS);
+      for (const error of [Object.assign(new Error('x'), { status: 409, code: 'ask_changed' }), new Error('no line')]) {
+        page.refuseWith(error);
+        await yes(page);
+        expect([box.draft, box.sent]).toEqual([WORDS, []]);
+      }
+      page.refuseWith(undefined);
+      await yes(page);
+      expect(page.pressed).toHaveLength(3);
+      expect([box.draft, box.sent.length]).toEqual(['', wordsWith === undefined ? 1 : 0]);
+      release();
+      await leave();
+    }
+  });
+  it('a file, words too long for an answer, or a question that cannot be read: the yes goes, and all of it follows as a message', async () => {
+    const long = 'a'.repeat(2_049);
+    for (const [draft, more, note] of [
+      [WORDS, { words: '%attachment:a1' }, undefined],
+      ['', { words: '%attachment:a1' }, undefined],
+      [long, undefined, undefined],
+      [WORDS, undefined, 'fails'],
+    ] as const) {
+      const page = await open(['F1'], [act('F1')], { wordsWith: SPEC, ...(note === undefined ? {} : { note }) });
+      const box = boxOf(page, draft, more);
+      await yes(page);
+      expect(replies(page)).toEqual([{ type: 'choice', choice: 'approve' }]);
+      expect([box.draft, box.more, box.sent]).toEqual(['', undefined, [{ words: draft, after: 1 }]]);
+      release();
+      await leave();
+    }
+  });
+  it('the page is left right after the press: the answer holds the words all the same', async () => {
+    const page = await open(['F1'], [act('F1')], { wordsWith: SPEC });
+    boxOf(page, WORDS);
+    await page.ripen();
+    await interact(async () => {
+      page.find('[data-answer="act:yes"]')?.click();
+      release();
+      await mounted?.unmount();
+      mounted = null;
+    });
+    await settle();
+    expect(replies(page)).toEqual([{ type: 'choice', choice: 'approve', text: WORDS }]);
+  });
+  it('a file that is still on its way holds the press and says so', async () => {
+    const page = await open(['F1'], [act('F1')], { wordsWith: SPEC });
+    const box = boxOf(page, WORDS, { wait: 'The file is still on its way.' });
+    await yes(page);
+    expect(page.pressed).toEqual([]);
+    expect(page.find('[data-act-line="F1"]')?.textContent).toBe('The file is still on its way.');
+    expect(box.draft).toBe(WORDS);
+  });
+  it('with several, they go once, with the one that is pressed first', async () => {
+    const page = await open(['F1', 'F2'], [act('F1'), act('F2')], { wordsWith: SPEC });
+    const box = boxOf(page, WORDS);
+    for (const thing of ['F1', 'F2']) {
+      await page.tab(`The work of ${thing}`);
+      await page.ripen();
+      await click(page.root, `[data-act="${thing}"] [data-act-yes]`);
+      await settle();
+    }
+    expect(replies(page)).toEqual([
+      { type: 'choice', choice: 'approve', text: WORDS },
+      { type: 'choice', choice: 'approve' },
+    ]);
+    expect([box.draft, box.sent]).toEqual(['', []]);
   });
 });
 
@@ -684,36 +615,23 @@ describe('several acts: each in its own tab', () => {
     expect(page.find('[data-act="F1"]')?.textContent).toBe('✓ Approved');
   });
   it('a device that may not answer reads each and has no button, alone or among several', async () => {
-    const several = await open(['F1', 'F2'], [act('F1'), act('F2', { state: 'resting' })], { mayNot: true });
+    const several = await open(['F1', 'F2'], [act('F1'), act('F2')], { mayNot: true });
     await several.tab('The work of F1');
     expect(several.root.querySelectorAll('[data-act-yes], [data-act-no]')).toHaveLength(0);
     expect(several.find('[data-board-view]')?.textContent).toContain('The spec of F1');
-    await several.tab('The work of F2');
-    expect(several.find('[data-act-rests="F2"]')).not.toBeNull();
-    expect(several.find('[data-act-show]')).toBeNull();
     await mounted?.unmount();
     const alone = await open(['F1'], [act('F1')], { mayNot: true });
-    expect([...alone.root.querySelectorAll('[data-answer]')].map(each => each.getAttribute('data-answer'))).toEqual([
-      'act:read',
-    ]);
-    await click(alone.root, '[data-answer="act:read"]');
     await alone.ripen();
     expect(alone.root.querySelectorAll('[data-answer]')).toHaveLength(0);
     expect(alone.find('[data-ask-may-not]')).not.toBeNull();
     expect([...several.pressed, ...alone.pressed]).toEqual([]);
   });
-  it('No, and the button that rests, stand in the tab too', async () => {
-    const page = await open(['F1', 'F2'], [act('F1'), act('F2', { state: 'resting' })]);
+  it('No stands in the tab too', async () => {
+    const page = await open(['F1', 'F2'], [act('F1'), act('F2')]);
     await page.tab('The work of F1');
     await click(page.root, '[data-act="F1"] [data-act-no]');
     await settle();
-    await page.tab('The work of F2');
-    await click(page.root, '[data-act="F2"] [data-act-show]');
-    await settle();
-    expect(page.pressed.map(each => [each.id, each.route])).toEqual([
-      ['A10', 'answer'],
-      ['A20', 'show'],
-    ]);
+    expect(page.pressed.map(each => [each.id, each.route])).toEqual([['A10', 'answer']]);
   });
   it('an item with a question of its own keeps its answers at the bottom', async () => {
     const page = await open(['F1'], [act('F1')], { action: CHOICE });
@@ -727,12 +645,9 @@ describe('several acts: each in its own tab', () => {
     await page.ripen();
     expect(page.find('[data-act="F1"] [data-act-yes]')).not.toBeNull();
   });
-  it('beside a question of its own, two that wait lead to the list, and one that rests asks for no yes', async () => {
+  it('beside a question of its own, two that wait lead to the list', async () => {
     const two = await open(['F1', 'F2'], [act('F1'), act('F2')], { action: CHOICE });
     expect(two.find('[data-acts-to-list]')?.textContent).toBe('To do: 2 to read and approve →');
-    await mounted?.unmount();
-    const rests = await open(['F1'], [act('F1', { state: 'resting' })], { action: CHOICE });
-    expect(rests.find('[data-acts-to-list]')?.textContent).toBe('To do: 1 to read and approve →');
   });
   it('its ferret writes the item again and the tab of the spec has another name: who reads it stays there', async () => {
     const page = await open(['F1'], [act('F1')], { action: CHOICE });
@@ -762,15 +677,6 @@ describe('several acts: each in its own tab', () => {
     expect(page.find('[data-acts-to-list]')).toBeNull();
     expect(page.find('[data-item-pane="item:now"]')?.firstElementChild).toBe(words as never);
   });
-});
-
-it('a question that rests and stands alone has no Approve: its page says why and gives the button back', async () => {
-  const page = await open([], [], { action: CHOICE, over: { rests: true } });
-  expect(page.find('[data-answer="red"]')).toBeNull();
-  expect(page.find('[data-act-rests]')?.textContent).toContain('Your ferret reads it first');
-  await click(page.root, '[data-act-show]');
-  await settle();
-  expect(page.pressed).toEqual([{ id: 'A9', route: 'show', body: {} }]);
 });
 
 it('its own address leads to the item it stands on, while it waits', async () => {
@@ -1011,11 +917,12 @@ describe('a Request on an item', () => {
     expect([answered, page.pressed]).toEqual([['A12'], []]);
   });
 
-  it('a card that was not in front of him yet gives the bottom no answer, only the way to it', async () => {
+  it('its buttons stand at the bottom from the start, also when its end was never on the screen', async () => {
     far = true;
     const page = await show([waits('A12')]);
-    expect(page.find('[data-dock-request] [data-allow]')).toBeNull();
-    expect(page.find('[data-dock-request] button')?.textContent).toBe('See the request');
+    expect(page.root.textContent).not.toContain('See the request');
+    await click(page.root, '[data-dock-request] [data-allow]');
+    expect(answered).toEqual(['A12']);
   });
 
   it('answered elsewhere while nobody told this page: the Request left the list, so the item reads itself again and says how it ended', async () => {

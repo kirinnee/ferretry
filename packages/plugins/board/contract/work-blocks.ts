@@ -58,6 +58,9 @@ export const BY_HAND_EVENT = 'by-hand';
 export const EXTERNAL_WAIT_KIND = 'someone-else';
 export const EXTERNAL_WAIT_EVENT = 'outside-reply';
 
+/** A task put aside until a time (`fy task snooze`): its lead is told at that time (`nudgeAt`), and goes on. */
+export const SNOOZED_KIND = 'snoozed';
+
 export const MAX_BLOCK_NOTE_LENGTH = 500;
 export const MAX_NON_CARD_BLOCKS = 64;
 
@@ -68,7 +71,7 @@ export const BlockExtrasShape = {
   /** When a person freed it: the one fact the board cannot derive. A freed block is history, never deleted. */
   freedAt: BoardInstantSchema.optional(),
   note: z.string().trim().min(1).max(MAX_BLOCK_NOTE_LENGTH).optional(),
-  /** When to nudge the lead about a block that is still open. */
+  /** When its lead is told, once, that this time has come and the block is still open. */
   nudgeAt: BoardInstantSchema.optional(),
 } as const;
 
@@ -103,13 +106,51 @@ export const externalWaitBlock = (task: {
         note: task.blocked.reason.slice(0, MAX_BLOCK_NOTE_LENGTH),
       };
 
+/**
+ * WHAT THE OWNER HAS NOT READ YET, kept as an entry of the task's own list: a result nobody told him, or words of his that reached no ferret
+ * (`daemon/lib/work/one-road.ts`). It holds nothing back: no reader of the open blocks sees it, so a finished task stays finished and whatever waits on it goes on.
+ * It only says that the task waits for him, until he read it on the task's page.
+ */
+export const UNREAD_KIND = 'unread-result';
+
+/** The entry, while he has not read it. */
+export const unreadOf = (task: {
+  readonly worldBlocks?: readonly NonCardBlock[] | undefined;
+}): NonCardBlock | undefined =>
+  (task.worldBlocks ?? []).find(block => block.kind === UNREAD_KIND && isNonCardOpen(block));
+
+/** How each line of the task's story begins that he is to read there. */
+export const TO_READ_PREFIX = 'To read: ';
+
+/** What he is to read, whole and in the order it was written: the daemon's own lines since the entry was put. */
+export const toReadOf = (task: {
+  readonly worldBlocks?: readonly NonCardBlock[] | undefined;
+  readonly history: readonly {
+    readonly type: string;
+    readonly at: string;
+    readonly actor: { readonly kind: string };
+    readonly text?: string | undefined;
+  }[];
+}): readonly string[] => {
+  const unread = unreadOf(task);
+  if (unread === undefined) return [];
+  return task.history.flatMap(({ type, at, actor, text }) =>
+    type === 'note' && actor.kind === 'daemon' && at >= unread.since && text?.startsWith(TO_READ_PREFIX) === true
+      ? [text.slice(TO_READ_PREFIX.length)]
+      : [],
+  );
+};
+
 /** The blocks of a task that wait on the world and are still open: the old external wait reads as `someone-else`. */
 export const openNonCardBlocks = (task: {
   readonly blocked?: { readonly reason: string; readonly since: string } | null | undefined;
   readonly worldBlocks?: readonly NonCardBlock[] | undefined;
 }): readonly NonCardBlock[] => {
   const external = externalWaitBlock(task);
-  return [...(external === undefined ? [] : [external]), ...(task.worldBlocks ?? []).filter(isNonCardOpen)];
+  return [
+    ...(external === undefined ? [] : [external]),
+    ...(task.worldBlocks ?? []).filter(block => isNonCardOpen(block) && block.kind !== UNREAD_KIND),
+  ];
 };
 
 /** Whether a task waits on the world: the old external wait, or any open non-card block. */
@@ -123,6 +164,13 @@ const OWNER_BLOCK_KINDS: ReadonlySet<string> = new Set(['decision', 'owner-actio
 
 /** Whether a block waits for the owner himself. */
 export const isOwnerBlock = (block: Pick<NonCardBlock, 'kind'>): boolean => OWNER_BLOCK_KINDS.has(block.kind);
+
+/** Whether something that is no task holds `task` at `nowMs`: a snooze whose time has come holds nothing, though nobody has taken it away yet. */
+export const heldByWorld = (task: Parameters<typeof waitsOnWorld>[0], nowMs: number): boolean =>
+  (task.blocked !== null && task.blocked !== undefined) ||
+  openNonCardBlocks(task).some(
+    block => block.kind !== SNOOZED_KIND || block.nudgeAt === undefined || Date.parse(block.nudgeAt) > nowMs,
+  );
 
 /** Whether a task waits on the world for something that is NOT the owner (someone else, an event, access, any kind of its own): what "blocked" means. */
 export const waitsOnWorldNotOwner = (task: Parameters<typeof waitsOnWorld>[0]): boolean =>

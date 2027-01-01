@@ -13,7 +13,7 @@ const GUARD = {
 /**
  * ddd (domain-driven design): a project's contexts, its parts with a meaning and a border of their own. A ferret names the one a task stands
  * in; the tag, the page, the plan, the ferret's start and its reviewer's brief then say it, through the general places (`places`), so Board,
- * Agenda and Topics know nothing of it. STARTS OFF: until the owner turns it on nothing is read and nobody is told a word (docs/ddd.md).
+ * Agenda and Topics know nothing of it. ON unless the owner switched it off: off, nothing is read and nobody is told a word (docs/ddd.md).
  */
 export default definePlugin({
   id: 'ddd',
@@ -21,7 +21,6 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
-  startsOff: true,
   kinds: ['command', 'view'],
 
   // Who raised an item and what it is about; who leads whom.
@@ -61,6 +60,13 @@ export default definePlugin({
         args: [{ name: 'thing', help: 'a task (F12), an item or a topic (A7)', optional: true }],
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
+      verb('ddd check', {
+        summary: 'which imports step into another context that nobody agreed to: it tells, and stops nothing',
+        args: [
+          { name: 'files...', help: 'the files to look at, or - to read their names from a pipe', optional: true },
+        ],
+        options: [{ flag: '--json', help: 'print the answer as JSON' }],
+      }),
       verb('ddd set', {
         summary: 'say which context a task, an item or a topic stands in, before its plan',
         args: [
@@ -82,7 +88,11 @@ export default definePlugin({
   },
 
   // How the parts of a project are set up, when the owner asks for it; what one task stands in reaches its ferret through the places.
-  instructions: [{ id: 'ddd', text: 'instructions/ddd.md', when: { role: 'lead' } }],
+  // A review started by hand has no task that names a context, so what a crossing weighs is told to every ferret, not only to a loop's reviewer.
+  instructions: [
+    { id: 'ddd', text: 'instructions/ddd.md', when: { role: 'lead' } },
+    { id: 'ddd-borders', text: 'instructions/borders.md' },
+  ],
 
   // The section that says which context a thing stands in: on a task's page (Board's `card.detail`), a topic's and an item's, each in a slot its page
   // offers to every plugin. With this plugin off no panel is placed, and no page asks for anything (app/views/mark-panel.tsx).

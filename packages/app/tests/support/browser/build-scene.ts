@@ -37,6 +37,7 @@ import postcss from 'postcss';
 import tailwindcss from 'tailwindcss';
 import { cachedText, cacheRootFor, hashFixtureInputs, sceneInputEnv, sceneInputPatterns } from './fixture-inputs.ts';
 import { durianBun } from '../../../../plugins/conversation/app/vite-durian.ts';
+import { durianDiffBuild } from '../../../scripts/vite-durian-diff.ts';
 import { textScalePostcss } from '../../../scripts/text-scale-postcss.ts';
 import { legacyThemeBanner } from './legacy-theme-shim.ts';
 import { sceneTailwindConfig } from './scene-tailwind.ts';
@@ -98,31 +99,18 @@ const viteDynamicImports: Bun.BunPlugin = {
  */
 const durianSource: Bun.BunPlugin = durianBun.source;
 
-/**
- * `durian-markdown/diff/view` (Durian's diff viewer, the same package) is answered here BEFORE the plugin above (it is listed first in the build): the view is taken from its own
- * file (as `vite-durian-diff.ts` does: no HTML-string route), its `react/index` import (every part) is the empty set, and the stylesheet is not part of a
- * scene (the scene's test lays the real one under the page, as the app's build does).
- */
-const durianDiffSource: Bun.BunPlugin = {
-  name: 'durian-diff-source',
+/** Durian's diff viewer draws from a whole copy of the package of its own (`vite-durian-diff.ts`): listed BEFORE the plugin above in the build. */
+const durianDiffSource: Bun.BunPlugin = durianDiffBuild.bun;
+
+/** The sheets of the parts that come late are made by the app's build and are not part of a scene: each is empty. */
+const durianLateSheets: Bun.BunPlugin = {
+  name: 'durian-late-sheets',
   setup(build) {
-    const root = (): string =>
-      dirname(Bun.resolveSync('durian-markdown/package.json', resolve(workspace, 'packages/plugins/conversation')));
-    build.onResolve({ filter: /^durian-markdown\/diff\/view$/u }, () => ({
-      path: resolve(root(), 'src/diff/view.tsx'),
+    build.onResolve({ filter: /^durian-markdown\/(?:late|chart|animation)-styles\.css$/u }, () => ({
+      path: 'durian-late-sheet',
+      namespace: 'durian-late-sheet',
     }));
-    build.onResolve({ filter: /^\.\.\/react\/index$/u }, args =>
-      args.importer === resolve(root(), 'src/diff/view.tsx')
-        ? {
-            path: resolve(workspace, 'packages/app/scripts/durian-diff-shims/no-parts.ts'),
-          }
-        : undefined,
-    );
-    build.onResolve({ filter: /^durian-markdown\/diff-styles\.css$/u }, () => ({
-      path: 'durian-diff-styles',
-      namespace: 'durian-diff-empty',
-    }));
-    build.onLoad({ filter: /.*/u, namespace: 'durian-diff-empty' }, () => ({ contents: '', loader: 'js' }));
+    build.onLoad({ filter: /.*/u, namespace: 'durian-late-sheet' }, () => ({ contents: '', loader: 'js' }));
   },
 };
 
@@ -244,6 +232,7 @@ const bundleOf = async (
       viteAssetUrls,
       viteDynamicImports,
       durianDiffSource,
+      durianLateSheets,
       durianSource,
       durianWorkerForScenes(workerCode),
       ...privateThemePacks,

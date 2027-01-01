@@ -122,9 +122,10 @@ export function beforeTheLimitRows(tool: Tool, run: { readonly skip?: boolean; r
         await go.promise;
         return { say: 'done where it was' };
       };
-      await world.uses('second', 90);
+      // 96 used: the 4 percent left pass the floor of 3, but a login at 95 or more is itself near its limit and takes nobody.
+      await world.uses('second', 96);
       await world.send(lead, 'Say hello again.');
-      await knows('second', 90);
+      await knows('second', 96);
       await world.uses('first', 98);
       const id = await world.ferret('first', 'begin', { parent: lead });
       await met('it thinks between two steps', () => thinks === id);

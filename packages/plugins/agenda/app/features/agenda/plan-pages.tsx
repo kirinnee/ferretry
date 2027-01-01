@@ -3,19 +3,7 @@
  * line under the page says how many of them stood on the screen, and leads to the next one. It never holds the yes back.
  */
 
-import type { PlanAsk } from '../../lib/plan-ask.ts';
 import { Button } from '../../shell.ts';
-
-/** Approve waits for a text that is on another tab: said where the person is, over the answers, in one line that is itself the way to it. */
-export function PlanFirst({ kind, onOpen }: { readonly kind: PlanAsk['kind']; readonly onOpen: () => void }) {
-  return (
-    <div className="fy-ask-first" data-plan-first="" role="status">
-      <button className="fy-ask-need__below fy-ask-note-line" data-plan-open="" onClick={onOpen} type="button">
-        Open the {kind} first, then you can approve it →
-      </button>
-    </div>
-  );
-}
 
 export function PlanPages({
   pages,

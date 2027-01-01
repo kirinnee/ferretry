@@ -72,8 +72,9 @@ describe('GET /v1/board/find over the real wiring', () => {
     const w = await world();
     const working = await w.seed('Header colour', 'work', 'ready');
     await w.board().work?.roundPassed(working as never, { sha: 'a'.repeat(40), specVersion: APPROVED_SPEC.version });
-    const page = await w.find(working, 'built');
+    const page = await w.find(working, 'ready');
     const task = page.find(each => each.id === working);
+    // The pass moves nothing: the task stands where its lead left it.
     expect(task).toBeDefined();
     expect(task?.badges ?? []).not.toContain('not-reviewed');
     await w.host.stop();

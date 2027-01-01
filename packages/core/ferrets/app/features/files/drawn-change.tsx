@@ -134,20 +134,23 @@ function useSideText(scope: FilesScope, path: string, side: PictureSide, revisio
 }
 
 /**
- * A changed Markdown file: Durian's own diff viewer once both sides are read as plain text, drawn for a ferret's change (it may hold what a
- * ferret read in a stranger's page: nothing is fetched, no part runs, a link says where it goes). While a side is being read, when one cannot be
- * shown (too large, not readable) and until the viewer is here, each side stands on its own with its own notes, as it always did.
+ * A changed Markdown file: Durian's own diff viewer as it is, with its own controls, once both sides are read as plain text. It may hold what a
+ * ferret read in a stranger's page: nothing is fetched, no author's code runs, a link says where it goes. While a side is being read and when one
+ * cannot be shown (too large, not readable), each side stands on its own with its own notes.
  */
 function MarkdownChange({
   beside,
   path,
   revision,
   scope,
+  unified,
 }: {
   readonly beside: boolean;
   readonly path: string;
   readonly revision: number;
   readonly scope: FilesScope;
+  /** Somebody chose one column for every diff. */
+  readonly unified: boolean;
 }) {
   const oldText = useSideText(scope, path, 'old', revision);
   const newText = useSideText(scope, path, 'new', revision);
@@ -156,7 +159,7 @@ function MarkdownChange({
   return (
     <MarkdownDiffView
       fallback={fallback}
-      mode={beside ? 'split' : 'unified'}
+      mode={unified ? 'unified' : undefined}
       newText={newText}
       oldText={oldText}
       trust="own"
@@ -199,7 +202,7 @@ export const DrawnChange = ({
       {isPicturePath(path) ? (
         <PictureSides after={path} before={path} read={read} split={beside} />
       ) : (
-        <MarkdownChange beside={beside} path={path} revision={revision} scope={scope} />
+        <MarkdownChange beside={beside} path={path} revision={revision} scope={scope} unified={!split} />
       )}
     </div>
   );

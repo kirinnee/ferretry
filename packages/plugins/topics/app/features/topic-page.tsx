@@ -18,6 +18,7 @@
  * `page:<id>` (a page may be called `log`; the two never share a spelling).
  */
 
+import { plainWords } from '@ferretry/std';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
   diffBlocks,
@@ -286,7 +287,7 @@ function ReadyTopic({
       <header className="fy-topic__head">
         <TitleLine onList={onList}>
           <div className="fy-topic__headline">
-            <h1 className="fy-topic__title">{topic.topic.title}</h1>
+            <h1 className="fy-topic__title">{plainWords(topic.topic.title)}</h1>
             <ItemNumber
               facts={{ stands: topic.state === 'archived' ? 'Archived' : 'Open' }}
               kind="topic"
@@ -297,7 +298,7 @@ function ReadyTopic({
         <TopicTidyLine id={id} onChanged={reload} onOpenTopic={onOpenTopic} runtime={runtime} topic={topic} />
         {topic.goal === undefined ? null : (
           <p className="fy-topic__goal" data-topic-goal="">
-            <span className="fy-topic__goalWord">Goal:</span> {topic.goal}
+            <span className="fy-topic__goalWord">Goal:</span> {plainWords(topic.goal)}
           </p>
         )}
         <div className="fy-topic__meta">

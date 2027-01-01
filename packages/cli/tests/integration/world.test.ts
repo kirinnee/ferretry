@@ -570,7 +570,7 @@ describe('where each request goes (S57, S59)', () => {
     });
   });
 
-  it('S59 a person-only verb in a pane is refused with a real world before /v1/health is asked', async () => {
+  it('S59 a verb of the owner in a pane with no credential of its own sends nothing: /v1/health is not asked, the host token not used', async () => {
     await withHome(async home => {
       // Arrange: a pane with an id and no bearer; nothing recorded, so a connection would probe and try to start one.
       const network = fakeNetwork();
@@ -604,7 +604,8 @@ describe('where each request goes (S57, S59)', () => {
 
       // Assert
       should(code).equal(1);
-      should(io.stderr()).containEql("this is the owner's command; a ferret's pane can't run it");
+      should(io.stderr()).containEql('own session credential is missing here');
+      should(io.stderr()).containEql('nothing was sent and the host admin token is not used in its place');
       should(network.asked).deepEqual([]);
     });
   });

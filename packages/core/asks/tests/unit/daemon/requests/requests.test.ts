@@ -667,8 +667,8 @@ describe('no storms', () => {
   });
 });
 
-describe('a risky yes needs a match', () => {
-  test('the yes is refused without the typed match or with a wrong one, and accepted with it; the other option needs none', async () => {
+describe('a risky yes needs no typed match', () => {
+  test('a yes is accepted with a press alone, whatever match the Request carries; the shape keeps it for older pages', async () => {
     const reply = (id: string, etag: string, choice: string, match?: string) =>
       r.send('POST', `/v1/agendas/${id}/answer`, human, {
         etag,
@@ -676,11 +676,10 @@ describe('a risky yes needs a match', () => {
       });
     const made = await raise({ key: 'k-match', request: { match: { yes: 'allow', text: 'feature/x' } } });
     expect(await agenda(made.id)).toMatchObject({ request: { match: { yes: 'allow', text: 'feature/x' } } });
-    const bare = await reply(made.id, made.etag, 'allow');
-    expect([bare.status, bare.body]).toEqual([400, expect.stringContaining('type feature/x exactly')]);
-    expect((await reply(made.id, made.etag, 'allow', 'feature/y')).status).toBe(400);
-    expect((await reply(made.id, made.etag, 'allow', 'feature/x')).status).toBe(200);
-    const no = await raise({ key: 'k-match-2', request: { match: { yes: 'allow', text: 'feature/x' } } });
+    expect((await reply(made.id, made.etag, 'allow')).status).toBe(200);
+    const older = await raise({ key: 'k-match-2', request: { match: { yes: 'allow', text: 'feature/x' } } });
+    expect((await reply(older.id, older.etag, 'allow', 'feature/y')).status).toBe(200);
+    const no = await raise({ key: 'k-match-3', request: { match: { yes: 'allow', text: 'feature/x' } } });
     expect((await reply(no.id, no.etag, 'deny')).status).toBe(200);
   });
 });

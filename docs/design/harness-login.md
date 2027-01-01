@@ -870,11 +870,11 @@ out of the 15-minute "read and mark ended" job; there is no second loop. Code: `
   ahead (W1-21) acts on it. When the Registry adds a renew command, only the group's `#due` changes. The group's `snapshot()` is what
   W1-21 reads; no surface shows tool renewals yet.
 - **Asking ahead (W1-21)**: the third group (`daemon/lib/health/ask-ahead.ts`, rules in `ask-ahead-plan.ts`) raises ONE Request when a
-  renewal that needs a person is within **30 minutes** of its expiry: a Claude login (`LoginHealth.needsYouSoon`: no live ferret on it,
+  renewal that needs a person is within **30 minutes** of its expiry: a Claude login that cannot renew itself (its file holds no renewal token, or the provider refused it; `LoginHealth.needsYouSoon`: no live ferret on it,
   its expiry known, listed well before its renewal is due) and every tool with a known end (`ToolRenewals.askItems`). Several due together
   are one Request in the refresher's order (agent logins, tools, MCP servers; soonest first inside a group), under the one problem key
   `signin:renewals:machine` (`raiseRequest`, place `request`, default `park`, expiry = the earliest end it lists, urgency 3 so it appears
-  in Requests). Each login's line says only when it ends, and the last line says where to go (Settings › Logins). No address is written in a Request's text, for the page drops one on purpose: the way is a button the item page draws over the answers, decided by the Request's problem key (`agenda/app/features/agenda/item/notice-ways.tsx`). When the
+  in Requests). Its title names the sign-in (several: the one that ends first, and how many more), for the bar on top of the app shows the title alone; the push has fixed words and no name. Each login's line says only when it ends, and the last line says where to go (Settings › Logins). No address is written in a Request's text, for the page drops one on purpose: the way is a button the item page draws over the answers, decided by the Request's problem key (`agenda/app/features/agenda/item/notice-ways.tsx`). When the
   list changes the old Request is ended (`cleared`) and a new one lists the whole list; when nothing is left it ends (`resolved`, or
   `cleared` if one lapsed). **The first notice is silent; one push is asked for (`requestPush`) when an item has 10 minutes left**, once
   per unresolved login on its Request (countdown estimate jitter keeps the same identity). A positive decision delivers one generic push

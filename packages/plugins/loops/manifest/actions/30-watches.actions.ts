@@ -60,7 +60,7 @@ export default manifestFragment({
   cli: [
     verb('watch start', {
       summary:
-        'start a watch: Ferretry runs a probe on a schedule and wakes the lead only when something happened (a ferret that runs commands unasked starts its own at once; else it waits for the owner, and the last line says NOT WATCHING YET)',
+        'start a watch: Ferretry runs a probe on a schedule and wakes the lead only when something happened (it starts at once, your own runtime asks as for any command; only a ferret whose runtime runs inside walls waits for the owner for a command, and the last line says NOT WATCHING YET)',
       args: [{ name: 'task', help: 'the task the watch belongs to, for example F12' }],
       options: [
         { flag: '--probe <kind>', help: 'command | http | file | github', required: true },
@@ -73,7 +73,7 @@ export default manifestFragment({
         { flag: '--timeout <seconds>', help: 'a probe is killed after this long (default 30, at most the interval)' },
         {
           flag: '--until <instant>',
-          help: "stop after this time (an ISO instant); without it a ferret's watch ends after 30 days, a person's runs until stopped",
+          help: 'stop after this time (an ISO instant); without it the watch runs until its task ends or it is stopped',
         },
         {
           flag: '--wake <ferret>',

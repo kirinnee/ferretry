@@ -23,7 +23,7 @@ import { itemPageOf } from './item-page.ts';
 /** The round a reply names, with as much of it as the screen that sends it has read (a topic's decisions read no rounds). */
 export type RoundAsRead = Pick<AgendaRound, 'etag'> & {
   readonly agenda?: Partial<Pick<AgendaRound['agenda'], 'premise' | 'whereWeAre' | 'context' | 'rounds'>>;
-  readonly request?: object | undefined;
+  readonly request?: { readonly match?: { readonly yes: string; readonly text: string } | undefined } | undefined;
 };
 
 type Page = Parameters<typeof itemOfRound>[3];

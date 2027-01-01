@@ -32,7 +32,7 @@ const PINNED_VERSION = durianBuild.pin.tag.slice(1);
 const PINNED_INTEGRITY =
   'sha512-BMtgD2IvJnFf43YkZXqnBgzlFzqgCjzyfnRM5bRzyeEgZ1yItUEItq4d9fyFNbkPe7+Shz+uY6wX/xyVwvy65w==';
 
-/** What the package installs for its other parts (a PDF reader with a native canvas, a video player, a graph and a maths engine …). None of it is ours to ship. */
+/** What the package installs for its other parts (a PDF reader with a native canvas, a video player, a graph and a maths engine …). None of it is in the chat's build (the diff viewer's own copy of the package has its engines: `packages/app/scripts/vite-durian-diff.ts`). */
 const NEVER_SHIPPED = [
   ...['@napi-rs/canvas', 'pdfjs-dist', 'hls.js', 'lottie-web', 'cytoscape', 'katex', 'd3-sankey', 'three'],
   ...['chart.js', 'dompurify', 'mermaid', 'leaflet', 'maplibre-gl', 'kokoro-js', '@googlemaps/js-api-loader'],
@@ -108,8 +108,13 @@ describe('one Vite build of the renderer entry', () => {
     expect(modules.some(path => path.includes('/durian-markdown/src/document.ts'))).toBe(true);
     const shipped = NEVER_SHIPPED.filter(name => modules.some(path => path.includes(`/node_modules/${name}/`)));
     expect(shipped).toEqual([]);
-    // Durian's own text diff (and its `diff` 9) is the diff part's; the older `diff` in the build is the code highlighter's, as always.
-    expect(modules.filter(path => path.endsWith('/durian-markdown/src/core/textdiff.ts'))).toEqual([]);
+    // Durian's own text diff (and its `diff` 9) is the diff part's: the reading of it is the parser's, and no part's drawing is beside it.
+    expect(modules.filter(path => path.endsWith('/durian-markdown/src/core/textdiff.ts'))).toHaveLength(1);
+    expect(
+      modules.filter(path =>
+        /\/durian-markdown\/src\/parts\/(?!references|glossary|kit)[\w-]+\/view\.tsx$/u.test(path),
+      ),
+    ).toEqual([]);
   });
 
   it('holds the chunk with the pinned Durian VERSION', () => {

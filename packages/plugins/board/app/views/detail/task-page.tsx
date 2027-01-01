@@ -5,6 +5,7 @@
  *
  * READ-ONLY but for the owner's yes on a spec: the board runs itself, and a question is answered in the agenda.
  */
+import { plainWords } from '@ferretry/std';
 import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
 import { ItemNumber, PageTabs, pagePanelId, pageTabId, SegmentCard, TextLink } from '@ferretry/app/ui';
 import { ChevronRight, Link, MessageSquare } from 'lucide-react';
@@ -60,6 +61,7 @@ import { Situation } from './situation.tsx';
 import { TaskBringBack } from './task-bring-back.tsx';
 import { CameWith, type ShowItself, WentInto } from './task-joined.tsx';
 import { TaskStart } from './task-start.tsx';
+import { UnreadResult } from './unread-result.tsx';
 import { Facts, SpecVersions, TriageSection } from './work-sections.tsx';
 
 /** No project order known yet: the repos of a many-repo card are told apart by name. */
@@ -118,7 +120,7 @@ function TaskHead({
     <header className="fy-board-detail__head" data-section="header">
       <div className="fy-board-detail__headline">
         <h2 className="fy-board-detail__title">
-          {task.title}{' '}
+          {plainWords(task.title)}{' '}
           <ItemNumber
             className="fy-board-detail__id"
             facts={taskNumberFacts(task)}
@@ -468,6 +470,7 @@ export function TaskPage({
         task={task}
       />
       <div className="fy-board-detail__top">
+        <UnreadResult key={task.id} machine={machine.connection} now={now} store={store} task={task} />
         {asks.open.length === 0 ? null : (
           <div data-section="asks">
             <SegmentCard label="Waits for your answer" segment="need">

@@ -66,6 +66,18 @@ describe('ddd through the real host', () => {
     await host.stop();
   });
 
+  test('a task with no mark says nothing on its page, with a file or without one', async () => {
+    for (const text of [undefined, SHOP]) {
+      const { host, at } = await world(text);
+      host.putRoot('work', 'README.md', 'A shop.');
+      expect((await host.request('GET', at, as('device/phone'))).json<MarkAnswer>()).toEqual({
+        lines: [],
+        crosses: false,
+      });
+      await host.stop();
+    }
+  });
+
   test('another ferret, the owner and a thing that is not there set nothing', async () => {
     const { host, at } = await world();
     const status = async (path: string, who: string) =>

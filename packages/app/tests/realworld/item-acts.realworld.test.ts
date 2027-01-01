@@ -77,13 +77,11 @@ const shot = async (page: Page, name: string): Promise<void> => {
   });
 };
 
-/** The yes is off until the end of the text was in sight, and says so. */
-const readToTheEnd = async (page: Page, yes: Locator, name: string): Promise<void> => {
-  await page.locator('[data-act-end]').waitFor({ state: 'attached', timeout: 90_000 });
-  expect([await yes.isDisabled(), (await yes.innerText()).trim()]).toEqual([true, 'Read to the end first']);
-  await shot(page, `${name}-top`);
-  await page.locator('[data-act-end]').scrollIntoViewIfNeeded();
+/** The yes can be pressed as it stands: nothing is scrolled, opened or typed for it. */
+const canBePressed = async (page: Page, yes: Locator, name: string): Promise<void> => {
   await yes.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
+  expect((await yes.innerText()).trim()).not.toContain('Read');
+  await shot(page, `${name}-top`);
 };
 
 const spec = (what: string): string =>
@@ -252,7 +250,7 @@ test('three specs: one row, each its own yes in its own tab, and a list that tic
     await page.locator(`[data-act-row="${id}"] button`).click();
     const yes = page.locator(`[data-act="${id}"] [data-act-yes]`);
     await page.locator(`[data-act-note="${id}"]`).waitFor({ timeout: 90_000 });
-    await readToTheEnd(page, yes, `3-spec-${at + 1}`);
+    await canBePressed(page, yes, `3-spec-${at + 1}`);
     expect(await page.locator(`[data-act-note="${id}"]`).innerText()).toContain('a grey box stands there first');
     const box = await yes.boundingBox();
     expect((box?.y ?? 9_999) + (box?.height ?? 0), 'the yes is in sight').toBeLessThanOrEqual(844);
@@ -276,7 +274,7 @@ test('three specs: one row, each its own yes in its own tab, and a list that tic
   expect((await actsOn(item)).map(act => act.ended?.said)).toEqual(['yes', 'yes', 'yes']);
 });
 
-test('one spec: the bottom button leads to it, then it is the yes; words press nothing; a new version takes its place', async () => {
+test('one spec: the bottom button is the yes from the start and stays after he wrote; words press nothing; a new version takes its place', async () => {
   const id = await waiting('Empty the cache once');
   // The ferret wrote no tab, only which task it is about: the machine gives it the spec's.
   const noTab = { tabs: 'not-needed', links: { tasks: [id] } };
@@ -285,21 +283,17 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
   await until('one act', async () => (await actsOn(item)).length === 1);
   const [phone, desk] = windows.map(each => each.page);
   if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
-  // Its task's own page, opened and left: that is no reading, so the item asks for the end all the same.
+  // Its task's own page has the yes too.
   await desk.goto(taskUrl(id));
   const own = desk.locator('.fy-work-approve button');
-  // Its words come once the whole text stands there.
-  await own.filter({ hasText: 'Read to the end first' }).waitFor({ timeout: 90_000 });
-  expect(await own.isDisabled()).toBe(true);
+  await own.and(desk.locator(':enabled')).filter({ hasText: 'Approve version 1' }).waitFor({ timeout: 90_000 });
   await shot(desk, '7-task-unread');
   for (const page of [desk, phone]) {
     await page.goto(itemUrl(item));
-    const read = page.locator('[data-answer="act:read"]');
-    await read.waitFor({ timeout: 90_000 });
-    expect(await page.locator('[data-answer="act:yes"]').count()).toBe(0);
-    await shot(page, '6-one');
-    await read.click();
-    await readToTheEnd(page, page.locator('[data-answer="act:yes"]'), '7-one');
+    // It opens on "Now", and the yes stands there already.
+    await canBePressed(page, page.locator('[data-answer="act:yes"]'), '6-one');
+    await page.locator('[data-item-tab]').filter({ hasText: 'Empty the cache' }).first().click();
+    await page.locator(`[data-act-note="${id}"]`).waitFor({ timeout: 90_000 });
     await shot(page, '7-one-read');
     if (page === phone) {
       await page.emulateMedia({ colorScheme: 'dark' });
@@ -314,21 +308,18 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
   await shot(desk, '7-task-beside');
   // Nothing beside the task offers a Got it: that would put the item away with its yes unanswered.
   expect(await desk.getByRole('button', { name: 'Got it' }).count()).toBe(0);
-  // It was read to its end on the item: the task's own page says so, and its yes stands open at once.
-  expect([(await own.innerText()).trim(), await own.isDisabled()]).toEqual(['Approve version 1', false]);
-  expect(await desk.getByText('You read this version here before.').isVisible()).toBe(true);
+  // It takes a press once its text has stood still for a moment.
+  await own.and(desk.locator(':enabled')).filter({ hasText: 'Approve version 1' }).waitFor({ timeout: 5_000 });
   await desk.goto(itemUrl(item));
-  // Words to the item: it rests at once on every window, and a yes is refused by the machine too.
+  // Words to the item press nothing, and take nothing away: the yes stays where it is.
   const read = (await call('GET', `/v1/agendas/${item}`)) as { etag: string };
   await call('POST', `/v1/agendas/${item}/answer`, {
     etag: read.etag,
     reply: { type: 'words', text: 'yes, do it' },
   });
-  await phone.locator('[data-act-rests]').waitFor({ timeout: 60_000 });
-  expect(await phone.locator('[data-answer="act:yes"]').count()).toBe(0);
-  await shot(phone, '8-rests');
+  await sleep(2_000);
+  await shot(phone, '8-after-words');
   expect(((await call('GET', `/v1/board/tasks/${id}/spec`)) as { canApprove: boolean }).canApprove).toBe(true);
-  await phone.locator('[data-act-show]').click();
   await phone.locator('[data-answer="act:yes"]').and(phone.locator(':enabled')).waitFor({ timeout: 60_000 });
   // Its ferret answers the words on the item, as it is told to.
   const answered = (await call('GET', `/v1/agendas/${item}`)) as { etag: string };
@@ -342,7 +333,7 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
     },
     TALK_FERRET,
   );
-  // The spec is written anew under the finger: the old yes is gone, the new one asks to be read.
+  // The spec is written anew under the finger: the old yes is gone.
   await writeSpec(id, 'Empty the cache at night');
   await until('version 2 waits', async () => (await actsOn(item)).some(act => act.state !== 'ended'));
   // The text under his eyes stays until he asks for the new one; until then nothing can be approved.
@@ -352,7 +343,7 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
   expect(await newYes.isDisabled()).toBe(true);
   await shot(phone, '9-new-version');
   await phone.locator('[data-newer] button').click();
-  await readToTheEnd(phone, newYes, '9-new-version-read');
+  await canBePressed(phone, newYes, '9-new-version-read');
   await phone.locator('[data-answer="act:yes"]').click();
   await phone.locator('[data-act-ended="yes"]').waitFor({ timeout: 60_000 });
   await shot(phone, '10-done');
@@ -398,9 +389,9 @@ test('the task stands beside its item: one tab, the words typed stay, and one ye
     await writeSpec(id, title);
     await until('one act', async () => (await actsOn(item)).length === 1);
     await desk.goto(itemUrl(item));
-    await desk.locator('[data-answer="act:read"]').click({ timeout: 90_000 });
     const onItem = desk.locator('[data-answer="act:yes"]');
-    await readToTheEnd(desk, onItem, '12-beside');
+    await canBePressed(desk, onItem, '12-beside');
+    await desk.locator('[data-item-tab]').filter({ hasText: 'Tidy shelf' }).first().click();
     const box = desk.locator('textarea, [contenteditable="true"]').filter({ visible: true }).last();
     await box.click();
     await desk.keyboard.type('a word for later');
@@ -443,6 +434,8 @@ test('the task stands beside its item: one tab, the words typed stay, and one ye
     await until('the item has its yes', async () => (await actsOn(item))[0]?.ended?.said === 'yes');
     // Whichever was pressed, the item says that it is approved.
     await desk.locator('[data-act-ended="yes"]').waitFor({ timeout: 30_000 });
+    // And the task says no more that it waits for an answer: only the item's Got it is left. (Its page reads itself anew every 30 s anyway.)
+    await desk.locator('[data-ferret-side] [data-section="asks"]').waitFor({ state: 'detached', timeout: 10_000 });
     await sleep(1_500);
     expect(await desk.locator(`${other}:enabled`).count()).toBe(0);
     await shot(desk, `13-given-on-${pressedOn.replace('the ', '')}`);
@@ -561,7 +554,8 @@ test('the item goes, the question stays: in no list, open for its task, and on t
   await until('it is let go', async () => (await actsOn(item)).length === 0);
   const about = async () => (await waits()).filter(title => title.includes('Count the visits'));
   expect(await about()).toEqual([]);
-  expect(await call('GET', `/v1/board/tasks/${id}/spec`)).toMatchObject({ state: 'waiting-owner', canApprove: true });
+  // No item asks the person any more: the plan waits for the lead of its task, and the person may still say yes.
+  expect(await call('GET', `/v1/board/tasks/${id}/spec`)).toMatchObject({ state: 'waiting-lead', canApprove: true });
   const next = await show('How many people came', [id]);
   await until('the next item has it', async () => (await actsOn(next)).some(act => act.state !== 'ended'));
   expect(await about()).toEqual([]);

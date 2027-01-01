@@ -1,16 +1,10 @@
-import type { AskRef, Task } from '../contract/index.ts';
+import type { Task } from '../contract/index.ts';
 import { BoardIndex } from './lib/board/graph.ts';
 import { type BoardStore, effectiveAssignee } from './lib/board/index.ts';
 import { isOnNamedTopic } from './lib/work/threads.ts';
 import { effectiveTopicOf } from './lib/work/view-facts.ts';
 
 const MAX_TOPIC_DEPTH = 64;
-
-/** The topic a task belongs to, which its TOP task carries: the chain is read up to the top, one point read each. */
-export const topicReader =
-  (store: Pick<BoardStore, 'get'>, machineId: () => string | undefined) =>
-  async (task: Task): Promise<AskRef | null> =>
-    effectiveTopicOf(task, new BoardIndex(await chainAbove(store, task), machineId() ?? ''));
 
 /**
  * The ferret a task's helpers start under: the lead of its topic. On a topic the owner named for a task of another ferret it is the ferret that has the TASK: the topic's

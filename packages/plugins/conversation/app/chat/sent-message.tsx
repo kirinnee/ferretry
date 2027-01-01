@@ -18,7 +18,8 @@ import type { SentMessage, SentState } from './peer-delivery.ts';
 import type { SendReceiptKind } from './send-receipt-model.ts';
 import type { TranscriptEntry } from './transcript-entries.ts';
 import { PeerName } from '../transcript/agent-message-rows.tsx';
-import { Markdown } from '@ferretry/app';
+import { pressIsElsewhere } from './press-elsewhere.ts';
+import { LetterWords } from '../hypermedia/letter-words.tsx';
 import { ReceiptMark } from '@ferretry/app';
 import { useReferenceSurface } from '@ferretry/app';
 import { MessageFooter } from './send-receipt.tsx';
@@ -139,15 +140,13 @@ export function SentMessageRow({
         data-open={open ? '' : undefined}
         id={bodyId}
         onClick={event => {
-          if ((event.target as HTMLElement).closest('a, button') !== null) return;
-          if ((globalThis.getSelection?.()?.toString() ?? '') !== '') return;
-          setOpen(current => !current);
+          if (!pressIsElsewhere(event, open)) setOpen(current => !current);
         }}
       >
         {sent.body === null ? (
           <p className="fy-sent-unseen">{unseenBody(sent)}</p>
         ) : (
-          <Markdown className="fy-sent-body" text={sent.body} {...surface} />
+          <LetterWords className="fy-sent-body" text={sent.body} />
         )}
       </div>
       <button

@@ -31,11 +31,12 @@ import { browserAgendaOutboxBackend } from '../features/outbox/agenda-outbox-sto
 import type { AskRow } from '../../contract/index.ts';
 import { forgetKept, peekKept, putKept } from '../hooks/use-kept.ts';
 import { type AgendaCall, agendaCall, DaemonResponseError, requestIdHeaders } from './agenda-call.ts';
-import { type AgendaRoundReply, lastRoundOf, readAgendaRound } from './agenda-round.ts';
+import { type AgendaRoundReply, lastRoundOf, readAgendaRound, withMatch } from './agenda-round.ts';
 import { closedSentence, notCountedFacts } from './change-words.ts';
 import { dismissNotCounted, type NotCounted, tellNotCounted } from '../shell.ts';
 import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
+import { closedItems } from './closed-items.ts';
 import type { DaemonId } from './machine.ts';
 import { type RoundAsRead, toldOfAnswer, toldOfItemAct, toldOfMore } from './told-reply.ts';
 import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
@@ -227,6 +228,8 @@ export class AgendaAnswers {
       return;
     }
     if (entry.itemId !== undefined) {
+      // Its answer did not count, so it was not closed either: its question stands again, whatever this device noted meanwhile.
+      closedItems.forget(daemon, entry.itemId);
       const key = `${daemon}/${entry.itemId}`;
       const row = this.#rows.get(key);
       this.#rows.delete(key);
@@ -272,7 +275,8 @@ export class AgendaAnswers {
     drafts?: AgendaOutboxEntry['drafts'],
   ): Promise<PostedAnswer> {
     const told = toldOfAnswer(ask, round, reply);
-    return this.post(daemon, ask, { route: 'round', body: { etag: round.etag, reply } }, drafts, undefined, () => told);
+    const body = { etag: round.etag, reply: withMatch(round, reply) };
+    return this.post(daemon, ask, { route: 'round', body }, drafts, undefined, () => told);
   }
 
   /** What this device is called at a machine (its pairing's id), or `undefined` once it is not paired there any more. */

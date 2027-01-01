@@ -15,6 +15,7 @@
  * gone, under the list.
  */
 
+import { plainWords } from '@ferretry/std';
 import { type AgendaSummaryRead, isTold, type MoreOpen } from '@ferretry/core-asks/contract/v2';
 import { Clock } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -118,7 +119,7 @@ function Decision({
   readonly frees: number | undefined;
   /** Where an OLD ask is answered (and how to get there); absent for an agenda of the new kind. */
   readonly openIt: { readonly to: string; readonly go: (to: string) => void } | undefined;
-  /** Where this agenda's own page is: a form is answered there, and so is a yes that needs a typed word; the row links to it. */
+  /** Where this agenda's own page is: a form is answered there; the row links to it. */
   readonly itemTo: { readonly to: string; readonly go: (to: string) => void };
   /** What the panels said about presses on this agenda (kept by the tab). */
   readonly outcomes: readonly Outcome[];
@@ -194,11 +195,9 @@ function Decision({
   );
   /** The way to the text, where no panel shows one: its item, with Approve under it. */
   const toRead = plan !== undefined && answerable.some(each => each.key === PLAN_YES) && !claimed.includes(PLAN_YES);
-  /** A risky yes needs a word typed first: it is given on the item's page, never here. */
-  const guarded = offered.find(choice => choice.key === read?.request?.match?.yes);
   /** Change on the Board's plan question needs the owner's words: a row never sends it, it opens the item (where the box is). */
   const wordy = offered.find(choice => asksForWords({ raiser: by.raiser }, choice.key));
-  const pickable = offered.filter(choice => choice !== guarded && choice !== wordy);
+  const pickable = offered.filter(choice => choice !== wordy);
   /** Later is a small clock beside the age, never a big button among the answers: the row holds ANSWERS only. */
   const later = pickable.find(choice => choice.reply.type === 'later');
   const choices = pickable.filter(choice => choice !== later);
@@ -266,7 +265,7 @@ function Decision({
   return (
     <li className="fy-topic__decision kt-panel" data-agenda={summary.id} data-urgency={summary.urgency}>
       <div className="fy-topic__decision-head">
-        <h3 className="fy-topic__decision-title">{summary.title}</h3>
+        <h3 className="fy-topic__decision-title">{plainWords(summary.title)}</h3>
         <span className="fy-topic__decision-side">
           <span className="fy-topic__muted">{askAge(summary.at)}</span>
           {later === undefined ? null : (
@@ -395,14 +394,6 @@ function Decision({
           </Button>
         ))}
       </div>
-      {guarded === undefined ? null : (
-        <p className="fy-topic__muted" data-needs-word="">
-          “{guarded.label}” needs a word typed first.{' '}
-          <RouteLink data-open-page="" onNavigate={itemTo.go} to={itemTo.to}>
-            Open it
-          </RouteLink>
-        </p>
-      )}
       {wordy === undefined ? null : (
         <p className="fy-topic__muted" data-needs-words="">
           “{wordy.label}” needs your words.{' '}
@@ -440,7 +431,7 @@ function NewAnswers({
       {told.map(agenda => (
         <li className="fy-topic__log-row kt-panel" data-agenda={agenda.id} key={agenda.id}>
           <span className="fy-topic__decision-title">
-            <RouteLink to={hrefOf(agenda.id)}>{agenda.title}</RouteLink>
+            <RouteLink to={hrefOf(agenda.id)}>{plainWords(agenda.title)}</RouteLink>
           </span>
           <span className="fy-topic__muted">New answer</span>
         </li>

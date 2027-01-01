@@ -50,7 +50,7 @@ class SharedWatchRead {
     };
   }
 
-  private read(): void {
+  read(): void {
     this.turn += 1;
     const turn = this.turn;
     const settle = (state: TopicWatchesState): void => {
@@ -84,6 +84,9 @@ const entryOf = (client: Client, ask: string): SharedWatchRead => {
 /** Joins the topic's one read: `listener` is told on every change; the returned function leaves it. */
 export const joinTopicWatches = (client: Client, ask: string, listener: () => void): (() => void) =>
   entryOf(client, ask).join(listener);
+
+/** Reads them again now: a watch was just stopped. */
+export const rereadTopicWatches = (client: Client, ask: string): void => READS.get(client)?.get(ask)?.read();
 
 /** What the read says now (reading before the first answer). */
 export const topicWatchesState = (client: Client, ask: string): TopicWatchesState =>

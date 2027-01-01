@@ -24,7 +24,7 @@ import type { DaemonConnection } from '../composer/seam.ts';
 import { RowBodySlot } from './row-slots.tsx';
 import { TranscriptAttachmentGallery } from '../composer/attachment-gallery.tsx';
 import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
-import { Markdown, useReferenceSurface } from '@ferretry/app';
+import { LetterWords } from '../hypermedia/letter-words.tsx';
 import { OwnText } from '../hypermedia/own-text.tsx';
 import { stripFraming } from './message-framing.ts';
 import { readOwnMessageFiles, showsStoredPicture } from './own-message-files.ts';
@@ -169,7 +169,7 @@ export function HandoffView({
   readonly source: HandoffSource | null;
   /** The message as its send knows it, drawn until the document has been read. */
   readonly draft?: HandoffDraft | undefined;
-  /** Another ferret's message: its words are Markdown, never offered to the panels that draw the OWNER's words as a card. */
+  /** Another ferret's message: its words are drawn as a letter, never offered to the panels that draw the OWNER's words as a card. */
   readonly peer?: boolean;
 }) {
   return (
@@ -209,7 +209,7 @@ export function HandoffBody({
   readonly handoff: { readonly message: string; readonly attachments: readonly ListedFile[] };
   /** Null: no daemon to read from, so every file keeps its name as a chip. */
   readonly source: HandoffFileSource | null;
-  /** Another ferret's message: plain Markdown, never offered to the owner's-words slot (see {@link HandoffView}). */
+  /** Another ferret's message: drawn as a letter, never offered to the owner's-words slot (see {@link HandoffView}). */
   readonly peer?: boolean;
   /** The reader's own typed message: its words stay literal, named for their row, and are offered to the panels as that row. */
   readonly own?: { readonly id: string; readonly onItsWay: boolean };
@@ -333,7 +333,7 @@ function HandoffDraftBody({ draft }: { readonly draft: HandoffDraft }) {
 }
 
 /**
- * A handed-over message's words: Markdown, or what the panels of `conversation.row-body` draw for them (the agenda
+ * A handed-over message's words: Durian Markdown, or what the panels of `conversation.row-body` draw for them (the agenda
  * cards a burst of answers reads as) — a batch is several paragraphs, so it travels as a file. A hand-over belongs to
  * no row of its own, so it names none (`handoff`).
  */
@@ -348,9 +348,8 @@ function HandoffText({
   readonly peer?: boolean;
   readonly own?: { readonly id: string; readonly onItsWay: boolean } | undefined;
 }) {
-  const surface = useReferenceSurface();
   // The slot draws what the OWNER said (a pick, a reply on an item) as a card: another ferret's words are never offered to it.
-  if (peer) return <Markdown className="fy-handoff-text" text={text} {...surface} />;
+  if (peer) return <LetterWords className="fy-handoff-text" text={text} />;
   // A typed message keeps the literal words it has without a file, and is offered to the panels as its own row.
   if (own !== undefined)
     return (
@@ -363,7 +362,7 @@ function HandoffText({
     );
   return (
     <RowBodySlot
-      fallback={<Markdown className="fy-handoff-text" text={text} {...surface} />}
+      fallback={<LetterWords className="fy-handoff-text" text={text} />}
       id="handoff"
       onItsWay={onItsWay}
       text={text}

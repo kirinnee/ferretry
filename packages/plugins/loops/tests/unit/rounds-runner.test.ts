@@ -31,7 +31,7 @@ describe('one round, end to end', () => {
     await r.ticks(1); // judged
     expect((await r.run())?.state).toBe('passed');
     expect((await r.round())?.state).toBe('closed');
-    expect(r.fakes.moved).toEqual([{ task: 'F12', sha: HEAD_A }]);
+    expect(r.fakes.passes).toEqual([{ task: 'F12', sha: HEAD_A }]);
     const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
     expect(told?.ferret).toBe('fy-lead');
     expect(told?.message).toContain('Merge only this commit');
@@ -83,7 +83,7 @@ describe('one round, end to end', () => {
     await review(r, second, 2, HEAD_B, 'ready', [], [{ finding: 'fnd-1', outcome: 'resolved' }]);
     await r.ticks(2);
     expect((await r.run())?.state).toBe('passed');
-    expect(r.fakes.moved).toEqual([{ task: 'F12', sha: HEAD_B }]);
+    expect(r.fakes.passes).toEqual([{ task: 'F12', sha: HEAD_B }]);
   });
 });
 
@@ -230,7 +230,7 @@ describe('missed rounds, the breaker and the end', () => {
     await r.ticks(1);
     expect((await r.run())?.state).toBe('tripped');
     expect((await r.run())?.reason).toContain('Two rounds did not finish');
-    expect(r.fakes.sent.at(-1)?.message).toContain('More rounds | New spec | Drop it');
+    expect(r.fakes.sent.at(-1)?.message).toContain('you decide (more rounds, a new plan, or drop it)');
   });
 
   test('a reviewer that ended without a verdict misses the round', async () => {
@@ -294,7 +294,7 @@ describe('missed rounds, the breaker and the end', () => {
     expect(run?.state).toBe('completed');
     expect(run?.reason).toContain('outside the rounds');
     // nothing was judged, so nothing was told to the Board and the judge's proof is no
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
     expect(
       await judgePassedOn({ runs: r.runs, rounds: r.rounds, board: r.fakes.board, ledger: r.ledger })('F12', HEAD_A),
     ).toBe(false);

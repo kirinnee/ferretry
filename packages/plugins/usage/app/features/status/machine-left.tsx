@@ -35,7 +35,7 @@ export function MachineLeft({
   const usable = useSlotHasUsablePanels(daemon, MACHINE_LEFT_SLOT);
   if (!usable) return null;
   return (
-    <div className={shown ? 'fy-status' : 'hidden'} data-status-machine="">
+    <div className={shown ? 'fy-status-view' : 'hidden'} data-status-machine="">
       <div className="fy-status__makers">
         <PanelSlot daemon={daemon} slot={MACHINE_LEFT_SLOT} props={{ look: 'status', onShown }} />
       </div>

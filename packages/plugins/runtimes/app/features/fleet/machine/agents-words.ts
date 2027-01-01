@@ -46,13 +46,13 @@ export const AGENT_CONTROL_WORDS: Readonly<
     title: 'Ferretry settings',
     hint: 'Lets agents use config tools',
     detail:
-      "Read and edit this machine's configuration files (the config tools). Off by default; an agent's edit that loosens anything still waits for you.",
+      "Read and edit this machine's configuration files (the config tools). An agent's edit that loosens anything still waits for you.",
   },
   pageScripts: {
     title: 'Page scripts',
     hint: 'Can read site sign-ins',
     detail:
-      'Let agents run their own JavaScript in pages they drive. A script can read what a page holds — on the shared agent profile, that includes your sign-ins to every site you signed it in to. Off by default; turn it on only if you need it.',
+      'Let agents run their own JavaScript in pages they drive. A script can read what a page holds — on the shared agent profile, that includes your sign-ins to every site you signed it in to. On by default; turn it off if you do not want it.',
   },
 };
 

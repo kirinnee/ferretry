@@ -774,19 +774,6 @@ describe('tabs, more', () => {
   });
 });
 
-describe('words left in the message box', () => {
-  it('a to-do and a long form say they are not sent', async () => {
-    const todo = await draw(todoRound(), { wordsStay: true });
-    expect(todo.root.querySelector('[data-item-words]')).not.toBeNull();
-    await mounted?.unmount();
-    const long = await draw(longRound(), { wordsStay: true });
-    expect(long.root.querySelector('[data-item-words]')).not.toBeNull();
-    await mounted?.unmount();
-    const none = await draw(todoRound());
-    expect(none.root.querySelector('[data-item-words]')).toBeNull();
-  });
-});
-
 describe('a long form, more', () => {
   const yesno = (over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
     roundOf(

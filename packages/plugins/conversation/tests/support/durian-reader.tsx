@@ -4,6 +4,7 @@
  * read by the real parser and crosses the same wire (`durian-wire.ts`) as a structured clone, so what a suite draws is what the
  * page draws; only the thread is not a thread.
  */
+import { interact, settleUntil } from '@ferretry/app/testing';
 import type { ReactElement, ReactNode } from 'react';
 import { answer } from '../../app/hypermedia/durian-answer.ts';
 import { createDurianReader, type DurianReader, type WorkerLike } from '../../app/hypermedia/durian-reader.ts';
@@ -47,3 +48,7 @@ export const inProcessReader = (read?: typeof readMessage): DurianReader =>
 export const withDurianReader = (node: ReactNode, reader: DurianReader = inProcessReader()): ReactElement => (
   <DurianReaderContext.Provider value={reader}>{node}</DurianReaderContext.Provider>
 );
+
+/** Waits until `selector` stands in what was drawn: words are read by a worker, which answers after the page has drawn. */
+export const untilDrawn = (container: ParentNode, selector: string): Promise<void> =>
+  settleUntil(() => container.querySelector(selector) !== null, `${selector} to be drawn`, interact);

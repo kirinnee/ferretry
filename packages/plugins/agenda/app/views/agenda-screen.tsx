@@ -5,6 +5,7 @@
  * ask's own page.
  */
 
+import { takeFullEntryOut } from '../features/agenda/item/full-entry.ts';
 import { askReference } from '@ferretry/core-asks/contract/v2';
 import type { ScreenProps } from '@ferretry/kernel/manifest';
 import { useCallback } from 'react';
@@ -36,7 +37,11 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
     const search = typeof window === 'undefined' ? '' : window.location.search;
     const asked = askFromSearch(search);
     const place: Place = 'inbox';
-    const back = useCallback(() => navigate(links.agenda(daemon), { replace: true }), [navigate, links]);
+    // Full screen's own history step (an answer given in it) goes first: a replace keeps the state, the mark with it.
+    const back = useCallback(
+      () => takeFullEntryOut(() => navigate(links.agenda(daemon), { replace: true })),
+      [navigate, links],
+    );
     const open = useCallback(
       (row: { readonly id: string }, ferret: string) => {
         itemOpened.onOpened(daemon, ferret, row.id);
@@ -46,16 +51,19 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
     );
     const next = useNextItem(runtime, asked ?? '');
     /** Another item in place of this one. */
-    const goTo = (row: AskRow): void =>
-      navigate(placeHref(links.ask(daemon, boardOf(row), row.id), place), { replace: true });
+    const goTo = useCallback(
+      (row: AskRow): void =>
+        takeFullEntryOut(() => navigate(placeHref(links.ask(daemon, boardOf(row), row.id), place), { replace: true })),
+      [navigate, links],
+    );
     const steps = useItemSteps(runtime, asked ?? '', undefined, goTo);
     const onAnswering = useCallback(() => {
       const row = next();
       return onwardTo(row, () => {
         if (row === undefined) back();
-        else navigate(placeHref(links.ask(daemon, boardOf(row), row.id), place), { replace: true });
+        else goTo(row);
       });
-    }, [next, back, navigate, links]);
+    }, [next, back, goTo]);
     const ofRequest = useRequestWay(daemon);
     const openCard = useCallback(
       (id: string) => {

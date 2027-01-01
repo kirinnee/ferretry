@@ -12,7 +12,7 @@
  */
 import { nextTurn, pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { DaemonCallError, readLiveDocument, writeMdComposePref } from '@ferretry/app';
+import { composerQuoteTarget, DaemonCallError, readLiveDocument, writeMdComposePref } from '@ferretry/app';
 import { ensureDom, interact, mount, must, runAsync } from '@ferretry/app/testing';
 import { UnsentWords } from '../../../../app/chat/unsent-words.tsx';
 import { Composer } from '../../../../app/composer/composer.tsx';
@@ -373,6 +373,31 @@ describe('the composer drawn again right after a key (F8188)', () => {
 
     // Assert — the newer words stay in the box.
     expect(second.shown()).toBe('. and newer words');
+    await second.unmount();
+    outbox.stop();
+  });
+});
+
+describe('a box whose page is closed, and whose words go on in another box', () => {
+  test('they are saved there at once, and leave this one on the device and on the machine, typed a moment before too', async () => {
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const chat = { ...scope, ferretId: 'the-chat' as typeof scope.ferretId };
+    const first = await draw();
+    await first.type('half a thought');
+    expect(machine.text).toBe('half a thought');
+    await interact(() => composerQuoteTarget(scope)?.goOnIn?.(chat));
+    await first.unmount();
+    await settle();
+    expect([drafts.load(chat), drafts.load(scope), machine.text]).toEqual(['half a thought', '', '']);
+    // What was still being said into it goes on there too, until its own page is opened again.
+    keepWords(drafts, scope, 'and the rest');
+    expect([drafts.load(chat), drafts.load(scope)]).toEqual(['half a thought and the rest', '']);
+    const second = await draw();
+    expect(second.shown()).toBe('');
+    await interact(() => void keepWords(drafts, scope, 'yes'));
+    await settle();
+    expect([second.shown(), drafts.load(chat)]).toEqual(['yes', 'half a thought and the rest']);
     await second.unmount();
     outbox.stop();
   });

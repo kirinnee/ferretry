@@ -86,6 +86,8 @@ export interface HealthReading {
    * person is needed (the one fact every surface reads). `true` is the only word that says so; absent or `false` is today's rule.
    */
   readonly renewable?: boolean;
+  /** Claude: the provider refused this sign-in although its file still holds a renewal token, so a person is needed after all. */
+  readonly refused?: boolean;
 }
 
 /**
@@ -470,6 +472,8 @@ export class LoginHealth {
     if (reading?.observation.kind === 'alive') this.#schedule(login, reading, this.options.clock.nowMs());
     // A login that ended has no expiry to ask ahead about; one whose read failed or said nothing keeps what was known.
     if (reading?.observation.kind === 'ended') this.#expiring.delete(login.id);
+    // A refused one was not listed while it could renew itself: it is from here on.
+    if (reading?.refused === true) this.#trackExpiry(login, reading);
     if (!mayRefresh || reading === undefined || reading.observation.kind !== 'alive')
       return { started: false, reading };
     return { started: await this.#renewAhead(login, reading, generation), reading };

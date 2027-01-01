@@ -7,7 +7,7 @@ import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { DesignsDbFile } from '../contract/designs-db.ts';
 import { type DesignPage, formatTaskRef, MAX_HELD_LINE, type Task, type TaskId } from '../contract/index.ts';
-import type { LeadsAbove } from './adapters/asks.ts';
+import type { BoardDoor } from './board-door.ts';
 import { AsksDesignAsks } from './adapters/design-asks.ts';
 import { SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW } from './adapters/spec-asks.ts';
 import { SqliteDesignStore } from './adapters/store/design-store.ts';
@@ -23,7 +23,7 @@ import type { LeadLines } from './lib/work/lead-lines.ts';
 import { noteOf, withYesNote } from './lib/work/owner-note.ts';
 import type { SpecService } from './lib/work/spec-service.ts';
 import type { WorkHost, WorkPorts, WorkService } from './lib/work/stage-service.ts';
-import type { SpecApplied } from './spec-wiring.ts';
+import type { SpecApplied, SpecLate } from './spec-wiring.ts';
 import type { TellLead } from './tell-lead.ts';
 import type { YesStarts } from './yes-starts.ts';
 
@@ -47,13 +47,14 @@ export interface DesignWiringPorts {
   readonly designs: DesignStore;
   readonly ports: WorkPorts;
   readonly host: WorkHost;
-  readonly spec: Pick<SpecService, 'judgeDesign' | 'topicFor'>;
+  readonly spec: Pick<SpecService, 'judgeDesign' | 'requireMaySayDesign' | 'topicOf'>;
   readonly work: Pick<WorkService, 'move' | 'discoveryHolds'>;
-  readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'>;
-  /** The leads above a ferret: the question for a yes may be seen on their items too. */
-  readonly above?: LeadsAbove;
-  /** Whether a ferret can have an item now (the Agenda is on); with it off the question stands alone. */
+  readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'>;
+  readonly door: Pick<BoardDoor, 'raise'>;
+  /** Whether a ferret can have an item now (the Agenda is on); with it off only the task's page has the question. */
   readonly items?: () => boolean;
+  /** Told that the question about a task's design is over: what the owner reads on the task ends with it. Never rejects. */
+  readonly over?: (task: TaskId) => Promise<void>;
   readonly tell: TellLead | undefined;
   readonly lines: Pick<LeadLines, 'judge'>;
   /** Starts a ferret on a task nobody leads, whose spec is next. */
@@ -110,8 +111,9 @@ const answerLine = (told: DesignTold): string => {
   if (told.verb === 'park')
     return told.later === true
       ? `The owner does not decide on ${design} now: the version before it counts, go on with that one.`
-      : `The owner put ${ref} aside for now: do not go on with it until the owner asks for it.`;
+      : `The owner said not now to ${design}: do not go on with it until the owner asks for it, and put it aside (fy task stage ${id} parked).`;
   if (told.verb === 'approve') {
+    if (told.late === true) return `The owner approved ${design} as well: go on with your work.`;
     if (told.later === true)
       return `The owner approved ${design}: it counts from now on. Look at what the spec of ${ref} says about the changed pages, and change it where it no longer fits.`;
     if (told.holds !== undefined)
@@ -165,8 +167,11 @@ export function designWiring(wiring: DesignWiringPorts) {
         version: event.version,
         line,
         sendId,
-        // The design of a job that only finds out is its result: the task is done with the yes.
-        nothingToDo: event.verb === 'approve' && event.task.work.kind === 'find-out',
+        // The design of a job that only finds out is its result: the task is done with the yes. A "not now" to a later design leaves the one before it standing.
+        nothingToDo:
+          event.verb === 'approve'
+            ? event.task.work.kind === 'find-out'
+            : event.verb === 'park' && (event.later === true || event.task.work.stage === 'done'),
         // A comment asks for something to change, so it waits and is sent as such an answer does.
         verb: event.verb === 'comments' ? ('change' as const) : event.verb,
         ...(event.answeredAt === undefined ? {} : { answeredAt: event.answeredAt }),
@@ -203,15 +208,16 @@ export function designWiring(wiring: DesignWiringPorts) {
     approvals: {
       judge: async (task, pages, text, newDecisions) =>
         await wiring.spec.judgeDesign(task, textsOf(pages, text), newDecisions),
-      topicFor: async (task, caller) => await wiring.spec.topicFor(task, caller),
+      requireMaySay: async (task, judged, caller) => await wiring.spec.requireMaySayDesign(task, judged, caller),
+      topicOf: async task => await wiring.spec.topicOf(task),
     },
-    asks: new AsksDesignAsks(wiring.asks, wiring.above, wiring.items),
+    asks: new AsksDesignAsks(wiring.asks, wiring.door, wiring.items, wiring.over),
     move: async (task: Task, to, caller: BoardCaller, requestId) => {
       await wiring.work.move(
         task.id,
         {
           stage: to,
-          reason: to === 'parked' ? 'the owner said not now to its design' : 'its design is approved',
+          reason: 'its design is approved',
           ...(to === 'spec' ? { discovery: { settle: [], add: [], outcome: { outcome: 'clear' as const } } } : {}),
         },
         caller,
@@ -229,6 +235,20 @@ export function designWiring(wiring: DesignWiringPorts) {
   return {
     service,
     comments,
+    /** An answer that came just after the lead said yes itself (`AskSourceV2.late`); `undefined` for any other entry. */
+    late: async (entry: string, answer: ApplyingAnswer): Promise<SpecLate | undefined> => {
+      const design = parseDesignEntry(entry);
+      const { choice, text } = answer.answer;
+      if (design === undefined || choice === undefined || !CHOICES.includes(choice)) return undefined;
+      if (choice === SPEC_APPROVE) {
+        const words = noteOf(text);
+        const request = { version: design.version, ...(words === undefined ? {} : { words }) };
+        const press = `board.design-approve.${answer.answerId}`;
+        return await service.approvedLate(design.id, request, OWNER, press, answer.at);
+      }
+      const ask = await service.pressedLate(design.id, design.version, OWNER);
+      return ask === undefined ? undefined : { ask };
+    },
     /** The answers of a design's question that take the owner's words along: "Not now" writes nothing on the task, so it has no place for them. */
     wordsWith: (entry: string): readonly string[] =>
       parseDesignEntry(entry) === undefined ? [] : [SPEC_APPROVE, SPEC_CHANGE],

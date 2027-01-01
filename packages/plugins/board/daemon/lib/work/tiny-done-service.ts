@@ -1,6 +1,6 @@
 /**
  * WHEN A TINY TASK'S RESULT IS TOLD (`tiny-done.ts` is the rule). The end of a ferret's turn puts the tasks it holds on a short list; once the ferret has been quiet
- * for the same half minute the result item waits, the Board looks once: its lead gets a line, or it is left until its next turn ends.
+ * for the same half minute a result waits (`job-result-service.ts`), the Board looks once: its lead gets a line, or it is left until its next turn ends.
  */
 import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
 import { effectiveAssignee } from '../board/index.ts';

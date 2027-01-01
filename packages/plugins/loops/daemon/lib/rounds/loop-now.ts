@@ -13,7 +13,7 @@
  */
 import type { LoopNow as LoopNowRow, LoopNowSource, LoopNowState } from '@ferretry/plugin-board/contract';
 import { instantFromEpochMs } from '@ferretry/std';
-import { BREAKER_MESSAGES, DEFAULT_ROUND_CAP, type RoundRunRow } from '../../../contract/index.ts';
+import { DEFAULT_ROUND_CAP, type RoundRunRow } from '../../../contract/index.ts';
 import type { RoleRecord, RoundMeta, RoundStore } from '../round-store.ts';
 import type { RoundFerrets, RoundLimits } from './ports.ts';
 import { QUICK_FIX_SLOT } from './quick-fix.ts';
@@ -40,10 +40,10 @@ type Working = Extract<LoopNowState, { kind: 'working' }>;
 /** Who works in the round, and whether a seat still waits for its ferret. */
 type Seat = Pick<Working, 'role' | 'ferrets'> & { readonly open?: boolean };
 
-/** How a run ended, in a sentence without ids. A trip asks the owner, except for the deadline: that one fails the task and asks nobody. */
+/** How a run ended, in a sentence without ids. */
 export const endedNow = (run: Pick<RoundRunRow, 'state' | 'reason'>): LoopNowState => {
   const said = (run.reason ?? '').replace(/ \([a-z, -]+\)$/u, '').trim();
-  const ended = (how: 'passed' | 'stopped' | 'asked', words: string): LoopNowState => ({
+  const ended = (how: 'passed' | 'stopped', words: string): LoopNowState => ({
     kind: 'ended',
     how,
     words: words.slice(0, MAX_WORDS),
@@ -54,9 +54,7 @@ export const endedNow = (run: Pick<RoundRunRow, 'state' | 'reason'>): LoopNowSta
     case 'completed':
       return ended('stopped', 'The task was moved on by hand, outside the loop.');
     case 'tripped':
-      return said.startsWith(BREAKER_MESSAGES['deadline-passed'])
-        ? ended('stopped', said)
-        : ended('asked', said === '' ? 'The loop stopped and waits for your answer.' : said);
+      return ended('stopped', said === '' ? 'The loop stopped.' : said);
     default:
       return ended('stopped', said === '' ? 'The loop was stopped.' : `The loop was stopped: ${said}`);
   }

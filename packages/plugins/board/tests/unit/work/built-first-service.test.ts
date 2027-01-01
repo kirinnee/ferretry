@@ -118,13 +118,13 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
     started: async () => now.started,
     roundStart: async () => 'fy round start F1',
     items: {
-      raise: async entry => void heard.raised.push(entry),
       state: async () => now.item,
       openUnder: async () => {
         if (now.fails) throw new Error('Asks is down');
         return now.open.map(entry => ({ entry, close: async () => void heard.closed.push(entry) }));
       },
     },
+    leave: async entry => void heard.raised.push(entry),
     hisPress: async () => {
       if (now.pressFails) throw new Error('Asks is down');
       return now.press;
@@ -210,7 +210,8 @@ describe('when it is sent back', () => {
     unread.now.press = PRESS;
     unread.now.pressFails = true;
     await unread.service.turnEnded('f1');
-    expect(unread.heard.told[0]).toContain("Wait for the owner's yes.");
+    expect(unread.heard.told[0]).not.toContain('He said "Build it"');
+    expect(unread.heard.told[0]).toContain('else first get the yes it names.');
   });
 
   test('a shell command counts when git says the file it names was changed; a turn that only reads does not', async () => {

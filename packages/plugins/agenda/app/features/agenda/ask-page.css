@@ -80,7 +80,6 @@
   font-weight: var(--weight-strong);
   line-height: 1.25;
 }
-/* One line, or two for a longer title, cut at the end of the second; a press shows it whole. */
 /* The heading and the small number side by side (the number is no part of the heading); the title gives way. */
 .fy-ask-head__heading {
   min-width: 0;
@@ -88,24 +87,12 @@
   margin: 0;
   font: inherit;
 }
-/* On a phone the head's line is dear, so the number stands in the small line under the head there when that line says something else too (whose item it is).
-   A line for the number alone costs more than the title gives up, so then it stands beside the title, as on a wide page: the item's words begin higher. */
+/* The number stands beside the title in the head's one line, on a phone too (the small line under it never repeats it). */
 .fy-ask-state > .fy-ask-state__number {
   display: none;
 }
-@media (max-width: 559.98px) {
-  .fy-ask-state > .fy-ask-state__number {
-    display: inline-block;
-  }
-  /* Nor over a yes that can last: its four answers stand in sight without a scroll, and that comes first. */
-  .fy-ask-sheet:is(
-      [data-lasting],
-      :has(> .fy-ask-state > :is(.fy-ask-page__meta, button, [data-ask-sleeps], [data-ask-joined]))
-    )
-    .fy-ask-page__title
-    > :is(.fy-item-number, [data-number-card]) {
-    display: none;
-  }
+.fy-ask-head__heading {
+  overflow: hidden;
 }
 .fy-ask-head__title {
   display: block;
@@ -122,22 +109,47 @@
   line-height: inherit;
   text-align: start;
 }
+/* ONE line, however long: a title wider than its box slides to its end and back (SlidingWords sets the distance and the seconds), paused while it is
+   held, hovered or focused. A press shows it whole. Where motion is reduced it does not move and is scrolled by hand, never cut with dots. */
 .fy-ask-head__words {
-  display: -webkit-box;
+  display: block;
   overflow: hidden;
-  overflow-wrap: break-word;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  white-space: nowrap;
 }
-/* A phone's line holds half as many words, so there it is three lines (natalie, 2026-12-26); on a very low screen (a folded phone's cover) the
-   room belongs to the words under it. */
-@media (max-width: 767.98px) and (min-height: 400px) {
-  .fy-ask-head__words {
-    -webkit-line-clamp: 3;
-  }
+.fy-ask-head__text {
+  display: inline-block;
 }
 .fy-ask-head__title[data-whole] .fy-ask-head__words {
-  -webkit-line-clamp: none;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fy-ask-head__title:not([data-whole]) .fy-ask-head__words[data-slides] {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);
+  }
+  .fy-ask-head__title:not([data-whole]) .fy-ask-head__words[data-slides] .fy-ask-head__text {
+    animation: fy-ask-title-slide var(--fy-slide-seconds, 12s) ease-in-out infinite alternate;
+  }
+  .fy-ask-head__title:is(:hover, :focus-visible, :active) .fy-ask-head__words[data-slides] .fy-ask-head__text {
+    animation-play-state: paused;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-ask-head__title:not([data-whole]) .fy-ask-head__words {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+@keyframes fy-ask-title-slide {
+  0%,
+  12% {
+    transform: translateX(0);
+  }
+  88%,
+  100% {
+    transform: translateX(calc(-1 * var(--fy-slide-distance, 0px)));
+  }
 }
 .fy-ask-head__count {
   flex: none;
@@ -150,24 +162,6 @@
   display: flex;
   flex: none;
   align-items: center;
-}
-/* On a phone the topic keeps the first line with the X beside it; the way to the other items stands under it, across from the tools. */
-@media (max-width: 559.98px) {
-  .fy-ask-head:has(.fy-ask-steps) {
-    flex-wrap: wrap;
-    row-gap: 0;
-  }
-  .fy-ask-head:has(.fy-ask-steps) > .fy-ask-page__title {
-    flex: 1 1 calc(100% - 2.75rem - var(--gap-xs));
-  }
-  .fy-ask-head:has(.fy-ask-steps) > .fy-ask-steps {
-    order: 1;
-    flex: 1 0 auto;
-    margin-inline-start: calc(-1 * var(--gap-md));
-  }
-  .fy-ask-head:has(.fy-ask-steps) > .fy-ask-head__tools {
-    order: 2;
-  }
 }
 .fy-ask-head__tools {
   display: flex;
@@ -406,28 +400,6 @@
   .fy-ask-sheet[data-lasting] .fy-code > pre::before {
     height: 8px;
   }
-}
-/* The word a risky yes needs, right above its button. */
-.fy-ask-confirm {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-xs);
-  margin-top: var(--gap-sm);
-}
-.fy-ask-confirm__word {
-  overflow-wrap: anywhere;
-}
-.fy-ask-confirm input {
-  width: 100%;
-  min-height: 2.75rem;
-  padding-inline: var(--ask-inset);
-  border: var(--stroke-control) solid var(--border-strong);
-  border-radius: var(--radius-input);
-  background: var(--surface);
-  color: var(--fg);
-  font-family: var(--font-ui);
-  /* 16px: a smaller field makes a phone zoom in. */
-  font-size: 1rem;
 }
 .fy-ask-choice__words {
   display: flex;
@@ -668,8 +640,8 @@
   max-height: 40vh;
   padding: var(--gap-xs) var(--ask-dock-gutter);
 }
-/* The line of the document a yes waits for, and the way to the note, on the edges of the answers under them. */
-:is(.fy-ask-reply, .fy-ask-foot) > :is(.fy-plan-newer, .fy-ask-note-line, .fy-ask-first) {
+/* The way to the note, on the edges of the answers under them. */
+:is(.fy-ask-reply, .fy-ask-foot) > :is(.fy-plan-newer, .fy-ask-note-line) {
   margin-inline: var(--ask-dock-gutter);
 }
 /* No message box: the answers stand clear of the screen's own edge. */

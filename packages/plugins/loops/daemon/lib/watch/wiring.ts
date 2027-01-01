@@ -17,9 +17,8 @@ import { githubReader } from './github-reader.ts';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG, type WatchDecisionApi } from '../../../contract/index.ts';
 import { leadStandingOf } from '../lead-standing.ts';
-import type { ApprovedWatch } from './approval.ts';
 import { WatchFilters } from './filters.ts';
-import { leadAliveOf, leadModeOf } from './lead-state.ts';
+import { leadAliveOf, leadModeOf, leadWallsOf, lineageHolds } from './lead-state.ts';
 import { ProbeRunner } from './probes.ts';
 import { WatchService } from './service.ts';
 import { WatchStore } from './store.ts';
@@ -49,12 +48,12 @@ export const taskEndOf = async (board: () => BoardApi | undefined, task: string)
   const stage = view.work?.stage;
   if (stage === 'dropped' || stage === 'done' || stage === 'superseded') return stage;
   if (view.dropped !== null) return 'dropped';
-  // `fy task supersede`: a plan the OWNER approved was replaced and the one that stands has no yes yet. A plan rewritten before anybody ever
+  // `fy task supersede`: a plan the owner or its lead approved was replaced and the one that stands has no yes yet. A plan rewritten before anybody ever
   // approved it (a later version, no yes in the history) is not this case. The history is the newest events: an approval older than that
   // window is not seen, and the watch goes on (it never rests on a guess).
   const spec = view.work?.spec;
   if (spec === undefined || spec.approved !== undefined) return undefined;
-  return view.history.some(event => event.type === 'spec-approved' && event.via === 'owner') ? 'rests' : undefined;
+  return view.history.some(event => event.type === 'spec-approved' && event.via !== 'none') ? 'rests' : undefined;
 };
 
 /** Whether the topic the task is on is closed (Asks archives it; a watch that runs keeps the machine from doing so by itself). */
@@ -72,7 +71,7 @@ export const topicClosedOf = async (
 export function buildWatches(input: {
   readonly kernel: KernelPorts;
   readonly db: WorkerDb;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete' | 'launchDrift'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete' | 'launchDrift' | 'harnessFacts'>;
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
   /** A watch was stored as started on this task (published as Board's `board.task-work-started`). */
@@ -102,15 +101,16 @@ export function buildWatches(input: {
     },
   };
   const github = githubReader({ pulls: input.pulls, board: input.board });
-  // The probe runner asks the timer (built below) before every launch: a late reference, set once the timer exists.
-  let stillApproved: (approved: ApprovedWatch, folder: string) => Promise<boolean> = async () => false;
+  // The probe runner asks the timer (built below) before every launch: a late reference, and until it is there the answer is no.
+  let asked: Pick<WatchTimer, 'stillApproved'> | undefined;
   const runner = new ProbeRunner({
-    confirm: (approved, folder) => stillApproved(approved, folder),
+    confirm: async (approved, folder) => (await asked?.stillApproved(approved, folder)) ?? false,
     spawn: kernel.spawn,
     clock: kernel.clock,
     // Without Terminals there is no limits slice to offer: the command runs as given (still sealed, still bounded).
     place: async (ferret, command) => (await input.placement()?.place(ferret, command)) ?? ok(command),
     work: ferret => kernel.roots.root('work', { ferret }),
+    web: kernel.publicWeb,
     github,
   });
   const folderOf = (lead: FerretId): string | undefined => {
@@ -127,10 +127,12 @@ export function buildWatches(input: {
   });
   const leadMode = leadModeOf(ferrets, input.runtimes, input.pulls);
   const leadAlive = leadAliveOf(ferrets);
+  const walled = leadWallsOf(ferrets, input.runtimes);
   const timer = new WatchTimer({
     store,
     leadAlive,
     leadMode,
+    walled,
     taskEnd: task => taskEndOf(input.board, task),
     runner,
     clock: kernel.clock,
@@ -147,19 +149,26 @@ export function buildWatches(input: {
     filters: new WatchFilters(input.decisions, (what, detail) => kernel.log.warn(`loops: ${what}`, detail)),
     warn: (what, detail) => kernel.log.warn(`loops: ${what}`, detail),
   });
-  stillApproved = (approved, folder) => timer.stillApproved(approved, folder);
+  asked = timer;
   const service = new WatchService({
     store,
     leadMode,
     taskIsOwnedBy: async (task, ferret) => {
       const view = await input.board()?.card(task as TaskId);
-      return view !== undefined && (view.owner === ferret || view.assignee === ferret);
+      if (view === undefined) return false;
+      // The owner or the assignee is this ferret or one it started, however far down.
+      return await lineageHolds(
+        [view.owner, view.assignee],
+        ferret,
+        async id => (await ferrets.get(id as FerretId))?.parent,
+      );
     },
     clock: kernel.clock,
     github,
     resolveFerret: reference => ferrets.resolve(reference),
     folderOf,
     abort: task => timer.abort(task),
+    walled,
     taskEnd: task => taskEndOf(input.board, task),
     started: input.started,
     changed: input.changed,

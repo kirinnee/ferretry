@@ -141,6 +141,8 @@ function UndoLine(props: {
   readonly setPressing: (next: Doing) => void;
   readonly askPasskey?: AskPasskey;
   readonly onDone: () => void;
+  /** The machine took his press: the words he left in the host's message box follow it. */
+  readonly onTaken?: (() => void) | undefined;
   readonly onRefresh: () => void;
 }) {
   return props.undo === undefined ? null : <UndoLineLive {...props} undo={props.undo} />;
@@ -151,6 +153,7 @@ function UndoLineLive({
   ask,
   askPasskey,
   onDone,
+  onTaken,
   onRefresh,
   undo,
   pressing: doing,
@@ -162,6 +165,8 @@ function UndoLineLive({
   readonly setPressing: (next: Doing) => void;
   readonly askPasskey?: AskPasskey;
   readonly onDone: () => void;
+  /** The machine took his press: the words he left in the host's message box follow it. */
+  readonly onTaken?: (() => void) | undefined;
   readonly onRefresh: () => void;
   readonly undo: NonNullable<FerretAskView['undo']>;
 }) {
@@ -177,6 +182,7 @@ function UndoLineLive({
       sent = await sendUndo(client, ask, undo.etag, answer);
     }
     if (sent.kind === 'done') {
+      onTaken?.();
       setDoing({ status: 'done', says: sent.says });
       return onDone();
     }
@@ -391,12 +397,15 @@ export function FerretAskCard({
   ask,
   askPasskey,
   onDone,
+  onTaken,
   onRefresh,
 }: {
   readonly client: KernelClient;
   readonly ask: FerretAskView;
   readonly askPasskey?: AskPasskey;
   readonly onDone: () => void;
+  /** The machine took his press: the words he left in the host's message box follow it. */
+  readonly onTaken?: (() => void) | undefined;
   readonly onRefresh: () => void;
 }) {
   const [doing, setDoing] = useState<Doing>({ status: 'idle' });
@@ -420,6 +429,7 @@ export function FerretAskCard({
     }
     if (sent.kind !== 'done') return failed(sent.kind === 'failed' ? sent.sentence : NOT_CONFIRMED);
     // The same card goes on: with the Undo line, the restart it takes, or what became of it. The machine's list says which.
+    onTaken?.();
     setDoing({ status: 'idle' });
     onRefresh();
   };
@@ -427,6 +437,7 @@ export function FerretAskCard({
     setDoing({ status: 'busy', act });
     const sent = await send(client, ask, act);
     if (sent.kind !== 'done') return failed(sent.kind === 'failed' ? sent.sentence : NOT_CONFIRMED);
+    onTaken?.();
     setDoing({ status: 'done', says });
     onDone();
   };
@@ -434,6 +445,7 @@ export function FerretAskCard({
     setDoing({ status: 'busy', act: 'restart' });
     try {
       await client.call('POST /v1/daemon/restart');
+      onTaken?.();
       setDoing({ status: 'done', says: 'Restarting. This machine is back in a moment.' });
       onDone();
     } catch (failure) {
@@ -459,6 +471,7 @@ export function FerretAskCard({
           setPressing={setPressing}
           {...(askPasskey === undefined ? {} : { askPasskey })}
           onDone={onDone}
+          onTaken={onTaken}
           onRefresh={onRefresh}
         />
       </section>
@@ -496,7 +509,13 @@ export function FerretAskCard({
           Allowed. {titlesOf(pluginsOf(ask))} {pluginsOf(ask).length === 1 ? 'turns' : 'turn'} {ask.to} when this
           machine’s Ferretry restarts.
         </p>
-        <p className="m-0 break-words text-cell leading-base text-fg-muted">{RESTART_AND_FERRETS}</p>
+        <div className="flex min-w-0 flex-col gap-1 text-cell leading-base text-fg-muted">
+          <p className="m-0 break-words">A restart takes a moment. Some ferrets can lose the turn they are in.</p>
+          <details data-ferret-ask-which="">
+            <summary className="cursor-pointer py-1">Which ferrets?</summary>
+            <p className="m-0 break-words">{RESTART_AND_FERRETS}</p>
+          </details>
+        </div>
         <RequestButtons says={says}>
           <span className="flex min-w-0 flex-wrap items-center gap-2">
             <Button
@@ -539,32 +558,27 @@ export function FerretAskCard({
         <blockquote className="m-0 break-words text-cell leading-base text-fg">{ask.why}</blockquote>
       </figure>
       <RequestButtons says={says}>
-        {look => (
-          <span className="flex min-w-0 flex-wrap items-center gap-2">
-            {look ?? (
-              <Button
-                type="button"
-                variant="primary"
-                className="min-h-[44px]"
-                data-ferret-ask-yes=""
-                disabled={busy}
-                onClick={() => void yes()}
-              >
-                {busy && doing.act === 'yes' ? 'Allowing…' : ferretAskAct(ask)}
-              </Button>
-            )}
-            <Button
-              type="button"
-              className="min-h-[44px]"
-              data-ferret-ask-no=""
-              data-request-at-once=""
-              disabled={busy}
-              onClick={() => void answer('no', 'Refused. Everything stays as it is.')}
-            >
-              {busy && doing.act === 'no' ? 'Saying no…' : 'No'}
-            </Button>
-          </span>
-        )}
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="primary"
+            className="min-h-[44px]"
+            data-ferret-ask-yes=""
+            disabled={busy}
+            onClick={() => void yes()}
+          >
+            {busy && doing.act === 'yes' ? 'Allowing…' : ferretAskAct(ask)}
+          </Button>
+          <Button
+            type="button"
+            className="min-h-[44px]"
+            data-ferret-ask-no=""
+            disabled={busy}
+            onClick={() => void answer('no', 'Refused. Everything stays as it is.')}
+          >
+            {busy && doing.act === 'no' ? 'Saying no…' : 'No'}
+          </Button>
+        </span>
       </RequestButtons>
     </section>
   );
@@ -589,12 +603,13 @@ function ferretAskCard(client: KernelClient, ask: FerretAskView, askPasskey?: As
     raisedAt: ask.raisedAt,
     title: ferretAskTitle(ask),
     leaveAfterMs: ask.phase === 'gone' ? Math.max(REASON_STAYS_MS, (ask.undo?.leftMs ?? 0) + 2_000) : DECIDED_STAYS_MS,
-    render: ({ onDone, onRefresh }) => (
+    render: ({ onDone, onRefresh, onTaken }) => (
       <FerretAskCard
         client={client}
         ask={ask}
         {...(askPasskey === undefined ? {} : { askPasskey })}
         onDone={onDone}
+        onTaken={onTaken}
         onRefresh={onRefresh}
       />
     ),

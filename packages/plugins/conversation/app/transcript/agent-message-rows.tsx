@@ -1,3 +1,4 @@
+import { pressIsElsewhere } from '../chat/press-elsewhere.ts';
 import { splitFerretryNotice } from '@ferretry/core-mailbox/contract';
 import {
   Activity,
@@ -11,7 +12,7 @@ import {
   ShieldCheck,
   SquareKanban,
 } from 'lucide-react';
-import { type MouseEvent, type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { linkNudgePullRequests } from './board-nudge.ts';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { useTaskPullRequests } from './task-pull-requests.tsx';
@@ -23,6 +24,7 @@ import type { PeerFrom } from '../chat/peer-message.ts';
 import { HandoffFiles, useHandoffSource, useOwnMessageFiles } from '../chat/handoff-message.tsx';
 import type { ResolvedAgent } from '@ferretry/app';
 import type { TranscriptEntry } from '../chat/transcript-entries.ts';
+import { LetterWords } from '../hypermedia/letter-words.tsx';
 import { Markdown } from '@ferretry/app';
 import { type ReferenceSurface, useReferenceSurface } from '@ferretry/app';
 import { MessageFooter } from '../chat/send-receipt.tsx';
@@ -33,7 +35,7 @@ import { MessageFooter } from '../chat/send-receipt.tsx';
  * A PEER MESSAGE reads as a message FROM that ferret, never as a "You" bubble: a task on the left with
  * the sender's monogram, the sender as a `:name` reference (docs/reference-standard.md) through the one
  * renderer so it proves and opens like any other, what kind of message it is, and the message itself as
- * Markdown. Nothing the daemon wrote for the RECEIVING agent is shown — not the banner, not the session
+ * Durian Markdown (`letter-words.tsx`). Nothing the daemon wrote for the RECEIVING agent is shown — not the banner, not the session
  * id, not the reply command — because the person reading is not who it was addressed to. The foot is
  * ONE row: "Show more" and the sender's own conversation at the left, the time and ticks at the right.
  *
@@ -77,10 +79,6 @@ export function PeerName({
   return <Markdown className="fy-peer-reference" text={`:${agent.name}`} {...surface} />;
 }
 
-/** Whether a press lands on something that has its own answer (a link, a control) or ends a text selection: then it opens nothing. */
-const pressIsElsewhere = (event: MouseEvent<HTMLElement>): boolean =>
-  (event.target as HTMLElement).closest('a, button') !== null || (globalThis.getSelection?.()?.toString() ?? '') !== '';
-
 /**
  * A ferret's message at rest: TWO LINES of its words (CSS clamp, nothing measured). A press on the words opens the rest and a second
  * press closes it, unless the press is a link's or ends a selection. The toggle stays in the page for the keyboard and a screen
@@ -104,7 +102,7 @@ function PeerBody({
       data-open={open ? '' : undefined}
       id={detailId}
       onClick={event => {
-        if (!pressIsElsewhere(event)) onToggle();
+        if (!pressIsElsewhere(event, open)) onToggle();
       }}
     >
       {children}
@@ -164,12 +162,10 @@ export function PeerMessageRow({
       <PeerBody detailId={detailId} onToggle={() => setOpen(current => !current)} open={open}>
         {body ??
           (files === null ? (
-            <Markdown className="fy-peer-body" text={framed} {...surface} />
+            <LetterWords className="fy-peer-body" text={framed} />
           ) : (
             <>
-              {files.message.trim() === '' ? null : (
-                <Markdown className="fy-peer-body" text={files.message} {...surface} />
-              )}
+              {files.message.trim() === '' ? null : <LetterWords className="fy-peer-body" text={files.message} />}
               <HandoffFiles attachments={files.attachments} source={filesSource} />
             </>
           ))}
@@ -188,9 +184,22 @@ export function PeerMessageRow({
   );
 }
 
-export function SystemNoticeRow({ entry, rhythm }: { readonly entry: TranscriptEntry; readonly rhythm: Rhythm }) {
+export function SystemNoticeRow({
+  entry,
+  rhythm,
+  folds = false,
+}: {
+  readonly entry: TranscriptEntry;
+  readonly rhythm: Rhythm;
+  /** Ferretry's own notice: what follows the first paragraph is for the agent. Left out, all of it stands there. */
+  readonly folds?: boolean;
+}) {
   const framed = stripFraming(entry.text);
   const surface = useReferenceSurface();
+  const [open, setOpen] = useState(false);
+  const detailId = useId();
+  // As for a notice that came through a file: the first paragraph is what a person reads, what follows a blank line is for the agent.
+  const { headline, details } = folds ? splitFerretryNotice(framed.body) : { headline: framed.body, details: null };
   return (
     <div
       className="fy-message fy-message-system fy-message-chrome"
@@ -201,8 +210,24 @@ export function SystemNoticeRow({ entry, rhythm }: { readonly entry: TranscriptE
       <span className="fy-system-label" data-sender-chip>
         {ferretryChip(framed)}
       </span>
-      <Markdown className="fy-system-text" text={framed.body} {...surface} />
+      <Markdown className="fy-system-text" text={details === null ? framed.body : headline} {...surface} />
+      {details === null ? null : (
+        <button
+          aria-controls={detailId}
+          aria-expanded={open}
+          className="fy-system-details"
+          onClick={() => setOpen(current => !current)}
+          type="button"
+        >
+          {open ? 'Hide' : 'Show'}
+        </button>
+      )}
       <MessageFooter clock={clockOfInstant(entry.at)} side="other" />
+      {open && details !== null ? (
+        <div className="fy-system-detail" data-system-detail="" id={detailId}>
+          <p>{details}</p>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -366,7 +391,7 @@ const partOf = (feature: string, body: string): string =>
 /**
  * Any message Ferretry itself typed into a ferret's chat — a Warden nudge, an agenda reminder, a delivery
  * notice — as one compact system line: the part of Ferretry's icon, its name, one line of what it said, and
- * the rest behind "Show". Who sent it is the sender metadata, never a tag in the words; never an owner bubble.
+ * the rest behind "Show". What the owner said to a request stands there whole, on as many lines as it takes. Who sent it is the sender metadata, never a tag in the words; never an owner bubble.
  */
 export function FerretryMessageRow({
   entry,
@@ -383,7 +408,7 @@ export function FerretryMessageRow({
   const detailId = useId();
   const Icon = FEATURE_ICONS[feature] ?? Cog;
   const { body } = stripFraming(text);
-  const { line, long } = ferretryLine(body);
+  const { line, more, whole } = ferretryLine(body);
   return (
     <div
       className="fy-message fy-message-system fy-message-chrome"
@@ -393,13 +418,13 @@ export function FerretryMessageRow({
       {...rhythm}
     >
       <Icon aria-hidden="true" className="fy-system-icon" size={12} />
-      <span className="fy-system-text" data-system-more={long ? '' : undefined}>
+      <span className="fy-system-text" data-system-more={more !== undefined && whole !== true ? '' : undefined}>
         <span className="fy-system-label" data-sender-chip>
           Ferretry · {partOf(feature, body)}
         </span>
         <span aria-hidden="true"> · </span>
         <span className="fy-system-line">{line}</span>
-        {long ? (
+        {more === undefined ? null : (
           <>
             <span aria-hidden="true"> · </span>
             <button
@@ -412,12 +437,12 @@ export function FerretryMessageRow({
               {open ? 'Hide' : 'Show'}
             </button>
           </>
-        ) : null}
+        )}
       </span>
       <MessageFooter clock={clockOfInstant(entry.at)} side="other" />
-      {open ? (
+      {open && more !== undefined ? (
         <div className="fy-system-detail" data-ferretry-detail="" data-system-detail="" id={detailId}>
-          <p>{stripFraming(text).body}</p>
+          <p>{more}</p>
         </div>
       ) : null}
     </div>

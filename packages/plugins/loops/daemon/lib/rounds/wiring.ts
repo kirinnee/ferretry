@@ -33,9 +33,9 @@ import { EndedRuns } from './ended-runs.ts';
 import { judgePassedOn } from './judged.ts';
 import { Ledger } from './ledger.ts';
 import type { WatchService } from '../watch/service.ts';
-import { leadEndedItems } from '../items/lead-ended-items.ts';
 import { stuckRunItems } from '../items/stuck-run-items.ts';
-import { endedLeads, leadNow } from './ended-leads.ts';
+import { owedWord, stuckWord } from '../items/words.ts';
+import { endedLeads } from './ended-leads.ts';
 import { RoundDetailService } from './detail-service.ts';
 import { RunFamily } from './run-family.ts';
 import { placementWords } from './lead-words.ts';
@@ -109,12 +109,6 @@ export function buildRounds(input: {
   const ci = ciAdapter(input.pulls);
   // The item's title names the task by its own title (the owner reads only the agenda); a Board that is off leaves the plain sentence.
   const titleOf = async (task: string): Promise<string | undefined> => (await board.facts(task))?.title;
-  const endedItems = leadEndedItems({
-    asks: input.asks,
-    titleOf,
-    leadNow: async lead => await leadNow(input.ferrets, lead),
-    warn,
-  });
   const stuckItems = stuckRunItems({ asks: input.asks, warn, titleOf });
   const runner = new RoundRunner({
     rounds: input.rounds,
@@ -153,30 +147,51 @@ export function buildRounds(input: {
     kick: () => kernel.jobs.kick(ROUNDS_JOB),
   });
   let itemsRunning = false;
+  /** What could not be said, and why: the same is logged once, for this looks again every few seconds. */
+  const failed = new Set<string>();
+  /** One thing to say that cannot be said now holds back no other. */
+  const each = async (act: () => Promise<void>): Promise<void> => {
+    try {
+      await act();
+    } catch (error) {
+      const why = String(error);
+      if (!failed.has(why)) warn('what stands still in the rounds could not be said', { error: why });
+      if (failed.size > 100) failed.clear();
+      failed.add(why);
+    }
+  };
   kernel.jobs.add({
     id: ROUNDS_JOB,
     schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
     run: async () => {
       await runner.tick();
       kernel.jobs.kick(LOOP_NOW_JOB);
-      // The owner's items never stand in the way of the rounds: one pass at a time, not awaited by the tick.
+      // What is said never stands in the way of the rounds: one pass at a time, not awaited by the tick.
       if (itemsRunning) return;
       itemsRunning = true;
-      void (async () => {
-        try {
-          await endedItems.reconcile(await endedLeads({ ledger, ferrets: input.ferrets }));
-          const { stuck, recovered } = runner.stuckRuns();
-          const active = await runs.active().then(
-            list => new Set(list.map(each => each.task)),
-            () => undefined,
-          );
-          await stuckItems.reconcile({ stuck, recovered, active });
-        } catch (error) {
-          warn('the owner items of the rounds could not be updated', { error: String(error) });
-        } finally {
-          itemsRunning = false;
-        }
-      })();
+      void each(async () => {
+        await each(async () => {
+          const { owed, unread } = await endedLeads({ ledger, ferrets: input.ferrets });
+          const now = kernel.clock.nowMs();
+          const words = owed.map(one => owedWord(one, now));
+          await input.board()?.say?.('loop-result', words, unread);
+        });
+        const { stuck, recovered } = runner.stuckRuns();
+        const active = await runs.active().then(
+          list => new Set(list.map(run => run.task)),
+          () => undefined,
+        );
+        await each(async () => {
+          // A standstill is known only after it was seen for a while: a daemon that has just started has seen none, and none is over by that.
+          const notSeen = (task: string): boolean =>
+            active === undefined || (active.has(task) && !recovered.includes(task));
+          const words = stuck.filter(({ cause }) => cause !== 'disk').map(stuckWord);
+          await input.board()?.say?.('loop-stuck', words, notSeen);
+        });
+        await each(async () => await stuckItems.reconcile({ stuck, recovered, active }));
+      }).finally(() => {
+        itemsRunning = false;
+      });
     },
   });
   const loopNow = new LoopNow({
@@ -203,9 +218,6 @@ export function buildRounds(input: {
     limits,
     nowMs: () => kernel.clock.nowMs(),
     watch: task => input.watch.show(task),
-    ask: async key =>
-      (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
-        ?.ref ?? null,
   });
   const placed = async (task: string, sha: string): Promise<string | undefined> => {
     if ((await runs.get(task))?.state !== 'passed') return undefined;

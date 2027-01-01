@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ensureDom, mount, type Mounted } from '@ferretry/app/testing';
-import { heldAskKey, loopsAskCardOf, OLD_TRIP_ASK_PREFIX, watchAskKey } from '../../../contract/ask-keys.ts';
+import { loopsAskCardOf, watchAskKey } from '../../../contract/ask-keys.ts';
 import { loopsAskRenderer } from '../../../app/features/ask-cards/renderer.tsx';
 import { visibleParts } from '../../../app/lib/ask-words.ts';
 import { DIGEST, fakeClient, flush, watchRow } from './ask-cards-rig.ts';
@@ -15,7 +15,8 @@ afterEach(async () => {
 describe('the ask:loops renderer', () => {
   test('a key that names no card draws nothing and asks the daemon nothing', async () => {
     for (const raiseKey of [
-      `${OLD_TRIP_ASK_PREFIX}F12:g1:3`,
+      'loops.trip:F12:g1:3',
+      'loops.held:F12:g1:3',
       'vault.input:abc',
       'loops.watch:F12:short',
       '',
@@ -36,12 +37,10 @@ describe('the ask:loops renderer', () => {
     expect(mounted.container.innerHTML).toBe('');
   });
 
-  test('the raise key picks the card: a watch key the watch card, a held key the stopped-loop card', async () => {
+  test('the raise key picks the card: a watch key is the watch card', async () => {
     expect(loopsAskCardOf(watchAskKey('F12', DIGEST))?.kind).toBe('watch');
-    for (const task of ['F12', 'B12', 'I3', 'C9']) {
+    for (const task of ['F12', 'B12', 'I3', 'C9'])
       expect(loopsAskCardOf(watchAskKey(task, DIGEST))).toMatchObject({ kind: 'watch', task });
-      expect(loopsAskCardOf(heldAskKey(task, 1, 3))).toMatchObject({ kind: 'held', task });
-    }
     const { client } = fakeClient({ 'GET /v1/watches/:task': () => watchRow() });
     const Card = loopsAskRenderer(client);
     mounted = await mount(<Card value={{ raiseKey: watchAskKey('F12', DIGEST), subject: 'x' }} />);

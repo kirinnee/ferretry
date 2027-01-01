@@ -49,6 +49,8 @@ export interface SecretSetCardProps {
   readonly client: VaultClient;
   readonly agentName?: string;
   readonly onDone: () => void;
+  /** The machine took his press (a send, a save, a cancel): the words he left in the host's message box follow it. */
+  readonly onTaken?: () => void;
   readonly onRefresh?: () => void;
   readonly onHold?: (holding: boolean, settled?: string) => void;
   readonly embedded?: boolean;
@@ -60,7 +62,16 @@ const isSecret = (row: SecretRow): row is SecretRowOf => row.kind === 'secret';
 const scopeNote = (fact: Pick<Fact, 'scope'> | undefined): string =>
   fact?.scope === 'project' ? PROJECT_NOTE : fact?.scope === 'ferret' ? FERRET_NOTE : MACHINE_NOTE;
 
-export function SecretSetCard({ request, client, agentName, onDone, onRefresh, onHold, embedded }: SecretSetCardProps) {
+export function SecretSetCard({
+  request,
+  client,
+  agentName,
+  onDone,
+  onTaken,
+  onRefresh,
+  onHold,
+  embedded,
+}: SecretSetCardProps) {
   const target = request.target;
   const rows = target.kind === 'secrets' ? target.rows : [];
   const facts = request.observed?.kind === 'secrets' ? request.observed.rows : undefined;
@@ -184,6 +195,7 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
         ...(finish ? { finish: true } : {}),
       } as Parameters<typeof deliverInput>[2]);
       pending.current = null;
+      onTaken?.();
       if (result.state === 'pending') {
         onHold?.(false);
         onRefresh?.();
@@ -207,6 +219,7 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
     setSending(true);
     try {
       await cancelInput(client, request);
+      onTaken?.();
       onHold?.(false, 'Dismissed.');
       onDone();
     } catch (cause) {
@@ -275,7 +288,7 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
         )}
       </ul>
       {/* Save takes only what was typed into a box that stands here, so it does not wait for the end of a long card: a person may save the first of
-          twelve and go for the next. Finish ends the card without the rest, so it waits until all of it was in sight. */}
+          twelve and go for the next. */}
       <RequestButtons
         says={
           line === null ? null : (
@@ -285,46 +298,40 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
           )
         }
       >
-        {look => (
-          <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
+        <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
+          <Button
+            className="min-h-[44px]"
+            data-input-cancel=""
+            disabled={sending}
+            onClick={() => void cancel()}
+            type="button"
+          >
+            Dismiss
+          </Button>
+          {wouldStayEmpty > 0 && (!nothingToDo || refusedRows.length > 0) ? (
             <Button
               className="min-h-[44px]"
-              data-input-cancel=""
-              data-request-at-once=""
-              disabled={sending}
-              onClick={() => void cancel()}
+              data-input-finish=""
+              disabled={off}
+              onClick={event => void send(event as unknown as FormEvent, true)}
               type="button"
             >
-              Dismiss
+              {finishWords}
             </Button>
-            {wouldStayEmpty > 0 && (!nothingToDo || refusedRows.length > 0)
-              ? (look ?? (
-                  <Button
-                    className="min-h-[44px]"
-                    data-input-finish=""
-                    disabled={off}
-                    onClick={event => void send(event as unknown as FormEvent, true)}
-                    type="button"
-                  >
-                    {finishWords}
-                  </Button>
-                ))
-              : null}
-            <Button
-              busy={sending}
-              busyLabel="Saving…"
-              className="min-h-[44px] justify-center"
-              data-input-send=""
-              data-request-at-once=""
-              disabled={off || !typedAny}
-              form={formId}
-              type="submit"
-              variant="primary"
-            >
-              {typedAny ? `Save ${typedCount}` : 'Save'}
-            </Button>
-          </div>
-        )}
+          ) : null}
+          <Button
+            busy={sending}
+            busyLabel="Saving…"
+            className="min-h-[44px] justify-center"
+            data-input-send=""
+            disabled={off || !typedAny}
+            form={formId}
+            type="submit"
+            variant="primary"
+          >
+            {typedAny ? `Save ${typedCount}` : 'Save'}
+          </Button>
+        </div>
       </RequestButtons>
     </form>
   );

@@ -74,7 +74,7 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
     {
       name: 'Decisions',
       from: 'standard',
-      hint: 'Every choice between options, each marked owner, lead, rule or new (new: the owner is asked, or only told when he pressed "Build it"). What the wish did not ask for is no new: leave it out and tell the owner. The mark stands at the END, in brackets: "- Sort by month, not by name (new)"',
+      hint: 'Every choice between options, each marked owner, lead, rule or new (new: nobody asked for it, so look twice before the yes). What the wish did not ask for is no new: leave it out and tell the owner. The mark stands at the END, in brackets: "- Sort by month, not by name (new)"',
     },
     { name: 'Not doing', from: 'standard', hint: 'What is out of scope, so nobody wonders.' },
     {
@@ -253,9 +253,14 @@ const stripComments = (line: string, inComment: boolean): { readonly text: strin
  */
 const scanSections = (
   markdown: string,
-): { readonly sections: ReadonlyMap<string, readonly SpecLine[]>; readonly counts: ReadonlyMap<string, number> } => {
+): {
+  readonly sections: ReadonlyMap<string, readonly SpecLine[]>;
+  readonly counts: ReadonlyMap<string, number>;
+  readonly headings: readonly SectionHeading[];
+} => {
   const sections = new Map<string, SpecLine[]>();
   const counts = new Map<string, number>();
+  const headings: SectionHeading[] = [];
   let current: string | null = null;
   let fence: Fence | null = null;
   let inComment = false;
@@ -289,6 +294,7 @@ const scanSections = (
       current = heading.words.toLowerCase();
       if (!sections.has(current)) sections.set(current, []);
       counts.set(current, (counts.get(current) ?? 0) + 1);
+      headings.push({ index: at, words: heading.words });
       continue;
     }
     if (ANY_HEADING.test(line)) {
@@ -297,8 +303,20 @@ const scanSections = (
     }
     put(raw, line, false, false);
   }
-  return { sections, counts };
+  return { sections, counts, headings };
 };
+
+/** A `## ` heading the scanner reads: the line it stands on (from 0) and its words as written. */
+interface SectionHeading {
+  readonly index: number;
+  readonly words: string;
+}
+
+/**
+ * The `## ` headings of a text that ARE headings, by the one reader of sections there is: a line inside a code block (however it is opened, a
+ * line of code in one line is none) or inside a remark is no heading. Whoever else needs to know where a section begins asks here.
+ */
+export const sectionHeadings = (markdown: string): readonly SectionHeading[] => scanSections(markdown).headings;
 
 const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly SpecLine[]> =>
   scanSections(markdown).sections;
@@ -347,6 +365,19 @@ export const withoutTemplateRemarks = (markdown: string): string => {
 export const specSection = (markdown: string, name: string): string | undefined => {
   const lines = readSectionLines(markdown).get(name.toLowerCase());
   return lines === undefined ? undefined : lines.join('\n').trim();
+};
+
+/** A spec without the sections named in `skipped` (in small letters): every other line as it stands, one before the first heading too. */
+export const specWithout = (markdown: string, skipped: ReadonlySet<string>): string => {
+  const gone = new Set(
+    [...readSectionEntries(markdown)]
+      .filter(([name]) => skipped.has(name))
+      .flatMap(([, lines]) => lines.map(line => line.index)),
+  );
+  return markdown
+    .split(/\r?\n/)
+    .filter((_, at) => !gone.has(at))
+    .join('\n');
 };
 
 /**

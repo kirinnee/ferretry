@@ -18,14 +18,18 @@ describe('the Agenda instructions', () => {
   test('the agenda text: split a message, look at everything open, place every wish, and the answer on an item', () => {
     for (const word of [
       '## The owner reads only the agenda',
-      'Only what stands on the agenda is guaranteed to reach the owner. What you write here may never be read.',
+      'Only what stands on the agenda is guaranteed to reach the owner.',
       'a blocker, a decision you made for them, and all they must do, is an agenda item',
-      // Without the empty line Markdown draws the answer as part of the quote.
-      '`> <question>`, an empty line, the answer. One quote per question',
-      // The example is what a ferret copies: it answers the same way, and in quote marks (a bare `>` is something else in YAML).
-      String.raw`now: "> how does the bus go?\n\nBus 12, every 20 minutes."`,
+      // The owner, 30 Dec 2026: the answer first, never his question on top; one short line at the end, his words under More.
+      '**The answer first**, never their question on top',
+      'last, one line `You asked: how fast is A?`',
+      'Several: each answer after its bold short name (`**New fruit:** Tuesday.`), then ONE line `You asked: the fruit day, and the address.`, no list of questions.',
+      // The example is what a ferret copies: the answer, then the line, and his words in the box (a bare `>` is something else in YAML).
+      String.raw`now: "Bus 12, every 20 minutes.\n\nYou asked: how does the bus go?"`,
+      'more: "how does the bus go?"',
       // A real ferret put the answer to a plain question on an item alone, and the chat it was asked in stayed without one.
-      'and the answer too if they asked there.',
+      // The chat first, then the item, then the line that names it: the same order as the item's own.
+      'Asked in the chat: write the answer there first, then make the item; the chat ends `It also stands on ^A3.`',
       'Split it into its wishes',
       '`fy agenda all`',
       'Place every wish',
@@ -49,10 +53,11 @@ describe('the Agenda instructions', () => {
       'Ask anew on that same item (`put`), not beside it. Rewrite it for their answer; a field asked again keeps its `id`.',
       'Every such message ends on an item',
       'Only "thanks" or "ok" gets none',
+      'and "what do you still need?": name your open items in the chat.',
       'read every item: is every answer on one, and no two for one thing?',
       'Before you end the turn',
       'Build nothing before.',
-      'overview: [{label: "Context", text: "Your trip on Sunday."}]',
+      'overview: [{label: "Context", text: "Your trip on Sunday.", more: "how does the bus go?"}]',
       // The owner, 28 Dec 2026: cards on top with whole sentences; a raw quote of theirs had stood there, cut in the middle.
       '"Context", "Where we are", "Decided before", "Still open", "Risk"',
       "1-2 short sentences of YOURS, 240 characters; a person's own words only in its `more`. Left out, `now` makes them.",
@@ -78,8 +83,8 @@ describe('the Agenda instructions', () => {
       '`fy agenda done <id> --result "<what came out>"`',
     ])
       expect(AGENDA).toContain(word);
-    // The owner, 26 Dec 2026: an item that opens on "You asked:" reads as a quoted leftover. The wish stands without it.
-    expect(AGENDA).not.toContain('You asked');
+    // The owner, 26 Dec 2026: an item that OPENS on "You asked:" reads as a quoted leftover. The line stands LAST, in a Got it only (30 Dec 2026).
+    expect(AGENDA).not.toMatch(/now: "You asked/u);
     // The flag-only `-k info` answer turns the title into the answer and hides the item from `fy agenda all`: it is not taught.
     expect(AGENDA).not.toMatch(/-k info|agenda patch|agenda answer|topic agenda put/u);
   });

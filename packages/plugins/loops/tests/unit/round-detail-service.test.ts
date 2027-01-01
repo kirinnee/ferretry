@@ -7,7 +7,7 @@ import type { DesignRecord } from '../../daemon/lib/rounds/design-store.ts';
 import { RoundDetailService, type DetailDeps } from '../../daemon/lib/rounds/detail-service.ts';
 import type { PendingEntry, StartIntent } from '../../daemon/lib/rounds/ledger.ts';
 import { Fakes } from '../support/rounds-rig.ts';
-import { ROUND, ROLE, RUN, VERDICT, WATCH, TRIP, STALLED_TRIP, finding } from '../support/detail-facts.ts';
+import { ROUND, ROLE, RUN, VERDICT, WATCH, TRIP, NEEDS_TRIP, finding } from '../support/detail-facts.ts';
 import { HEAD_A, HEAD_B, facts } from '../support/rounds-facts.ts';
 import { world } from '../support/world.ts';
 
@@ -60,7 +60,6 @@ const fixture = () => {
       if (state.watch === null) throw new ApiError(404, 'no watch', 'not-found');
       return state.watch;
     },
-    ask: async () => '^A12',
   };
   return { service: new RoundDetailService(deps), deps, state, fakes };
 };
@@ -163,23 +162,17 @@ describe('the read-only detail service', () => {
     await expect(failure.show('F12')).rejects.toThrow('watch read failed');
   });
 
-  test('current judge result and tripped choices come from the runner rules', async () => {
+  test('current judge result and why a run stopped come from the runner rules', async () => {
     const r = fixture();
     expect((await outcome(r))?.outcome).toBe('waiting');
     r.state.run = { ...RUN, state: 'tripped', reason: 'The deadline has passed.' };
-    r.state.outbox = [STALLED_TRIP];
+    r.state.outbox = [NEEDS_TRIP];
     r.fakes.task = facts({ deadlineMs: 5 });
     const picture = await r.service.show('F12');
     expect(picture.judge?.outcome).toBe('stop');
-    expect(picture.breaker?.choices).toHaveLength(3);
-    expect(picture.breaker?.askId).toBe('^A12');
-    // the same picture for a deadline trip (the task failed, nothing held): no breaker, the judge still says why
     r.state.outbox = [TRIP];
-    const failed = await r.service.show('F12');
-    expect(failed.judge?.outcome).toBe('stop');
-    expect(failed.breaker).toBeNull();
+    expect((await r.service.show('F12')).judge?.outcome).toBe('stop');
     expect(r.fakes.started).toEqual([]);
-    expect(r.fakes.staged).toEqual([]);
     expect(r.fakes.ran).toEqual([]);
   });
 
@@ -244,6 +237,24 @@ describe('the read-only detail service', () => {
     });
   });
 
+  test('a git that fails outright reads like a head nobody can name: the page still opens', async () => {
+    const said = async (broken: boolean) => {
+      const r = fixture();
+      r.fakes.head = err('no folder') as never;
+      const git = broken
+        ? ({
+            head: async () => {
+              throw new Error('git is gone');
+            },
+          } as unknown as DetailDeps['git'])
+        : r.deps.git;
+      return await new RoundDetailService({ ...r.deps, git }).show('F12');
+    };
+    const view = await said(true);
+    expect(view.judge?.outcome).toBe('waiting');
+    expect(view).toEqual(await said(false));
+  });
+
   test('live, unlaunched, ended and over-time verifiers use the runner verify queue without stopping anyone', async () => {
     const r = fixture();
     r.state.findings = [finding({ evidence: [{ kind: 'code-reading', detail: 'needs proof' }] })];
@@ -288,41 +299,6 @@ describe('the read-only detail service', () => {
       await w.host.stop();
     }
   });
-});
-
-test('the composed detail resolves the actual breaker agenda reference, missing item, or unavailable asks', async () => {
-  for (const kind of ['found', 'missing', 'off'] as const) {
-    const keys: string[] = [];
-    const w = await world(undefined, {
-      board: { card: async () => undefined },
-      ...(kind === 'off'
-        ? {}
-        : {
-            asks: {
-              find: async ({ key }: { key: string }) => {
-                keys.push(key);
-                return { rows: kind === 'found' ? [{ ref: '^A71' }] : [], more: null };
-              },
-            },
-          }),
-    });
-    try {
-      w.db.exec(
-        "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at) VALUES ('F12', 'unfiled', 'fy-lead', 'tripped', 'stopped before the first round', ?, 1)",
-        [JSON.stringify(RUN.config)],
-      );
-      w.db.exec(
-        "INSERT INTO round_outbox (task, generation, round, visit, kind, terminal, recipient, message, built, created_at, done) VALUES ('F12', 1, 7, 0, 'trip', 1, 'fy-lead', ?, '{\"moved\":true}', 1, 1)",
-        [JSON.stringify(STALLED_TRIP.message)],
-      );
-      const answer = await w.call('GET', '/v1/rounds/F12/detail');
-      expect(answer).toMatchObject({ status: 200 });
-      expect(answer.json).toMatchObject({ breaker: { askId: kind === 'found' ? '^A71' : null } });
-      if (kind !== 'off') expect(keys).toEqual(['loops.held:F12:g1:7']);
-    } finally {
-      await w.host.stop();
-    }
-  }
 });
 
 test('a visit, generation or approved spec that moves during an asynchronous detail read is refused for retry', async () => {

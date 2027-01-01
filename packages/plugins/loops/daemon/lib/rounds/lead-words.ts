@@ -6,6 +6,7 @@
  * `fy round show`.
  */
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
+import { taskStageBuilt } from './stage-command.ts';
 
 /** The longest message to a lead, `<task>: ` included. */
 export const LEAD_MESSAGE_MAX = 300;
@@ -65,12 +66,12 @@ export const placementWords = (placement: Placement | undefined, named = true): 
   return parts.join(' ');
 };
 
-/** "Rounds passed": which commit, whether the task is built, where the work and the pull request are, the merge rule, how many notes wait. */
+/** "Rounds passed": which commit, the lead's own next move, where the work and the pull request are, the merge rule, how many notes wait. */
 export const passWords = (input: {
   readonly task: string;
   readonly sha: string;
-  readonly moved: boolean;
-  readonly reason?: string;
+  /** Why the Board does not count the pass; absent: it does. */
+  readonly refused?: string | undefined;
   readonly pr: string | null;
   readonly prLinks: number;
   readonly notes: number;
@@ -81,12 +82,13 @@ export const passWords = (input: {
   // The Board's refusal is told in its own words first; when the message is tight it is cut shorter, then left out (the lead looks at
   // the Board for it): the pushed and main words and the pull request address are worth more than the reason.
   const headWith = (reasonMax: number): string => {
-    const built = input.moved
-      ? 'The task is built.'
-      : reasonMax === 0
-        ? 'NOT built: move it yourself.'
-        : `NOT built (${clip(input.reason ?? 'the Board said no', reasonMax)}): move it yourself.`;
-    return `Rounds passed for ${input.task} on ${input.sha.slice(0, 8)}. ${built}`;
+    const next =
+      input.refused === undefined
+        ? `Next: ${taskStageBuilt(input.task)}.`
+        : reasonMax === 0
+          ? 'The Board does NOT count it.'
+          : `The Board does NOT count it (${clip(input.refused, reasonMax)}).`;
+    return `Rounds passed for ${input.task} on ${input.sha.slice(0, 8)}. ${next}`;
   };
   const notes =
     input.notes === 0
@@ -140,19 +142,6 @@ export const helpersWords = (task: string, names: readonly string[]): string => 
   return words(shown);
 };
 
-/** "Rounds stopped": why, what happened to the task, and what the lead does next. */
-export const tripWords = (input: {
-  readonly task: string;
-  readonly when: string;
-  readonly text: string;
-  readonly stage: string;
-  readonly moved: boolean;
-  readonly reason?: string;
-}): string => {
-  const head = `Rounds stopped ${input.when}: ${clip(input.text, 80)}.`;
-  if (!input.moved)
-    return `${head} ${input.task} was NOT moved to ${input.stage} (${clip(input.reason ?? 'the Board said no', 50)}): move it yourself. Nobody was asked: tell the owner what you need.`;
-  if (input.stage === 'stalled')
-    return `${head} ${input.task} is now stalled, held for the owner: the owner has one item (More rounds | New spec | Drop it). Do not start rounds until it is answered.`;
-  return `${head} ${input.task} is now ${input.stage}: the task failed on its deadline. Nobody was asked and no item was raised: you decide (tell the owner, or write a new spec).`;
-};
+/** "Rounds stopped": why, that nothing was moved and nobody asked, and where the lead reads the rounds. */
+export const tripWords = (input: { readonly task: string; readonly when: string; readonly text: string }): string =>
+  `Rounds stopped ${input.when}: ${clip(input.text, 80)}. The task stays where it is and nobody was asked: you decide (more rounds, a new plan, or drop it). Read them: ${SHOWN_COMMANDS.roundShow(input.task)}`;

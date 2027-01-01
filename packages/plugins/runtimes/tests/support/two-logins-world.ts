@@ -70,12 +70,15 @@ export class TwoLoginsWorld {
     private readonly used: Map<LoginName, number>,
     /** The logins the maker was asked about, in order. */
     readonly makerAsked: readonly LoginName[],
+    /** While `silent` is true the maker answers no number at all (a refusal), however often it is asked. */
+    private readonly maker: { silent: boolean },
     private readonly ends: readonly (() => Promise<void>)[],
   ) {}
 
   static async start(tool: Tool): Promise<TwoLoginsWorld> {
     const used = new Map<LoginName, number>(LOGINS.map(login => [login, 10]));
     const makerAsked: LoginName[] = [];
+    const makerState = { silent: false };
     const maker = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
@@ -83,6 +86,7 @@ export class TwoLoginsWorld {
         const login = LOGINS.find(each => request.headers.get('authorization') === `Bearer made-up-${each}`);
         if (login === undefined) return new Response('{}', { status: 401 });
         makerAsked.push(login);
+        if (makerState.silent) return new Response('{}', { status: 503 });
         return Response.json({
           five_hour: { utilization: used.get(login) ?? 0, resets_at: new Date(RESET_MS).toISOString() },
           seven_day: { utilization: 10, resets_at: new Date(RESET_MS + 48 * HOUR_MS).toISOString() },
@@ -100,7 +104,7 @@ export class TwoLoginsWorld {
         backgroundDelaySeconds: 0,
         makerAt: `http://127.0.0.1:${String(maker.port)}`,
       });
-      const world = new TwoLoginsWorld(over, tool, model, used, makerAsked, [
+      const world = new TwoLoginsWorld(over, tool, model, used, makerAsked, makerState, [
         async () => await over.daemon.stop(),
         ...ends,
       ]);
@@ -134,6 +138,11 @@ export class TwoLoginsWorld {
     this.used.set(login, percent);
     for await (const stamp of new Bun.Glob('**/usage-stamp').scan({ cwd: this.daemon.home, absolute: true, dot: true }))
       await writeFile(stamp, '0');
+  }
+
+  /** From now on the maker answers no number (true), or answers as it did (false). */
+  makerSilent(silent: boolean): void {
+    this.maker.silent = silent;
   }
 
   async ok(method: string, route: string, body?: unknown, requestId?: string): Promise<any> {

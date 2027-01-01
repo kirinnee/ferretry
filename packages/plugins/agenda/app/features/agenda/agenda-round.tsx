@@ -87,7 +87,6 @@ export function AgendaRoundForm({
   daemon,
   disabled,
   sending,
-  wordsStay,
   taken,
   onSend,
   byArrow,
@@ -99,7 +98,6 @@ export function AgendaRoundForm({
   readonly daemon: string;
   readonly disabled: boolean;
   readonly sending: boolean;
-  readonly wordsStay: boolean;
   /** The answer was accepted: the kept picks are let go. */
   readonly taken: boolean;
   readonly onSend: (reply: FormReply) => void;
@@ -125,7 +123,6 @@ export function AgendaRoundForm({
       owner={owner}
       sending={sending}
       taken={taken}
-      wordsStay={wordsStay}
     />
   );
 }

@@ -6,6 +6,7 @@
  * the daemon's own sentence and the button stays.
  */
 
+import { plainWords } from '@ferretry/std';
 import { Check } from 'lucide-react';
 import { useState } from 'react';
 import type { BoardResult } from '../../../contract/index.ts';
@@ -64,7 +65,7 @@ export function TriageSection({ view }: { readonly view: TriageView }) {
                 >
                   {assumption.status === 'settled' ? 'settled' : assumption.blocking ? 'blocking' : 'open'}
                 </span>
-                <span>{assumption.text}</span>
+                <span>{plainWords(assumption.text)}</span>
               </li>
             ))}
           </ul>
@@ -86,13 +87,10 @@ export function ApproveSpec({
   onApprove,
   note,
   waits,
-  unread = false,
 }: {
   readonly version: number;
   /** The text the yes is for does not stand on the page whole, or not yet: the button is there and takes no press. Asked of every host. */
   readonly waits: boolean;
-  /** The end of the text was not in sight yet: the button says so and takes no press. */
-  readonly unread?: boolean;
   /** Words beside the button: what the yes starts (the money sentence of a make task). */
   readonly note?: string;
   readonly onApprove: (version: number) => Promise<BoardResult<unknown, BoardWriteError>>;
@@ -118,19 +116,13 @@ export function ApproveSpec({
       <button
         className="kt-btn"
         data-variant="primary"
-        disabled={state.pending || waits || unread}
+        disabled={state.pending || waits}
         onClick={press}
         style={state.pending ? { minWidth: width } : undefined}
         type="button"
       >
-        {unread ? null : <Check aria-hidden="true" size={12} />}{' '}
-        {state.pending
-          ? still
-            ? STILL_SAVING
-            : 'Saving…'
-          : unread
-            ? 'Read to the end first'
-            : `Approve version ${String(version)}`}
+        <Check aria-hidden="true" size={12} />{' '}
+        {state.pending ? (still ? STILL_SAVING : 'Saving…') : `Approve version ${String(version)}`}
       </button>
       {note === undefined ? null : <p className="fy-work-approve__note">{note}</p>}
       {state.refusal === null ? null : (

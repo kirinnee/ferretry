@@ -59,4 +59,11 @@ describe('moveFerret', () => {
     await moveFerret(client, 'f-1', { agent: 'claude-b', allowContextDowngrade: true }, 'r');
     expect(calls[0]?.body).toEqual({ agent: 'claude-b', allowContextDowngrade: true, forceInflight: false });
   });
+
+  it('sends the flag only when the person pressed Move now', async () => {
+    const calls: Call[] = [];
+    const client = scripted({ 'POST /v1/ferrets/:ferretId/move': summaryOf() }, calls);
+    await moveFerret(client, 'f-1', { agent: 'claude-b', allowContextDowngrade: false, forceInflight: true }, 'r');
+    expect(calls[0]?.body).toEqual({ agent: 'claude-b', allowContextDowngrade: false, forceInflight: true });
+  });
 });

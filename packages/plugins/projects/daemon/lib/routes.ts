@@ -18,7 +18,7 @@ import {
 } from '../../contract/index.ts';
 import { isHomeOrAbove } from '../features/folders/fence.ts';
 import type { ProjectJobs } from '../features/jobs/index.ts';
-import { actorOf, auditText } from './audit.ts';
+import { actorOf, auditText, byFerret } from './audit.ts';
 import { parseBody } from './body.ts';
 import type { ProjectFolders } from './ports.ts';
 import type { ProjectRegistry } from './registry.ts';
@@ -185,9 +185,14 @@ async function auditProject(
 ): Promise<void> {
   const record = deps.record();
   if (record === undefined) return;
-  await record({ event, actor: actorOf(call), subject: auditText(id), outcome: 'succeeded' }).catch(error =>
-    deps.log.error('a project changed and its audit line could not be written', { error }),
-  );
+  const detail = byFerret(call);
+  await record({
+    event,
+    actor: actorOf(call),
+    subject: auditText(id),
+    outcome: 'succeeded',
+    ...(detail === undefined ? {} : { detail }),
+  }).catch(error => deps.log.error('a project changed and its audit line could not be written', { error }));
 }
 
 /**

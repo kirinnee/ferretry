@@ -34,8 +34,6 @@ import {
   type TaskResponse,
   WorkMoveResponseSchema,
   type WorkBlock,
-  type WorkHoldChoice,
-  type WorkHoldRequest,
   type WorkMoveResponse,
   type WorkStageRequest,
   type WorkTriageRequest,
@@ -86,7 +84,7 @@ import {
   heldAboveSentence,
   isTinyReady,
   tinyPromotion,
-  waitsSentence,
+  partsSentence,
 } from './triage-first.ts';
 import { lessThanTheWish, recordOf } from './triage-given.ts';
 import { withAnswer } from './answer-rules.ts';
@@ -182,13 +180,6 @@ export const withBeside = async (
   ...task,
   beside: await ports.beside?.(task).catch(() => undefined),
 });
-/** What each choice on a stop the rounds made is called in the task's history. */
-const HOLD_LABELS: Readonly<Record<WorkHoldChoice, string>> = {
-  'more-rounds': 'more rounds',
-  'new-spec': 'new spec',
-  drop: 'drop',
-};
-
 const refusal = (failed: WorkRefusal): BoardError => new BoardError(failed.code, failed.message);
 
 /** What a write stores in its request's row, in the same transaction as the mutation: the response the caller was given. */
@@ -236,7 +227,7 @@ const quickly = (task: Task, part: PartOf | undefined): Task =>
           },
         };
 
-const NO_DESIGN_YES = 'the owner’s yes to its design';
+const NO_DESIGN_YES = 'a yes to its design';
 const STILL_RUNS = 'the end of what still runs on it';
 
 /** Runs a check that refuses: for a lead what is missing is said (`what`) and refuses nothing, also when it cannot be read just now. */
@@ -255,8 +246,8 @@ export class WorkService {
   constructor(
     private readonly ports: WorkPorts,
     private readonly host: WorkHost,
-    /** Told when a task a helper holds under his ask could not start after the triage (it waits on another task): to its holder, with why. */
-    private readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>,
+    /** Told of a task a ferret holds that may begin now, because the owner moved the task above it: to its lead. */
+    private readonly partFree?: (task: Task) => Promise<void>,
     /** Asked before a move is written, once the caller may make it, so what the review gate says is true. A throw refuses it; an answer: the owner said to begin without a plan, and what is left to do once that is written. */
     private readonly beforeMove?: (
       id: TaskId,
@@ -497,9 +488,11 @@ export class WorkService {
     if (replayed || done === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
     await this.host.afterWrite(caller, done.task, [done.task.projectId]);
     for (const made of done.born) await this.host.afterWrite({ kind: 'daemon' }, made, [made.projectId]);
-    // Whatever the size, the tasks a helper holds under it were waiting for this triage: they are its parts, and start now.
-    await this.startHeldUnder(done.task);
-    return done.response;
+    // Whatever the size, the tasks a ferret holds under it were waiting for this triage: they are its parts, and may begin now.
+    const parts = await this.sayParts(done.task, caller);
+    return parts === undefined
+      ? done.response
+      : { ...done.response, next: [done.response.next, parts].filter(Boolean).join(' ') };
   }
 
   /** The move to its spec that a triage makes by itself ({@link planPromotion}), unless a design has to be agreed before. */
@@ -875,7 +868,7 @@ export class WorkService {
           else {
             // What the task waits on is read on the task this write holds, so a dependency added a moment ago still counts.
             const waiting = await waitingOn(held, this.ports);
-            const strict = stagedWork(held, request, now, waiting, await this.holdsOn(held), caller.kind === 'owner');
+            const strict = stagedWork(held, request, now, waiting, await this.holdsOn(held));
             if (!strict.ok) throw refusal(strict.error);
             decided = strict.value;
           }
@@ -932,14 +925,17 @@ export class WorkService {
     await onHisWord?.(next.task);
     await this.host.afterWrite(caller, next.task, [next.task.projectId]);
     if (undone !== undefined) await this.tellWaiting(next.task, request.reason);
-    // What waited in Triage under it begins with it.
-    if (next.task.work.stage === 'work' && standsAt(standing) !== 'work') await this.startHeldUnder(next.task);
+    // What waited in Triage under it may begin now.
+    const parts =
+      next.task.work.stage === 'work' && standsAt(standing) !== 'work'
+        ? await this.sayParts(next.task, caller)
+        : undefined;
     // The drop took its questions back. Here a ferret takes its own drop back (`stage-correction.ts`); a person brings a task back with the Board's own action.
     const back = standing.dropped !== null && next.task.dropped === null;
     const design = back ? await this.plans?.back?.(id, caller) : undefined;
     const asked = ferret && next.task.work.stage === 'spec' ? await this.plans?.arrived(id, caller) : undefined;
-    if (asked === undefined && design === undefined) return next.response;
-    return { ...next.response, next: [next.response.next, design, asked].filter(Boolean).join(' ') };
+    if (asked === undefined && design === undefined && parts === undefined) return next.response;
+    return { ...next.response, next: [next.response.next, design, asked, parts].filter(Boolean).join(' ') };
   }
 
   /**
@@ -985,122 +981,6 @@ export class WorkService {
         `the tasks that waited on ${formatTaskRef(task)} do not say that it went back: ${String(error)}`,
       );
     }
-  }
-
-  /**
-   * `POST /v1/board/tasks/:taskId/hold`: the owner's disposition of a stop the rounds made (`work.ownerHold`).
-   *
-   * ONE guarded write: it acts only while the task is `stalled` OR `parked` (a lead may park a held task: the hold is kept by design) and its
-   * hold is the one the owner SAW (`request.ask`): ONE rule for a park by the lead and by the owner. Any other
-   * state (a second device pressed first, a newer stop replaced it, the task has no hold or failed on its deadline) is refused
-   * as already answered and writes nothing. The hold is cleared in the same write as the move:
-   * - `more-rounds`: back to `work` through the SAME admission a person's `/stage` to work has; a refusal (open waits…) keeps the hold.
-   * - `new-spec`: parked with no hold, his words in the history; the lead's `supersede` then works. A task already parked STAYS
-   *   parked (no stage move exists from parked to parked): the event is written by hand in the same write.
-   * - `drop`: dropped with no hold.
-   * It is the owner's alone: a ferret never reaches it (the manifest says `person`, and this refuses again).
-   */
-  async hold(id: TaskId, request: WorkHoldRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse> {
-    if (caller.kind !== 'owner')
-      throw new BoardError(
-        'forbidden',
-        'the owner alone answers a stop the rounds made: it is not a ferret’s to answer',
-      );
-    let replayed = false;
-    const stamp =
-      requestId === undefined
-        ? undefined
-        : writeStamp(caller, requestId, { id, hold: request }, () => (replayed = true));
-    const seen = await this.answerOf(stamp);
-    if (seen !== undefined) return this.repeated(seen.answer);
-    const checked = await this.orTwin(stamp, async () => {
-      await this.requireMayMove(caller, await this.requireTask(id));
-    });
-    if ('twin' in checked) return checked.twin;
-    let queued = false;
-    // archived: refuse (default) — an answer on an archived board is turned away, inside this write.
-    const write = (inSection: boolean) =>
-      this.host.write(
-        id,
-        async current => {
-          const held = this.requireCard(current, id);
-          await this.requireMayMove(caller, held);
-          const hold = held.work.ownerHold;
-          // The check and the write are one step: the stop he saw must still be the task's current one.
-          if (
-            (held.work.stage !== 'stalled' && held.work.stage !== 'parked') ||
-            hold === undefined ||
-            hold.ask !== request.ask
-          )
-            throw new BoardError(
-              'version-conflict',
-              `&${held.id} was already answered: that stop is no longer the current one (nothing was written)`,
-            );
-          const now = this.ports.clock.now();
-          const actor = await this.ports.actorOf(caller);
-          const label = HOLD_LABELS[request.choice];
-          const reason = request.words === undefined ? label : `${label}: ${request.words}`;
-          let written: Task;
-          if (request.choice === 'drop') {
-            const { ownerHold: _lifted, proof: _ended, ...rest } = held.work;
-            const work: WorkBlock = { ...rest, stage: 'dropped' };
-            written = withEvent(
-              {
-                ...held,
-                work,
-                laneId: workLaneOfTask({ work, assignee: held.assignee }),
-                dropped: { reason, at: now },
-              },
-              { type: 'dropped', reason },
-              { now, actor },
-            );
-          } else if (request.choice === 'new-spec' && held.work.stage === 'parked') {
-            // Already parked: a parked-to-parked stage is refused 'already at', so the disposition is written by hand, hold cleared.
-            const { ownerHold: _cleared, ...work } = held.work;
-            const lane = workLaneOfTask({ work, assignee: held.assignee });
-            written = withEvent(
-              { ...held, work, laneId: lane },
-              { type: 'staged', from: 'parked', to: 'parked', reason, lane },
-              { now, actor },
-            );
-          } else {
-            const waiting = await waitingOn(held, this.ports);
-            const decided = stagedWork(
-              // The rounds stopped it at work: that is where more rounds go on, also when a ferret put it further back meanwhile.
-              { ...held, work: { ...held.work, resumeTo: 'work' } },
-              { stage: request.choice === 'more-rounds' ? 'work' : 'parked', reason },
-              now,
-              waiting,
-              await this.holdsOn(held),
-              true,
-            );
-            if (!decided.ok) throw refusal(decided.error);
-            const { from, to } = decided.value;
-            // A park keeps a hold (parking is no disposition); his choice IS one, so it goes in this write.
-            const { ownerHold: _cleared, ...work } = decided.value.work;
-            const lane = workLaneOfTask({ work, assignee: held.assignee });
-            written = withEvent(
-              { ...held, work, laneId: lane },
-              { type: 'staged', from, to, reason, lane },
-              { now, actor },
-            );
-          }
-          const stored = this.ports.valid(written);
-          queued = queueMoved(held, stored);
-          const response = await this.responseOf(stored, [], { made: [] });
-          return { task: stored, result: { task: stored, response }, answer: { response } };
-        },
-        stamp,
-        undefined,
-        inSection,
-      );
-    // Back to work needs every wait cleared: the same section and settling as `move`'s admission.
-    const admitting = request.choice === 'more-rounds';
-    const next = await admitted(this.ports, this.host, admitting, write);
-    if (admitting && queued && !replayed) await this.host.settleAfterWrite();
-    if (replayed || next === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
-    await this.host.afterWrite(caller, next.task, [next.task.projectId]);
-    return next.response;
   }
 
   /**
@@ -1184,24 +1064,18 @@ export class WorkService {
   }
 
   /**
-   * A task was just triaged: the tasks a helper already holds under it, which stayed in Triage while it was untriaged (also from before the update),
-   * are its parts and start now. Best effort: the triage is already written.
+   * The tasks a ferret holds under `top` that stayed in Triage for it and may begin now. The Board begins none of them: the lead that gave the command reads
+   * them in its answer, and after a press of the owner's the lead of each hears it. One that still waits on another task is named when that wait is over.
    */
-  private async startHeldUnder(top: Task): Promise<void> {
-    for (const child of await this.treeUnder(top)) {
-      if (child.assignee === null || (!isUntriaged(child) && !isTinyReady(child))) continue;
-      const start = isUntriaged(child)
-        ? this.quickStart(child.id, { kind: 'daemon' })
-        : this.moveOnce(
-            child.id,
-            { stage: 'work', reason: 'the task above it is at work' },
-            { kind: 'ferret', ferret: child.assignee },
-          );
-      await start.catch(async (error: unknown) => {
-        const why = error instanceof BoardError ? error.message : 'it could not be started';
-        await this.startRefused?.(child, child.assignee ?? '', waitsSentence(child, why)).catch(() => undefined);
-      });
-    }
+  private async sayParts(top: Task, caller: BoardCaller): Promise<string | undefined> {
+    const free: Task[] = [];
+    for (const child of await this.treeUnder(top))
+      if (child.assignee !== null && (isUntriaged(child) || isTinyReady(child)))
+        if ((await waitingOn(child, this.ports)).length === 0) free.push(child);
+    if (free.length === 0) return undefined;
+    if (caller.kind === 'ferret') return partsSentence(free);
+    for (const child of free) await this.partFree?.(child);
+    return undefined;
   }
 
   /** The record as the stage rules judge it. */

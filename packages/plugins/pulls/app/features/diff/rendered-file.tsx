@@ -66,11 +66,11 @@ export function RenderedPicture({
 export function RenderedFile({
   file,
   contentOf,
-  split,
+  mode,
 }: {
   readonly file: PullFile;
   readonly contentOf: ContentOf;
-  readonly split: boolean;
+  readonly mode: 'unified' | undefined;
 }) {
   const box = useRef<HTMLDivElement | null>(null);
   const width = useElementWidth(box);
@@ -81,7 +81,7 @@ export function RenderedFile({
   const notice = wording(before) ?? wording(after);
   const waiting = before.status === 'loading' || after.status === 'loading';
   return (
-    <div data-rendered-file={file.path} ref={box}>
+    <div className="min-w-0" data-rendered-file={file.path} ref={box}>
       {!near ? (
         <div className="min-h-48" />
       ) : waiting ? (
@@ -91,7 +91,7 @@ export function RenderedFile({
           {notice}
         </p>
       ) : (
-        <RenderedDiff newText={textOf(after)} oldText={textOf(before)} width={split ? width : 0} />
+        <RenderedDiff newText={textOf(after)} mode={mode} oldText={textOf(before)} width={width} />
       )}
     </div>
   );

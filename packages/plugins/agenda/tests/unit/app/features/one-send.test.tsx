@@ -237,9 +237,7 @@ describe('one question with options is answered by the press', () => {
     expect(root.querySelector('[data-one-question]')?.textContent).toBe('Which bed?');
     expect(root.querySelectorAll('[data-agenda-form], [data-form-send], input')).toHaveLength(0);
     expect(box.props.fields).toBeUndefined();
-    expect(root.querySelector('[data-ask-words-go]')).toBeNull();
     await type('The left half.');
-    expect(root.querySelector('[data-ask-words-go]')?.textContent).toBe('Your words go with your answer.');
     await click(root, '[data-answer="pick-1"]');
     expect(posts().map(each => each.body)).toEqual([
       { etag: 'etag-1', reply: { type: 'form', values: { region: 'South' }, text: 'The left half.' } },
@@ -265,16 +263,13 @@ describe('one question with options is answered by the press', () => {
   });
 
   it('several answers wait for the message box, whose grey line counts them', async () => {
-    const { root, box, type } = await open(formRound());
+    const { root, box } = await open(formRound());
     expect(box.props.says).toBeUndefined();
     await pick(root, 'South');
     expect(box.props.says).toBe('Sends your answer');
     await typeInto(field(root, 'note'), 'Yes.');
     await typeInto(field(root, 'seed'), 'Oats.');
     expect(box.props.says).toBe('Sends your 3 answers');
-    // No press answers here, so nothing is said of one.
-    await type('Before May.');
-    expect(root.querySelector('[data-ask-words-go]')).toBeNull();
   });
 });
 

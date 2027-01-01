@@ -12,7 +12,8 @@
  *   * WHAT THE FERRET WAS ASKED (when the text carries it): the question, small, and its choices as short plain lines, the pressed one
  *     marked IN WORDS ("Picked") as well as by weight; no choice is drawn as a button. Over 6 choices, or long ones, the card holds the
  *     pressed one (nothing pressed: the first ones) and says "and 5 more"; one press on that line, by keyboard too, shows all;
- *   * for words about an item that only a press can allow, one small line says that nothing was answered.
+ *   * for words about an item that only a press can allow, one small line says that nothing was answered;
+ *   * for words written while several items waited, the titles of all of them: what each asked is in the sent text.
  *
  * NOTHING IS HIDDEN. The text the ferret received is one press away: a press on the card opens it with its copy key, and the same
  * control stays in the page for the keyboard and a screen reader ("Show sent text"); the card is a reading of it, never a replacement.
@@ -154,6 +155,7 @@ function ReplyPart({ part, titleOf }: { readonly part: PartWithPress; readonly t
     (part.asked ?? []).some(asked =>
       asked.choices.some(choice => choice.picked === true && choice.label === part.choice),
     );
+  const several = part.items.length > 1;
   return (
     <section className="fy-agenda-msg-part" data-agenda-kind={part.kind}>
       {/* THE ONE ROW: what, the title, the number. The chat's time and ticks end it (chat.css). */}
@@ -180,11 +182,11 @@ function ReplyPart({ part, titleOf }: { readonly part: PartWithPress; readonly t
       </div>
       {part.unlabelled === undefined ? null : <p className="fy-agenda-msg-note">Picked {part.unlabelled}</p>}
       {part.words === '' ? null : <p className="fy-agenda-msg-text">{part.words}</p>}
-      {(part.asked ?? []).map((asked, at) => (
+      {(several ? [] : (part.asked ?? [])).map((asked, at) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: the questions are a fixed reading of one text, in its order
         <AskedBlock asked={asked} key={at} />
       ))}
-      {part.nothingAnswered === true ? (
+      {part.nothingAnswered === true && !several ? (
         <p className="fy-agenda-msg-nothing">
           {part.needsPress === true
             ? 'Nothing was answered: only a press on the item counts.'
