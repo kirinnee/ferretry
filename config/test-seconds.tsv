@@ -7707,6 +7707,7 @@ int	0.3	packages/plugins/remotes/tests/integration/channels.test.ts
 int	22.0	packages/plugins/remotes/tests/integration/command-ends.test.ts
 int	20.0	packages/plugins/remotes/tests/integration/commands.test.ts
 int	0.2	packages/plugins/remotes/tests/integration/count-plumbing.test.ts
+int	6.0	packages/plugins/remotes/tests/integration/kept-line.test.ts
 int	0.3	packages/plugins/remotes/tests/integration/link-session.test.ts
 int	0.0	packages/plugins/remotes/tests/integration/main-process-emulator.test.ts
 int	2.1	packages/plugins/remotes/tests/integration/main-process.test.ts

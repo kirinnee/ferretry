@@ -2044,7 +2044,8 @@ Ferrets and Find filters keep, never a total taken before they applied.
 - **`GET /v1/agenda/open`** answers every session's open AND parked
   (snoozed, replied) items on the machine: `{ sessions: [{ sessionId, items }], next? }`, in session-id order, paged
   with `?after=<next>&limit=` (default 200 items, at most 500; a conversation is never split across pages and one with
-  nothing on its board is left out). It is read from the boards the agenda service already holds — no new store.
+  nothing on its board is left out). A group holds at most 20 items, so a conversation with more comes as several groups with the same
+  `sessionId`, one behind the other: a reader joins them, and none of its items is left out without a word. It is read from the boards the agenda service already holds — no new store.
 - **Who may read it**: the same grants as one conversation's board (`operator`, no capability, gated by who asks —
   [grants.md](grants.md)) with one narrowing: `caller: 'person'`. A board read names one session; this names every
   session and item on the machine, which a ferret has no use for, so a ferret credential gets 403. `noStore`, as a board is.

@@ -6,8 +6,8 @@
  *  - Durian's own `check` (the format's rules: an unclosed fence, a chart with no series, a part past its caps), read
  *    with the options a chat message is read with — no front matter, because a message that starts with `---` is
  *    Markdown the reader sees — so a message is checked as it will be drawn.
- *  - the fences only the app decides: an `interactive` part, read by the app's own rule, and the words that are never drawn
- *    (`mermaid`, `fy-render`, a `codewalk`), each with what to write in its place.
+ *  - the fences only the app decides: an `interactive` part, read by the app's own rule, a `codewalk` with words it would not show, and the words that are never drawn
+ *    (`mermaid`, `fy-render`), each with what to write in its place.
  *
  * A path that ends in `.dh.md` (Durian Markdown's own ending) is a FILE, and one with no part should be a plain `.md`. Every other path is a message.
  *
@@ -24,6 +24,7 @@ import {
   UNTRUSTED_LIMITS,
 } from 'durian-markdown';
 import { citedReferencesFence, REFERENCE_LIST_LIMITS } from '../../contract/cited-references.ts';
+import { unshownInWalk } from '../../contract/code-walk-words.ts';
 import { plainFences, writtenText } from '../../contract/durian-fences.ts';
 import { heavyOf, heavyWords } from '../../contract/heavy-drawings.ts';
 import { ownFences, readInteractive } from '../../contract/interactive.ts';
@@ -67,10 +68,7 @@ const overCap = (as: Checked): Finding => ({
 const MAX_DIAGNOSTIC_CHARACTERS = 200;
 
 /** C0 and C1 controls, DEL, zero-width and bidi marks, line and paragraph separators and the byte order mark. */
-const UNSAFE_CHARACTER = new RegExp(
-  '[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\ufeff]',
-  'gu',
-);
+const UNSAFE_CHARACTER = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
 
 /**
  * Text that came from the message (or from a path on the command line), made safe to print: every character that could
@@ -87,11 +85,10 @@ export function diagnosticText(text: string): string {
 
 /**
  * The fence words the app draws as the code they are, and what to write in their place. The guide teaches none of them; an agent that writes one
- * anyway is told here. `codewalk` is a part of Durian's (`app/hypermedia/held-fences.tsx`: its notes are set as HTML), the others are none.
+ * anyway is told here.
  * `tests/unit/cli/render-check.test.ts` pins the words to what the app draws.
  */
 const CODE_FENCES: ReadonlyMap<string, string> = new Map([
-  ['codewalk', 'show the code in a plain fence with the notes in prose'],
   ['mermaid', 'write a `graph`, `sequence`, `state`, `class`, `er` or `gantt` fence'],
   ['fy-render', 'write a `chart`, a picture by its own line, or an `interactive` fence for a script of yours'],
 ]);
@@ -165,6 +162,14 @@ function scanFences(text: string): FenceScan {
       const read = readInteractive(lines.slice(index + 1, end).join('\n'));
       if (!read.ok)
         found.push({ line: index + 1, level: 'error', message: `${read.reason}; it is shown as plain code` });
+    } else if (first === 'codewalk' && end < lines.length) {
+      const unshown = unshownInWalk(info.slice(first.length), lines.slice(index + 1, end));
+      if (unshown !== undefined)
+        found.push({
+          line: index + 1 + unshown.at,
+          level: 'error',
+          message: `codewalk: ${unshown.why}; it is shown as plain code`,
+        });
     }
     index = end;
   }
@@ -174,9 +179,10 @@ function scanFences(text: string): FenceScan {
 /**
  * What Durian says about what the app reads itself: marks drawn as the words they are (`app/hypermedia/with-references.ts`: a formula, a
  * spark line, a `[[type:name]]`, and a citation of a text with no list; "$5 and $10" is not a problem of a chat message). And a references list is its own text for another agent, so the size
- * Durian allows a part's text (400 tokens, some fifteen sources) is not asked of it.
+ * Durian allows a part's text (400 tokens, some fifteen sources) is not asked of it. The words of a code walk nobody would see are named by our own rule (`contract/code-walk-words.ts`), which knows more of them.
  */
-const UNDRAWN_MARK = /^(?:math|spark): |^\[\[|^\[LLM text present\] references |^diff: this diff block has no "@@/u;
+const UNDRAWN_MARK =
+  /^(?:math|spark): |^\[\[|^\[LLM text present\] references |^diff: this diff block has no "@@|^\[part data\] codewalk: before the first @step /u;
 const CITATION = /^references: /u;
 
 /**

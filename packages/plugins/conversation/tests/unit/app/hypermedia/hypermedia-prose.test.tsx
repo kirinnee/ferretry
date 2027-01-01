@@ -398,9 +398,13 @@ describe('author text for an LLM stays visible (decision C7)', () => {
     await unmount();
   });
 
-  it('keeps the alternate text of a part we do not draw (a disclosure beside it, never dropped)', async () => {
+  it('keeps the alternate text of a part (a disclosure beside it, never dropped)', async () => {
     const { container, unmount } = await draw(
-      [fence('codewalk', '- file: src/api.ts', '  note: the entry'), '', llm('Walks the entry point.')].join('\n'),
+      [
+        fence('codewalk', '@file a.ts', 'let a = 1;', '@step a.ts#L1', 'The entry.'),
+        '',
+        llm('Walks the entry point.'),
+      ].join('\n'),
     );
     expect(container.textContent).toContain('Walks the entry point.');
     expect(disclosures(container).length).toBe(1);

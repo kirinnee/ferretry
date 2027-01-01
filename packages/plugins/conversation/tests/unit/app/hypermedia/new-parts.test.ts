@@ -156,9 +156,9 @@ describe('what Durian reads is drawn', () => {
       readFileSync(join(import.meta.dir, '../../../../../../std/src/durian-parts.ts'), 'utf8'),
       'run `bun packages/plugins/conversation/tests/support/durian-parts/generate.ts`',
     ).toBe(durianPartsModule());
-    // Boxes, whom a text is for, a list of sources nobody may have cited, and the one that reads files of a repository.
+    // Boxes, whom a text is for, and a list of sources nobody may have cited.
     expect(PART_NAMES.filter(name => !opensDrawnFence(name))).toEqual([
-      ...['codewalk', 'tabs', 'accordion', 'columns', 'human', 'llm', 'references'],
+      ...['tabs', 'accordion', 'columns', 'human', 'llm', 'references'],
     ]);
   });
 

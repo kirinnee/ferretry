@@ -3,6 +3,7 @@ import type { HostedRelayFallback } from '@ferretry/plugin-connections/discovery
 import { type ByteLink, type CommandsOffer, LaneMux, type RemoteCapability } from '../contract/index.ts';
 import type { Advertisement } from './advertise.ts';
 import { deviceKeyHandle } from './device-key.ts';
+import { keptAlive } from './keep-alive.ts';
 import { identityPath, KeyFileError, loadIdentity } from './key-file.ts';
 import { openLink, refusedForCommands, type RunningLink } from './link.ts';
 import { linkPipe } from './pipe.ts';
@@ -79,12 +80,15 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
         key: await handleFor(identity.privateKey),
       },
       rotation: new FileKeyRotation(config.directory, handleFor),
-      dial: directDial({
-        address: relay.relayUrl,
-        daemonId: identity.daemonId,
-        openSocket: config.openSocket,
-        after: config.after,
-      }),
+      dial: keptAlive(
+        directDial({
+          address: relay.relayUrl,
+          daemonId: identity.daemonId,
+          openSocket: config.openSocket,
+          after: config.after,
+        }),
+        { after: config.timer, now: config.now },
+      ),
     });
     // The link going away for any reason: from here a lane closing is the link's end, not a fault of the lane.
     let over = false;

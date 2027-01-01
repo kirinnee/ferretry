@@ -169,6 +169,9 @@ machine may be registered without a key here, and to remove it in the app.
 - **Every dial starts from the file.** It reads the key (and refuses an exposed one, as above), reads the relay's advertisement
   again (it may have moved while this machine was off), opens the app's own stream session
   (`SessionTransport`, through `/app/pair-client`) to `GET /v1/remotes/link`, says hello and waits for the welcome (15 s).
+- **The line is kept alive from its first word.** The rendezvous ends a socket it had no ping of for 45 s, and no output counts there: so
+  the worker pings every 15 s. Without one word in for 40 s after a ping it ends the line itself and dials again; after a sleep it asks
+  once more first.
 - **A drop dials again**, after a drop of the link, a restart of the daemon or the rendezvous (`4404`), no network, or a reboot (the
   service below starts it again). The wait is `min(60 s, 1 s · 2ⁿ)` with jitter in its upper half, so many workers that lost one
   rendezvous together do not come back in the same second. A link that stayed up **30 s** starts the schedule over; one that came
