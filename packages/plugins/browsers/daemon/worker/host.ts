@@ -22,7 +22,7 @@ import { chromiumEngine } from './engine.ts';
  * - The proxy's sign-in relay runs HERE, in this process's memory: Chrome only ever sees `127.0.0.1:<relay>`, and the credentials
  *   are never written to a file, an argument or an environment.
  * - The browser worker (this same program, as a child) drives that Chrome, and its lines pass through untouched.
- * - When the daemon goes away or the worker ends, Chrome is reaped (SIGTERM, then SIGKILL, confirmed) before the profile is freed.
+ * - When the daemon goes away or the worker ends, Chrome is reaped (SIGINT, then SIGKILL, confirmed) before the profile is freed.
  *
  * Every refusal is ONE sentence as a `fatal` record, the shape the daemon's worker client already reads.
  */
@@ -33,7 +33,7 @@ export interface HostChild {
   write(text: string): void;
   /** Settles when the child has ended AND, for one that leads a process group, when no process of that group is left. */
   readonly exited: Promise<number | null>;
-  kill(signal: 'SIGTERM' | 'SIGKILL'): void;
+  kill(signal: 'SIGINT' | 'SIGTERM' | 'SIGKILL'): void;
 }
 
 export interface HostPorts {
@@ -93,10 +93,14 @@ const fatal = (ports: HostPorts, error: string): undefined => {
   return undefined;
 };
 
-async function reaped(child: HostChild, ports: HostPorts): Promise<boolean> {
+/**
+ * Ends `child` for sure: the `first` signal, then SIGKILL after a bounded wait. Chrome gets SIGINT, its orderly shutdown: SIGTERM ends it without
+ * writing what is younger than its last write, a sign-in of the last half minute among it (as in launcher.ts). The program that drives it gets SIGTERM.
+ */
+async function reaped(child: HostChild, ports: HostPorts, first: 'SIGINT' | 'SIGTERM'): Promise<boolean> {
   const gone = async (ms: number): Promise<boolean> =>
     await Promise.race([child.exited.then(() => true), ports.sleep(ms).then(() => false)]);
-  child.kill('SIGTERM');
+  child.kill(first);
   if (await gone(REAP_MS)) return true;
   child.kill('SIGKILL');
   return await gone(REAP_MS);
@@ -150,7 +154,7 @@ export async function startHost(
     abort.removeEventListener('abort', retire);
     await relay?.close().catch(() => undefined);
     // The profile is freed only once Chrome is CONFIRMED gone: a second Chrome over a live profile corrupts it.
-    if (chrome !== undefined && !(await reaped(chrome, ports))) await chrome.exited;
+    if (chrome !== undefined && !(await reaped(chrome, ports, 'SIGINT'))) await chrome.exited;
     await leased.release();
   };
   const stopped = (): void => {
@@ -213,7 +217,7 @@ export async function startHost(
     })().catch(() => undefined);
     // Either one ending is the end of the browser: the worker without Chrome drives nothing, Chrome without it is unreachable.
     const ended = Promise.race([worker.exited, chrome.exited]).then(async code => {
-      if (!(await reaped(worker, ports))) await worker.exited;
+      if (!(await reaped(worker, ports, 'SIGTERM'))) await worker.exited;
       await release();
       return code ?? 1;
     });

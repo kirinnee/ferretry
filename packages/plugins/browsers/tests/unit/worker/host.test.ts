@@ -170,12 +170,17 @@ describe('the browser host on a worker machine', () => {
     expect(w.workers).toEqual([]);
   });
 
-  test('the worker ending reaps Chrome with SIGTERM and frees the profile only after; a Chrome that ignores it is killed', async () => {
+  test('the worker ending reaps Chrome with SIGINT and frees the profile only after; a Chrome that ignores it is killed two seconds later', async () => {
     const w = world({ chromeIgnoresTerm: true });
     const host = await startHost(w.ports, go());
+    const asked = w.ports.now();
     w.workers[0]?.child.exit(3);
     expect(await host?.ended).toBe(3);
-    expect(w.chrome.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(w.chrome.signals).toEqual(['SIGINT', 'SIGKILL']);
+    // The wait for the worker, the wait for Chrome's own end, and the one after the hard signal: the rig's clock moves by whole waits.
+    expect(w.ports.now() - asked).toBeLessThanOrEqual(6_000);
+    // The program that drives Chrome is stopped as before: its own stop is built on SIGTERM.
+    expect(w.workers[0]?.child.signals).toEqual(['SIGTERM']);
     expect(w.released).toEqual(['/state/browsers/work']);
   });
 
@@ -198,7 +203,7 @@ describe('the browser host on a worker machine', () => {
     });
     for (let turn = 0; turn < 20; turn++) await Promise.resolve();
     expect(ended).toBe(false);
-    expect(stubborn.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(stubborn.signals).toEqual(['SIGINT', 'SIGKILL']);
     expect(w.released).toEqual([]);
     stubborn.exit(0);
     await host?.ended;
@@ -232,7 +237,7 @@ describe('the browser host on a worker machine', () => {
     };
     expect(await startHost(w.ports, go(), stop.signal)).toBeUndefined();
     expect(polls).toBeLessThan(10);
-    expect(order).toEqual(['chrome SIGTERM', 'released']);
+    expect(order).toEqual(['chrome SIGINT', 'released']);
     expect(w.workers).toEqual([]);
     expect(w.said[0]).toMatchObject({ type: 'fatal', error: expect.stringContaining('stopped') });
   });
@@ -262,7 +267,7 @@ describe('the browser host on a worker machine', () => {
         }),
     };
     expect(await startHost(w.ports, go(), stop.signal)).toBeUndefined();
-    expect(order).toEqual(['probing', 'chrome SIGTERM', 'released']);
+    expect(order).toEqual(['probing', 'chrome SIGINT', 'released']);
     expect(w.workers).toEqual([]);
     expect(w.said[0]).toMatchObject({ type: 'fatal', error: expect.stringContaining('stopped') });
   });

@@ -130,7 +130,7 @@ The program (`packages/plugins/browsers/daemon/worker/host.ts`) does what the da
 it takes the identity's profile under the worker's own state (`$FYW_STATE`, else `~/.local/state/fyw` or `~/Library/Application Support/fyw`, `0700`,
 one running per identity), starts Chrome with DevTools on a loopback port, accepts the endpoint only when Chrome's own stderr announces it AND
 `/json/version` agrees, runs the proxy sign-in relay in its own memory, then runs itself as the browser worker against that Chrome.
-When the worker or the link ends, Chrome is reaped (SIGTERM, then SIGKILL, confirmed) before the profile is freed. The stop handling is installed before Chrome is started, Chrome runs as its own process group (a signal reaches every process it started), and a stop during the up-to-20 s startup cuts the wait short and reaps Chrome first, so a `close` or a link drop at that moment leaves no browser behind.
+When the worker or the link ends, Chrome is reaped (SIGINT, its orderly end, so a sign-in of the last moment is kept; then SIGKILL after 2 s; confirmed) before the profile is freed. The stop handling is installed before Chrome is started, Chrome runs as its own process group (a signal reaches every process it started), and a stop during the up-to-20 s startup cuts the wait short and reaps Chrome first, so a `close` or a link drop at that moment leaves no browser behind.
 
 **What the daemon may ask of it is decided there.** The program holds one table of every request it takes (`packages/plugins/browsers/daemon/worker/elsewhere.ts`), and a request that is
 not in it is refused, a new one too until it has its row. An address the daemon names is `http` or `https`; uploads, downloads and PDFs are refused; a page that shows something not from
