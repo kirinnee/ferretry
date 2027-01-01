@@ -611,7 +611,8 @@ describe('a serving relay session', () => {
 });
 
 describe('a request somebody waits for on the page', () => {
-  const ofPage = { first: (path: string) => path.startsWith('/v1/ferrets/f1/') };
+  const waited = (path: string): boolean => path.startsWith('/v1/ferrets/f1/');
+  const ofPage = { waitedFor: () => waited };
   const others = (session: RelayClientSession, many: number): Promise<unknown>[] =>
     Array.from({ length: many }, (_, index) =>
       rejection(session.request({ method: 'GET', path: `/v1/other/${index}` })),
@@ -644,6 +645,28 @@ describe('a request somebody waits for on the page', () => {
     await drain(() => harness.socket.sent.length >= 3 + OTHERS_LEAVE + 15);
     should((await left(harness, read)).slice(OTHERS_LEAVE + 1)).eql(other(OTHERS_LEAVE, OTHERS_LEAVE + 15));
     harness.session.close();
+    await Promise.all(asked);
+  });
+
+  it('should keep no place back on a page that waits for nothing by name, and give those it kept back when such a page is opened', async () => {
+    let page: typeof waited | undefined;
+    const home = await serving({ waitedFor: () => page });
+    const asked = others(home.session, 40);
+    await drain(() => home.socket.sent.length >= CREDIT_WINDOW_FRAMES);
+    should(home.socket.sent.length).equal(CREDIT_WINDOW_FRAMES);
+    page = waited;
+    const chat = await serving({ waitedFor: () => page });
+    asked.push(...others(chat.session, 40));
+    await drain(() => chat.socket.sent.length >= 2 + OTHERS_LEAVE);
+    await drain();
+    should(chat.socket.sent.length).equal(2 + OTHERS_LEAVE);
+    // The chat is left for another page: the next request takes the held ones with it, before any credit came back.
+    page = undefined;
+    asked.push(...others(chat.session, 1));
+    await drain(() => chat.socket.sent.length >= CREDIT_WINDOW_FRAMES);
+    should(chat.socket.sent.length).equal(CREDIT_WINDOW_FRAMES);
+    home.session.close();
+    chat.session.close();
     await Promise.all(asked);
   });
 
@@ -686,6 +709,25 @@ describe('a request somebody waits for on the page', () => {
       '/v1/ferrets/f1/prompt',
       '/v1/other/0',
     ]);
+    harness.session.close();
+    await Promise.all(asked);
+  });
+
+  it('should not hold back what keeps the session itself: a renewed lease leaves at once', async () => {
+    const harness = await serving(ofPage);
+    const asked = others(harness.session, 40);
+    await drain(() => harness.socket.sent.length >= 2 + OTHERS_LEAVE);
+    await harness.session.receiveBinary(
+      await harness.daemon.record({
+        t: 'renew',
+        protocol: SESSION_PROTOCOL_ID,
+        nonce: 'bm9uY2Utb25l',
+        expiresAt: LEASE_ENDS,
+      }),
+    );
+    await drain(() => harness.socket.sent.length >= 3 + OTHERS_LEAVE);
+    should((await left(harness, { count: 0, paths: [] })).length).equal(OTHERS_LEAVE);
+    should(harness.socket.sent.length).equal(3 + OTHERS_LEAVE);
     harness.session.close();
     await Promise.all(asked);
   });

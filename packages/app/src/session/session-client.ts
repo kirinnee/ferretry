@@ -95,6 +95,7 @@ import {
 } from '@ferretry/kernel/session';
 import { z } from 'zod';
 import { decodeCompressedAnswer } from './compression.ts';
+import type { WaitedFor } from './of-page.ts';
 import { outgoingRequest } from './outgoing-request.ts';
 import { DaemonReplacedError, neverSentCopy, RelaySessionError } from './session-error.ts';
 
@@ -155,7 +156,8 @@ const RELAY_DATA_BYTE_BUDGET = relayDataByteBudget(MAX_PLAINTEXT_BYTES);
 export const MAX_QUEUED_REQUESTS = 256;
 
 /**
- * How many places of the credit window no request takes but those of the page on screen ({@link QueuedRecord.first}).
+ * How many places of the credit window no request takes but those the page on screen waits for, while it waits for any
+ * ({@link RelayClientSessionDependencies.waitedFor}).
  *
  * The app asks for dozens of things as it opens, and a full window opens again only when the daemon's credit has come all the way back:
  * what a person pressed in that moment waited that long before it even left. Credit returns in halves of a window, so up to 15 places can
@@ -521,8 +523,11 @@ export interface RelayClientSessionDependencies {
   readonly schedule?: RelaySessionSchedule;
   /** Is a person at this device right now? A yes marks the request `presence` (`outgoing-request.ts`). */
   readonly attended?: () => boolean;
-  /** Does somebody wait for the answer to this path now? Such a request leaves before the others ({@link KEPT_PLACES}); a session without this keeps no places. */
-  readonly first?: (path: string) => boolean;
+  /**
+   * Which requests the page on screen waits for. They leave before the others, and {@link KEPT_PLACES} are kept for them. Asked each time
+   * a record may leave, for the page changes while requests wait; `undefined` while the page waits for none by name: no place is kept then.
+   */
+  readonly waitedFor?: () => WaitedFor | undefined;
   /** One arrived stream frame. Only a stream session ever calls it. */
   readonly onData?: (frame: RelayStreamFrame) => void;
   /** Observe a faulty close listener without coupling this pure domain module to browser IO. */
@@ -640,8 +645,8 @@ interface QueuedRecord {
   readonly part: boolean;
   /** The request this record carries, when it carries one. */
   readonly request?: number;
-  /** A whole request somebody waits for on the page: it leaves before those nobody waits for ({@link KEPT_PLACES}). */
-  readonly first?: boolean;
+  /** What a whole request asks for: one in parts never passes another. */
+  readonly path?: string;
 }
 
 /** What a thrown value says about itself, without pretending an unknown one is an `Error`. */
@@ -709,7 +714,7 @@ export class RelayClientSession {
    */
   readonly #abandoned = new Set<number>();
   /**
-   * Records waiting for the peer to return credit, in the order they will leave, but for those marked `first`.
+   * Records waiting for the peer to return credit, in the order they will leave, but for {@link #nextToLeave}.
    *
    * `request` names the request a record belongs to, so one that has not left yet can be withdrawn
    * whole; `part` marks a body's later parts, which leave consecutively behind their head.
@@ -1008,7 +1013,6 @@ export class RelayClientSession {
     const { body: _first, ...head } = message;
     const envelope = encodeTunnelClientMessage({ ...head, t: 'req', id, body: '', more: true }).byteLength;
     const parts = partitionTunnelBody(body, MAX_PLAINTEXT_BYTES - Math.max(envelope, REQ_MORE_ENVELOPE));
-    const first = parts.length === 1 && this.deps.first?.(message.path) === true;
     parts.forEach((part, index) => {
       const more = index < parts.length - 1 ? ({ more: true } as const) : {};
       if (index === 0)
@@ -1020,7 +1024,7 @@ export class RelayClientSession {
             ...(part === '' && parts.length === 1 && message.body === undefined ? {} : { body: part }),
             ...more,
           },
-          { request: id, first },
+          { request: id, ...(parts.length === 1 ? { path: message.path } : {}) },
         );
       else this.#sendRecord({ t: 'req-more', id, body: part, ...more }, { request: id, part: true });
     });
@@ -1612,14 +1616,14 @@ export class RelayClientSession {
    */
   #sendRecord(
     message: RelayTunnelClientMessage,
-    carries: { readonly request?: number; readonly part?: boolean; readonly first?: boolean } = {},
+    carries: { readonly request?: number; readonly part?: boolean; readonly path?: string } = {},
   ): void {
     const part = carries.part === true;
     this.#waiting.push({
       plaintext: encodeTunnelClientMessage(message),
       part,
-      first: carries.first === true,
       ...(carries.request === undefined ? {} : { request: carries.request }),
+      ...(carries.path === undefined ? {} : { path: carries.path }),
     });
     if (carries.request !== undefined && !part) this.#waitingRequests += 1;
     this.#flush();
@@ -1649,18 +1653,21 @@ export class RelayClientSession {
   }
 
   /**
-   * The record that may leave now, if one may. In the order they came, but a request of the page on screen goes before the others, and
-   * the last {@link KEPT_PLACES} of the window are for such requests alone. A body that has begun to leave goes on first: its parts
-   * leave one behind the other.
+   * The record that may leave now, if one may. In the order they came, but a request the page on screen waits for goes before the others, and
+   * the last {@link KEPT_PLACES} of the window are for such requests and for the session's own records, a renewed lease among them: it
+   * ends the session when it comes late. A body that has begun to leave goes on first: its parts leave one behind the other.
    */
   #nextToLeave(): QueuedRecord | undefined {
     if (!maySend(this.#send)) return undefined;
     const head = this.#waiting[0];
-    if (head === undefined || head.part || head.request === undefined) return head;
-    const first = this.#waiting.find(record => record.first);
+    if (head === undefined || head.part) return head;
+    const waitedFor = this.deps.waitedFor?.();
+    if (waitedFor === undefined) return head;
+    const first = this.#waiting.find(
+      ({ request, path }) => request === undefined || (path !== undefined && waitedFor(path)),
+    );
     if (first !== undefined) return first;
-    const kept = this.deps.first === undefined ? 0 : KEPT_PLACES;
-    return this.#send.allowed - this.#send.sent > kept ? head : undefined;
+    return this.#send.allowed - this.#send.sent > KEPT_PLACES ? head : undefined;
   }
 
   /**

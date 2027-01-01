@@ -1,14 +1,22 @@
-/** The non-empty segments of an address. */
+/** Whether the request to this path asks about the thing the page shows. */
+export type WaitedFor = (path: string) => boolean;
+
 const segments = (path: string): string[] => path.split('/').filter(part => part !== '');
 
 /**
- * Whether a request asks about the very thing the page on screen shows: it names the same kind and the same id, side by side, as the
- * page's own address does. `/v1/ferrets/f1/prompt` is of the page `/d/home/ferrets/f1/chat`, and of no other ferret's page. A list
- * (`/v1/ferrets`) names no thing and is of no page.
+ * What the page at `address` waits for on the machine `daemonId`: every request about the ferret it shows, whose own page is
+ * `/d/<machine>/ferrets/<ferret>/…` and whose requests are `/v1/ferrets/<ferret>/…`. `undefined` for every other page, one of another
+ * machine among them: nothing there is asked for under the name the page has, so nothing may be held back for it.
  */
-export function isOfPage(requestPath: string, pageAddress: string): boolean {
-  const [, kind, id] = segments(requestPath);
-  if (kind === undefined || id === undefined) return false;
-  const page = segments(pageAddress);
-  return page.some((part, index) => part === kind && page[index + 1] === id);
+export function waitedForOn(address: string, daemonId: string): WaitedFor | undefined {
+  const parts = segments(address);
+  // The installed app stands under `/app/`.
+  if (parts[0] === 'app') parts.shift();
+  const [root, machine, kind, ferret] = parts;
+  if (root !== 'd' || machine !== encodeURIComponent(daemonId) || kind !== 'ferrets' || ferret === undefined)
+    return undefined;
+  return path => {
+    const [, asked, id] = segments(path);
+    return asked === 'ferrets' && id === ferret;
+  };
 }
