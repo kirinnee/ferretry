@@ -195,6 +195,7 @@ export function boot(options: FakeKernelOptions = {}) {
   const half = build({ manifest, needs: {}, uses: {}, kernel, hooks } as never) as unknown as {
     readonly routes: Readonly<Record<string, RouteHandler>>;
     readonly provides: { readonly gate: GateApi; readonly admission: Admission };
+    readonly beforeListen: () => Promise<void>;
   };
   const settle = async (): Promise<void> => {
     for (let i = 0; i < 20; i += 1) await Promise.resolve();
