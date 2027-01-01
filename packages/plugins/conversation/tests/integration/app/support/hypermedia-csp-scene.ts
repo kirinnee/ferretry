@@ -706,16 +706,22 @@ export function defineCspSuite(slice: CspSlice): void {
       const FENCE = '`'.repeat(3);
       const lines = (from: number): string =>
         Array.from({ length: 90 }, (_, at) => `Line ${String(from + at)} about the garden and its beds.`).join('\n\n');
-      const text = `${lines(100)}\n\n${FENCE}chart\nkind: bar\ntitle: Water\nx: [North, East, South]\nseries:\n  - { name: Beds, data: [3, 1, 2] }\n${FENCE}\n\n${lines(200)}`;
+      const CHART = `${FENCE}chart\nkind: bar\ntitle: Water\nx: [North, East, South]\nseries:\n  - { name: Beds, data: [3, 1, 2] }\n${FENCE}`;
+      const TABS = `:::tabs\n#### One\n${CHART}\n#### Two\n${CHART}\n:::`;
+      const COLUMNS = `:::columns\n### One\n${CHART}\n---\n### Two\n${CHART}\n:::`;
       /** Where the first line under the chart stands. */
       const LINE =
         "Math.round([...document.querySelectorAll('.dh-doc p')].find(p => p.textContent.startsWith('Line 200 ')).getBoundingClientRect().top)";
       const PLACE = '.fy-hm-drawing-far';
 
-      for (const [name, size, to] of [
-        ['a phone, the chart just out of sight', PHONE.viewport, -40],
-        ['a phone, its foot in sight', PHONE.viewport, 160],
-        ['a wide window, its foot in sight', { width: 1280, height: 800 }, 160],
+      for (const [name, size, to, above] of [
+        ['a phone, the chart just out of sight', PHONE.viewport, -40, CHART],
+        ['a phone, its foot in sight', PHONE.viewport, 160, CHART],
+        ['a wide window, its foot in sight', { width: 1280, height: 800 }, 160, CHART],
+        ['a phone, one in tabs and one as it is', PHONE.viewport, 160, `${TABS}\n\n${CHART}`],
+        // Columns are a size container: in there the browser does not hold the line by itself.
+        ['a phone, two in columns, the last one’s foot in sight', PHONE.viewport, 160, COLUMNS],
+        ['a wide window, two in columns, their foot in sight', { width: 1280, height: 800 }, 160, COLUMNS],
       ] as const)
         it(`is drawn before it comes into sight, and the line under it goes where the finger takes it (${name})`, async () => {
           const visit = await open('text=');
@@ -724,7 +730,7 @@ export function defineCspSuite(slice: CspSlice): void {
             await page.setViewportSize(size);
             await page.evaluate(
               said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said),
-              text,
+              `${lines(100)}\n\n${above}\n\n${lines(200)}`,
             );
             expect(await until(page, `document.querySelector('${PLACE}') !== null`, 20_000)).toBe(true);
             expect(
@@ -739,8 +745,10 @@ export function defineCspSuite(slice: CspSlice): void {
               const film = window as unknown as { __empty: number };
               film.__empty = 0;
               const look = (): void => {
-                const box = document.querySelector(place)?.getBoundingClientRect();
-                if (box !== undefined && box.bottom > 0 && box.top < window.innerHeight) film.__empty += 1;
+                for (const each of document.querySelectorAll(place)) {
+                  const box = each.getBoundingClientRect();
+                  if (box.bottom > 0 && box.top < window.innerHeight) film.__empty += 1;
+                }
                 requestAnimationFrame(look);
               };
               look();
@@ -750,6 +758,7 @@ export function defineCspSuite(slice: CspSlice): void {
             const finger = await page.context().newCDPSession(page);
             await finger.send('Input.synthesizeScrollGesture', { x: 195, y: 400, yDistance: to - from, speed: 6_000 });
             expect(await until(page, "document.querySelector('.dh-doc .chart svg') !== null", 10_000)).toBe(true);
+            expect(await until(page, `document.querySelector('${PLACE}') === null`, 10_000)).toBe(true);
             await page.waitForTimeout(500);
             const line = (await page.evaluate(LINE)) as number;
             const empty = await page.evaluate(() => (window as unknown as { __empty: number }).__empty);
