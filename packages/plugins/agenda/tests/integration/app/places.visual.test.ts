@@ -14,6 +14,41 @@ const check = (name: string, run: () => Promise<unknown>): void => {
   checks.push({ name, run });
 };
 
+for (const width of [390, 1280])
+  check(`a move that is being made has the room of an ordinary row at ${width}`, () =>
+    scene.open({ width, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?theme=studio-light&place=inbox&moving=1');
+      await page.waitForSelector('[data-moving]');
+      await settled(page);
+      const at = await page.evaluate(() => {
+        const box = (selector: string) => {
+          const found = document.querySelector(selector)?.getBoundingClientRect();
+          return {
+            left: found?.left ?? -1,
+            top: found?.top ?? -1,
+            bottom: found?.bottom ?? -1,
+            height: found?.height ?? -1,
+          };
+        };
+        const row = box('[data-moving]');
+        const words = box('[data-moving] .fy-ask-row__title');
+        return {
+          begins: words.left - row.left,
+          ordinary: box('[data-ask="A1"] .fy-ask-row__title').left - box('[data-ask="A1"]').left,
+          above: words.top - row.top,
+          below: row.bottom - words.bottom,
+          height: row.height,
+        };
+      });
+      const said = JSON.stringify(at);
+      expect(Math.abs(at.begins - at.ordinary), `its words begin where a title begins: ${said}`).toBeLessThanOrEqual(1);
+      expect(Math.min(at.above, at.below), `there is room above and below: ${said}`).toBeGreaterThanOrEqual(6);
+      expect(at.height, `it is as high as a row that is pressed: ${said}`).toBeGreaterThanOrEqual(44);
+      await run.shot(page, `inbox-moving-${width}`);
+      expect(run.errors).toEqual([]);
+    }),
+  );
+
 for (const mode of ['light', 'dark'] as const)
   check(`a full list (two requests, the heading, eight items) at 390 paint ${mode}`, () =>
     scene.open({ width: 390, scheme: mode }, async (page, run) => {
