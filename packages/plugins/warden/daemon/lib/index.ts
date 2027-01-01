@@ -20,6 +20,8 @@ export * from './ferret-view.ts';
 export * from './focus-task.ts';
 export * from './jev-checks.ts';
 export * from './jev-tree.ts';
+export * from './chat-leads.ts';
+export * from './hang-case.ts';
 export * from './lead.ts';
 export * from './lead-report.ts';
 export * from './lead-teller.ts';

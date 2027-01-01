@@ -622,8 +622,8 @@ export const isSubTask = (task: { readonly parent: TaskRef | null }): boolean =>
 /**
  * How a task is doing, derived from session liveness and the board (`board-design.md` §3.3): `active`
  * (an attributed session is working), `idle`, `stale` (idle past its lane's threshold) or `orphaned` (its
- * ferrets are gone with the task still in an active or review lane). A task that is blocked, depends on an
- * unfinished task, or whose agenda carries its open ask is `idle` and never stale: someone else's clock.
+ * ferrets are gone with the task still in an active or review lane). A task that stands for a reason (it waits for something,
+ * or somebody is on it) is `idle`, never stale and never orphaned; `loopNow` says the reason.
  */
 export const CardActivitySchema = z.enum(['active', 'idle', 'stale', 'orphaned']);
 export type TaskActivity = z.infer<typeof CardActivitySchema>;
@@ -671,7 +671,7 @@ const TaskViewShape = {
   lastTouchedAt: InstantSchema.nullable(),
   touchedBy: FerretRefSchema.nullable(),
   activity: CardActivitySchema,
-  /** Where the task's loop is now, in words with no ids ("Round 2 of 6. Nova reviews"); absent when Loops told nothing about it. */
+  /** Where the task is now, in words with no ids: why it stands ("Waits for the computer, 2 ahead of it"), else where its loop is ("Round 2 of 6. Nova reviews"). */
   loopNow: z.string().min(1).max(300).optional(),
   /** It was built or done and went back, and is not built again yet: who said so, and why ("Moved back by Nova: the wrong folder"). */
   wentBack: z.string().min(1).max(300).optional(),

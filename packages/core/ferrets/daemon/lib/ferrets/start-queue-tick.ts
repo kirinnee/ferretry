@@ -20,9 +20,9 @@ export const START_QUEUE_JOB = 'ferrets.start-queue';
  */
 export type LeadState = 'alive' | 'ended' | 'down';
 
-/** How long a lead must stay ended before its waiting helpers are cancelled (a restart's stop-then-start takes a few looks). */
+/** How long a lead must stay ended before its waiting helpers go to the next one above it, or are cancelled when there is none (a restart's stop-then-start takes a few looks). */
 export const LEAD_ENDED_GRACE_MS = 15_000;
-/** How long a lead that went down may be gone before its waiting helpers are cancelled (a reboot's auto-resume is minutes). */
+/** How long a lead that went down may be gone before the same happens (a reboot's auto-resume is minutes). */
 export const LEAD_DOWN_GRACE_MS = 10 * 60_000;
 
 /**
@@ -35,6 +35,9 @@ export const CPU_ONLY_AFTER_MS = 5 * 60_000;
 /** After such a start the next one waits this long, so a busy machine gets one helper at a time (and a restart is no burst). */
 export const CPU_ONLY_EVERY_MS = 2 * 60_000;
 
+/** Why a waiting start is stopped that nothing can start any more. */
+const UNREADABLE = 'its waiting request could not be read';
+
 /** What the tick stands on, each through its one owner. */
 export interface StartQueueTickPorts {
   readonly line: StartLine;
@@ -43,6 +46,10 @@ export interface StartQueueTickPorts {
   /** The machine's own opinion (the load guard), read each look; `undefined`: no opinion, nothing is released. */
   readonly hold: () => MachineHold | undefined;
   readonly leadState: (lead: FerretId) => LeadState;
+  /** The nearest ferret above an ended lead that is up; `undefined` when none is. */
+  readonly leadAbove: (lead: FerretId) => FerretId | undefined;
+  /** Gives a waiting start another lead, in its place in the line; `false` when it could not be done. */
+  readonly leadBy: (ferret: FerretId, lead: FerretId) => Promise<boolean>;
   readonly release: (ferret: FerretId) => Promise<Released | undefined>;
   readonly stop: (ferret: FerretId, reason: string) => Promise<void>;
   /** One message to the asker (never throws: a refusal is a message not delivered, and the start stands). */
@@ -76,8 +83,9 @@ export function cancelledNotice(name: string, left: LeftLine, nowMs: number): st
 /**
  * One look at the line. It never measures: it reads the machine's own hold, and
  * - the FIRST look rebuilds the line from the queue files and releases NOTHING that look (a restart must not start a burst);
- * - helpers whose lead ended on somebody's decision (and stayed ended for a short grace) are cancelled; a lead that went down
- *   like a crash is waited for (minutes), because a reboot's auto-resume or a revive brings it back; never started meanwhile;
+ * - helpers whose lead ended on somebody's decision (and stayed ended for a short grace) keep their place and go to the next one
+ *   above it that is up; with none above they are cancelled. A lead that went down like a crash is waited for (minutes) first,
+ *   because a reboot's auto-resume or a revive brings it back; never started meanwhile;
  * - when the machine holds starts, or gives no reading, nothing is released;
  * - otherwise the OLDEST helper whose lead is up starts, one per look, so the load guard has re-sampled before the next one.
  * A look that is still running when the next fires is the kernel's to coalesce (one job, never two copies).
@@ -99,12 +107,11 @@ export class StartQueueTick {
     if (!this.rebuilt) {
       const { unreadable } = await this.ports.line.rebuild(this.ports.candidates());
       this.rebuilt = true;
-      for (const id of unreadable)
-        await this.ports.stop(id, 'its waiting request could not be read').catch(() => undefined);
+      for (const id of unreadable) await this.ports.stop(id, UNREADABLE).catch(() => undefined);
       this.spaceCpuOnly();
       return;
     }
-    await this.stopOrphans(signal);
+    await this.passOn(signal);
     if (signal.aborted) return;
     // A backward wall-clock step starts a fresh spacing window, rather than waiting for the old clock to catch up.
     const now = this.ports.nowMs();
@@ -150,8 +157,22 @@ export class StartQueueTick {
     return this.cpuOnlyLooks >= 12 && this.lastCpuOnlyAt !== undefined && now - this.lastCpuOnlyAt >= CPU_ONLY_EVERY_MS;
   }
 
-  /** The waiting helpers of a lead that is not up are cancelled once its end has stood long enough for what it was. */
-  private async stopOrphans(signal: AbortSignal): Promise<void> {
+  /**
+   * One waiting start goes to the next lead above. When that could not be written now it is tried again at the next look: nothing is lost,
+   * it waits. One that still stands in the line with its old lead, though nothing failed, has a request that cannot be read: nothing can
+   * ever start it, so it is stopped.
+   */
+  private async giveTo(id: FerretId, from: FerretId, above: FerretId): Promise<void> {
+    const given = await this.ports.leadBy(id, above).catch((): undefined => {
+      this.ports.log.warn('a waiting start could not be given to the next lead', { ferret: id });
+      return undefined;
+    });
+    if (given === false && this.ports.line.ofLead(from).includes(id))
+      await this.ports.stop(id, UNREADABLE).catch(() => undefined);
+  }
+
+  /** The waiting helpers of a lead that is not up go to the next one above, or are cancelled, once its end has stood long enough for what it was. */
+  private async passOn(signal: AbortSignal): Promise<void> {
     const now = this.ports.nowMs();
     const leads = new Set(this.ports.line.led().map(each => each.parent));
     for (const lead of this.notUpSince.keys()) if (!leads.has(lead)) this.notUpSince.delete(lead);
@@ -165,8 +186,10 @@ export class StartQueueTick {
       const since = this.notUpSince.get(lead) ?? now;
       this.notUpSince.set(lead, since);
       if (now - since < (state === 'ended' ? LEAD_ENDED_GRACE_MS : LEAD_DOWN_GRACE_MS)) continue;
+      const above = this.ports.leadAbove(lead);
       for (const id of this.ports.line.ofLead(lead))
-        await this.ports.stop(id, 'its lead is gone').catch(() => undefined);
+        if (above === undefined) await this.ports.stop(id, 'its lead is gone').catch(() => undefined);
+        else await this.giveTo(id, lead, above);
     }
   }
 }

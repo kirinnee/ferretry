@@ -1,12 +1,14 @@
 import { NOTICE_LINE_LENGTH, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { StateLeadTold } from '../adapters/index.ts';
+import { StateLeadTold, StateWardenStateStore } from '../adapters/index.ts';
 import { stillFailingOnBase } from '../ci-waits.ts';
+import { wardenEscalationSourceRef } from '../lib/escalation.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { clipAtWord } from '../lib/protocol.ts';
 import { loginSignedIn } from '../lib/login-signed-in.ts';
 import { WardenLeadTeller, isFerretLeadStill } from '../lib/lead-teller.ts';
 import { startsOnItsOwn } from '../lib/start-check.ts';
+import { parseWardenRuntimeState } from '../lib/state.ts';
 import { OfflineRefusedError } from '../lib/offline-guard.ts';
 import { type WardenContext, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -28,13 +30,21 @@ function register({
 >) {
   // ── telling the lead: a ferret that died, a move that was refused, a ferret that cannot move (`lead-teller.ts`) ─────────
   // One passive inbox receipt per ferret and cause, drained independently of remedies to the live autonomous lead; where nobody leads the
-  // ferret (top-level, an interactive lead, a lead gone) the owner gets a QUIET notice on their agenda, never a phone buzz.
+  // ferret (top-level, a lead gone) the owner gets a QUIET notice on their agenda (one that hangs with no lead buzzes).
   const baseStill = stillFailingOnBase(() => host.pulls?.());
   const leadMemory = new StateLeadTold(kernel.state);
+  const state = new StateWardenStateStore(kernel.state);
+  /** Whether the sweep already told the owner of this hang (`is frozen`), with its buzz. */
+  const toldOfHang = async (ferret: string): Promise<boolean> =>
+    Object.keys(parseWardenRuntimeState(await state.read()).notified ?? {}).includes(
+      `${ferret}|${wardenEscalationSourceRef('agent_frozen')}`,
+    );
   const leadTeller = new WardenLeadTeller({
     offlineNow: async () => (await late.outage?.offlineNow()) ?? false,
     fleet: fleetNow,
-    nudge: async (lead, message, sendId) => {
+    nudge: async (lead, message, sendId, leadOnly, hang) => {
+      // A lead the owner chats with (Mailbox refuses it the passive notice), and any lead of a ferret that hangs: one ordinary message.
+      if (await late.chatLeads.take({ lead, message, id: sendId, leadOnly, hang })) return;
       // Accounts' owner hold includes handed-over surfaces and pending owner input. Unknown is held, never typed blind.
       if (host.accounts?.()?.ownerHold?.(lead) !== false)
         throw new Error('lead surface held or hold check unavailable');
@@ -79,6 +89,7 @@ function register({
             'Warden could not deliver this notice to a live autonomous lead.',
           ].join('\n'),
           howToResolve: 'Nothing to answer. Read the notice before deciding whether to act on it.',
+          ...(notice.ping === true && !(await toldOfHang(notice.sessionId)) ? { ping: true as const } : {}),
         })
       ).write;
     },

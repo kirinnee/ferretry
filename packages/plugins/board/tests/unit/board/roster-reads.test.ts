@@ -54,3 +54,44 @@ describe('the board roster', () => {
     expect(counts.reads).toBe(2);
   });
 });
+
+describe('what a ferret of the roster waits for', () => {
+  test('is the words its summary shows, and nothing when it waits for nothing', async () => {
+    const line = 'waits for memory, it is next, starts by itself';
+    const all = [
+      { id: 'nova', state: 'starting', stateAt: 'now', waiting: { since: 'now', condition: line } },
+      { id: 'mara', state: 'idle', stateAt: 'now' },
+    ];
+    const liveness = new FerretsLiveness(
+      { list: async () => all, get: async () => undefined } as never,
+      { focusOfAll: async () => new Map() },
+      { run: async (_key, work) => await work() },
+    );
+    const { sessions } = await liveness.roster();
+    expect(sessions.get('nova')?.waitsFor).toBe(line);
+    expect(sessions.get('mara')).not.toHaveProperty('waitsFor');
+    expect(sessions.get('nova')).not.toHaveProperty('word');
+  });
+
+  test('its own word is that it waits or works on purpose, while it runs', async () => {
+    const waiting = { since: 'now', until: 'then', condition: 'a green build', peerName: 'mara' };
+    const all = [
+      { id: 'a', state: 'idle', stateAt: 'now', waiting },
+      { id: 'b', state: 'working', stateAt: 'now', working: { since: 'now', until: 'then' } },
+      { id: 'c', state: 'stopped', stateAt: 'now', waiting },
+      { id: 'd', state: 'idle', stateAt: 'now', waiting: { since: 'now' } },
+    ];
+    const liveness = new FerretsLiveness(
+      { list: async () => all, get: async () => undefined } as never,
+      { focusOfAll: async () => new Map() },
+      { run: async (_key, work) => await work() },
+    );
+    const { sessions } = await liveness.roster();
+    expect(['a', 'b', 'c', 'd'].map(id => sessions.get(id)?.word)).toEqual([
+      { does: 'waits', since: 'now', until: 'then', forWhom: 'mara', forWhat: 'a green build' },
+      { does: 'works', since: 'now', until: 'then' },
+      undefined,
+      { does: 'waits', since: 'now' },
+    ]);
+  });
+});

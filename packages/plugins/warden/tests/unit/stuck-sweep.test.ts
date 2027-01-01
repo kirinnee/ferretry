@@ -50,11 +50,15 @@ const rig = (over: Partial<StuckSweepPorts> & { tasks?: TaskView[]; restingItems
     staleTasks: async () => tasks,
     resting: async () => restingItems,
     unmoved: async () => [],
+    takeTheirTurn: async () => [],
+    leadsTold: () => undefined,
+    letters: async () => [],
     fleet: async () => [withParent('worker', 'lead'), session({ id: 'lead', status: 'running' })],
     enabled: async () => true,
     mayNudge: async () => true,
     offline: async () => false,
-    read: async () => state.stored,
+    // Looks were taken all along between two looks of a row: without that, its hours would be hours asleep.
+    read: async () => (state.stored === undefined ? undefined : { ...state.stored, lastLook: at(state.clock) }),
     write: async memory => {
       state.events.push('write');
       state.writes.push(memory);
@@ -90,6 +94,26 @@ describe('one look at stuck work', () => {
     should(subject.stored?.firstLook).equal(at(0));
     should(subject.events).eql(['write', 'sync']);
     should(subject.items).eql([{ item: undefined, announce: false }]);
+  });
+
+  it('should tell nobody after hours in which no look was taken: its own last look says so', async () => {
+    // Arrange
+    let stored: StuckMemory | undefined;
+    const subject = rig({
+      read: async () => stored,
+      write: async memory => {
+        stored = memory;
+      },
+    });
+    await subject.sweep.look();
+    subject.clock = DUE;
+
+    // Act
+    await subject.sweep.look();
+
+    // Assert
+    should(subject.events).not.containEql('nudge');
+    should(stored?.asleep).eql([{ from: at(0), to: at(DUE) }]);
   });
 
   it('should write the lead step BEFORE the message is typed, and type it once', async () => {

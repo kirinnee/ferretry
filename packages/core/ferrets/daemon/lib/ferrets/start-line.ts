@@ -80,7 +80,7 @@ interface Waiting {
   readonly id: FerretId;
   readonly since: string;
   readonly waitingFor: QueueWaitingFor;
-  readonly parent?: FerretId;
+  parent?: FerretId;
 }
 
 /** A started or stopped ferret leaving the line, as the caller needs it (the asker to tell, how long it waited). */
@@ -173,6 +173,19 @@ export class StartLine {
       ...(queued.request.parent === undefined ? {} : { parent: queued.request.parent }),
     });
     this.reshow(ferret);
+  }
+
+  /**
+   * Gives a waiting start another lead: on disk first, then here. Its place, its age and its words stay as they are. `false`: it does
+   * not wait any more, or its request cannot be read, and nothing was written.
+   */
+  async leadBy(ferret: FerretId, lead: FerretId): Promise<boolean> {
+    const queued = await this.queued(ferret);
+    const waiting = this.order.find(each => each.id === ferret);
+    if (queued === undefined || waiting === undefined) return false;
+    await this.ports.save(ferret, { ...queued, request: { ...queued.request, parent: lead } });
+    waiting.parent = lead;
+    return true;
   }
 
   /**

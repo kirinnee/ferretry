@@ -11,12 +11,16 @@
  * - Board's own state (`kernel.state`, and the cards in `board.sqlite` on a worker): the tasks (`BoardStore`), the sweep memory and each board's switch.
  */
 import type {
+  Asleep,
   AskRef,
   BoardChangedEvent,
   BoardProjectId,
   BoardQuarantinedTask,
   BoardSkip,
   CardStage,
+  FerretTold,
+  LeadTold,
+  StandsWhy,
   Task,
   TaskActivity,
   TaskEvent,
@@ -355,8 +359,19 @@ export interface TaskActivityFacts {
   readonly lastTouchedAt: string | null;
   readonly touchedBy: string | null;
   readonly activity: TaskActivity;
-  /** The line of the card that says where its loop is, in words with no ids. Absent: nothing was told. */
+  /** The one line of the card that says where it is now, in words with no ids: why it stands, else where its loop is. Absent: neither. */
   readonly loopNow?: string;
+  /** Why it stands (`why-stands.ts`): somebody is on it, or it waits for something. */
+  readonly stands?: StandsWhy;
+}
+
+/** What the lead of a task was told last, by whoever told it (`leads-told.ts`). */
+export interface LeadToldReader {
+  of(task: string): Omit<LeadTold, 'task'> | undefined;
+  /** What the lead of a ferret was told last about that ferret. */
+  about?(ferret: string): Omit<FerretTold, 'ferret'> | undefined;
+  /** The times in which nobody looked. */
+  asleep?(): readonly Asleep[];
 }
 
 /** What the Board holds of where each task's loop is (`LoopNowBoard`): the words of the card's line, as the activity deriver reads them. */

@@ -167,14 +167,18 @@ import { JEV_JUDGEMENT_QUESTIONS, jevFactScalars, jevFactsOf, reachableJudgement
 import { forgetJevBefore, jevHeldBy, noteJevBusy, optionalLast, withJevBefore, withJevHandoff } from './jev-memory.ts';
 import { leftoverBrowserCandidates } from './leftovers.ts';
 import { leadGoneFrom, leadNoticeMessage, leadOf } from './lead.ts';
-import { sendToLead } from './lead-teller.ts';
+import { ladderHasCase, saysItHangs } from './hang-case.ts';
+import { sendToLead, type TellLead } from './lead-teller.ts';
 import { type LadderLook, ladderRows } from './ladder-steps.ts';
 import type { InterruptWatch, LadderEvent, ReflexEvent } from './liveness-monitor.ts';
 import { ladderWatches, type ReflexResult, runReflex, withLaunch } from './stuck-ladder-sweep.ts';
 import type { WardenStuckLadder } from './stuck-ladder.ts';
 import { type OrphanItem, orphanItem } from './orphan-item.ts';
+import { asleepAt, gapOf, stillNeeded } from './stuck-awake.ts';
+import type { Asleep, LeadTold } from '@ferretry/plugin-board/contract';
 import {
   detectOrphanedTasks,
+  leadsToldOf,
   type OrphanedTask,
   orphanListed,
   type OrphanResolution,
@@ -567,8 +571,8 @@ function markInboxInvestigated(state: WardenRuntimeState, spawned: readonly stri
 }
 
 export interface WardenBoardPort {
-  /** Every task as the board derives it; `undefined` when the board could not be read. */
-  read(): Promise<WardenBoardRead | undefined>;
+  /** Every task as the board derives it, judged with the leads the Warden `told`; `undefined` when the board could not be read. */
+  read(told: readonly LeadTold[]): Promise<WardenBoardRead | undefined>;
   /** A session's focus task, in full; `undefined` when it has none or it could not be read. */
   focusCard(sessionId: string): Promise<WardenFocusTask | undefined>;
 }
@@ -648,6 +652,8 @@ export interface WardenSweepPorts {
   readonly stuckInbox?: WardenStuckInboxPort;
   /** Steps 3 and 4 of the stuck ladder (`stuck-ladder.ts`). Absent: a frozen ferret is only reported, as before. */
   readonly ladder?: WardenStuckLadder;
+  /** Tells a ferret's lead once (`lead-teller.ts`): a frozen ferret the ladder does not have goes there first. Absent: the owner is told. */
+  readonly lead?: TellLead;
   /** Whether the internet is DEFINITELY down right now (`connectivity.ts`): each acting step asks it first and, if so, does nothing and changes nothing. Absent or unknown: it acts. */
   readonly offline?: (fresh?: true) => Promise<boolean>;
   /** The same verdict read WITHOUT a test, synchronously: the recheck made as the very last step before an act. Absent: nothing more is known. */
@@ -714,6 +720,13 @@ interface TriageBudget {
   readonly layers: WardenLayersInEffect;
   readonly spend: ReturnType<typeof wardenSpend>;
 }
+
+/** The times in which no sweep looked, up to this one: as long as a lead that was told of a task nobody works on needs them. */
+const unlooked = (state: WardenRuntimeState, config: WardenConfig, at: string): readonly Asleep[] =>
+  stillNeeded(
+    asleepAt(state.asleep ?? [], state.lastSweepAt, at, gapOf(sweepIntervalMs(config))),
+    Object.values(state.orphans ?? {}).map(told => told.at),
+  );
 
 /** How many logins one spawn tries before it waits for the next sweep. */
 const MAX_SPAWN_ATTEMPTS = 3;
@@ -1298,7 +1311,7 @@ export class WardenSweepService {
     // ORPHANED TASKS are flagged beside the ferrets' anomalies and shown with them, but they are about a task,
     // not a ferret: they never reach Jev, an investigation or the spawn fingerprint, which stay the ferrets'
     // own. A task left for a week must not hold the recovery edge of every unrelated anomaly closed.
-    const board = await this.readBoard();
+    const board = await this.readBoard(fleet, config, at);
     const orphans = board === undefined ? [] : detectOrphanedTasks(board, fleet, nowMs);
     // OVERDUE REPORTS, likewise beside them and never to Jev or an investigation: the rule is facts and its
     // remedy a message (`report-overdue.ts`).
@@ -1322,8 +1335,11 @@ export class WardenSweepService {
     const today = triageDayFor(state.triageDay, nowMs);
     state = this.pruneClears(state, fleet, detected.anomalies, nowMs);
     state = recordSweepFingerprint(state, detected.fingerprint);
+    const { asleep: _before, ...kept } = state;
+    const asleep = unlooked(state, config, at);
     state = {
-      ...state,
+      ...kept,
+      ...(asleep.length === 0 ? {} : { asleep }),
       lastSweepAt: at,
       scanned: scannedAfter(state.scanned, fleet, scannable, at),
       lastAnomalies: flagged,
@@ -2857,10 +2873,16 @@ export class WardenSweepService {
   }
 
   /** The board, once per sweep; `undefined` without one, or when it cannot be read — which is said out loud. */
-  private async readBoard(): Promise<WardenBoardRead | undefined> {
+  private async readBoard(
+    fleet: readonly WardenFleetSession[],
+    config: WardenConfig,
+    at: string,
+  ): Promise<WardenBoardRead | undefined> {
     const port = this.ports.board?.();
     if (port === undefined) return undefined;
-    const board = await port.read().catch(() => undefined);
+    const state = parseWardenRuntimeState(await this.ports.state.read());
+    const told = leadsToldOf(state.orphans ?? {}, fleet, Date.parse(at), unlooked(state, config, at));
+    const board = await port.read(told).catch(() => undefined);
     if (board === undefined)
       this.ports.journal.record('fleet.warden_board_blind', {
         reason: 'the board could not be read, so no task was reported orphaned or cleared this sweep',
@@ -2892,6 +2914,8 @@ export class WardenSweepService {
       memory: input.state.orphans ?? {},
       enabled: input.force || input.config.enabled,
       clientName: this.settings.clientName,
+      nowMs: Date.parse(input.at),
+      asleep: input.state.asleep ?? [],
     });
     for (const resolution of plan.resolve) {
       const cleared = await this.ports.orphans.remove(resolution).then(
@@ -2909,7 +2933,7 @@ export class WardenSweepService {
     let state = input.state;
     for (const tell of plan.tell) {
       let refused = false;
-      const typed = await this.ports.remedies.nudge(tell.sessionId, tell.message).then(
+      const typed = await this.ports.remedies.nudge(tell.sessionId, tell.message, 'lead-only').then(
         () => true,
         (error: unknown) => {
           refused = error instanceof OfflineRefusedError;
@@ -3823,20 +3847,26 @@ export class WardenSweepService {
       nowMs,
     });
     const machine = this.settings.machineName?.();
-    const plan = planWardenEscalations({
-      anomalies,
-      nodes,
-      verdicts,
-      boards,
-      remedy: planWardenRemedy({ mayAct: this.settings.mayAct }),
-      clientName: this.settings.clientName,
-      routes,
-      homes,
-      unreadable,
-      notified: new Set(Object.keys(sweep.state.notified ?? {})),
-      ...(machine === undefined || machine === '' ? {} : { machine }),
-      at: sweep.at,
-    });
+    const told = anomalies.filter(anomaly => ladderHasCase(sweep.state, anomaly, nowMs));
+    const plans = (elsewhere: readonly WardenAnomaly[]) =>
+      planWardenEscalations({
+        elsewhere,
+        anomalies,
+        nodes,
+        verdicts,
+        boards,
+        remedy: planWardenRemedy({ mayAct: this.settings.mayAct }),
+        clientName: this.settings.clientName,
+        routes,
+        homes,
+        unreadable,
+        notified: new Set(Object.keys(sweep.state.notified ?? {})),
+        ...(machine === undefined || machine === '' ? {} : { machine }),
+        at: sweep.at,
+      });
+    const first = plans(told);
+    const toLeads = await this.frozenToLeads(first.raise, anomalies, fleet);
+    const plan = toLeads.length === 0 ? first : plans([...told, ...toLeads]);
 
     // Clearing first: a node may recover one class in the same sweep another is
     // raised on, and the two must not race for the board's active capacity.
@@ -3896,6 +3926,38 @@ export class WardenSweepService {
     const seenChanged = JSON.stringify(looked.seen) !== JSON.stringify(sweep.state.susSeen ?? []);
     if (state !== sweep.state || seenChanged || JSON.stringify(notified) !== JSON.stringify(sweep.state.notified ?? {}))
       await this.ports.state.write({ ...state, notified, susSeen: looked.seen });
+  }
+
+  /** The frozen ferrets whose lead was told by {@link frozenToLeads}, with the cause they were told under. */
+  private frozenTold: ReadonlyMap<string, string> = new Map();
+
+  /**
+   * TO THE LEAD FIRST: a frozen ferret the stuck ladder has not told about (it may not nudge, or its act was refused) that this sweep
+   * would put before the owner. The lead teller takes it up the line and gives the owner one notice when no lead takes it. The flags it
+   * took; one it could not keep, and one with no lead above, stay the owner's.
+   */
+  private async frozenToLeads(
+    raise: readonly WardenEscalationRaise[],
+    flagged: readonly WardenAnomaly[],
+    fleet: readonly WardenFleetSession[],
+  ): Promise<readonly WardenAnomaly[]> {
+    const lead = this.ports.lead;
+    if (lead === undefined) return [];
+    const byId = new Map(fleet.map(session => [session.config.id, session]));
+    const taken = new Map<string, string>();
+    for (const flag of flagged) {
+      const id = flag.sessionId;
+      if (flag.kind !== 'agent_frozen' || !saysItHangs(flag)) continue;
+      if (!raise.some(each => each.anomalyKind === 'agent_frozen' && each.subjectKey.startsWith(`${id}|`))) continue;
+      const causeKey = `frozen:${flag.since ?? ''}`;
+      // A case that went to a lead stays with the teller, also when that lead has ended since: else there would be two items.
+      if (this.frozenTold.get(id) !== causeKey && leadOf(id, byId) === undefined) continue;
+      const cause = { kind: 'unanswered', stopped: false, untouched: true } as const;
+      const outcome = await lead({ sessionId: id, causeKey, cause }).catch(() => 'unsent' as const);
+      if (outcome !== 'unsent') taken.set(id, causeKey);
+    }
+    this.frozenTold = taken;
+    return flagged.filter(flag => saysItHangs(flag) && taken.has(flag.sessionId));
   }
 
   // ─── accounts ───────────────────────────────────────────────────────────────

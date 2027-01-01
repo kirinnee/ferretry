@@ -70,6 +70,8 @@ export interface IdleAloneTold {
   /** The turn ended again after the push without an error: it reacted, so the episode is over and nothing more is said. */
   readonly closedAt?: string;
   readonly wayUpAt?: string;
+  /** The lead that was told. */
+  readonly wayUpTo?: string;
   /** The way up refused: not tried again this episode. */
   readonly wayUpFailedAt?: string;
 }

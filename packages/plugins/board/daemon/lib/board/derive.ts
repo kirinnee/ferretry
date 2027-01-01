@@ -9,7 +9,7 @@
  * - `origin` and `humanParent` come from the task and its ancestors (`origin.ts`), with the lineage of the
  *   sessions a task was recorded from read through the {@link FerretParents} port.
  */
-import type { Task, TaskId, TaskView, LaneCategory, Rollup } from '../../../contract/index.ts';
+import type { StandsWhy, Task, TaskId, TaskView, LaneCategory, Rollup } from '../../../contract/index.ts';
 import { type BoardIndex, blockedBy, danglingBy, taskCategory, shippedIn } from './graph.ts';
 import { askFerretOf, taskAskedBy, taskOrigin, humanParentOf, type OriginFacts } from './origin.ts';
 import type {
@@ -208,7 +208,7 @@ export type SweepScope = 'open' | { readonly ferret: string };
  * The views a sweep reads: the open tasks (the default) or one ferret's tasks, open or closed. A closed task's view
  * is derived only when asked for by name or because a task shown waits on it (its blockers), so the 60 s sweep costs
  * the open board, not every task the machine ever had. The index covers every task: parents, children and
- * dependencies are looked up in it, never derived.
+ * dependencies are looked up in it, never derived. Beside them, why each task stands (`why-stands.ts`), which is on no view.
  */
 export const sweepViews = async (
   cards: readonly Task[],
@@ -216,7 +216,7 @@ export const sweepViews = async (
   scope: SweepScope,
   ports: Parameters<typeof gatherDerivation>[2],
   signal?: AbortSignal,
-): Promise<readonly TaskView[]> => {
+): Promise<{ readonly views: readonly TaskView[]; readonly stands: ReadonlyMap<TaskId, StandsWhy> }> => {
   const asked =
     scope === 'open'
       ? cards.filter(task => isOpenOnBoard(taskCategory(task), task.dropped !== null))
@@ -231,5 +231,7 @@ export const sweepViews = async (
   const around = new Map<TaskId, Task>();
   for (const task of shown.values()) for (const near of neighbourhoodOf(task, index)) around.set(near.id, near);
   const derivation = await gatherDerivation([...around.values()], index, ports, signal);
-  return [...shown.values()].map(task => deriveView(task, derivation));
+  const stands = new Map<TaskId, StandsWhy>();
+  for (const [id, facts] of derivation.activity) if (facts.stands !== undefined) stands.set(id, facts.stands);
+  return { views: [...shown.values()].map(task => deriveView(task, derivation)), stands };
 };
