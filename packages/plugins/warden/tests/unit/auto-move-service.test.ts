@@ -240,6 +240,8 @@ function subject(
     /** The clock's "later" actions are kept in `recorded.afters` and run by the test. */
     readonly holdAfter?: boolean;
     readonly readLedger?: () => unknown;
+    /** The file cannot be written while this says so (a write that is refused leaves the ledger as it was). */
+    readonly writeRefused?: (memory: AutoMoveMemory) => boolean;
     /** The time (epoch ms) of an owner No, once there is one: the approvals read it as a closed rejected ask. */
     readonly rejectedAt?: () => number | undefined;
     /** The login the answered Yes is recorded as asked for: left out, the one that was proposed (a different one is a Yes about another move). */
@@ -479,6 +481,7 @@ function subject(
     ledger: {
       read: async () => (options.readLedger === undefined ? recorded.ledger : options.readLedger()),
       write: async (memory, actions) => {
+        if (options.writeRefused?.(memory as AutoMoveMemory) === true) throw new Error('the file is away');
         recorded.ledger = memory;
         recorded.actions.push(...(actions ?? []));
       },
@@ -8398,6 +8401,246 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
     should(r.recorded.proposed[1]?.from).equal('claude-b-wrapper');
   });
 
+  /** The pick of B fails on the way: the card is to be drawn again from where the ferret stands (B), `hook` is what happens to the world a moment after. */
+  const pickFails = async (
+    hook: { readonly down?: { now: boolean }; readonly hold?: { now: boolean }; readonly boom?: { now: boolean }; readonly resetAt?: number } = {},
+    seed: Record<string, unknown> = {},
+    settleAtOnce = true,
+  ) => {
+    const kept: { ledger?: () => unknown } = {};
+    const r = subject({
+      withdraws: true,
+      holdAfter: true,
+      ...(hook.boom === undefined
+        ? {}
+        : {
+            readLedger: () => {
+              if (hook.boom?.now === true) throw new Error('the file is away');
+              return kept.ledger?.();
+            },
+          }),
+      facts: async () => {
+        if (hook.down?.now === true) throw new Error('the logins are busy');
+        return logins(60, 40, false);
+      },
+      ...(hook.hold === undefined
+        ? {}
+        : { propose: () => (hook.hold?.now === true ? { refused: 'Asks is away' } : ('raised' as const)) }),
+      move: () => {
+        if (hook.down !== undefined) hook.down.now = true;
+        if (hook.hold !== undefined) hook.hold.now = true;
+      },
+      landsThenFails: 'its new turn could not be typed into its pane',
+      ...seed,
+    });
+    kept.ledger = () => r.recorded.ledger;
+    await r.sweep(NOW, config(), [limited('s1', 'rate_limited', 'claude-a-wrapper', hook.resetAt)]);
+    const [first] = r.recorded.proposed;
+    if (first === undefined) throw new Error('nothing was asked');
+    r.recorded.afters.length = 0;
+    await r.service.approve(first, config(), NOW, 'A1', 'claude-b-wrapper');
+    if (settleAtOnce) await settle(r);
+    return r;
+  };
+  const onB = [limited('s1', 'running', 'claude-b-wrapper')];
+
+  it('should tell the owner on the notice, after three looks that could not draw the card, and ask no more', async () => {
+    const down = { now: false };
+    const r = await pickFails({ down });
+
+    for (const n of [1, 2, 3, 4, 5]) await r.sweep(NOW + n * MINUTE, config(), onB);
+
+    should(r.recorded.proposed).have.length(1);
+    should(r.recorded.notices.filter(notice => notice.title.includes('failed'))).have.length(1);
+    should(r.recorded.journal).containEql('fleet.warden_landed_card_missed');
+  });
+
+  it('should draw no card for a ferret that a person put back on its old login meanwhile, and forget the failed move', async () => {
+    const down = { now: false };
+    const r = await pickFails({ down });
+    r.recorded.agents.set('s1', 'claude-a-wrapper');
+
+    await r.sweep(NOW + MINUTE, config(), [limited('s1', 'running', 'claude-a-wrapper')]);
+    down.now = false;
+    r.recorded.agents.set('s1', 'claude-b-wrapper');
+    await r.sweep(NOW + 2 * MINUTE, config(), onB);
+
+    should(r.recorded.proposed).have.length(1);
+    should(r.recorded.notices.filter(notice => notice.title.includes('failed'))).have.length(0);
+  });
+
+  it('should not draw a second card when the first was raised but the note of it was not written, and leave the request to the ordinary look', async () => {
+    // Arrange: the write that would forget the failed move is refused once; the card itself stands in Asks
+    const gate = { refuse: false };
+    const r = await pickFails(
+      {},
+      { writeRefused: (memory: AutoMoveMemory) => gate.refuse && memory.sessions.s1?.landed === undefined },
+      false,
+    );
+    gate.refuse = true;
+    await settle(r);
+    const cards = r.recorded.proposed.length;
+    gate.refuse = false;
+
+    // Act
+    await r.sweep(NOW + MINUTE, config(), onB);
+
+    // Assert: no second card for it at that look, and the failed move is forgotten
+    should(r.recorded.proposed).have.length(cards);
+    should((r.recorded.ledger as AutoMoveMemory).sessions.s1?.landed).equal(undefined);
+  });
+
+  it('should leave a ferret that died on the login its card was drawn for to that card: nobody moves it meanwhile', async () => {
+    const r = await pickFails({}, { landsThenFails: 'the claude of the login ended at its start', landsCode: 'ended_at_start' });
+    await r.sweep(NOW + MINUTE, config(), onB);
+    should(r.recorded.proposed).have.length(2);
+
+    const answer = await r.service.goOn(limited('s1', 'failed', 'claude-b-wrapper'), config(), NOW + 2 * MINUTE);
+
+    should(answer.kind).equal('held');
+    should(answer.kind === 'held' ? answer.reason : '').containEql('asked where it goes');
+  });
+
+  it('should swallow an error while the card is drawn a moment after the failure, and draw it at the next look', async () => {
+    const boom = { now: false };
+    const r = await pickFails({ boom }, {}, false);
+    boom.now = true;
+    for (const action of r.recorded.afters.splice(0)) action();
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    boom.now = false;
+
+    await r.sweep(NOW + MINUTE, config(), onB);
+
+    should(r.recorded.proposed).have.length(2);
+  });
+
+  it('should say on the card after a failure what is true first, that the login did not start, and where the ferret came from is full until it fills again', async () => {
+    const r = await pickFails({ resetAt: NOW + 3 * HOUR }, { landsThenFails: 'the claude of the login ended at its start', landsCode: 'ended_at_start' });
+
+    const words = r.recorded.ranOut.at(-1);
+    const card = r.recorded.logins.at(-1) ?? [];
+
+    should(words).equal('claude-b-wrapper did not start.');
+    should(card.find(login => login.back === true)?.room).startWith('full, fills again at ');
+  });
+
+  it('should list, on the card after a failure, four answers: the login it may go to, the one it left (full until), the switch, and "Leave it here" that names the login that did not start', async () => {
+    const r = await pickFails({ resetAt: NOW + 3 * HOUR }, { landsThenFails: 'the claude of the login ended at its start', landsCode: 'ended_at_start' });
+
+    const card = r.recorded.whys.length > 0 ? r.recorded.logins.at(-1) : undefined;
+    const words = proposalWords(
+      { sessionId: 's1', from: 'claude-b-wrapper', to: 'claude-c-wrapper', trigger: 'rate_limited', episode: 'r1-soft-f1' },
+      'Willow',
+      'claude-a-wrapper hit its usage limit',
+      undefined,
+      1,
+      'claude-b-wrapper did not start.',
+      undefined,
+      card,
+      'claude-a-wrapper',
+    );
+
+    should(words.options?.map(option => option.label)).deepEqual([
+      'claude-c-wrapper',
+      'claude-a-wrapper',
+      'claude-c-wrapper and the other ferret',
+      'Leave it here',
+    ]);
+    should(words.options?.at(-1)?.description).containEql('claude-b-wrapper, which did not start');
+  });
+
+  it('should mark the login that just failed on every ferret\'s card by the LOGIN, also where a second runtime of it stands in the list', async () => {
+    // Arrange: B has two runtimes on one login; the pick of B fails; the second ferret is asked about later
+    const two = () =>
+      facts({
+        runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-b2', { credential: { id: 'claude-b-login', store: 'ferretry' } }), runtime('claude-c')],
+        credentials: ['claude-a-login', 'claude-b-login', 'claude-c-login'].map(id =>
+          credential(id, {
+            ...(id === 'claude-a-login' ? { allowAutoMove: true as const } : {}),
+            ...(id === 'claude-a-login' ? {} : { usage: { fiveHour: { usedPercent: id === 'claude-b-login' ? 40 : 60 }, weekly: {} } }),
+          }),
+        ),
+        tools: [tool('claude', true)],
+      });
+    const r = subject({
+      withdraws: true,
+      holdAfter: true,
+      facts: async () => two(),
+      landsThenFails: 'the claude of the login ended at its start',
+      landsCode: 'ended_at_start',
+    });
+    await r.sweep(NOW, config(), [limited('s1'), limited('s2')]);
+    const [first] = r.recorded.proposed;
+    if (first === undefined) throw new Error('nothing was asked');
+    r.recorded.afters.length = 0;
+    await r.service.approve(first, config(), NOW, 'A1', 'claude-b-wrapper');
+    await settle(r);
+
+    // Act: a minute later the other ferret is asked about too
+    await r.sweep(NOW + MINUTE, config(), [limited('s1', 'running', 'claude-b-wrapper'), limited('s2')]);
+
+    // Assert: on its card the login of B is marked once, whichever runtime the line names, and last
+    const card = r.recorded.logins.at(-1) ?? [];
+    const failed = card.filter(login => login.mark === 'just failed');
+    should(failed).have.length(1);
+    should(card.at(-1)?.mark).equal('just failed');
+    should(card.find(login => login.best === true)?.wrapper).equal('claude-c-wrapper');
+  });
+
+  it('should count a card that Asks did not take as a miss, not as drawn', async () => {
+    const hold = { now: false };
+    const r = await pickFails({ hold });
+
+    await r.sweep(NOW + MINUTE, config(), onB);
+
+    should(r.recorded.journal).containEql('fleet.warden_landed_card_missed');
+    should((r.recorded.ledger as AutoMoveMemory).sessions.s1?.landed?.tries).be.aboveOrEqual(1);
+  });
+
+  it('should ask for a fresh number of a marked login whose number is old, once a minute, before it draws the card', async () => {
+    // Arrange: a question with the card is asked (B and C not allowed); then C is marked as allowed, and its number is five minutes old
+    const asked: (readonly string[])[] = [];
+    const stale = () =>
+      facts({
+        now: new Date(NOW).toISOString(),
+        runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+        credentials: [
+          credential('claude-a-login', { allowAutoMove: true }),
+          credential('claude-b-login', { usage: { fiveHour: { usedPercent: 40 }, weekly: {} } }),
+          credential('claude-c-login', {
+            allowAutoMove: true,
+            usage: { at: new Date(NOW - 5 * MINUTE).toISOString(), fiveHour: { usedPercent: 60 }, weekly: {} },
+          }),
+        ],
+        tools: [tool('claude', true)],
+      });
+    const world = { later: false };
+    const r = subject({
+      withdraws: true,
+      holdAfter: true,
+      facts: async () => (world.later ? stale() : logins(60, 40, false)),
+      refresh: ids => void asked.push(ids),
+      landsThenFails: 'its new turn could not be typed into its pane',
+    });
+    await r.sweep();
+    const [first] = r.recorded.proposed;
+    if (first === undefined) throw new Error('nothing was asked');
+    r.recorded.afters.length = 0;
+    world.later = true;
+    const before = asked.length;
+
+    // Act: two minutes on the pick of B fails, and the card is drawn again at once
+    await r.service.approve(first, config(), NOW + 2 * MINUTE, 'A1', 'claude-b-wrapper');
+    await settle(r);
+
+    // Assert: the marked login with the old number was asked about once more, and never the one the owner took out
+    should(asked.length).equal(before + 1);
+    // A number read five minutes ago still says how much is left, with its age (an old one would say "no fresh number")
+    should(r.recorded.logins.at(-1)?.find(login => login.wrapper === 'claude-c-wrapper')?.room).match(/^40% left \(read /u);
+    should(asked.at(-1)).containEql('claude-c-login');
+    should(asked.flat().every(id => id !== 'claude-b-login')).equal(true);
+  });
+
   /** A is full; B was read 25 hours ago (a big number, too old to count); C was read now. */
   const oldAndFresh = () =>
     facts({
@@ -8443,7 +8686,8 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
     const two = await r.service.approve(first, config(), NOW + 1_000, 'A1', 'claude-c-wrapper');
 
     // Assert: the first did not take; the second is told in a sentence where the ferret stands now, and nothing moved it by the old list
-    should(one).have.property('refused');
+    should((one as { refused: string }).refused).equal('The move to claude-b-wrapper did not take. The list comes back in a moment.');
+    should((one as { refused: string }).refused).not.containEql('resume');
     should(two).have.property('refused');
     should((two as { refused: string }).refused).containEql('no longer on');
     should(r.recorded.agents.get('s1')).equal('claude-b-wrapper');
