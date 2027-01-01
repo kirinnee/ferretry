@@ -75,7 +75,7 @@ test('one look over 500 joined items that stay takes under a second, and opens n
     const [mine, theirs] = [await item('helper', each), await item('lead', each)];
     tick += 1;
     await joinedByAnOlderBuild(topics, rig.store(), { mine, theirs, by: 'lead', byName: 'Name-lead', stands: false });
-    // Room for the next one: a ferret may have twenty open at once.
+    // Room for the next one: a ferret may have only so many open at once.
     await rig.store().commit({
       request: { caller: 'perf', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
       statements: [{ sql: "UPDATE asks SET state = 'dismissed' WHERE id = ?", params: [Number(theirs.slice(1))] }],
