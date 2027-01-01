@@ -20,7 +20,7 @@ import { STAGED_MARKER_CLASS } from './transcript-staging.ts';
 type SharedProps = Omit<ComponentProps<typeof TranscriptPiece>, 'item' | 'run' | 'isLast' | 'lastAssistant'>;
 interface WindowProps extends SharedProps {
   readonly onLayout: () => void;
-  /** The chat opens further up, at a place kept in pixels: every piece is drawn at once, or that place would be another line. */
+  /** The chat opens further up: every piece is drawn at once, for the rows it was left at are looked for among the drawn ones. */
   readonly whole: boolean;
   /** An older page was asked for and is not on screen yet. */
   readonly olderAsked: boolean;
