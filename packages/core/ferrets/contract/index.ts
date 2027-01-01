@@ -4,6 +4,8 @@
  * Re-exports the kernel-bound `WorkFolders` and `AgentControl` ports Ferrets provides (spine D4).
  */
 export {
+  commandNameOf,
+  isCommandName,
   parseTerminalName,
   SPEAKS_AS_HEADER,
   TERMINAL_NAME_ENV,

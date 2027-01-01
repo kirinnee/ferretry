@@ -14,7 +14,7 @@ export const SPEAKS_AS_HEADER = 'x-ferretry-session-id';
 /** The code of the answer that started nothing because the terminal is a ferret's: `ferret` names it, `fy` starts again as that ferret. */
 export const TERMINAL_OF_FERRET_CODE = 'terminal_of_ferret';
 
-/** What a name says: the Ferretry it is of, the ferret it stands under, its id, and whether it is a job's. */
+/** What a name says: the Ferretry it is of, the ferret it stands under, its id, and whether it is a job's. Of a command it says `command` for an id. */
 export interface TerminalName {
   readonly daemon: string;
   readonly owner: string;
@@ -35,6 +35,16 @@ export function parseTerminalName(name: string): TerminalName | undefined {
     job: found[3] !== undefined,
   };
 }
+
+/** The id every command a ferret has Ferretry run for it goes by: it is that ferret's, so nothing of it is looked up. */
+const COMMAND = 'command';
+
+/** The name of a command Ferretry runs for this ferret and waits for (`fy secret use`). */
+export const commandNameOf = (daemon: string, ferret: string): string =>
+  terminalNameOf({ daemon, owner: ferret, id: COMMAND, job: false });
+
+/** Whether a name is such a command's. */
+export const isCommandName = (name: TerminalName): boolean => !name.job && name.id === COMMAND;
 
 /** A ferret's (it opened the terminal or started the job, or a person handed the terminal over), or a person's. */
 export type TerminalHand = { readonly by: 'person' } | { readonly by: 'ferret'; readonly ferret: string };

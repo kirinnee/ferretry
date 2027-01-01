@@ -1,5 +1,6 @@
 import { ApiError, type CallContext } from '@ferretry/kernel/contract';
 import {
+  isCommandName,
   parseTerminalName,
   TERMINAL_OF_FERRET_CODE,
   TERMINAL_QUERY,
@@ -17,7 +18,7 @@ interface TerminalStartPorts {
 
 /**
  * A START TYPED IN A TERMINAL IS THE START OF WHOEVER HOLDS THAT TERMINAL (docs/pack-mode.md). Asked only where no ferret is behind the call. A
- * person's terminal changes nothing, and neither does a name that is not of this Ferretry. A job is in the hand of whoever started it. In a ferret's the answer names the ferret and starts nothing: `fy` says so in one line and starts again as
+ * person's terminal changes nothing, and neither does a name that is not of this Ferretry. A job is in the hand of whoever started it, and a command Ferretry runs for a ferret is that ferret's. In a ferret's the answer names the ferret and starts nothing: `fy` says so in one line and starts again as
  * that ferret, so it becomes its helper. A top-level start is a plain no here: only a ferret's own credential may ask the owner (docs/bypass.md), and
  * no terminal holds one.
  */
@@ -29,14 +30,17 @@ export async function refuseFerretsTerminal(
   const name = call.request.query.get(TERMINAL_QUERY)?.[0]?.trim() ?? '';
   const named = parseTerminalName(name);
   if (named?.daemon !== ports.daemonId || ports.handOf === undefined) return;
-  const what = named.job ? 'job' : 'terminal';
-  const hand = await ports.handOf(name).catch(() => {
-    throw new ApiError(
-      409,
-      `Nothing was started: Ferretry could not look whose ${what} this is. Try again.`,
-      'terminal_unread',
-    );
-  });
+  const its = isCommandName(named);
+  const what = its ? 'command' : named.job ? 'job' : 'terminal';
+  const hand: TerminalHand | undefined = its
+    ? { by: 'ferret', ferret: named.owner }
+    : await ports.handOf(name).catch(() => {
+        throw new ApiError(
+          409,
+          `Nothing was started: Ferretry could not look whose ${what} this is. Try again.`,
+          'terminal_unread',
+        );
+      });
   if (hand?.by === 'person') return;
   const called = hand === undefined ? undefined : ports.nameOf(hand.ferret);
   // Nothing starts where nobody can say whose start it is.

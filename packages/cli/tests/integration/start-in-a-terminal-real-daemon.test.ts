@@ -50,10 +50,12 @@ const seen = async (act: () => ReturnType<typeof world.daemon.run>) => {
   const fresh = ((await fleet()) as Row[]).filter(row => !before.has(row.id));
   return { code: ran.code, said: ran.err + ran.out, fresh };
 };
+/** A command line that runs `fy` outside the folder of the daemon. */
+const lineOf = async (line: string): Promise<string> =>
+  `cd '${await yardOf()}' && FY_HOME='${world.daemon.home}' ${FY_COMMAND.map(word => `'${word}'`).join(' ')} ${line}`;
 /** `fy` in a job this one starts, as its command line; the job's own exit and words. */
 const inJob = async (who: string, name: string, line: string) => {
-  const yard = await yardOf();
-  const command = `cd '${yard}' && FY_HOME='${world.daemon.home}' ${FY_COMMAND.map(word => `'${word}'`).join(' ')} ${line}`;
+  const command = await lineOf(line);
   const whose = who === 'owner' ? ['--session', ASKER.id] : [];
   return await seen(async () => await world.daemon.fy(who, ['job', 'run', ...whose, '--name', name, '--', command]));
 };
@@ -131,8 +133,9 @@ it('a name another Ferretry gave is no name here: a person steers this one from 
   expect(fresh.map(row => [row.parent, row.birth])).toEqual([[undefined, 'person']]);
 });
 
+const START_LINE = "start --detach --runtime ra 'Rake the leaves.'";
+
 it('a start in a job is of whoever started the job: a ferret’s helper, a person’s own', async () => {
-  const START_LINE = "start --detach --runtime ra 'Rake the leaves.'";
   const its = await inJob(ASKER.id, 'rake', START_LINE);
   expect(its.code, its.said).toBe(0);
   expect(its.said).toContain('This job is');
@@ -143,5 +146,22 @@ it('a start in a job is of whoever started the job: a ferret’s helper, a perso
   expect(top.fresh).toEqual([]);
   const mine = await inJob('owner', 'mow', START_LINE);
   expect(mine.code, mine.said).toBe(0);
+  expect(mine.fresh.map(row => [row.parent, row.birth])).toEqual([[undefined, 'person']]);
+});
+
+it('a start in a command the Vault runs for a ferret is that ferret’s too, and a person’s is theirs', async () => {
+  const set = await world.daemon.run(
+    'owner',
+    [...FY_COMMAND, 'secret', 'set', 'RAKE'],
+    await yardOf(),
+    {},
+    'made-up-value',
+  );
+  expect(set.code, set.err).toBe(0);
+  const command = ['secret', 'use', '--with', 'RAKE', '--', 'sh', '-c', await lineOf(START_LINE)];
+  const its = await seen(async () => await world.daemon.fy(ASKER.id, command));
+  expect(its.code, its.said).toBe(0);
+  expect(its.fresh.map(row => [row.parent, row.birth])).toEqual([[ASKER.id, 'agent']]);
+  const mine = await seen(async () => await world.daemon.fy('owner', command));
   expect(mine.fresh.map(row => [row.parent, row.birth])).toEqual([[undefined, 'person']]);
 });

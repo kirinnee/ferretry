@@ -1,7 +1,7 @@
 /** A start typed in a terminal is the start of whoever holds that terminal (docs/pack-mode.md): what the start door answers for each hand. */
 import { describe, expect, it } from 'bun:test';
 import type { ApiError } from '@ferretry/kernel/contract';
-import type { TerminalHand } from '../../../../contract/index.ts';
+import { commandNameOf, type TerminalHand } from '../../../../contract/index.ts';
 import { refuseFerretsTerminal } from '../../../../daemon/lib/ferrets/terminal-start.ts';
 
 const answer = async (
@@ -52,6 +52,14 @@ describe('a start that names the terminal it was typed in', () => {
       "this job is kai's",
     );
     expect((await answer(undefined, { name }))?.message).toContain('does not know this job any more');
+  });
+
+  it('should take a command Ferretry runs for a ferret for that ferret’s, and look nothing up', async () => {
+    const name = commandNameOf('fy_daemon_a', 'kai-1');
+    const refused = await answer(new Error('nothing to look up'), { name });
+    expect(refused).toMatchObject({ code: 'terminal_of_ferret', extra: { ferret: 'kai-1' } });
+    expect(refused?.message).toStartWith("This command is kai's, a ferret:");
+    expect(await answer(undefined, { name: commandNameOf('fy_daemon_b', 'kai-1') })).toBeUndefined();
   });
 
   it('should start nothing and say to try again when it could not look', async () => {
