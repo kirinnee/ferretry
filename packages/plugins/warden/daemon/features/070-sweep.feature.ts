@@ -2,7 +2,6 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { instantFromEpochMs, milliseconds } from '@ferretry/std';
 import { boardReader } from '../board.ts';
 import { StateMachineMembers, StateOutageStore, StateWardenJevCheckLog } from '../adapters/index.ts';
-import { StateStuckWork } from '../adapters/stuck-work.ts';
 import { exchangeSends, limitedFerrets, withLiveness, withRateLimited } from '../fleet.ts';
 import { conversationIdleAlone } from '../idle-alone-port.ts';
 import { onceFiled } from '../lib/filed-reports.ts';
@@ -13,7 +12,6 @@ import { conversationStuckInbox, conversationStuckInput, drivenFerrets } from '.
 import { keptJobsSection } from '../lib/focus-task.ts';
 import { INBOX_STUCK_REF, StuckInboxList } from '../lib/inbox-stuck-list.ts';
 import { INPUT_STUCK_REF, StuckInputList } from '../lib/input-stuck-list.ts';
-import { asleepAt } from '../lib/stuck-awake.ts';
 import { stuckRowSourcesOf } from '../lib/stuck-work-rows.ts';
 import { BlessingTracker, WardenSweepService, type WardenSweepPorts, type WardenSweepSettings } from '../lib/sweep.ts';
 import { wardenTriggerEnabled } from '../lib/triggers.ts';
@@ -206,10 +204,6 @@ function register({
     inboxFix: late.inboxFix,
     // Board off (or not loaded): no port, so no card is reported orphaned and none is cleared.
     board: wardenBoard,
-    asleep: async () => {
-      const looks = await new StateStuckWork(kernel.state).read();
-      return asleepAt(looks?.asleep ?? [], looks?.lastLook, isoFromMs(nowMs()));
-    },
     // The send ledgers: an overdue sub-ferret is flagged `report_overdue`, nudged once, its parent told (waiting or done ferrets are skipped).
     exchanges: { sends: async ferret => await exchangeSends(conversation, ferret as FerretId) },
     // A ferret that works alone, whose turn is over, and that never said done: one push, then the way up (`idle-alone.ts`).
