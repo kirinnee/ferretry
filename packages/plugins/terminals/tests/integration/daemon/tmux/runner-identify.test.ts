@@ -273,12 +273,19 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
           'x',
           AFTER(made)[at]?.[1] ?? '',
         ]);
-        let below: { readonly pid: number; readonly start: string; readonly argv: string }[] = [];
+        let below: { readonly pid: number; readonly ppid: number; readonly start: string; readonly argv: string }[] =
+          [];
         await waitFor(async () => {
           const read = await host.tree(rootPid);
           below = (read.kind === 'read' ? read.rows : []).map(row => ({ ...row, start: String(row.start) }));
-          return below.some(row => row.argv === 'sleep 302');
-        }, 'the command to run');
+          // With every shell above it: one that is just becoming its own command stands there without its words, and would not be stopped.
+          let at = below.find(row => row.argv === 'sleep 302');
+          while (at !== undefined && at.argv.includes('sleep 302') && at.ppid !== rootPid) {
+            const above = at.ppid;
+            at = below.find(row => row.pid === above);
+          }
+          return at?.argv.includes('sleep 302') === true;
+        }, 'the command to run, and every shell above it');
         const targets = below.filter(row => row.pid !== rootPid && row.argv.includes('sleep 302'));
         should(targets.length).be.aboveOrEqual(2);
         if (order === 'command first') targets.reverse();
