@@ -1,7 +1,11 @@
+import { scrollerOf } from '@ferretry/app/ui';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-/** How near to the screen a part is drawn. The chat scrolls inside a box of its own, which only `scrollMargin` widens; a browser without it draws what is on the screen. */
-const NEAR = { rootMargin: '600px', scrollMargin: '600px' } as IntersectionObserverInit;
+/**
+ * How near to what is read a part is drawn: out of sight, so the browser holds the line that is read while the part takes its real height. It is
+ * measured around the box that scrolls. Around the window it is lost: the chat's box has a soft edge (a mask), which cuts off all that lies outside.
+ */
+const NEAR = '600px';
 
 type Draw = () => void;
 /** Those that came near and are not drawn yet, in the order they came, and the one that is drawn now. The page answers a touch before the next. */
@@ -53,7 +57,7 @@ export function DrawnNearScreen({ children }: { readonly children: ReactNode }) 
       if (!entries.some(entry => entry.isIntersecting)) return;
       observer.disconnect();
       come();
-    }, NEAR);
+    }, { root: scrollerOf(element), rootMargin: NEAR });
     observer.observe(element);
     return () => {
       observer.disconnect();

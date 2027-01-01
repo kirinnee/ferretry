@@ -702,6 +702,59 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 90_000);
     });
 
+    describe('a chart above what a person reads', () => {
+      const FENCE = '`'.repeat(3);
+      const lines = (from: number): string =>
+        Array.from({ length: 60 }, (_, at) => `Line ${String(from + at)} about the garden and its beds.`).join('\n\n');
+      const text = `${lines(100)}\n\n${FENCE}chart\nkind: bar\ntitle: Water\nx: [North, East, South]\nseries:\n  - { name: Beds, data: [3, 1, 2] }\n${FENCE}\n\n${lines(200)}`;
+      /** Where the first line under the chart stands. */
+      const LINE = "Math.round([...document.querySelectorAll('.dh-doc p')].find(p => p.textContent.startsWith('Line 200 ')).getBoundingClientRect().top)";
+      const PLACE = '.fy-hm-drawing-far';
+
+      for (const [name, size, to] of [
+        ['a phone, the chart just out of sight', PHONE.viewport, -40],
+        ['a phone, its foot in sight', PHONE.viewport, 160],
+        ['a wide window, its foot in sight', { width: 1280, height: 800 }, 160],
+      ] as const)
+        it(`is drawn before it comes into sight, and the line under it goes where the finger takes it (${name})`, async () => {
+          const visit = await open('text=');
+          try {
+            const { page } = visit;
+            await page.setViewportSize(size);
+            await page.evaluate(
+              said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said),
+              text,
+            );
+            expect(await until(page, `document.querySelector('${PLACE}') !== null`, 20_000)).toBe(true);
+            expect(
+              await until(page, "[...document.querySelectorAll('.dh-doc p')].some(p => p.textContent.startsWith('Line 259 '))", 20_000),
+            ).toBe(true);
+            // Every frame: was the empty place ever in sight?
+            await page.evaluate(place => {
+              const film = window as unknown as { __empty: number };
+              film.__empty = 0;
+              const look = (): void => {
+                const box = document.querySelector(place)?.getBoundingClientRect();
+                if (box !== undefined && box.bottom > 0 && box.top < window.innerHeight) film.__empty += 1;
+                requestAnimationFrame(look);
+              };
+              look();
+            }, PLACE);
+            const from = (await page.evaluate(LINE)) as number;
+            expect(from).toBeLessThan(-1_000);
+            const finger = await page.context().newCDPSession(page);
+            await finger.send('Input.synthesizeScrollGesture', { x: 195, y: 400, yDistance: to - from, speed: 2_000 });
+            expect(await until(page, "document.querySelector('.dh-doc .chart svg') !== null", 10_000)).toBe(true);
+            await page.waitForTimeout(500);
+            const line = (await page.evaluate(LINE)) as number;
+            const empty = await page.evaluate(() => (window as unknown as { __empty: number }).__empty);
+            expect({ off: Math.abs(line - to) <= 4 ? 0 : line - to, empty }).toEqual({ off: 0, empty: 0 });
+          } finally {
+            await visit.close();
+          }
+        }, 60_000);
+    });
+
     describe('the card of a citation in a chat with a composer (phone)', () => {
       const FENCE = '`'.repeat(3);
       const rows = Array.from({ length: 60 }, (_, at) => `Row ${String(at)} says so [@smith2020].`).join('\n\n');
