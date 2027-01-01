@@ -93,6 +93,9 @@ async function world(registryState: 'working' | 'idle' | 'stopped' = 'idle') {
     },
     ticks: async (count: number) => {
       for (let n = 0; n < count; n += 1) {
+        // One registry, as in the daemon: the watch reads the same record the service moves.
+        const record = registry.get(id);
+        if (record !== undefined) fleet.records.set(id, record);
         await fleet.tick(() => undefined, ticks);
         ticks += 1;
         await new Promise<void>(resolve => setTimeout(resolve, 0));
