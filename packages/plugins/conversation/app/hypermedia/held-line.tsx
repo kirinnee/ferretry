@@ -8,13 +8,24 @@ interface Line {
   readonly top: number;
 }
 
-/** What is read under `part`, and where it stands; nothing while the part itself is in sight, or where the browser holds no line at all (Safari). */
+/** Whether `part` stands in a size container inside `box`: there the browser loses the line. Everywhere else it is left to do it alone. */
+function losesTheLine(part: Element, box: Element | null): boolean {
+  for (let at = part.parentElement; at !== null && at !== box; at = at.parentElement)
+    if (!['', 'normal'].includes(getComputedStyle(at).containerType ?? '')) return true;
+  return false;
+}
+
+/**
+ * What is read under `part`, and where it stands; nothing while the part itself is in sight. Nothing either where no line is held at all: in Safari,
+ * which cannot, and on a page that is being put back to the place it was left at, which was saved with everything drawn and turns the holding off.
+ */
 function lineUnder(part: Element): Line | null {
-  if (typeof CSS === 'undefined' || !CSS.supports('overflow-anchor', 'auto')) return null;
   const box = readingBox(part);
   const scroller = box ?? document.scrollingElement;
+  if (scroller === null || getComputedStyle(scroller).overflowAnchor !== 'auto' || !losesTheLine(part, box))
+    return null;
   const edge = box?.getBoundingClientRect().top ?? 0;
-  if (scroller === null || part.getBoundingClientRect().bottom > edge) return null;
+  if (part.getBoundingClientRect().bottom > edge) return null;
   for (let at: Element | null = part; at !== null && at !== box; at = at.parentElement)
     for (let line = at.nextElementSibling; line !== null; line = line.nextElementSibling) {
       const { top, bottom } = line.getBoundingClientRect();
