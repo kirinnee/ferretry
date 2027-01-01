@@ -71,6 +71,8 @@ describe('the person’s ssh keys', () => {
   test('also where the settings file cannot be written', async () => {
     const w = world(false);
     expect(says(await w.start('/work/app'))).toEqual(['hidden-in-sandbox']);
+    w.now.servable = false;
+    expect(says(await w.start('/work/app'))).toEqual(['hidden-in-sandbox']);
   });
   test('stay as they are where there never was an account', async () => {
     const w = world();
