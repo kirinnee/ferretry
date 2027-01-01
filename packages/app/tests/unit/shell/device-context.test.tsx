@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp, type Manifest } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { DaemonControlsStore } from '../../../src/compose/controls.ts';
-import { useDeviceControls } from '../../../src/compose/device-controls.ts';
+import { deviceControls, useDeviceControls } from '../../../src/compose/device-controls.ts';
 import { provideToShell, registeredDaemonless, type DaemonlessPorts } from '../../../src/connect/provides.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
@@ -154,6 +154,27 @@ describe('the device context', () => {
     expect(checkedIn('Palette')).toBe('mission');
     expect(checkedIn('Style')).toBe('mission');
     expect(checkedIn('Colour mode')).toBe('dark');
+  });
+
+  test('less motion is said on the page in both words: ours, and the one a chart of Durian Markdown reads', async () => {
+    go('/landing');
+    const { runtime, themes, storage } = parts();
+    view = await mount(
+      <App
+        runtime={runtime}
+        themes={themes}
+        layouts={new DeviceLayoutStore(storage)}
+        browser={browserOf(false)}
+        scroll={new ScrollMemory(null)}
+      />,
+    );
+    const { dataset } = document.documentElement;
+    const said = () => [dataset.motion, dataset.dhMotion];
+    expect(said()).toEqual([undefined, undefined]);
+    await interact(() => deviceControls().setDeviceControls({ motion: 'reduced' }));
+    expect(said()).toEqual(['reduced', 'off']);
+    await interact(() => deviceControls().setDeviceControls({ motion: 'system' }));
+    expect(said()).toEqual([undefined, undefined]);
   });
 
   test('every daemon-less safe hook built so far answers under WithoutShell; the device context holds no client', async () => {

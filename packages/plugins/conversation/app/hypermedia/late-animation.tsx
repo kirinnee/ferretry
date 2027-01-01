@@ -3,8 +3,8 @@ import { AnimationPart } from 'durian-markdown/react/animation';
 import 'durian-markdown/chart-styles.css';
 import 'durian-markdown/animation-styles.css';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { DrawingRoom } from './drawing-room.ts';
-import { DrawnInTurn, useSameBlock } from './drawn-in-turn.tsx';
+import { DrawnUnlessHeavy } from './heavy-part.tsx';
+import { useSameBlock } from './same-block.ts';
 import { HypermediaCode } from './slots.tsx';
 
 /** The fence as it was written: Durian keeps its lines before the first step, and each step's words and lines. */
@@ -41,23 +41,17 @@ function Drawing({ block, refused }: { readonly block: AnimationBlock; readonly 
 
 /**
  * DURIAN'S ANIMATION, with its engine: a chunk of its own, asked for by the first text that holds one (`late-part.tsx`), and its 3D stage another,
- * asked for by the first scene opened in 3D. Shapes and text: no HTML string, no address asked. It is drawn in its turn (`drawn-in-turn.tsx`).
+ * asked for by the first scene opened in 3D. Shapes and text: no HTML string, no address asked.
  *
  * WHAT DURIAN CANNOT DRAW IS THE CODE IT IS: only its engine knows, and it says so with an error box, which nobody sees.
  */
-export default function LateAnimation({
-  block: given,
-  room,
-}: {
-  readonly block: AnimationBlock;
-  readonly room?: DrawingRoom;
-}) {
+export default function LateAnimation({ block: given }: { readonly block: AnimationBlock }) {
   const block = useSameBlock(given, ({ anim, llm }) => [anim.head, anim.start, anim.steps, anim.info, llm]);
   const [refused, setRefused] = useState<AnimationBlock | null>(null);
   if (refused === block) return <HypermediaCode lang="animation" meta="" text={sourceOf(block)} />;
   return (
-    <DrawnInTurn of={block} room={room} what="animation">
+    <DrawnUnlessHeavy block={block} what="animation">
       <Drawing block={block} refused={() => setRefused(block)} />
-    </DrawnInTurn>
+    </DrawnUnlessHeavy>
   );
 }
