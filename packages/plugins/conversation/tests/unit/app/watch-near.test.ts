@@ -153,6 +153,18 @@ describe('what is near what is read', () => {
     expect(said).toEqual([true]);
   });
 
+  it('is near at once when a person begins to scroll while it waits; a press alone, or the page’s own scrolling, does not end the wait', () => {
+    watch();
+    near(true);
+    box.dispatchEvent(new Event('scroll'));
+    box.dispatchEvent(new Event('pointerdown'));
+    expect([said, rest?.ms]).toEqual([[], 500]);
+    box.dispatchEvent(new Event('wheel'));
+    box.dispatchEvent(new Event('scroll'));
+    box.dispatchEvent(new Event('scroll'));
+    expect([said, rest]).toEqual([[true], undefined]);
+  });
+
   it('is not near any more when it went, or nobody asks any longer, before the page came to rest', () => {
     watch();
     near(true);

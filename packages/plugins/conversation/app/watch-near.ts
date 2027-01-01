@@ -7,26 +7,38 @@ const HAND = ['wheel', 'touchmove'] as const;
 /** In a box of its own also a key, and a press that drags its scrollbar. On the window the press that OPENS a page would count as one. */
 const HAND_IN_A_BOX = [...HAND, 'keydown', 'pointerdown'] as const;
 const GOES_ON_MS = 500;
-const hands = new WeakMap<EventTarget, () => boolean>();
+interface Hand {
+  readonly moves: () => boolean;
+  /** What waits for the page to come to rest: a person who begins to scroll ends every wait. A press alone does not: its answer comes first. */
+  readonly waits: Set<() => void>;
+}
+const hands = new WeakMap<EventTarget, Hand>();
 
 /**
- * Whether a person moves `box` at this moment (`null`: the window). A page scrolls by itself as well: to its end or to the place it was left at when it
+ * The hand on a box: whether a person moves `box` at this moment (`null`: the window). A page scrolls by itself as well: to its end or to the place it was left at when it
  * opens, and when something in it grows. That is nobody's hand. A finger that has let go is: the scrolling it set going runs on.
  */
-function movedByHand(box: Element | null): () => boolean {
+function handOn(box: Element | null): Hand {
   const where: EventTarget = box ?? window;
   const known = hands.get(where);
   if (known !== undefined) return known;
   let at = Number.NEGATIVE_INFINITY;
-  const moved = (): boolean => performance.now() - at < GOES_ON_MS;
+  const moves = (): boolean => performance.now() - at < GOES_ON_MS;
+  const waits = new Set<() => void>();
   const now = (): void => {
     at = performance.now();
   };
   for (const each of box === null ? HAND : HAND_IN_A_BOX)
     where.addEventListener(each, now, { capture: true, passive: true });
-  where.addEventListener('scroll', () => moved() && now(), { passive: true });
-  hands.set(where, moved);
-  return moved;
+  const scrolled = (): void => {
+    if (!moves()) return;
+    now();
+    for (const end of [...waits]) end();
+  };
+  where.addEventListener('scroll', scrolled, { passive: true });
+  const hand = { moves, waits };
+  hands.set(where, hand);
+  return hand;
 }
 
 /** Runs `then` in a quiet moment after the page came to rest. Safari has no `requestIdleCallback`: there the rest is all. Answers how to take it back. */
@@ -59,12 +71,17 @@ export function watchNear(
     return () => undefined;
   }
   const shows = (entries: readonly IntersectionObserverEntry[]): boolean => entries.at(-1)?.isIntersecting === true;
-  const byHand = movedByHand(box);
+  const hand = handOn(box);
   let told = false;
   let takeBack: (() => void) | undefined;
-  const say = (near: boolean): void => {
+  const come = (): void => say(true);
+  const stopWaiting = (): void => {
     takeBack?.();
     takeBack = undefined;
+    hand.waits.delete(come);
+  };
+  const say = (near: boolean): void => {
+    stopWaiting();
     if (near === told) return;
     told = near;
     tell(near);
@@ -72,17 +89,20 @@ export function watchNear(
   const near = new IntersectionObserver(
     entries => {
       if (!shows(entries)) say(false);
-      else if (byHand()) say(true);
-      else takeBack ??= atRest(() => say(true));
+      else if (told || hand.moves()) come();
+      else {
+        takeBack ??= atRest(come);
+        hand.waits.add(come);
+      }
     },
     { root: box, rootMargin: ahead },
   );
-  const sight = new IntersectionObserver(entries => shows(entries) && say(true), { root: box });
+  const sight = new IntersectionObserver(entries => shows(entries) && come(), { root: box });
   near.observe(element);
   sight.observe(element);
   return () => {
     near.disconnect();
     sight.disconnect();
-    takeBack?.();
+    stopWaiting();
   };
 }
