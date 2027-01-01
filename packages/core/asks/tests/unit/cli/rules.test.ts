@@ -149,7 +149,9 @@ describe('one chosen item for waiting rules', () => {
     const unlinked = rig({ rule: rule(), waiting: [rule()] });
     await unlinked.controller.add('use plain words');
     expect(unlinked.out[0]).toContain('fy agenda rule on <item>');
-    expect(unlinked.out[0]).toContain('open got-it item you raised that asks nothing else');
+    expect(unlinked.out[0]).toContain(
+      'ONE open got-it item you raised for them alone, with no answer on it: it closes by itself when all are decided',
+    );
     expect(unlinked.out[0]).toContain('Got it only acknowledges the item');
   });
 });

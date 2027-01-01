@@ -107,15 +107,15 @@ describe('linking rules to one item', () => {
       'only the ferret itself chooses the item for its rules',
     );
     await should(w.service.act('other', 'ferret', { action: 'on', item: 'A1' })).be.rejectedWith(
-      'raise an open got-it item of your own that asks nothing else, then put your rules on it',
+      'raise an open got-it item of your own for your rules alone (it closes by itself when all are decided), then put them on it',
     );
     w.open.clear();
     await should(w.link()).be.rejectedWith(
-      'raise an open got-it item of your own that asks nothing else, then put your rules on it',
+      'raise an open got-it item of your own for your rules alone (it closes by itself when all are decided), then put them on it',
     );
     const noAgenda = new RulesService({ state: w.state, now: () => 'fixed' });
     await should(noAgenda.act('lead', 'ferret', { action: 'on', item: 'A1' })).be.rejectedWith(
-      'raise an open got-it item of your own that asks nothing else, then put your rules on it',
+      'raise an open got-it item of your own for your rules alone (it closes by itself when all are decided), then put them on it',
     );
   });
 

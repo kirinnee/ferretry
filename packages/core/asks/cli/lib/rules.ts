@@ -36,7 +36,7 @@ const COMPARE =
   "Same subject as an older one? `fy agenda rule replace <id> - <<'EOF'`, the words, `EOF`; two that clash and it is not clear which wins: ask on the agenda.";
 const SHOW = (item?: string): string =>
   item === undefined
-    ? 'Show your waiting rules on ONE open got-it item you raised that asks nothing else: `fy agenda rule on <item>`. Put a second rule on that same item.'
+    ? 'Show your waiting rules on ONE open got-it item you raised for them alone, with no answer on it: it closes by itself when all are decided. `fy agenda rule on <item>`. Put a second rule on that same item.'
     : `Your waiting rules are shown on ^${item}. Keep a second rule on that same item.`;
 const GOT_IT =
   'Got it only acknowledges the item; it never approves a rule. After that press, read `fy agenda rules` and put any still waiting on one open item again.';

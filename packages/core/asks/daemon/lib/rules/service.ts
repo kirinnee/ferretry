@@ -322,7 +322,7 @@ export class RulesService {
     if (by !== 'ferret') throw new RuleRefusal('only the ferret itself chooses the item for its rules', 403);
     if (!(await this.shownOn(ferret, item)))
       throw new RuleRefusal(
-        'raise an open got-it item of your own that asks nothing else, then put your rules on it',
+        'raise an open got-it item of your own for your rules alone (it closes by itself when all are decided), then put them on it',
         403,
       );
     const before = await this.read(ferret, false);
