@@ -11,6 +11,7 @@ import { CODEX_HARNESS_PARTS } from '../../daemon/harness/parts/list.ts';
  */
 const BASE_MEMBERS = [
   'accepts',
+  'asksFirst',
   'backgroundWork',
   'conversations',
   'credentials',
