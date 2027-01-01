@@ -69,6 +69,14 @@ describe('reading a run', () => {
     expect(third.pieces).toEqual([{ fd: 1, b64: Buffer.from([0xff, 0xfe, 0x00]).toString('base64') }]);
   });
 
+  test('a whole sign at the end is shown at once, the longest one too: nothing waits for a next one', async () => {
+    const { run, say } = await running();
+    say(1, 'done 😀');
+    const first = await run.read(0, 0, 0);
+    expect([textOf(first.pieces), first.out]).toEqual(['done 😀', Buffer.byteLength('done 😀')]);
+    expect(first.end).toBeUndefined();
+  });
+
   test('bytes that are no text and hold a stored secret are not shown, and the command is stopped', async () => {
     const { run, sent, say } = await running();
     say(1, Buffer.concat([Buffer.from([0xff]), Buffer.from(SECRET)]));

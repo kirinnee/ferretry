@@ -79,7 +79,11 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
   const state = {
     yes: { kind: 'ok', leftMs: 4 * HOUR } as Awaited<ReturnType<WorkerAccessPorts['commands']['yes']>>,
     yesWaits: undefined as Promise<void> | undefined,
+    reaches: { kind: 'ok' } as Awaited<ReturnType<WorkerAccessPorts['commands']['reaches']>>,
     logFails: false,
+    ledgerFails: false,
+    /** How often the pages were told that something is new. */
+    changes: 0,
     vaultFails: false,
     beforeSend: () => undefined as unknown,
   };
@@ -98,6 +102,7 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
     return await fn(scope);
   };
   const yeses: unknown[] = [];
+  const newLines: unknown[] = [];
   const ports: WorkerAccessPorts = {
     commands: {
       workers: () => linked,
@@ -135,7 +140,10 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
         await state.yesWaits;
         return state.yes;
       },
-      reaches: async () => ({ kind: 'ok' }),
+      reaches: async (to, change) => {
+        newLines.push({ to, ...change });
+        return state.reaches;
+      },
       over: (to, ferret) => {
         over.push(`${to} ${ferret}`);
         return true;
@@ -170,10 +178,18 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
       open: async ask => !closed.some(each => each.ask === ask),
       tell: async (ferret, text) => void told.push({ ferret, text }),
     },
-    ledger: { read: async () => ledger, write: async next => void written.push(next) },
+    ledger: {
+      read: async () => ledger,
+      write: async next => {
+        if (state.ledgerFails) throw new Error('the disk is full');
+        written.push(next);
+      },
+    },
     security: async line => void security.push(line),
     redaction,
-    changed: () => undefined,
+    changed: () => {
+      state.changes += 1;
+    },
     warn: line => void warned.push(line),
   };
   const log = new CommandLog({
@@ -234,6 +250,7 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
     lines,
     linked,
     names,
+    newLines,
     over,
     parents,
     pass,

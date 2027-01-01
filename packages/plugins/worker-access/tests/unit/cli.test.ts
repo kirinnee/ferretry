@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { endTold, MarkedOutput } from '../../cli/lib/printed.ts';
 import { openOutFile } from '../../cli/adapters/out-file.ts';
 import { minutesOf, type OutFile, remoteVerbs } from '../../cli/lib/verbs.ts';
-import type { ReadAnswer, RunEnd } from '../../contract/index.ts';
+import { clockTime, type ReadAnswer, type RunEnd } from '../../contract/index.ts';
 import { OFFICE } from '../support/world.ts';
 
 type Answer = unknown | (() => unknown);
@@ -71,6 +71,48 @@ describe('fy remote mine', () => {
   });
 });
 
+describe('fy remote mine, with computers', () => {
+  const MINE = 'GET /v1/worker-access/mine';
+  const RUNS = 'GET /v1/worker-access/runs';
+  const box = { id: OFFICE, name: 'office-box', itself: 'office-box', user: 'deploy', reaches: 'office network' };
+  const at = Date.parse('2026-12-19T09:00:00.000Z');
+  const runs = [
+    { run: 'run0000000000001', worker: 'office-box', command: 'uname -a', at, over: true },
+    { run: 'run0000000000002', worker: 'office-box', command: 'sleep 9', at, over: false },
+  ];
+
+  test('says of each what it reaches, as whom commands run, and whether this ferret may', async () => {
+    const workers = [
+      { ...box, stands: 'may', at },
+      { ...box, name: 'lab', itself: 'build-07', reaches: '', stands: 'asked' },
+      { ...box, name: 'attic', itself: 'attic', stands: 'no', at },
+      { ...box, name: 'cellar', itself: 'cellar', stands: 'not-asked' },
+    ];
+    const { call, out } = cli({ [MINE]: [{ comingBack: [], workers }], [RUNS]: [{ runs }] });
+    expect(await call('remote mine', [])).toBe(0);
+    const [office, lab, attic, cellar] = out()
+      .split(/^(?=\S+ {2}\(fy_device_id)/mu)
+      .filter(part => part !== '');
+    expect(office).toBe(
+      `office-box  (${OFFICE})\n  reaches: office network\n  as the user: deploy\n  you: you may, until ${clockTime(at)}\n`,
+    );
+    expect(lab).toContain('  calls itself: build-07\n  reaches: the owner has not written it\n');
+    expect(lab).toContain('  you: asked, the owner has not answered yet\n');
+    expect(attic).toContain(`  you: the owner said no at ${clockTime(at)}\n`);
+    expect(cellar).toContain('  you: not asked\n');
+    expect(cellar).toEndWith(
+      'over     run0000000000001  office-box  uname -a\nrunning  run0000000000002  office-box  sleep 9\n',
+    );
+  });
+
+  test('--json gives the same whole, for a program', async () => {
+    const mine = { comingBack: ['attic'], workers: [{ ...box, stands: 'not-asked' }] };
+    const { call, out } = cli({ [MINE]: [mine], [RUNS]: [{ runs }] });
+    expect(await call('remote mine', [], { json: true })).toBe(0);
+    expect(JSON.parse(out())).toEqual({ ...mine, runs });
+  });
+});
+
 describe('fy remote run', () => {
   test('sends the words after -- as they are, and marks every line that comes back as the computer’s', async () => {
     const { call, calls, out, err } = cli({
@@ -99,6 +141,15 @@ describe('fy remote run', () => {
     const refused = cli({ [RUN]: [{ kind: 'refused', sentence: 'Ask first.' }] });
     expect(await refused.call('remote run', ['office-box', '--', 'true'])).toBe(125);
     expect(refused.err()).toBe('[fy] Nothing ran on office-box. Ask first.\n');
+    const asJson = cli({ [RUN]: [{ kind: 'refused', sentence: 'Ask first.' }] });
+    expect(await asJson.call('remote run', ['office-box', '--', 'true'], { json: true })).toBe(125);
+    expect(JSON.parse(asJson.out())).toEqual({
+      computer: 'office-box',
+      end: { kind: 'refused', sentence: 'Ask first.' },
+      code: 125,
+      codeIs: 'ours',
+    });
+    expect(asJson.err()).toBe('');
     const lost = cli({
       [RUN]: [running],
       [READ]: [read({ end: { kind: 'lost', started: true, sentence: 'The link was lost while it ran.' } })],
@@ -201,6 +252,42 @@ describe('fy remote run', () => {
   });
 });
 
+describe('fy remote read and stop', () => {
+  test('read goes on with a run from its beginning, and an interrupt does not end what it only looks at', async () => {
+    const given = cli({
+      [READ]: [
+        read(),
+        () => {
+          given.interrupt();
+          return read({ pieces: [{ fd: 1, text: 'one\n' }], end: { ...ended, code: 4 } });
+        },
+      ],
+    });
+    expect(await given.call('remote read', ['run0000000000001'])).toBe(4);
+    expect(given.calls.map(({ route }) => route)).toEqual([READ, READ]);
+    expect(given.calls[0]?.query).toEqual({ wait: '0' });
+    expect(given.calls[1]).toMatchObject({ params: { run: 'run0000000000001' }, query: { out: '0', err: '0' } });
+    expect(given.out()).toContain('office-box printed this.');
+    expect(given.out()).toContain('> one\n');
+  });
+
+  test('stop says whether there was still something to end', async () => {
+    const { call, calls, out } = cli({ [STOP]: [{ done: true }, { done: false }] });
+    expect(await call('remote stop', ['run0000000000001'])).toBe(0);
+    expect(await call('remote stop', ['run0000000000001'])).toBe(0);
+    expect(calls.map(({ params }) => params)).toEqual([{ run: 'run0000000000001' }, { run: 'run0000000000001' }]);
+    expect(out()).toBe('It is being ended there, with everything it started.\nIt was over already.\n');
+  });
+
+  test('without a run each says how, and asks nothing', async () => {
+    const { call, calls, err } = cli({});
+    expect(await call('remote read', [])).toBe(2);
+    expect(await call('remote stop', [])).toBe(2);
+    expect(err()).toBe('name the run: fy remote read <run>\nname the run: fy remote stop <run>\n');
+    expect(calls).toEqual([]);
+  });
+});
+
 describe('the other words', () => {
   test('a time is minutes or hours, a day at most', () => {
     expect(['30m', '4h', '4', '24h', '25h', '0', 'x', '-1h'].map(minutesOf)).toEqual([
@@ -240,6 +327,16 @@ describe('the other words', () => {
       whose: 'the command',
       line: "[fy] box: ended by SIGTERM, the command's own. Time is over. 9 more bytes were not sent: the bound is 4 MiB. Something it started still runs there as another user, and nobody ends it from here.",
     });
+  });
+
+  test('bytes that are no text are counted on a marked line and never printed', () => {
+    const lines: string[] = [];
+    const marked = new MarkedOutput('box', (fd, line) => lines.push(`${fd}${line}`));
+    marked.add({ fd: 2, b64: Buffer.from([0xff, 0x1b, 0]).toString('base64') });
+    marked.done();
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toStartWith('1box printed this.');
+    expect(lines[1]).toBe('2> (3 bytes that are no text; --out <file> keeps them)\n');
   });
 
   test('two streams do not cut each other’s lines', () => {

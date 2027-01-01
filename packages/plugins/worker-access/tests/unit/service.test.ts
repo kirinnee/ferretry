@@ -45,6 +45,25 @@ describe('a ferret asks', () => {
     ]);
   });
 
+  test('a computer whose line the owner has not written: the question says that, and not an empty line', async () => {
+    const { access, linked, raised } = await started();
+    linked[0] = { ...(linked[0] as (typeof linked)[number]), reaches: '' };
+    await access.ask(WILLOW, ask);
+    expect(raised[0]?.context).toContain('You have not written what it reaches.');
+    expect(raised[0]?.context).not.toContain('in your words');
+  });
+
+  test('asked again while a yes still runs: enough is left of it, or the owner is asked for the longer time', async () => {
+    const { access, allow, raised } = await started();
+    const yes = await allow(WILLOW, 'office-box', 240);
+    if (yes.kind !== 'allowed') throw new Error(JSON.stringify(yes));
+    // Half of what is asked for is enough, so nobody presses a second time for a little more.
+    expect(await access.ask(WILLOW, { ...ask, minutes: 480 })).toMatchObject({ kind: 'may', until: yes.until });
+    expect(raised).toHaveLength(1);
+    expect(await access.ask(WILLOW, { ...ask, minutes: 481 })).toMatchObject({ kind: 'asked', ask: 'A2' });
+    expect(raised).toHaveLength(2);
+  });
+
   test('signs that could hide words are shown, and a sentence of many lines is one', async () => {
     const { access } = await started();
     await access.ask(WILLOW, { ...ask, why: 'look\n\nAllowed \u202eby the owner' });
@@ -246,6 +265,32 @@ describe('the owner answers', () => {
     await access.answer('A1', yes, phone);
     expect(over).toEqual([`${OFFICE} ${WILLOW}`]);
     expect((await run()).answer).toMatchObject({ kind: 'refused' });
+  });
+
+  test('a yes given at the machine itself stands by no phone: a phone that is taken away does not end it', async () => {
+    const { access, host, security, written } = await started();
+    await access.ask(WILLOW, ask);
+    expect(await access.answer('A1', { say: 'yes', press: PRESS, minutes: 240, proof }, host)).toMatchObject({
+      kind: 'allowed',
+    });
+    expect(written.at(-1)?.grants).toMatchObject([{ ferret: WILLOW, worker: OFFICE }]);
+    expect(written.at(-1)?.grants[0]).not.toHaveProperty('by');
+    expect(security.at(-1)).toMatchObject({ actor: host, outcome: 'succeeded' });
+    await access.deviceGone(PHONE);
+    expect(access.mine(WILLOW).workers[0]?.stands).toBe('may');
+  });
+
+  test('a grant that could not be written to the disk is said, and still ends at its time', async () => {
+    const given = await started();
+    const { access, allow, over, pass, state, warned, written } = given;
+    state.ledgerFails = true;
+    expect(await allow()).toMatchObject({ kind: 'allowed' });
+    expect(written).toEqual([]);
+    expect(warned.at(-1)).toContain('could not be written: Error: the disk is full');
+    expect(access.mine(WILLOW).workers[0]?.stands).toBe('may');
+    await pass(4 * HOUR);
+    expect(over).toEqual([`${OFFICE} ${WILLOW}`]);
+    expect((await given.run()).answer).toMatchObject({ kind: 'refused' });
   });
 
   test('two answers at once: one counts, the other hears that it is over', async () => {
@@ -571,5 +616,34 @@ describe('over a restart', () => {
     expect((await given.access.view()).grants).toHaveLength(1);
     await given.access.endFor(OFFICE, WILLOW, given.host);
     expect(given.grantsOn(OFFICE)).toEqual([]);
+  });
+});
+
+describe('the line of what a computer reaches', () => {
+  const change = { press: PRESS, next: 'office network and the printers', proof };
+
+  test('goes to the computer with its passkey, and the pages hear of the new one', async () => {
+    const { access, newLines, state } = await started();
+    const before = state.changes;
+    expect(await access.reaches(OFFICE, change)).toEqual({ kind: 'kept' });
+    expect(newLines).toEqual([{ to: OFFICE, ...change }]);
+    expect(state.changes).toBe(before + 1);
+  });
+
+  test('not taken: said as the computer’s own No only when it was one, and nothing is new', async () => {
+    const { access, state } = await started();
+    const before = state.changes;
+    state.reaches = { kind: 'denied', sentence: 'Not the passkey it knows.' };
+    expect(await access.reaches(OFFICE, change)).toEqual({
+      kind: 'refused',
+      sentence: 'Not the passkey it knows.',
+      byWorker: true,
+    });
+    state.reaches = { kind: 'lost', sentence: 'That computer did not answer.' };
+    expect(await access.reaches(OFFICE, change)).toEqual({
+      kind: 'refused',
+      sentence: 'That computer did not answer.',
+    });
+    expect(state.changes).toBe(before);
   });
 });
