@@ -12,6 +12,7 @@
 - [The Inbox's held roll-up on this device](held-inbox-roll-up.md): The Inbox's open and parked asks held as summary rows, and why that may be held.
 - [Pane-held pipes and the same user](held-pipes-same-user.md): What a child held in a pane exposes to other processes of the same account, and what keeps everyone else out.
 - [The device's held reads](held-reads.md): What this browser keeps of the last answer of a read, sealed, and when it is wiped.
+- [The last answers this device shows at the press](kept-answers.md): What the app keeps of the last answer of a settings or options page, so it stands at the press, which routes are never kept, and when it is wiped.
 - [Known gaps](known-gaps.md): Declared gaps in the security model, one row each.
 - [MCP Apps and the two token exceptions](mcp-apps-and-tokens.md): Someone else's code in your chat, and the two places a ferret is handed a renewed token.
 - [Plugins from a daemon](plugins-from-a-daemon.md): Someone else's code in a walled frame in your app: what runs, what it can reach, and what it can still do.
