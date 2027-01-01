@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { DEFAULT_LAYOUT, LayoutSchema } from '../../../contract/index.ts';
+import { COMPACT_LAYOUT, DEFAULT_LAYOUT, LayoutSchema, withLaterPanels } from '../../../contract/index.ts';
+import { setPaths } from '../../../daemon/lib/overrides.ts';
 import {
   changesOf,
   humanize,
@@ -209,6 +210,38 @@ describe('the list rows', () => {
       // With no row of its own here it stays as it was.
       const unseen = offRows.filter(row => row.id !== 'rules');
       expect(changesOf(path, unseen, { ...offHeld, absent: new Set(['rules']) })[1]?.value).toBe('asks.rules');
+    });
+
+    test('a full list of 24 from before the Rules tab is saved with Rules in it, after another switch and a new order', () => {
+      const path = 'panels.ferret.side';
+      const side = [...(DEFAULT_LAYOUT.panels['ferret.side'] ?? []).filter(id => id !== 'rules'), 'hello-panel.time'];
+      expect(side).toHaveLength(24);
+      const before = { panels: { 'ferret.side': side } };
+      const layout = LayoutSchema.parse({ ...DEFAULT_LAYOUT, ...before });
+      const offered = sourcesFromNames(DEFAULT_LAYOUT.panels['ferret.side'] ?? []);
+      const rows = placesOf(layout, path, offered);
+      const saved = (next: typeof rows) => {
+        const answer = setPaths(DEFAULT_LAYOUT, before, changesOf(path, next, { layout, sources: offered }));
+        if (!answer.ok) throw new Error(JSON.stringify(answer.issues));
+        return answer.overrides.panels?.['ferret.side'] ?? [];
+      };
+      expect(saved(rows.toReversed())).toHaveLength(25);
+      const without = saved(withHidden(rows, 'skills', true));
+      expect(without).toHaveLength(24);
+      expect(without).toContain('rules');
+      expect(without).toContain('hello-panel.time');
+      expect(without).not.toContain('skills');
+    });
+
+    test('the command that takes Rules away does so on the built-in Compact layout too, which never named it', () => {
+      expect(withLaterPanels(COMPACT_LAYOUT).panels['ferret.side']).toContain('rules');
+      const off = setPaths(COMPACT_LAYOUT, {}, [{ path: 'panels.ferret.side-off', value: 'asks.rules' }]);
+      if (!off.ok) throw new Error(JSON.stringify(off.issues));
+      const now = LayoutSchema.parse({
+        ...COMPACT_LAYOUT,
+        panels: { ...COMPACT_LAYOUT.panels, ...off.overrides.panels },
+      });
+      expect(withLaterPanels(now).panels['ferret.side']).toEqual(['queue', 'ferret-info', 'ferret-runtime']);
     });
 
     test('a side panel of a plugin that is off has no row, and a save keeps it in the list', () => {
