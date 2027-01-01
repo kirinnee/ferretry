@@ -19,11 +19,11 @@ export interface HangSigns {
   readonly launch?: string | undefined;
   /** When the MODEL last wrote, as its transcript dates it. A word typed to it, or a key, never moves this. */
   readonly wroteAt?: string | undefined;
-  /**
-   * When the monitor last saw it do something: a counter on its screen rose, or a command ran under it. A ferret is never called frozen
-   * while one runs, so a command seen after the mark is life. What is on the screen otherwise is none: a key moves that too.
-   */
-  readonly movedAt?: string | undefined;
+  /** When a counter on its screen last rose. What is on the screen otherwise is no life: a key moves that too. */
+  readonly countedAt?: string | undefined;
+  /** When a command was last seen running under it, and which one (its process). */
+  readonly commandAt?: string | undefined;
+  readonly command?: string | undefined;
   /** The turn it is in, as this run of Ferretry names it. */
   readonly turn?: string | undefined;
 }
@@ -35,15 +35,18 @@ interface HangMark {
   readonly by: HangBy;
   readonly launch: string;
   readonly wroteAt: string;
+  /** The command that ran under it then. Seen again, also after a restart, it is no life. */
+  readonly command: string;
 }
 
 type Members = Readonly<Record<string, readonly string[]>>;
 
-const readMark = ([at = '', by = '', launch = '', wroteAt = '']: readonly string[]): HangMark => ({
+const readMark = ([at = '', by = '', launch = '', wroteAt = '', command = '']: readonly string[]): HangMark => ({
   at,
   by: by === 'seen' ? 'seen' : 'told',
   launch,
   wroteAt,
+  command,
 });
 
 /** Whether the ferret showed life since the mark, ended, or was started again. */
@@ -55,7 +58,8 @@ export function hangIsOver(mark: Omit<HangMark, 'by'>, now: HangSigns, turnBefor
   return (
     (now.launch !== undefined && mark.launch !== '' && now.launch !== mark.launch) ||
     since(now.wroteAt, mark.wroteAt === '' ? mark.at : mark.wroteAt) ||
-    since(now.movedAt, mark.at) ||
+    since(now.countedAt, mark.at) ||
+    (since(now.commandAt, mark.at) && (now.command === undefined || now.command !== mark.command)) ||
     (now.turn !== undefined && turnBefore !== undefined && now.turn !== turnBefore)
   );
 }
@@ -92,9 +96,12 @@ export class HangsTold {
     await this.change(marks => {
       const before = marks[ferret];
       if (before === undefined)
-        return { ...marks, [ferret]: [this.ports.nowIso(), by, signs.launch ?? '', signs.wroteAt ?? ''] };
-      const { at, by: first, launch, wroteAt } = readMark(before);
-      return first === 'told' || by === 'seen' ? marks : { ...marks, [ferret]: [at, by, launch, wroteAt] };
+        return {
+          ...marks,
+          [ferret]: [this.ports.nowIso(), by, signs.launch ?? '', signs.wroteAt ?? '', signs.command ?? ''],
+        };
+      const { at, by: first, launch, wroteAt, command } = readMark(before);
+      return first === 'told' || by === 'seen' ? marks : { ...marks, [ferret]: [at, by, launch, wroteAt, command] };
     });
   }
 

@@ -53,20 +53,24 @@ describe('the mark of a hang that was told', () => {
   });
 
   it('should end only on life seen since, an end or another start, and never because nobody looked', () => {
-    const mark = { at: at(-9), launch: '%1', wroteAt: at(-30) };
+    const mark = { at: at(-9), launch: '%1', wroteAt: at(-30), command: 'pid:7' };
     const still: HangSigns = { onLadder: false, runs: true, atRest: false, launch: '%1', wroteAt: at(-30), turn: 'a' };
     const over = (now: Partial<HangSigns>, turnBefore?: string, of = mark): boolean =>
       hangIsOver(of, { ...still, ...now }, turnBefore);
     should([over({}), over({}, 'a')]).eql([false, false]);
-    should(over({ launch: undefined, wroteAt: undefined, movedAt: undefined, turn: undefined }, 'a')).be.false();
-    should(over({ movedAt: at(-20) })).be.false();
-    should([over({ runs: false }), over({ atRest: true }), over({ launch: '%2' }), over({ movedAt: at(-1) })]).eql([
+    should(over({ launch: undefined, wroteAt: undefined, countedAt: undefined, turn: undefined }, 'a')).be.false();
+    should(over({ countedAt: at(-20) })).be.false();
+    should([over({ runs: false }), over({ atRest: true }), over({ launch: '%2' }), over({ countedAt: at(-1) })]).eql([
       true,
       true,
       true,
       true,
     ]);
     should([over({ wroteAt: at(-29) }), over({ turn: 'b' }, 'a')]).eql([true, true]);
+    // A command that ran already when it was marked is no life, whenever it is seen again; another one is.
+    const runs = (command: string | undefined, seen: number) => over({ commandAt: at(seen), command });
+    should([runs('pid:7', -1), runs('pid:8', -20)]).eql([false, false]);
+    should([runs('pid:8', -1), runs(undefined, -1)]).eql([true, true]);
     // What could not be read when it was marked is compared with the instant of the mark.
     const blind = { ...mark, launch: '', wroteAt: '' };
     should([over({}, undefined, blind), over({ wroteAt: at(-1) }, undefined, blind)]).eql([false, true]);

@@ -88,6 +88,20 @@ describe('one hang over a longer time', () => {
     should(await w.typedTo('boss')).have.length(2);
   });
 
+  it('should stay ONE item, with one buzz, of a command that stands still, also when Ferretry starts again', async () => {
+    const w = world({ lead: false, config: { ...quiet, susSubprocessSeconds: 1800 } });
+    w.panes.samples.f1 = { pane: 'waiting', paneHash: 'waiting', subprocessAlive: true, subprocessKey: 'pid:2' };
+    await watch(w, 60);
+    should(await w.items()).have.length(1);
+    w.restart();
+    for (let look = 0; look < 12; look += 1) {
+      await watch(w, 5);
+      should(await w.items()).have.length(1);
+    }
+    should(await w.everItems()).have.length(1);
+    should(await w.buzzes()).equal(1);
+  });
+
   describe.each([
     ['its lead', { chats: true }],
     ['the owner, where nobody leads', { lead: false }],

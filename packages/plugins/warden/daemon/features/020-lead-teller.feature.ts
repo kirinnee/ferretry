@@ -11,7 +11,7 @@ import { WardenLeadTeller, isFerretLeadStill } from '../lib/lead-teller.ts';
 import { startsOnItsOwn } from '../lib/start-check.ts';
 import { parseWardenRuntimeState } from '../lib/state.ts';
 import { OfflineRefusedError } from '../lib/offline-guard.ts';
-import { isoFromMs, latestInstantMs } from '../lib/time.ts';
+import { isoFromMs } from '../lib/time.ts';
 import { type WardenContext, runsNow, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -54,14 +54,15 @@ function register({
         conversation.currentTurn(id).catch(() => undefined),
       ]);
       const ledger = late.liveness.ledger(ferret);
-      const moved = latestInstantMs(ledger?.lastCounterAdvanceAt, ledger?.lastSubprocessAt);
       return {
         onLadder: parseWardenRuntimeState(stored).recoveryEpisodes?.[ferret] !== undefined,
         runs,
         atRest: found?.state === 'idle',
         launch,
         wroteAt,
-        movedAt: moved === undefined ? undefined : isoFromMs(moved),
+        countedAt: ledger?.lastCounterAdvanceAt,
+        commandAt: ledger?.lastSubprocessAt,
+        command: ledger?.subprocessKey,
         turn,
       };
     },
