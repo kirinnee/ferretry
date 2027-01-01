@@ -271,6 +271,7 @@ export const PACK_INSTRUCTION = (fy: string): string =>
     `4. \`${fy} wait <id>\` prints its result; check it, then combine. Done ends a helper; to go on: \`${fy} resume <id> "<message>"\`. Label sends: \`--kind blocker|action|fyi\` (fyi rarely).`,
     `Check children with \`${fy} status --subtree\` instead of asking them. Delegate screenshot review to a sub-ferret and keep only its verdict.`,
     `Stop unneeded sub-ferrets: \`${fy} stop children <your id> --yes\`.`,
+    `Work of its own, not yours? If interactive, ask the owner: \`${fy} new --top-level --why <why> …\`.`,
   ].join('\n');
 
 /**

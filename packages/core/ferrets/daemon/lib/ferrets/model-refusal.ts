@@ -40,6 +40,17 @@ export const deadlineOn =
     }
   };
 
+/** The model a start on `runtime` takes when it names none, as the catalogue marks it; `undefined` when it cannot say. */
+export const startDefaultModel =
+  (read: ModelCatalogRead, within: Deadline) =>
+  async (runtime: string): Promise<string | undefined> =>
+    (
+      await within(
+        read(runtime).catch(() => undefined),
+        undefined,
+      )
+    )?.choices.find(choice => choice.isDefault === true)?.value;
+
 /**
  * The refusal a start takes, from the catalogue reader. When the runtime cannot say what it serves (no reader, nothing
  * published, an unreadable or late answer) the start goes on as it always did: unlike a move, a start has no live

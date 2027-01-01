@@ -192,6 +192,7 @@ export interface FerretsContext {
   /** The state-home fence a launch folder is judged by, and the folders a governed device may launch in. */
   readonly stateHomeReach: StateHomeLaunchReach;
   readonly knownLaunchRoots: () => Promise<readonly string[]>;
+  readonly projectNameOf: (folder: string) => Promise<string | undefined>;
   /** Wakes the views of the ferret list: a change the registry does not carry (a pin) says so. */
   readonly publishChanged: (ferret: string) => void;
   /** Whether the archive took this ferret out of the live set; brings an archived ferret back. */
