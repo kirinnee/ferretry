@@ -5,6 +5,7 @@
  * for a few seconds that the pick is taken: a ferret that ends right after its start is asked about again in that time. It never says "moved", for the
  * same yes comes when the ferret ends its background jobs first, and for one that takes the other ferrets of its login along later.
  */
+import type { AskFull } from '@ferretry/core-asks/contract/v2';
 import type { AskRow } from '../../contract/index.ts';
 import type { AgendaOutbox, AgendaOutboxEntry, AgendaOutboxRequest } from '../features/outbox/agenda-outbox.ts';
 
@@ -42,13 +43,38 @@ const moveOf = (entry: AgendaOutboxEntry, done: boolean): MovingItem | undefined
     : { daemonId: entry.daemonId, row: entry.stays, pick, done };
 };
 
+/** Who goes where by a pick, in the question's own words. */
+const partsOf = (pick: string, title: string, name: string) => {
+  const others = / and the other (\d+ ferrets?)$/u.exec(pick);
+  const all = /^Move (.+ ferrets) to /u.exec(title)?.[1];
+  return {
+    who: all ?? `${name}${others === null ? '' : ` and the other ${others[1]}`}`,
+    goes: all === undefined && others === null ? 'goes' : 'go',
+    login: others === null ? pick : pick.slice(0, others.index),
+  } as const;
+};
+
+/**
+ * What counted when a pick came too late: the question was answered already, and the closed item says with what. `undefined` when it does not say a
+ * pick; then the computer's own words stand.
+ */
+export const pickedBefore = (
+  title: string,
+  closed: Pick<AskFull, 'state' | 'answer' | 'answeredBy'>,
+): string | undefined => {
+  const { effect, choice } = (closed.answer ?? {}) as { readonly effect?: unknown; readonly choice?: unknown };
+  if (closed.state === 'open' || effect !== 'choose' || typeof choice !== 'string') return undefined;
+  const name = /^Where should (.+) go\?$/u.exec(title)?.[1] ?? 'This ferret';
+  const where = closed.answeredBy?.startsWith('device:') === true ? 'picked on another device' : 'picked already';
+  if (choice === LEAVE_HERE) return `${name} stays where it is, ${where}.`;
+  const { who, goes, login } = partsOf(choice, title, name);
+  return `${who} ${goes} to ${login}, ${where}.`;
+};
+
 /** What one row says. `name` is the ferret's; a question about every ferret of a login names them in its own title. */
 export const movingWords = ({ row, pick, done }: MovingItem, name: string | undefined, sent: boolean): string => {
-  const others = / and the other (\d+ ferrets?)$/u.exec(pick);
-  const login = others === null ? pick : pick.slice(0, others.index);
-  const all = /^Move (.+ ferrets) to /u.exec(row.title)?.[1];
-  const who = all ?? `${name ?? 'the ferret'}${others === null ? '' : ` and the other ${others[1]}`}`;
-  if (done) return `Your pick is taken: ${who} ${all === undefined && others === null ? 'goes' : 'go'} to ${login}.`;
+  const { who, goes, login } = partsOf(pick, row.title, name ?? 'this ferret');
+  if (done) return `Your pick is taken: ${who} ${goes} to ${login}.`;
   return sent ? `Moving ${who} to ${login}…` : `Not sent yet: move ${who} to ${login}.`;
 };
 

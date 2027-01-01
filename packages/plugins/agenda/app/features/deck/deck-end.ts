@@ -34,6 +34,8 @@ export interface Elsewhere {
   readonly cut: boolean;
   /** Moves of a ferret the owner picked that the computer is still making (`moving-items.ts`): one that fails asks again. */
   readonly moves?: number;
+  /** This device has no connection, so those moves are still to be sent. */
+  readonly unsent?: boolean;
 }
 
 /** A deck that holds the whole place. */
@@ -155,7 +157,10 @@ export const elsewhereLine = (elsewhere: Elsewhere): string | null => {
   const open = parts.length === 0 ? null : `Still open: ${parts.join(' and ')}.`;
   const more = elsewhere.cut ? 'There may be more in the list.' : null;
   const moves = elsewhere.moves ?? 0;
-  const moving = moves === 0 ? null : `${plural(moves, 'move is', 'moves are')} still being made.`;
+  const moving =
+    moves === 0
+      ? null
+      : `${plural(moves, 'move is', 'moves are')} ${elsewhere.unsent === true ? 'not sent yet' : 'still being made'}.`;
   const said = [open, moving, more].filter((part): part is string => part !== null);
   return said.length === 0 ? null : said.join(' ');
 };
