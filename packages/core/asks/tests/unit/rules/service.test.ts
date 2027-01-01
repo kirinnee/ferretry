@@ -394,26 +394,22 @@ describe('a damaged or newer rules file, on the real kernel state port', () => {
     return new RulesService({ state: port, now: () => '2026-12-24T20:00:00.000Z' });
   };
 
-  test('a cut file, one of a newer format and one two formats old are said as damaged, never taken for no rules', async () => {
-    for (const text of [
-      '{"format":2,"last":3,"rules":[{"id":"R1"',
-      '{"format":4,"last":0,"rules":[]}\n',
-      '{"format":1,"last":0,"rules":[]}\n',
-    ])
+  test('a cut file and one of a newer format are said as damaged, never taken for no rules', async () => {
+    for (const text of ['{"format":1,"last":3,"rules":[{"id":"R1"', '{"format":3,"last":0,"rules":[]}\n'])
       expect((await real(text).read(FERRET, false)).damaged).toContain('could not be read');
   });
 
   test('a file that is not there is no rules, and a good one is read', async () => {
     expect(await real().read(FERRET, false)).toEqual({ inForce: [], waiting: [] });
     const good =
-      '{"format":2,"last":1,"rules":[{"id":"R1","words":"write plainly please","at":"2026-12-24T20:00:00.000Z","source":"ferret-note","writtenBy":"ferret"}]}\n';
-    // A file a format 2 release wrote is stepped to format 3 on its first read, and one of format 3 is read as it is.
+      '{"format":1,"last":1,"rules":[{"id":"R1","words":"write plainly please","at":"2026-12-24T20:00:00.000Z","source":"ferret-note","writtenBy":"ferret"}]}\n';
+    // A file a format 1 release wrote is stepped to format 2 on its first read, and one of format 2 is read as it is.
     expect((await real(good).read(FERRET, false)).waiting).toHaveLength(1);
-    expect((await real(good.replace('"format":2', '"format":3')).read(FERRET, false)).waiting).toHaveLength(1);
+    expect((await real(good.replace('"format":1', '"format":2')).read(FERRET, false)).waiting).toHaveLength(1);
   });
 
-  test('the bytes a format 2 release wrote (tests/fixtures/upgrade/rules.v2.json) open through the step with the rule in force and the one it replaced', async () => {
-    const bytes = readFileSync(new URL('../../fixtures/upgrade/rules.v2.json', import.meta.url), 'utf8');
+  test('the REAL bytes a format 1 release wrote (tests/fixtures/upgrade/rules.v1.json) open through the step with the rule in force and the one it replaced', async () => {
+    const bytes = readFileSync(new URL('../../fixtures/upgrade/rules.v1.json', import.meta.url), 'utf8');
     const read = await real(bytes).read(FERRET, true);
     expect(read.inForce.map(rule => rule.id)).toEqual(['R2']);
     expect(read.ended?.map(rule => rule.id)).toEqual(['R1']);

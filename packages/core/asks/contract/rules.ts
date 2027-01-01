@@ -68,9 +68,10 @@ export const AsksRulesFile = defineState({
   name: 'rules',
   path: 'rules/*.json',
   store: 'json',
-  format: 3,
-  // Format 2 knew no yes: the owner's words held at once, and go on holding; a ferret's own notes wait (docs/upgrade-step.md).
-  upgrade: { from: 2, run: ownersWordsAreApproved },
+  format: 2,
+  // Format 1 knew no yes: the owner's words held at once, and go on holding; a ferret's own notes wait. It also kept fewer and shorter rules,
+  // which only widens (docs/upgrade-step.md).
+  upgrade: { from: 1, run: ownersWordsAreApproved },
   schema: RulesFileSchema,
   mode: 0o600,
   // 200 in force and 100 ended, each at most 2,000 characters of words (3 bytes each at the very most, plus its fields): under this.

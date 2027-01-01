@@ -568,8 +568,8 @@ describe('the rules over the real routes', () => {
       return { service: new RulesService({ state: port, now: () => new Date().toISOString() }), disk };
     };
 
-    test('a cut file and a file of format 4 are said as damaged, never taken for no rules', async () => {
-      for (const text of ['{"format":2,"last":3,"rules":[{"id":"R1"', '{"format":4,"last":0,"rules":[]}\n']) {
+    test('a cut file and a file of format 3 are said as damaged, never taken for no rules', async () => {
+      for (const text of ['{"format":1,"last":3,"rules":[{"id":"R1"', '{"format":3,"last":0,"rules":[]}\n']) {
         const { service } = real(text);
         expect((await service.read(ME, false)).damaged).toContain('could not be read');
       }
@@ -591,7 +591,7 @@ describe('the rules over the real routes', () => {
     test('a file that is not there is no rules, a good one is read, and the page says what it could not read', async () => {
       expect(await real().service.read(ME, false)).toEqual({ inForce: [], waiting: [] });
       const good =
-        '{"format":2,"last":1,"rules":[{"id":"R1","words":"write plainly please","at":"2026-12-24T20:00:00.000Z","source":"ferret-note","writtenBy":"ferret"}]}\n';
+        '{"format":1,"last":1,"rules":[{"id":"R1","words":"write plainly please","at":"2026-12-24T20:00:00.000Z","source":"ferret-note","writtenBy":"ferret"}]}\n';
       expect((await real(good).service.read(ME, false)).waiting).toHaveLength(1);
     });
   });

@@ -11,7 +11,7 @@ const rule = (id: string, more: object) => ({
   ...more,
 });
 
-describe('the rules file, format 2 to 3', () => {
+describe('the rules file, format 1 to 2', () => {
   test('what held as the owner’s word goes on holding from the day it was written down; a ferret’s own note waits', () => {
     const old = {
       last: 3,
@@ -31,8 +31,8 @@ describe('the rules file, format 2 to 3', () => {
     expect(AsksRulesFile.schema?.safeParse(fresh).success).toBe(true);
   });
 
-  test('what is not a rules body is refused, and the file declares format 3', () => {
+  test('what is not a rules body is refused, and the file declares format 2', () => {
     expect(() => ownersWordsAreApproved({ nothing: true })).toThrow();
-    expect(AsksRulesFile.format).toBe(3);
+    expect(AsksRulesFile.format).toBe(2);
   });
 });

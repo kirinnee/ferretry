@@ -2433,8 +2433,8 @@ of theirs. Until the yes it is the ferret's own note: the ferret may be careful 
 until the yes; then it ends. A yes names rules by number, and a rule's words never change under its number, so it covers what was on the screen and nothing else: when one of
 them ended since, nothing is approved (409 `rule_moved`) and the page shows the list as it is now.
 
-- **Store:** one small file per ferret, `state/asks/rules/<ferret>.json` (format 3, `0600`, atomic, 2 MiB at most). 200 at most, those that wait among them; of the ended ones the
-  newest 100 stay; a file of format 2 keeps what held (the owner's words are approved from the day they were written down) and its notes wait; `R1`, `R2` … are never used twice. A damaged file reads as no rules, is said so, and is never written over.
+- **Store:** one small file per ferret, `state/asks/rules/<ferret>.json` (format 2, `0600`, atomic, 2 MiB at most). 200 at most, those that wait among them; of the ended ones the
+  newest 100 stay; a file of format 1 keeps what held (the owner's words are approved from the day they were written down) and its notes wait; `R1`, `R2` … are never used twice. A damaged file reads as no rules, is said so, and is never written over.
 - **Verbs** (the ferret's own rules, decided by its credential): `fy agenda rule add "<words>"` (or `add -`: the words are read from standard input), `fy agenda rule replace R2 "<words>"`,
   `fy agenda rule drop R2`, `fy agenda rules [--all]`. (`fy rules` is about sign-ins and is not this.) The same words again (spaces and
   capitals ignored) make nothing new. `add` answers with every rule in force and every one that waits, so the ferret compares at that moment: same subject =
