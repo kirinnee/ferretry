@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'bun:test';
+import { useState } from 'react';
+import { LessonRow } from '../../../app/src/lesson-row.tsx';
 import { LessonsPage, type LessonsPageProps } from '../../../app/src/lessons-page.tsx';
 import { interact, mount, must, pressKey } from '../../support/app/dom.ts';
 import {
@@ -194,6 +196,37 @@ describe('the Lessons hub', () => {
     await open(view.container, 'biome');
     expect(textOf(row(view.container, 'biome'))).toContain('Ferretry keeps it so the same lesson is not filed again.');
     expect(row(view.container, 'biome').querySelector('input[type="radio"]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('edits the rule as it is now: one changed elsewhere after the press on Edit stands in the box until somebody types', async () => {
+    let change = (_next: string): void => undefined;
+    const sent: unknown[] = [];
+    function Held() {
+      const [ruleText, setRuleText] = useState('Old rule.');
+      change = setRuleText;
+      return (
+        <LessonRow
+          act={async (_id, action) => void sent.push(action)}
+          apply={async () => undefined}
+          daemon="box-1"
+          ferrets={new Map()}
+          onToggle={() => undefined}
+          open
+          preview={async () => preview({})}
+          proposal={lesson({ id: 'gate', ruleText })}
+          timeZone="UTC"
+        />
+      );
+    }
+    const view = await mount(<Held />);
+    await click(byText(row(view.container, 'gate'), 'button', 'Edit'));
+    await interact(() => change('New rule.'));
+    const box = must(row(view.container, 'gate').querySelector('textarea'), 'rule');
+    expect(box.value).toBe('New rule.');
+    await typeInto(box, 'New rule. And mine.');
+    await click(byText(row(view.container, 'gate'), 'button', 'Save edit'));
+    expect(sent).toEqual([{ action: 'edit', ruleText: 'New rule. And mine.' }]);
     await view.unmount();
   });
 

@@ -11,10 +11,10 @@
  * can be asked for again.
  */
 
-import { daemonOfClient } from '@ferretry/app';
+import { daemonOfClient, keptFirst, useAhead } from '@ferretry/app';
 import { ActionButton, pageLines } from '@ferretry/app/ui';
 import { ListTodo } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { type ModePressed, pressMode } from '@ferretry/plugin-conversation/contract';
 import type { AgendaCall } from '../../lib/agenda-call.ts';
 import { patchSessionAgenda, readSessionAgenda } from '../../lib/agenda-api.ts';
@@ -22,7 +22,7 @@ import { patchSessionAgenda, readSessionAgenda } from '../../lib/agenda-api.ts';
 export interface AgendaSessionActions {
   /** Whether one ferret is told to keep an agenda; `undefined` until it was read. */
   readonly onFor: (ferret: string) => boolean | undefined;
-  /** Reads one ferret's switch (once; an answer already given wins). */
+  /** Reads one ferret's switch, what this device keeps of it first; what a press here was answered wins over both. */
   readonly read: (ferret: string) => Promise<void>;
   /** Switches one ferret, and answers what is true after it; the page's line says it only when it was switched. */
   readonly toggle: (ferret: string, next: boolean) => Promise<ModePressed>;
@@ -39,12 +39,17 @@ export function useAgendaSessionActions({ client }: { readonly client: AgendaCal
 
   const onFor = useCallback((ferret: string) => answered.get(ferret), [answered]);
 
+  const pressedHere = useRef(new Set<string>());
+  const ahead = useAhead();
   const read = useCallback(
     async (ferret: string) => {
-      const mode = await readSessionAgenda(client, ferret);
-      setAnswered(current => (current.has(ferret) ? current : new Map(current).set(ferret, mode.enabled)));
+      const show = ({ enabled }: { readonly enabled: boolean }): void => {
+        if (!pressedHere.current.has(ferret))
+          setAnswered(current => (current.get(ferret) === enabled ? current : new Map(current).set(ferret, enabled)));
+      };
+      show(await keptFirst(client, from => readSessionAgenda(from, ferret), show, { ahead }));
     },
-    [client],
+    [client, ahead],
   );
 
   const toggle = useCallback(
@@ -56,7 +61,10 @@ export function useAgendaSessionActions({ client }: { readonly client: AgendaCal
         read: () => readSessionAgenda(client, ferret),
       });
       const { enabled, kind, says } = pressed;
-      if (enabled !== undefined) setAnswered(current => new Map(current).set(ferret, enabled));
+      if (enabled !== undefined) {
+        pressedHere.current.add(ferret);
+        setAnswered(current => new Map(current).set(ferret, enabled));
+      }
       if (kind === 'switched') pageLines.say(about, { kind: 'answer', says: `: ${says}` });
       return pressed;
     },
