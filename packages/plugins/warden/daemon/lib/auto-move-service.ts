@@ -3431,7 +3431,8 @@ export class WardenAutoMoveService {
               },
             },
           })),
-          landedOn,
+          // the strike is keyed by the login's credential, as everywhere else (the wrapper is only what the card names)
+          target.credential.id,
           short,
           nowMs,
         );

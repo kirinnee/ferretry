@@ -19,12 +19,21 @@ const EVERYTHING: Required<AutoMoveSessionMemory> = {
   atWork: { key: 'rate_limited|a|at_work', since: NOW, last: NOW },
   launchReadHold: { key: 'rate_limited|a|launch_unread', looks: 1, since: NOW, told: false },
   proposed: { at: THEN, trigger: 'rate_limited', from: 'a' },
+  landed: {
+    on: 'b',
+    reason: 'its new turn could not be typed',
+    because: 'a hit its usage limit',
+    at: THEN,
+    tries: 0,
+    others: 0,
+    subject: { id: 'f', agent: 'a', harness: 'claude', mode: 'auto', trigger: 'rate_limited' },
+  },
   resumed: THEN,
   waiting: THEN,
 };
 /** What is over once the ferret stands at no limit and on another login (its explained No went with the old stay). Every other field stays. */
 const OVER = [
-  ...['vetoTold', 'asked', 'atWork', 'held', 'retry', 'failedMoves', 'launchReadHold', 'proposed', 'resumed'],
+  ...['vetoTold', 'asked', 'atWork', 'held', 'retry', 'failedMoves', 'launchReadHold', 'proposed', 'landed', 'resumed'],
   'waiting',
 ];
 
