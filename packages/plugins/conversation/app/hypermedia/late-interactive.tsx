@@ -5,6 +5,7 @@ import { heightKey, recallHeight, rememberHeight } from '../running/height-memor
 import { type FrameEnd, InteractiveFrame } from '../running/interactive-frame.tsx';
 import { type PagePaint, pagePaint } from '../running/page-paint.ts';
 import { documentMode, documentThemeName, THEME_ATTRIBUTES } from '../running/page-theme.ts';
+import { watchNear } from '../watch-near.ts';
 import { readingBox } from './reading-box.ts';
 import './interactive.css';
 
@@ -35,13 +36,15 @@ function useRuns(place: React.RefObject<HTMLElement | null>): boolean {
     }
     const crosses = (entries: readonly IntersectionObserverEntry[]): boolean =>
       entries.some(each => each.isIntersecting);
-    const root = readingBox(element);
-    const near = new IntersectionObserver(entries => crosses(entries) && setRuns(true), { root, rootMargin: NEAR });
-    const held = new IntersectionObserver(entries => crosses(entries) || setRuns(false), { root, rootMargin: HELD });
-    near.observe(element);
+    const box = readingBox(element);
+    const held = new IntersectionObserver(entries => crosses(entries) || setRuns(false), {
+      root: box,
+      rootMargin: HELD,
+    });
     held.observe(element);
+    const leave = watchNear(element, { box, ahead: NEAR }, near => near && setRuns(true));
     return () => {
-      near.disconnect();
+      leave();
       held.disconnect();
     };
   }, [place]);

@@ -497,7 +497,7 @@ describe('the image thumbnail', () => {
     const around: unknown[] = [];
     globalThis.IntersectionObserver = class {
       constructor(_: unknown, { root, rootMargin }: IntersectionObserverInit) {
-        around.push([(root as Element | null)?.className, rootMargin]);
+        if (rootMargin !== undefined) around.push([(root as Element | null)?.className, rootMargin]);
       }
       observe(): void {}
       disconnect(): void {}
