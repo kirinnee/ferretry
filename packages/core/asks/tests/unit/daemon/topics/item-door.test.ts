@@ -722,7 +722,7 @@ describe('the checks a ferret meets (checks on)', () => {
     const wet = todo(topic.id, { where: 'The base is wet since the rain.' });
     const words = await send('POST', '/v1/agendas', agentIn(LEAD), { item: wet }, { strict: true });
     expect([words.status, (jsonBody(words) as { id: string }).id === first.id]).toEqual([200, false]);
-    expect(hintOf(words)).toContain(`^${first.id}`);
+    expect(hintOf(words)).toContain(`${first.id} «Three jobs on the frame»`);
     const passed = await send(
       'POST',
       '/v1/agendas',
@@ -896,7 +896,7 @@ describe('read 3, the two parts meeting', () => {
       );
     const other = await send('POST', '/v1/agendas', agentIn(LEAD), again(), { strict: true });
     expect([other.status, (jsonBody(other) as { id: string }).id === first.id]).toEqual([200, false]);
-    expect(hintOf(other)).toContain(`^${first.id}`);
+    expect(hintOf(other)).toContain(`${first.id} «Order the fence boards»`);
     expect(await quarries()).toHaveLength(1);
     const reason = 'a different fence entirely';
     const passed = await send('POST', '/v1/agendas', agentIn(LEAD), again({ newItem: { reason } }), { strict: true });

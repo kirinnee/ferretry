@@ -536,8 +536,13 @@ export async function replaceItem(
       const topic = idText(object.topic_id);
       const named = await followedTopic(ctx, item.topic);
       // What the owner says on an item counts for the work of its topic, so a rewrite never moves it: the words are written, and the ferret is told.
-      if (named !== undefined && named !== topic)
-        said.place = `${askReference(ref as AskId)} stays ${topicOf(object) === undefined ? 'on no topic' : `on ${topicReference(topic)}`}, not ${topicReference(named)}: a rewrite does not move an item. What belongs there is an item of its own.`;
+      if (named !== undefined && named !== topic) {
+        const stays = `${askReference(ref as AskId)} stays ${topicOf(object) === undefined ? 'on no topic' : `on ${topicReference(topic)}`}`;
+        said.place =
+          (await ctx.deps.store.ask(numberOf(named)))?.kind === 'topic'
+            ? `${stays}, not ${topicReference(named)}: a rewrite does not move an item. What belongs there is an item of its own.`
+            : `${stays}: ${named} is no topic.`;
+      }
       const stored = JSON.parse(object.body_json) as StoredAgenda;
       const answered = row.state === 'answered';
       const projection = await projectedOf(

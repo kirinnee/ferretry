@@ -127,7 +127,7 @@ describe('a file written by the program of today', () => {
     expect(JSON.stringify(first.item)).toContain('Who drives?');
   });
 
-  test('a stored item is compared too: its very question again goes onto it, another one is made', async () => {
+  test('a stored item is compared too: its title with other answers is another question, and that one again is the same', async () => {
     const stored = await doc('A2');
     const add = async (subject: string, why: string) => {
       const made = await ask({
@@ -145,7 +145,9 @@ describe('a file written by the program of today', () => {
       expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
       return (jsonBody(made) as { added: string }).added;
     };
-    expect(await add(String(stored.title), String(stored.why))).toBe('A2');
+    const other = await add(String(stored.title), String(stored.why));
+    expect(other).not.toBe('A2');
+    expect(await add(String(stored.title), String(stored.why))).toBe(other);
     expect(await add('Which colour for the sample roof?', 'Another try.')).not.toBe('A2');
   });
 

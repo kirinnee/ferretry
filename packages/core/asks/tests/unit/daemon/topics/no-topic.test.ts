@@ -244,13 +244,17 @@ describe('rewriting', () => {
     ]);
   });
 
-  test('it never moves onto a topic: one it names is refused, a new one is left out', async () => {
+  test('it never moves onto a topic: one it names is told, a new one is left out', async () => {
     const shed = await makeTopic();
     const made = await add();
-    expect(why(await put(made.id, { etag: made.etag, item: item({ topic: shed.id }) }))).toContain('cannot change');
+    const named = good(await put(made.id, { etag: made.etag, item: item({ topic: shed.id, where: 'Damp.' }) }));
+    expect(named).toMatchObject({
+      changed: true,
+      hint: expect.stringContaining(`^${made.id} stays on no topic, not #T${shed.id.slice(1)}`),
+    });
     on = true;
     const before = await topicCount();
-    good(await put(made.id, { etag: made.etag, item: item({ newTopic: 'Another', where: 'Wet.' }) }));
+    good(await put(made.id, { etag: (await read(made.id)).etag, item: item({ newTopic: 'Another', where: 'Wet.' }) }));
     expect([(await read(made.id)).topic, await topicCount()]).toEqual([made.id, before]);
   });
 
@@ -274,7 +278,12 @@ describe('rewriting', () => {
       expect([(await read(made.id)).topic, (await read(agenda.id)).topic]).toEqual([shed.id, shed.id]);
     }
     const { etag } = await read(made.id);
-    expect(why(await put(made.id, { etag, item: item({ topic: agenda.id }) }))).toContain('cannot change');
+    const named = good(await put(made.id, { etag, item: item({ topic: agenda.id, where: 'Wet again.' }) }));
+    expect(named).toMatchObject({
+      changed: true,
+      hint: expect.stringContaining(`stays on #T${shed.id.slice(1)}: ${agenda.id} is no topic.`),
+    });
+    expect((await read(made.id)).topic).toBe(shed.id);
   });
 
   test('after his answer the next round opens it again, and a result finishes it', async () => {

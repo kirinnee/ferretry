@@ -149,7 +149,7 @@ describe('one yes never stands for two questions', () => {
     const first = await post(who, { item: question() });
     const second = await post(who, { item: question(over) });
     expect([second.id === first.id, second.existing]).toEqual([false, undefined]);
-    expect(second.hint).toContain(`^${first.id}`);
+    expect(second.hint).toContain(`${first.id} «May I merge this?»`);
   });
 
   test('the same title and text with other steps, other fields or other sections is a second item', async () => {

@@ -42,6 +42,8 @@ afterAll(async () => await rig.dispose());
 interface Item {
   readonly title: string;
   readonly box?: string;
+  /** The name of its topic, where two share one. */
+  readonly topic?: string;
   /** It asks nothing: a Got it. */
   readonly tells?: true;
 }
@@ -58,7 +60,7 @@ const post = async (who: object, item: Item, extra: object = {}, requestId = cry
     headers: { ...who, 'x-fy-request-id': requestId } as never,
     body: JSON.stringify({
       item: {
-        newTopic: `Corner ${nextWord()}`,
+        newTopic: item.topic ?? `Corner ${nextWord()}`,
         title: item.title,
         type: item.tells === true ? 'got-it' : 'choice',
         overview: [
@@ -128,7 +130,7 @@ describe('the answer to a new item', () => {
   });
 
   test('two ferrets of one project that ask the very same are two items, and neither reads a word of the other', async () => {
-    const same = { title: 'Paint for the back fence', box: 'Which colour do we take?' };
+    const same = { title: 'Paint for the back fence', box: 'Which colour do we take?', topic: 'The back fence' };
     const first = await add(agentIn('amber-shed'), same);
     const second = await add(agentIn('birch-shed'), same);
     expect(second.id).not.toBe(first.id);
@@ -138,11 +140,16 @@ describe('the answer to a new item', () => {
     expect(again.id).toBe(second.id);
     expect(again.hint).toContain(`^${second.id} asks this already`);
     expect(again.hint).not.toContain(`${first.id} `);
+    // The same words about another subject may mean another thing: made, and told.
+    const elsewhere = await add(agentIn('birch-shed'), { ...same, topic: 'The side gate' });
+    expect(elsewhere.id).not.toBe(second.id);
+    expect(elsewhere.hint).toContain(`${second.id} «${same.title}»`);
+    expect(elsewhere.hint).not.toContain(`${first.id} `);
     // And its list names its own alone.
     const next = await add(agentIn('birch-shed'), { title: 'Lamp over the gate' });
     expect(next.hint).toContain(second.id);
     expect(next.hint).not.toContain(first.id);
-    expect(next.hint).toContain('(1), the likeliest first');
+    expect(next.hint).toContain('(2), the likeliest first');
   });
 
   test('says nothing beside what only tells, after --new, to the owner, or of what was answered', async () => {
