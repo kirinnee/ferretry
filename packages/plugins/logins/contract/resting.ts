@@ -32,3 +32,31 @@ export const isRestingWord = (harness: string, word: string | undefined): boolea
 export const isResting = (login: RestingFacts): boolean =>
   isRestingWord(login.harness, login.status.word) &&
   (login.status.reason === undefined || login.status.reason === 'access_expired_refreshable');
+
+/** What stands in place of the last number of a window that has refilled since it was read. */
+export const REFILLED_WORDS = 'refilled since, as far as we know';
+
+/** How long each window runs, for a reading that named no refill time. */
+const WINDOW_MS = { fiveHour: 5 * 3_600_000, weekly: 7 * 24 * 3_600_000 } as const;
+
+/**
+ * Whether a window of a resting login has refilled since it was last read. Nobody uses a resting login, so its last number holds until
+ * then and is shown with its age; after that the old number is wrong and the new one was never read, so neither is said.
+ */
+export const refilledSince = (
+  login: RestingFacts & {
+    readonly usage: {
+      readonly at?: string | undefined;
+      readonly fiveHour: { readonly usedPercent?: number | undefined; readonly resetsAt?: string | undefined };
+      readonly weekly: { readonly usedPercent?: number | undefined; readonly resetsAt?: string | undefined };
+    };
+  },
+  name: keyof typeof WINDOW_MS,
+  nowMs: number,
+): boolean => {
+  const window = login.usage[name];
+  if (!isResting(login) || window.usedPercent === undefined) return false;
+  const refillsAt =
+    window.resetsAt === undefined ? Date.parse(login.usage.at ?? '') + WINDOW_MS[name] : Date.parse(window.resetsAt);
+  return refillsAt <= nowMs;
+};
