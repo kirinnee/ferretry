@@ -6897,6 +6897,88 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
     should(moves.filter(move => move.agent === 'claude-c-wrapper').length).be.aboveOrEqual(2);
   });
 
+  it('should strike the login off and tell once when where the ferret stands cannot be read after the move (it was let go, so it landed)', async () => {
+    // Arrange: the read of where s1 stands fails after the move
+    const r = subject({ facts: async () => fleet(), landsThenFails: brokenB, agentOfThrowsFrom: 2 });
+
+    // Act
+    await r.sweep(NOW, config(), ferrets(['s1']));
+
+    // Assert
+    should(r.recorded.brokenRaised).have.length(1);
+    should(r.recorded.notices).have.length(1);
+  });
+
+  it('should let the login free and close its item when the owner moves a ferret there and it works', async () => {
+    // Arrange: B is struck off by a first ferret
+    const struck = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+    await struck.sweep(NOW, config(), ferrets(['s1']));
+    should((struck.recorded.ledger as AutoMoveMemory).loginFailed?.['claude-b-login']).not.equal(undefined);
+    // Another ferret on A; the move onto B now works (the claude there comes up), and the owner says Yes to it
+    const later = subject({
+      facts: async () => fleet(),
+      ledger: struck.recorded.ledger,
+      approvals: () => ({
+        open: 1,
+        rejected: false,
+        approval: { askId: 'A1', at: new Date(NOW).toISOString(), from: 'claude-a-wrapper', trigger: 'verdict' },
+      }),
+    });
+    later.recorded.agents.set('s2', 'claude-a-wrapper');
+
+    // Act
+    const answer = await later.service.approve(
+      { sessionId: 's2', from: 'claude-a-wrapper', to: 'claude-b-wrapper', trigger: 'verdict', episode: 'v1' },
+      config(),
+      NOW + MINUTE,
+      'A1',
+    );
+
+    // Assert
+    should(answer).equal('moved');
+    should((later.recorded.ledger as AutoMoveMemory).loginFailed?.['claude-b-login']).equal(undefined);
+    should(later.recorded.brokenCleared).deepEqual(['claude-b-login']);
+  });
+
+  it('should move a ferret that DIED on the struck-off login on to the good one by itself (goOn), and never back to the login that does not come up', async () => {
+    // Arrange: s1 was moved to B, B's claude ended at its start, B is struck off and s1 stands dead there
+    const r = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+    await r.sweep(NOW, config(), ferrets(['s1']));
+    should(r.recorded.agents.get('s1')).equal('claude-b-wrapper');
+
+    // Act
+    const answer = await r.service.goOn(limited('s1', 'failed', 'claude-b-wrapper'), config(), NOW + MINUTE);
+
+    // Assert
+    should(answer).deepEqual({ kind: 'moved' });
+    should(r.recorded.agents.get('s1')).equal('claude-c-wrapper');
+    should((r.recorded.moves as { agent: string }[]).map(move => move.agent)).deepEqual([
+      'claude-b-wrapper',
+      'claude-c-wrapper',
+    ]);
+  });
+
+  it('should say not struck off, and move nothing, for a ferret that died on a login that is fine', async () => {
+    const r = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+    r.recorded.agents.set('s1', 'claude-c-wrapper');
+
+    const answer = await r.service.goOn(limited('s1', 'failed', 'claude-c-wrapper'), config(), NOW);
+
+    should(answer).deepEqual({ kind: 'not_struck' });
+    should(r.recorded.moves).deepEqual([]);
+  });
+
+  it('should not move a ferret that is no longer on the struck-off login (a person moved it): it is left where they put it', async () => {
+    const r = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+    await r.sweep(NOW, config(), ferrets(['s1']));
+    r.recorded.agents.set('s1', 'claude-c-wrapper');
+
+    const answer = await r.service.goOn(limited('s1', 'failed', 'claude-b-wrapper'), config(), NOW + MINUTE);
+
+    should(answer.kind).equal('held');
+    should(r.recorded.agents.get('s1')).equal('claude-c-wrapper');
+  });
+
   it('should tell the owner ONCE, naming the ferret and where it stands, and keep the login out across a restart', async () => {
     const r = subject({ facts: async () => fleet(), landsThenFails: brokenB });
     await r.sweep(NOW, config(), ferrets(['s1']));
