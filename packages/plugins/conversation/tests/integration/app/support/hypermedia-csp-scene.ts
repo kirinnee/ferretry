@@ -1,7 +1,8 @@
 /**
- * (FIVE FILES `hypermedia-csp*.visual.test.ts` EACH CALL `defineCspSuite` WITH ONE SLICE: the fixtures are 184 now and one file took 51 s, more
+ * (SEVEN FILES `hypermedia-csp*.visual.test.ts` EACH CALL `defineCspSuite` WITH ONE SLICE: the fixtures are 184 now and one file took 51 s, more
  * than the 30 s a test file may take. `format1` / `format2` are the halves of Durian's 92 format fixtures, `parts1` / `parts2` the halves of its 21
- * hostile ones, the 68 of its parts' own and three of ours, and `claims` the tests about one part.)
+ * hostile ones, the 68 of its parts' own and three of ours. The tests about one part are three slices: `above` what is drawn above the line that is
+ * read, `handled` what a person moves, and `claims` the others.)
  *
  * EVERY DURIAN PART UNDER THE APP'S REAL POLICY, in real Chromium (r12 H4).
  *
@@ -97,12 +98,14 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.woff2': 'font/woff2',
 };
 
-/** The slices: each half of the format fixtures, each half of the rest (hostile, parts, ours), and the claims. A half takes every second fixture of its list. */
-export type CspSlice = 'format1' | 'format2' | 'parts1' | 'parts2' | 'claims';
+/** The slices: each half of the format fixtures, each half of the rest (hostile, parts, ours), and the claims in three. A half takes every second fixture of its list. */
+export type CspSlice = 'format1' | 'format2' | 'parts1' | 'parts2' | ClaimSlice;
+type ClaimSlice = 'claims' | 'above' | 'handled';
+const isClaims = (slice: CspSlice): slice is ClaimSlice => ['claims', 'above', 'handled'].includes(slice);
 
 /** Which fixtures of a kind a slice draws. */
 const wanted = (slice: CspSlice, kind: string): boolean =>
-  slice === 'claims'
+  isClaims(slice)
     ? kind === 'ours'
     : slice.startsWith('format')
       ? kind === 'format'
@@ -163,7 +166,7 @@ export function defineCspSuite(slice: CspSlice): void {
       if (wanted(slice, kind))
         for (const file of (await readdir(folder)).filter(name => name.endsWith('.dh.md')).sort())
           listed.push({ name: `${kind}/${file}`, file: join(folder, file) });
-    FIXTURES.push(...listed.filter((_, index) => slice === 'claims' || index % 2 === (slice.endsWith('1') ? 0 : 1)));
+    FIXTURES.push(...listed.filter((_, index) => isClaims(slice) || index % 2 === (slice.endsWith('1') ? 0 : 1)));
 
     server = Bun.serve({
       hostname: '127.0.0.1',
@@ -371,7 +374,7 @@ export function defineCspSuite(slice: CspSlice): void {
     expect({ label, wide }).toEqual({ label, wide: false });
   };
 
-  if (slice !== 'claims')
+  if (!isClaims(slice))
     describe(`Durian’s fixtures (${slice}) inside a transcript, under the real policy`, () => {
       it('has its half of the fixtures of the pinned version (92 + 92: a bump that adds or drops one is a review)', () => {
         expect(FIXTURES.length).toBe(HALF_SIZE);
@@ -415,8 +418,13 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 300_000);
     });
 
-  if (slice === 'claims') {
-    describe('an interactive part runs in our frame, under the page’s real policy', () => {
+  if (isClaims(slice)) {
+    /** The tests of one slice: nothing in the files of the others. */
+    const only = (at: ClaimSlice, name: string, tests: () => void): void => {
+      if (slice === at) describe(name, tests);
+    };
+
+    only('claims', 'an interactive part runs in our frame, under the page’s real policy', () => {
       it('its script moves its own page and nothing of ours, and its shell comes from this origin', async () => {
         const mid = ledger.length;
         const visit = await open('fixture=ours/interactive.dh.md');
@@ -455,7 +463,7 @@ export function defineCspSuite(slice: CspSlice): void {
       });
     });
 
-    describe('a cited list of references, under the real policy', () => {
+    only('claims', 'a cited list of references, under the real policy', () => {
       it('is drawn with its marks, opens a card on a tap, and a link in it leaves by the app’s own rule', async () => {
         const visit = await open('fixture=ours/references.dh.md');
         try {
@@ -498,7 +506,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('a formula in a sentence (phone)', () => {
+    only('claims', 'a formula in a sentence (phone)', () => {
       it('scrolls in itself where it is wider than its column, and stands on its line as Durian sets it where it is not', async () => {
         const visit = await open('fixture=ours/references.dh.md');
         try {
@@ -538,7 +546,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('a code walk whose files are written in it (phone)', () => {
+    only('claims', 'a code walk whose files are written in it (phone)', () => {
       it('shows the lines of a step, folds the others, and goes to the next step at a press, with nothing beside the edge', async () => {
         const lines = Array.from(
           { length: 12 },
@@ -588,7 +596,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('a letter at rest (phone)', () => {
+    only('claims', 'a letter at rest (phone)', () => {
       const FENCE = '`'.repeat(3);
       const CHART = `${FENCE}chart\nkind: bar\nx: [Roses, Herbs]\nseries:\n  - name: Litres\n    data: [12, 4]\n${FENCE}`;
       const LETTERS: Readonly<Record<string, string>> = {
@@ -638,7 +646,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('a chart whose slider is moved', () => {
+    only('handled', 'a chart whose slider is moved', () => {
       const FENCE = '`'.repeat(3);
       const text = `${FENCE}chart\nkind: bar\ntitle: Water\ncontrols:\n  - slider: litres\n    label: Litres\n    min: 1\n    max: 10\n    value: 2\nlet:\n  days: range(1, 3)\n  each: litres * days\nx: days\nseries:\n  - name: roses\n    data: each\n${FENCE}`;
       const LOOK = `[...document.querySelectorAll('.dh-doc .chart svg rect[data-key]')].map(bar => ({
@@ -714,7 +722,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('many charts in one answer (phone)', () => {
+    only('handled', 'many charts in one answer (phone)', () => {
       const FENCE = '`'.repeat(3);
       const chart = (kind: string, name: string): string =>
         `${FENCE}chart\nkind: ${kind}\ntitle: ${name}\nx: [Mon, Tue, Wed, Thu, Fri, Sat, Sun]\nseries:\n  - { name: Roses, data: [12, 4, 8, 9, 3, 5, 7] }\n  - { name: Herbs, data: [2, 6, 3, 1, 8, 4, 2] }\n${FENCE}`;
@@ -752,7 +760,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 90_000);
     });
 
-    describe('a chart above what a person reads', () => {
+    only('above', 'a chart above what a person reads', () => {
       const FENCE = '`'.repeat(3);
       const lines = (from: number): string =>
         Array.from({ length: 90 }, (_, at) => `Line ${String(from + at)} about the garden and its beds.`).join('\n\n');
@@ -861,7 +869,7 @@ export function defineCspSuite(slice: CspSlice): void {
         }, 60_000);
     });
 
-    describe('a chart just above what stands when a page is opened', () => {
+    only('above', 'a chart just above what stands when a page is opened', () => {
       const FENCE = '`'.repeat(3);
       const lines = (from: number, many: number): string =>
         Array.from({ length: many }, (_, at) => `Line ${String(from + at)} about the garden.`).join('\n\n');
@@ -900,7 +908,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('an interactive part a person used', () => {
+    only('handled', 'an interactive part a person used', () => {
       const FENCE = '`'.repeat(3);
       const lines = Array.from({ length: 90 }, (_, at) => `Line ${String(at)} about the garden.`).join('\n\n');
       const text = `${lines}\n\n${FENCE}interactive title="Litres"\n@html\n<button id="more">1</button>\n@script\nmore.onclick = () => { more.textContent = Number(more.textContent) + 1; };\n@fallback\nLitres.\n${FENCE}\n\n${lines}`;
@@ -944,7 +952,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('the card of a citation in a chat with a composer (phone)', () => {
+    only('claims', 'the card of a citation in a chat with a composer (phone)', () => {
       const FENCE = '`'.repeat(3);
       const rows = Array.from({ length: 60 }, (_, at) => `Row ${String(at)} says so [@smith2020].`).join('\n\n');
       const text = `${rows}\n\n${FENCE}references\n- id: smith2020\n  author: Smith, Jane\n  title: A study of marks\n  year: 2020\n${FENCE}`;
@@ -1014,7 +1022,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('a message is read in the Durian worker, under the real policy', () => {
+    only('claims', 'a message is read in the Durian worker, under the real policy', () => {
       /** Records every animation frame and a 10 ms timer on the MAIN thread, from before the page's own script. */
       const PROBE = `(() => {
     const frames = [];
