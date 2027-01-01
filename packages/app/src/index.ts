@@ -763,6 +763,7 @@ export * from './scroll/transcript-follow.ts';
 export * from './scroll/use-stick-to-bottom.ts';
 export { RECONNECTING_GRACE_MS } from './shared/reconnecting-grace.ts';
 export * from './passkey/ceremony.ts';
+export * from './passkey/own-words.ts';
 export { browserDeviceName, defaultDeviceName, deviceNameSuffix } from './session/device-name.ts';
 
 // ─── a member session to a publisher this browser is not paired with (Connections provides; not implemented yet) ───

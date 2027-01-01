@@ -1,5 +1,13 @@
 import type { SocketListeners, TransportSocket } from '@ferretry/app/pair-client';
-import { LINK_CLOSES, REMOTES_PROTOCOL, WelcomeSchema, type Counts, type RemoteCapability } from '../contract/index.ts';
+import {
+  COMMANDS_OFFER,
+  type CommandsOffer,
+  LINK_CLOSES,
+  REMOTES_PROTOCOL,
+  WelcomeSchema,
+  type Counts,
+  type RemoteCapability,
+} from '../contract/index.ts';
 
 /**
  * ONE LINK, from the stream opening to its end: say hello, wait for the welcome, then hold the link until it ends.
@@ -25,6 +33,8 @@ export interface LinkPorts {
   readonly offers: readonly RemoteCapability[];
   /** How many of each, for the offers that come in numbers (`android` × 3). */
   readonly counts?: Counts;
+  /** Present when this worker was started to take commands. */
+  readonly commands?: CommandsOffer;
   readonly now: () => number;
   /** Called once the daemon has welcomed this worker, with what it changed about the hello (a clipped count), if anything. */
   readonly onWelcome?: (notes: readonly string[]) => void;
@@ -59,9 +69,19 @@ const hello = (ports: LinkPorts): string =>
     t: 'hello',
     protocol: REMOTES_PROTOCOL,
     name: ports.name,
-    capabilities: ports.offers,
+    capabilities: [...ports.offers, ...(ports.commands === undefined ? [] : [COMMANDS_OFFER])],
     ...(ports.counts === undefined || Object.keys(ports.counts).length === 0 ? {} : { counts: ports.counts }),
+    ...(ports.commands === undefined ? {} : { commands: ports.commands }),
   });
+
+/**
+ * Whether a daemon ended the link because it is older than commands: it refuses the whole hello, with one of these two sentences
+ * (the releases before commands say nothing else to a hello that is right in every other way).
+ */
+export const refusedForCommands = (end: LinkEnd): boolean =>
+  !end.welcomed &&
+  end.code === LINK_CLOSES.badHello.code &&
+  /^(?:The first message must be a hello|This worker offers "terminal")/u.test(end.reason);
 
 export function openLink(ports: LinkPorts): RunningLink {
   let socket: TransportSocket | undefined;
