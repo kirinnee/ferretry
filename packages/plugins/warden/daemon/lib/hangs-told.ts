@@ -52,7 +52,7 @@ interface HangMark {
  * Ferrets that hang together are one alert: an item this soon after another one's alert stands there quietly, while that other item is still
  * open: whoever opens it sees them all. A full machine makes just this.
  */
-export const ONE_ALERT_MS = 10 * 60_000;
+const ONE_ALERT_MS = 10 * 60_000;
 const QUIET = 'quiet';
 
 /** A counter that rose this short a while before the mark was running as the hang was told. */
