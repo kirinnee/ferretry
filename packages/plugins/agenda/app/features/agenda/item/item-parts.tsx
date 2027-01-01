@@ -810,8 +810,8 @@ export function ItemParts({
         variant="quiet"
       >
         {full.on ? <Minimize2 aria-hidden="true" size={16} /> : <Maximize2 aria-hidden="true" size={16} />}
-        {/* Over a document of a task both are icons, in the row of its version. */}
-        {full.on ? <span>Back</span> : original === undefined ? <span>Full screen</span> : null}
+        {/* An icon in the row of tabs, and over a document of a task in the row of its version: no row of its own. */}
+        {full.on ? <span>Back</span> : null}
       </Button>
     </div>
   ) : null;
@@ -819,6 +819,8 @@ export function ItemParts({
     boardHere && task !== undefined ? (
       <DocumentsOf daemon={daemon} onDocuments={onDocuments} read={read} task={task} />
     ) : null;
+  /** One tab alone has no strip to be named by. */
+  const alone = tab !== undefined && count === 1;
   // One shape, with tabs or without: a tab that comes later moves nothing that stands above it.
   if (count === 0 && !topicComing) return asksBoard;
   return (
@@ -831,15 +833,22 @@ export function ItemParts({
       {topicComing && count < 2 ? (
         <div aria-hidden="true" className="fy-item__tabsRoom" data-item-tabs-room="" />
       ) : null}
-      <PageTabs
-        base={base}
-        current={current}
-        label="Pages of this item"
-        marker="data-item-tab"
-        onPick={pick}
-        sideways
-        tabs={entries.map(({ members: _members, ...entry }) => entry)}
-      />
+      {/* The row of tabs, or the name of the one tab, with "Full screen" at its end. In full screen only the bar of it is drawn: the same button, so the focus stays. */}
+      {count < 2 && !alone ? null : (
+        <div className="fy-item__top">
+          <PageTabs
+            base={base}
+            current={current}
+            label="Pages of this item"
+            marker="data-item-tab"
+            onPick={pick}
+            sideways
+            tabs={entries.map(({ members: _members, ...entry }) => entry)}
+          />
+          {alone ? <h2 className="fy-ask-part__label">{nameOf(tab)}</h2> : null}
+          {original === undefined ? bar : null}
+        </div>
+      )}
       {listedGroup === undefined || listedGroup.kind !== 'group' ? null : (
         <PageGroupList
           anchorId={pageTabId(base, current)}
@@ -854,15 +863,12 @@ export function ItemParts({
           openId={selected}
         />
       )}
-      {/* One tab alone has no strip to be named by. */}
-      {tab !== undefined && count === 1 ? <h2 className="fy-ask-part__label">{nameOf(tab)}</h2> : null}
       <div
         className="fy-item__panel"
         id={pagePanelId(base)}
         ref={panel}
         {...(count < 2 ? {} : { 'aria-labelledby': pageTabId(base, current), role: 'tabpanel' })}
       >
-        {original === undefined ? bar : null}
         {parts.map(each => (
           <div className="fy-item__part" data-item-pane={each.id} hidden={each.id !== selected} key={each.id}>
             {each.node}
