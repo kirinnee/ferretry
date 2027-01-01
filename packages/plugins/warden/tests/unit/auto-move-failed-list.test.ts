@@ -212,6 +212,81 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
     should(raised).eql([]);
   });
 
+  describe('a moved ferret that has not been handed its turn', () => {
+    const world = (states: { current: { stateAt: string; idle?: boolean } }) => {
+      const resolved: string[] = [];
+      const machine: MachineAgendaPort = {
+        raiseOrUpdate: async () => undefined,
+        resolve: async ref => void resolved.push(ref),
+      };
+      const list = new AutoMoveFailures(
+        new Members(),
+        machine,
+        {
+          current: async () => ({ agent: 'claude-b-wrapper', ...states.current }),
+          candidate: async () => undefined,
+        },
+        () => '2026-11-06T09:00:00.000Z',
+      );
+      return { resolved, list };
+    };
+    const landed = { kind: 'failed' as const, landed: true as const };
+    const words = 'Moved to claude-b-wrapper and was not handed its turn.';
+
+    it('should stay on the list through the whole launch (starting, working by itself, idle when the prompt is up): no turn was in any of it', async () => {
+      const states = { current: { stateAt: '2026-11-06T08:59:00.000Z' } as { stateAt: string; idle?: boolean } };
+      const { resolved, list } = world(states);
+      await list.note('s1', words, false, landed);
+
+      // It went to working by itself (the launch), then to idle when the prompt came up
+      states.current = { stateAt: '2026-11-06T08:59:20.000Z' };
+      await list.reconcile();
+      states.current = { stateAt: '2026-11-06T08:59:40.000Z', idle: true };
+      await list.reconcile();
+
+      should(resolved).eql([]);
+    });
+
+    it('should leave the list when it works after that (it began a turn)', async () => {
+      const states = { current: { stateAt: '2026-11-06T08:59:00.000Z' } as { stateAt: string; idle?: boolean } };
+      const { resolved, list } = world(states);
+      await list.note('s1', words, false, landed);
+      states.current = { stateAt: '2026-11-06T08:59:40.000Z', idle: true };
+      await list.reconcile();
+
+      states.current = { stateAt: '2026-11-06T09:00:30.000Z' };
+      await list.reconcile();
+
+      should(resolved).eql([AUTO_MOVE_FAILED_REF]);
+    });
+
+    it('should leave the list after a quick turn that was over before anybody looked (idle again, a newer stamp)', async () => {
+      const states = { current: { stateAt: '2026-11-06T08:59:00.000Z' } as { stateAt: string; idle?: boolean } };
+      const { resolved, list } = world(states);
+      await list.note('s1', words, false, landed);
+      states.current = { stateAt: '2026-11-06T08:59:40.000Z', idle: true };
+      await list.reconcile();
+
+      states.current = { stateAt: '2026-11-06T09:00:30.000Z', idle: true };
+      await list.reconcile();
+
+      should(resolved).eql([AUTO_MOVE_FAILED_REF]);
+    });
+
+    it('should stay on the list while nothing at all changed', async () => {
+      const states = {
+        current: { stateAt: '2026-11-06T08:59:00.000Z', idle: true } as { stateAt: string; idle?: boolean },
+      };
+      const { resolved, list } = world(states);
+      await list.note('s1', words, false, landed);
+
+      await list.reconcile();
+      await list.reconcile();
+
+      should(resolved).eql([]);
+    });
+  });
+
   it('should say the same for several ferrets that were moved and have not started', async () => {
     const raised: { ref: string; request: MachineRaise }[] = [];
     const machine: MachineAgendaPort = {

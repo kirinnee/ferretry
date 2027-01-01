@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { harnessOfFerret, reviveMoveLogin } from '../../daemon/revive-move.ts';
+import { harnessOfFerret, reviveGoOn, reviveLoginBroken, reviveMoveLogin } from '../../daemon/revive-move.ts';
 import {
   EMPTY_REVIVE_STATE,
   type ReviveEvent,
@@ -214,7 +214,12 @@ describe('the revive asking for another login, through the real mover', () => {
     // Arrange
     const throwing = reviveMoveLogin({
       harnessOf: async () => 'claude',
-      mover: () => ({ failover: async () => Promise.reject('the mover is down') }),
+      mover: () => ({
+        failover: async () => Promise.reject('the mover is down'),
+        goOn: async () => ({ kind: 'not_struck' }),
+        struckNow: async () => false,
+        brokenNow: async () => false,
+      }),
     });
 
     // Act / Assert
@@ -222,6 +227,48 @@ describe('the revive asking for another login, through the real mover', () => {
       kind: 'held',
       reason: 'the mover is down',
     });
+  });
+});
+
+describe('the revive going on to another login for a ferret that died on a login the Warden struck off', () => {
+  const failover = async (): Promise<never> => Promise.reject(new Error('unused'));
+  const viewOf = {
+    config: { id: 's1', agent: 'claude-b-wrapper', mode: 'auto' },
+    state: { status: 'failed' },
+  } as never;
+
+  it('should hand the answer of the mover through, and say not struck off when there is no mover yet', async () => {
+    // Arrange
+    const answers = [{ kind: 'moved' }, { kind: 'held', reason: 'nobody' }] as const;
+    let at = 0;
+    const port = reviveGoOn({
+      mover: () => ({
+        failover,
+        goOn: async () => answers[at++] as never,
+        struckNow: async () => false,
+        brokenNow: async () => false,
+      }),
+    });
+
+    // Act / Assert
+    should(await port(viewOf, config, NOW)).deepEqual({ kind: 'moved' });
+    should(await port(viewOf, config, NOW)).deepEqual({ kind: 'held', reason: 'nobody' });
+    should(await reviveGoOn({ mover: () => undefined })(viewOf, config, NOW)).deepEqual({ kind: 'not_struck' });
+  });
+
+  it('should be HELD, never a start on that login, when the mover throws', async () => {
+    // Arrange
+    const port = reviveGoOn({
+      mover: () => ({
+        failover,
+        goOn: async () => Promise.reject(new Error('the mover is down')),
+        struckNow: async () => false,
+        brokenNow: async () => false,
+      }),
+    });
+
+    // Act / Assert
+    should(await port(viewOf, config, NOW)).deepEqual({ kind: 'held', reason: 'the mover is down' });
   });
 });
 
@@ -341,5 +388,28 @@ describe('a ferret’s harness', () => {
     should(await harnessOfFerret(async () => ({ harness: 'claude-code' }), family)('s1')).equal('claude');
     should(await harnessOfFerret(async () => undefined, family)('s1')).equal(undefined);
     should(await harnessOfFerret(async () => Promise.reject(new Error('gone')), family)('s1')).equal(undefined);
+  });
+});
+
+describe('the revive asking whether the login a ferret stands on is struck off', () => {
+  const viewOf = {
+    config: { id: 's1', agent: 'claude-b-wrapper', mode: 'auto' },
+    state: { status: 'failed' },
+  } as never;
+  const failover = async (): Promise<never> => Promise.reject(new Error('unused'));
+  const mover = (brokenNow: () => Promise<boolean>) => () => ({
+    failover,
+    goOn: async () => ({ kind: 'not_struck' as const }),
+    struckNow: async () => false,
+    brokenNow,
+  });
+
+  it('should hand the answer of the mover through, and say no when there is no mover, or it throws', async () => {
+    should(await reviveLoginBroken({ mover: mover(async () => true) })(viewOf, NOW)).equal(true);
+    should(await reviveLoginBroken({ mover: mover(async () => false) })(viewOf, NOW)).equal(false);
+    should(await reviveLoginBroken({ mover: () => undefined })(viewOf, NOW)).equal(false);
+    should(await reviveLoginBroken({ mover: mover(() => Promise.reject(new Error('down'))) })(viewOf, NOW)).equal(
+      false,
+    );
   });
 });

@@ -8,6 +8,7 @@ import {
   REVIVE_TMUX_WAIT_TRIES,
   type ReviveEvent,
   type ReviveState,
+  parseWardenRuntimeState,
   type RebootRead,
   type LeadRequest,
   WARDEN_LABEL,
@@ -89,6 +90,15 @@ const harness = (
     focusCard?: (id: string) => Promise<WardenFocusTask | undefined>;
     /** Absent: the service has no mover. Present: what asking for another login answers. */
     moveLogin?: (id: string, from: string) => WardenMoveAttempt | Error;
+    /** Absent: no "go on" step. Present: what the mover answers for a ferret that died on a login struck off. */
+    goOn?: (
+      id: string,
+      nowMs: number,
+    ) => { readonly kind: 'moved' | 'not_struck' } | { readonly kind: 'held'; readonly reason: string };
+    /** Absent: no wait is counted. Present: whether the login the ferret died on is struck off right now. */
+    loginStruck?: () => boolean;
+    /** Absent: no login is struck. Present: whether the login the ferret stands on is struck off (automatic moves on or off). */
+    loginBroken?: () => boolean;
     /** What the journal says from the SECOND read of a ferret's end on (the read right before the resume): a change after the plan. */
     afterPlan?: (id: string) => readonly ReviveEvent[];
     /** The machine's boot id now and each ferret's cause lines; a function that throws is a read that failed. */
@@ -201,6 +211,14 @@ const harness = (
           openWork: async (id: string) =>
             typeof options.openWork === 'function' ? options.openWork(id) : ('none' as const),
         }),
+    ...(options.goOn === undefined
+      ? {}
+      : {
+          goOn: async (seen: WardenSessionView, _config: WardenConfig, nowMs: number) =>
+            options.goOn?.(seen.config.id, nowMs) as never,
+        }),
+    ...(options.loginStruck === undefined ? {} : { loginStruck: async () => options.loginStruck?.() === true }),
+    ...(options.loginBroken === undefined ? {} : { loginBroken: async () => options.loginBroken?.() === true }),
     ...(options.moveLogin === undefined
       ? {}
       : {
@@ -232,6 +250,10 @@ const harness = (
     tmuxProbes: () => probes,
   };
 };
+
+/** What the Warden's state file does to the record between two looks: written as JSON and read back by its own schema. */
+const throughTheFile = (revive: ReviveState): ReviveState =>
+  (parseWardenRuntimeState({ revive: JSON.parse(JSON.stringify(revive)) }) as { revive: ReviveState }).revive;
 
 const run = (h: Harness, fleet: readonly WardenSessionView[], revive?: ReviveState, cfg: WardenConfig = config()) => {
   h.setFleet(fleet);
@@ -529,6 +551,183 @@ describe('auto-revive of a session that died', () => {
       should(Object.keys(result.revive.refused)).have.length(1);
       should(h.emitted.map(entry => entry.type)).deepEqual(['warden.revive_planned', 'warden.revive_move_proposed']);
       should(h.journal.map(entry => entry.type)).containEql('fleet.warden_revive_move_proposed');
+    });
+
+    it('should tell only the lead of the death when the question is asked: the question is the owner\'s one line, with no "died" item and no "a stop needs you" beside it', async () => {
+      // Arrange: the third death in a row; the move is proposed to the owner
+      const h = harness({ a: [gone()] }, { moveLogin: proposed });
+
+      // Act
+      await run(h, [view('a', { agent: 'work' })], third());
+
+      // Assert: the lead hears of it; nothing is left for the owner's list
+      // BOTH flags: the teller writes an owner item for a ferret nobody leads unless it is told ownerFallback false AND leadOnly
+      should(h.leads.map(lead => [lead.ownerFallback, lead.leadOnly])).deepEqual([[false, true]]);
+    });
+
+    it('should tell only the lead of the deaths of a ferret on a login that did not start, and the owner of the others as before', async () => {
+      const broken = harness({ a: [gone()] }, { loginBroken: () => true });
+      const fine = harness({ a: [gone()] }, { loginBroken: () => false });
+
+      await run(broken, [view('a', { agent: 'work' })]);
+      await run(fine, [view('a', { agent: 'work' })]);
+
+      should(broken.leads.map(lead => [lead.ownerFallback, lead.leadOnly])).deepEqual([[false, true]]);
+      should(fine.leads.map(lead => [lead.ownerFallback, lead.leadOnly])).deepEqual([[undefined, undefined]]);
+    });
+
+    it('should still tell the owner of the death when the question could not be asked', async () => {
+      const h = harness({ a: [gone()] }, { moveLogin: () => ({ kind: 'held', reason: 'the logins are busy' }) });
+
+      await run(h, [view('a', { agent: 'work' })], third());
+
+      should(h.leads.map(lead => [lead.ownerFallback, lead.leadOnly])).deepEqual([[undefined, undefined]]);
+    });
+
+    describe('a ferret that died on a login the Warden struck off', () => {
+      it('should be moved on by itself: not started there, no question, no notice of its death, the death not asked about again', async () => {
+        // Arrange
+        const h = harness({ a: [gone()] }, { goOn: () => ({ kind: 'moved' }), moveLogin: proposed });
+
+        // Act
+        const result = await run(h, [view('a', { agent: 'work' })], third());
+
+        // Assert
+        should(h.resumed).deepEqual([]);
+        should(h.moved).deepEqual([]);
+        should(h.leads).deepEqual([]);
+        should(result.actions.map(action => [action.action, action.outcome])).deepEqual([['revive', 'done']]);
+        should(result.actions[0]?.detail).containEql('moved on to another login instead');
+        should(Object.keys(result.revive.refused)).have.length(1);
+      });
+
+      it('should NOT be started there while nothing moved it, say nothing of its own, and be asked about again on the next sweep', async () => {
+        // Arrange
+        const h = harness({ a: [gone()] }, { goOn: () => ({ kind: 'held', reason: 'no login could take it' }) });
+
+        // Act
+        const first = await run(h, [view('a', { agent: 'work' })]);
+
+        // Assert
+        should(h.resumed).deepEqual([]);
+        should(h.leads).deepEqual([]);
+        should(first.actions.map(action => action.outcome)).deepEqual(['held']);
+        should(first.actions[0]?.detail).containEql('no login could take it');
+        should(Object.keys(first.revive.refused).filter(key => !key.endsWith('#waits'))).have.length(0);
+      });
+
+      it('should plan the waiting ferret once, not at every look, and not count its wait for another login as its age', async () => {
+        // Arrange: it died at NOW; the login stays struck off and nothing can take it for 50 minutes, then one can
+        let free = false;
+        const h = harness(
+          { a: [gone(new Date(NOW).toISOString())] },
+          {
+            loginStruck: () => true,
+            // its reason carries an age that is new at every look
+            goOn: (_id, nowMs) =>
+              free
+                ? { kind: 'moved' }
+                : {
+                    kind: 'held',
+                    reason: `no login could take it (last read ${String(Math.round((nowMs - NOW) / 60_000))} min ago)`,
+                  },
+          },
+        );
+        const fleet = [view('a', { agent: 'work', finishedAt: new Date(NOW).toISOString() })];
+        const at = (minutes: number) => NOW + minutes * 60_000;
+        const runAt = (minutes: number, revive?: ReviveState) => {
+          h.setFleet(fleet);
+          return h.service.run({ fleet, config: config({ windowMinutes: 15 }), revive, nowMs: at(minutes) }, h.persist);
+        };
+
+        // Act: one look every 10 minutes for 50 minutes (the window is 15), then a login is free
+        let state: ReviveState | undefined;
+        const outcomes: string[] = [];
+        // a look every 4 minutes (a longer silence is counted as a gap, not as a wait for a login)
+        for (const minutes of Array.from({ length: 13 }, (_, i) => 1 + i * 4)) {
+          const result = await runAt(minutes, state);
+          state = throughTheFile(result.revive);
+          outcomes.push(result.actions.map(action => action.outcome).join(','));
+        }
+        free = true;
+        const last = await runAt(53, state);
+
+        // Assert: held every time (never 'too old'), moved on when a login could take it, planned ONCE
+        // ONE line for the whole wait (its reason carries an age that is new at every look), never one at each look
+        should(outcomes).deepEqual(['held', ...Array.from({ length: 12 }, () => '')]);
+        should(last.actions.map(action => action.outcome)).deepEqual(['done']);
+        should(h.emitted.filter(entry => entry.type === 'warden.revive_planned')).have.length(1);
+        should(h.resumed).deepEqual([]);
+      });
+
+      it('should be started as ever once the login is free again, however long ago it died, and never be called too old for it', async () => {
+        // Arrange: struck for 60 minutes (looked at every 10), then not struck any more
+        let struck = true;
+        const h = harness(
+          { a: [gone(new Date(NOW).toISOString())] },
+          {
+            loginStruck: () => struck,
+            goOn: () => (struck ? { kind: 'held', reason: 'no login could take it' } : { kind: 'not_struck' }),
+          },
+        );
+        const fleet = [view('a', { agent: 'work', finishedAt: new Date(NOW).toISOString() })];
+        let state: ReviveState | undefined;
+        for (const minutes of Array.from({ length: 15 }, (_, i) => 1 + i * 4)) {
+          h.setFleet(fleet);
+          state = (
+            await h.service.run(
+              { fleet, config: config({ windowMinutes: 15 }), revive: state, nowMs: NOW + minutes * 60_000 },
+              h.persist,
+            )
+          ).revive;
+          state = throughTheFile(state as ReviveState);
+        }
+        struck = false;
+
+        // Act
+        h.setFleet(fleet);
+        const after = await h.service.run(
+          { fleet, config: config({ windowMinutes: 15 }), revive: state, nowMs: NOW + 61 * 60_000 },
+          h.persist,
+        );
+
+        // Assert
+        should(h.resumed).have.length(1);
+        should([...after.revived]).deepEqual(['a']);
+      });
+
+      it('should still call it too old when the switch for moves is off (nothing waited for a login then)', async () => {
+        // Arrange: the login is not counted as struck off (the mover says so when the switch is off)
+        const h = harness(
+          { a: [gone(new Date(NOW).toISOString())] },
+          { loginStruck: () => false, goOn: () => ({ kind: 'not_struck' }) },
+        );
+        const fleet = [view('a', { agent: 'work', finishedAt: new Date(NOW).toISOString() })];
+        let state: ReviveState | undefined;
+        for (const minutes of [1, 10, 20]) {
+          h.setFleet(fleet);
+          state = (
+            await h.service.run({ fleet, config: config(), revive: state, nowMs: NOW + minutes * 60_000 }, h.persist)
+          ).revive;
+          state = throughTheFile(state as ReviveState);
+        }
+
+        // Assert: an ordinary death of 20 minutes, past the window of 15: not started
+        should(h.resumed.length).be.belowOrEqual(1);
+        should(state?.held?.[`a@${new Date(NOW).toISOString()}`]?.struck).equal(undefined);
+      });
+
+      it('should be started again as ever once its login is free again (not struck off any more)', async () => {
+        // Arrange
+        const h = harness({ a: [gone()] }, { goOn: () => ({ kind: 'not_struck' }) });
+
+        // Act
+        const result = await run(h, [view('a', { agent: 'work' })]);
+
+        // Assert
+        should(h.resumed.map(entry => entry.id)).deepEqual(['a']);
+        should(result.revived.has('a')).equal(true);
+      });
     });
 
     it('should not ask again for the same death on the next sweep', async () => {

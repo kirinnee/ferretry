@@ -7,7 +7,7 @@ import {
   type AgendaOpenPage,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
-import { describeClear, renderOpen } from './lib/render.ts';
+import { describeClear, oneGroupEach, renderOpen } from './lib/render.ts';
 import { JoinItemsController } from './lib/join-items.ts';
 import { readVerb } from './lib/verb-flags.ts';
 
@@ -50,8 +50,9 @@ export default implementCli(manifest, {
         next = page.next;
         after = page.next;
       } while (all && next !== undefined);
-      if (given.json === true) say(JSON.stringify({ sessions, ...(next === undefined ? {} : { next }) }, null, 2));
-      else say(renderOpen({ sessions, ...(next === undefined ? {} : { next }) }));
+      const shown = { sessions: oneGroupEach(sessions), ...(next === undefined ? {} : { next }) };
+      if (given.json === true) say(JSON.stringify(shown, null, 2));
+      else say(renderOpen(shown));
       return 0;
     }
 

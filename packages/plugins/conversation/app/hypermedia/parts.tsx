@@ -15,11 +15,12 @@ import {
 import { ReferencesPart } from 'durian-markdown/react/parts';
 import { DRAWN_PART_WORDS } from '../../contract/durian-fences.ts';
 import { heavyOnTap } from '../features/tap-to-load/tap-to-load.tsx';
+import { CodeWalk } from './code-walk.tsx';
 import { HypermediaHeading } from './demoted-heading.tsx';
 import { HELD_COMPONENT_BLOCKS } from './held-fences.tsx';
 import { INTERACTIVE_COMPONENT_BLOCK } from './interactive-part.tsx';
 import { LateAnimation, LateChart, LateDiagram, LatePart } from './late-part.tsx';
-import { HumanSegment, UndrawnPart, withLlmText } from './llm-text.tsx';
+import { HumanSegment, withLlmText } from './llm-text.tsx';
 import { MERGE_CARD_COMPONENT_BLOCK } from './merge-card-block.tsx';
 import { HYPERMEDIA_SLOTS } from './slots.tsx';
 import { TASK_BOX_COMPONENT_BLOCK } from './task-box-block.tsx';
@@ -45,14 +46,11 @@ import { TASK_BOX_COMPONENT_BLOCK } from './task-box-block.tsx';
  *                                                     of its own: one that a release adds is drawn.
  *   state, class, er                                  Durian's own, in a chunk of their own (`late-diagram.tsx`);
  *                                                     one that cannot be laid out is the code it is.
- *   codewalk                                          NOT drawn: its notes are set as HTML (`src/ui/parts.tsx`), which a
- *                                                     Trusted Types page refuses. Held as code
- *                                                     (`held-fences.tsx`): its source and notes are drawn, and its `:::llm`
- *                                                     text is the disclosure beside them. `UndrawnPart` is the type's
- *                                                     required component and is not reached.
+ *   codewalk                                          Durian's own (`code-walk.tsx`), where the fence itself holds the files its steps
+ *                                                     show; else the code it is (`parse-message.ts`).
  *
- * Every part but `codewalk` goes through {@link withLlmText}: an author's `:::llm` text is the collapsed "LLM-only text"
- * disclosure beside it, never poured into the part's place (decision C7).
+ * Every part goes through {@link withLlmText}: an author's `:::llm` text is the collapsed "LLM-only text" disclosure
+ * beside it, never poured into the part's place (decision C7).
  *
  * A TYPE THAT NAMES EVERY PART THAT CAN REACH A DOCUMENT, so one that is let through is a type error here, not a part drawn by Durian's
  * own default (whose fallback prints an author's `:::llm` text as if it were the part).
@@ -86,7 +84,7 @@ export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   state: diagramDrawing,
   class: diagramDrawing,
   er: diagramDrawing,
-  codewalk: UndrawnPart,
+  codewalk: withLlmText(CodeWalk),
 };
 
 /** The host blocks a message is drawn with: the interactive part, a card for a pull request, a live task, and the parts held as code. Module-level: Durian keys its settings on the identity of this array. */

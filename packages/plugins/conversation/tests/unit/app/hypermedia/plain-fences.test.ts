@@ -29,8 +29,8 @@ const wordsOf = (nodes: readonly Md[]): string =>
 describe('what a page asks before the text is read', () => {
   it('names every part by its fence, and no other word', () => {
     // Boxes, and what a page's author cannot open with a fence. A list of sources is drawn only where the same text cites one, which the reader finds
-    // out by itself; the other three are held as code, or need the files of a repository.
-    const others = ['toc', 'human', 'llm', 'tabs', 'accordion', 'columns', 'codewalk', 'references', 'svg'];
+    // out by itself; the last is refused by Durian.
+    const others = ['toc', 'human', 'llm', 'tabs', 'accordion', 'columns', 'references', 'svg'];
     expect(PART_NAMES.filter(name => !opensDrawnFence(name) && !others.includes(name))).toEqual([]);
     expect(others.filter(name => opensDrawnFence(name))).toEqual([]);
     for (const info of [

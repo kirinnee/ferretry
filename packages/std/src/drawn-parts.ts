@@ -21,8 +21,6 @@ const NOT_BY_A_FENCE: ReadonlySet<string> = new Set([
   'llm',
   // A list of sources is drawn only where the same text cites one, which the reader finds out by itself.
   'references',
-  // Names files of a repository, which a text here does not have.
-  'codewalk',
 ]);
 
 /**

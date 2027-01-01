@@ -274,6 +274,13 @@ is seen: what came stays and is shown at once, and when somebody looks again the
 asked for one after the other there too, each when the one before has its news: a person who takes up the phone and presses at once waits behind
 one other chat at most, and the rest wait for the one that was pressed, also when it is one that is never kept ready.
 
+## A tab behind the chat asks less
+
+On a phone page the Terminals and the Phones tab stand behind the chat, for their own lists make the tab row. On show they read their list
+every five seconds, and at once when they come on show; behind another tab every 15. A terminal that opens, ends, changes hands or waits for
+the person is told by the machine and is read at once. For phones the machine tells nothing, so one that a ferret opens can have its tab up
+to 15 seconds later.
+
 ## A design that was read before stands at the press
 
 The pages of a design are named by the checksum of their text, so a page this device keeps is never asked for again. Which version counts is

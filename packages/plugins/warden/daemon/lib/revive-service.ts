@@ -41,6 +41,7 @@ import { WARDEN_SWEEP_ORIGIN } from './remedy.ts';
 import { withRevive } from './revive-backoff.ts';
 import {
   AWAY_CAP_MS,
+  STRUCK_CAP_MS,
   breakerVerdict,
   BUSY_WORD_AFTER_MS,
   byRestart,
@@ -178,6 +179,23 @@ export interface WardenRevivePorts {
     nowMs: number,
     because: string,
   ): Promise<WardenMoveAttempt>;
+  /**
+   * A ferret that died on a login the Warden struck off (a moved ferret's program ended at its start there): moved on to another
+   * login by itself, never started again where it does not start. `not_struck` is the only answer that lets the revive go on as
+   * ever; `held` says why it was neither moved nor started, and the login's own item already tells the owner. Absent: no such step.
+   */
+  goOn?(
+    view: WardenSessionView,
+    config: WardenConfig,
+    nowMs: number,
+  ): Promise<{ readonly kind: 'moved' | 'not_struck' } | { readonly kind: 'held'; readonly reason: string }>;
+  /** Whether the login this ferret stands on is struck off right now (a move's program ended at its start there). Total. Absent: never. */
+  loginStruck?(view: WardenSessionView, config: WardenConfig, nowMs: number): Promise<boolean>;
+  /**
+   * Whether the login a ferret stands on is struck off now, whether automatic moves are on or not (the wait above is counted only with them on).
+   * Absent or unreadable: no. Such a ferret's deaths are told to its lead alone: the login's own item and the question are the owner's line.
+   */
+  loginBroken?(view: WardenSessionView, nowMs: number): Promise<boolean>;
   /** One notice to the owner. Total. */
   notifyOwner(notice: WardenReviveNotice): Promise<void>;
   /**
@@ -427,7 +445,7 @@ export class WardenReviveService {
       return await this.reportLeft(input, none, { code: 'switched_off' }, pending);
     }
 
-    let state = this.accrue(this.housekeeping(input.revive ?? EMPTY_REVIVE_STATE, input.fleet, nowMs), input);
+    let state = await this.accrue(this.housekeeping(input.revive ?? EMPTY_REVIVE_STATE, input.fleet, nowMs), input);
     // Switched on again after being off: only deaths from now on are the Warden's to revive.
     if (state.offSince !== undefined) {
       this.ports.journal.record('fleet.warden_revive_switched_on', { offSince: state.offSince, armedAt: at });
@@ -594,8 +612,10 @@ export class WardenReviveService {
         // The spacing starts only when a ferret really started: a start that changed since the plan, or a move that was only proposed, spends no slot.
         if (gate === 'one' && outcome.revived) this.cpuOnlyAt = nowMs;
         state = outcome.state;
-        waveActions.push(outcome.action);
-        actions.push(outcome.action);
+        if (outcome.action !== undefined) {
+          waveActions.push(outcome.action);
+          actions.push(outcome.action);
+        }
         if (outcome.revived) {
           done.push(planned.id);
           revived.add(planned.id);
@@ -633,7 +653,7 @@ export class WardenReviveService {
    * gap (nobody looked: the daemon was down or the machine asleep; longer than two of the Warden's own passes and five minutes, twelve
    * hours at most). Two sums, so a night asleep never eats the busy allowance. An entry lives only while its ferret is still dead.
    */
-  private accrue(state: ReviveState, input: WardenReviveInput): ReviveState {
+  private async accrue(state: ReviveState, input: WardenReviveInput): Promise<ReviveState> {
     const { nowMs, config } = input;
     const last = state.lastPassAt === undefined ? undefined : instantMs(state.lastPassAt);
     const horizon = config.revive.windowMinutes * 60_000 * CANDIDATE_WINDOWS;
@@ -655,8 +675,19 @@ export class WardenReviveService {
       const key = `${entry.config.id}@${entry.state.finishedAt}`;
       const before = state.held?.[key];
       let time = before;
+      // It stands dead on a login the Warden struck off and waits for another one to take it: that wait is no age.
+      const struck =
+        last !== undefined &&
+        !away &&
+        !(busy || offline) &&
+        (await this.ports.loginStruck?.(entry, config, nowMs).catch(() => false)) === true;
+      if (struck && last !== undefined) {
+        const span = nowMs - Math.max(last, finished);
+        if (span > 0) time = { ...before, struck: Math.min((before?.struck ?? 0) + span, STRUCK_CAP_MS) };
+      }
       if (last !== undefined && (away || busy || offline)) {
-        const wasCandidate = last - finished - (before?.busy ?? 0) - (before?.gap ?? 0) <= horizon;
+        const wasCandidate =
+          last - finished - (before?.busy ?? 0) - (before?.gap ?? 0) - (before?.struck ?? 0) <= horizon;
         const span = nowMs - Math.max(last, finished);
         if (wasCandidate && span > 0) {
           const total = (away || offline ? (before?.gap ?? 0) : (before?.busy ?? 0)) + span;
@@ -740,6 +771,7 @@ export class WardenReviveService {
     doubt?: 'start_unknown' | 'not_told',
     key?: string,
     listed = false,
+    asked = false,
   ): Promise<void> {
     await this.ports.lead?.({
       sessionId: subject.id,
@@ -756,7 +788,11 @@ export class WardenReviveService {
         ...(doubt === undefined ? {} : { doubt }),
       },
       // The teller verifies actual owner coverage; a successful top-level revival still gets its quiet notice.
-      ...(outcome.status === 'left' &&
+      // The owner's line for it is the question, or the login's own item: the lead hears the death, and the teller writes the owner's item for
+      // a ferret nobody leads unless it is told BOTH flags (a caller's boolean alone is not evidence).
+      ...(asked ? { ownerFallback: false, leadOnly: true as const } : {}),
+      ...(!asked &&
+      outcome.status === 'left' &&
       (outcome.why.code === 'hourly_cap' ||
         // The brake's own notice ("Auto-revive is paused until …") says it once for all of them: no card of its own for each ferret.
         outcome.why.code === 'breaker_open' ||
@@ -819,7 +855,13 @@ export class WardenReviveService {
       const waited = finishedAt === undefined ? undefined : state.held?.[`${subject.id}@${finishedAt}`];
       return waited === undefined
         ? subject
-        : { ...subject, busyMs: waited.busy ?? 0, awayMs: waited.gap ?? 0, offMs: waited.off ?? 0 };
+        : {
+            ...subject,
+            busyMs: waited.busy ?? 0,
+            awayMs: waited.gap ?? 0,
+            offMs: waited.off ?? 0,
+            struckMs: waited.struck ?? 0,
+          };
     });
     const ended: EndedDeath[] = [];
     let next = state;
@@ -833,7 +875,8 @@ export class WardenReviveService {
       const waited = state.held?.[`${view.config.id}@${view.state.finishedAt}`];
       if (
         finished === undefined ||
-        (input.nowMs - finished - (waited?.busy ?? 0) - (waited?.gap ?? 0) > horizon && waited?.gapOver !== true)
+        (input.nowMs - finished - (waited?.busy ?? 0) - (waited?.gap ?? 0) - (waited?.struck ?? 0) > horizon &&
+          waited?.gapOver !== true)
       )
         continue;
       // It died while auto-resume was off: switching it on is not a request to bring this one back.
@@ -864,7 +907,14 @@ export class WardenReviveService {
         ...(view.config.parent === undefined ? {} : { parent: view.config.parent }),
         cause: verdict.cause,
         diedAt: verdict.diedAt,
-        ...(waited === undefined ? {} : { busyMs: waited.busy ?? 0, awayMs: waited.gap ?? 0, offMs: waited.off ?? 0 }),
+        ...(waited === undefined
+          ? {}
+          : {
+              busyMs: waited.busy ?? 0,
+              awayMs: waited.gap ?? 0,
+              offMs: waited.off ?? 0,
+              struckMs: waited.struck ?? 0,
+            }),
       };
       const evidence = await this.rebootOf(subject.id, bootNow);
       if (evidence.kind === 'held') {
@@ -989,7 +1039,15 @@ export class WardenReviveService {
       to: attempt.agent,
       crash: planned.crash,
     });
-    await this.tellDied(planned, { status: 'left', why: { code: 'refused', reason: why } });
+    // The question IS the owner's one line for it: the lead may hear it, but no "died" item and no "a stop needs you" beside the question.
+    await this.tellDied(
+      planned,
+      { status: 'left', why: { code: 'refused', reason: why } },
+      undefined,
+      undefined,
+      false,
+      true,
+    );
     return { outcome: 'held', detail: `Not started again on ${from}: ${why}.` };
   }
 
@@ -1025,7 +1083,7 @@ export class WardenReviveService {
     spend: Map<string, Promise<string | undefined>>,
     persist: WardenRevivePersist,
     letThrough = false,
-  ): Promise<{ readonly state: ReviveState; readonly action: WardenAction; readonly revived: boolean }> {
+  ): Promise<{ readonly state: ReviveState; readonly action?: WardenAction; readonly revived: boolean }> {
     const { nowMs } = input;
     const at = isoFromMs(nowMs);
     const cause = causeKey(planned.cause);
@@ -1036,11 +1094,13 @@ export class WardenReviveService {
       by: 'warden' as const,
       actor: 'auto' as const,
     };
-    await this.ports.events.emit(planned.id, 'warden.revive_planned', {
-      cause,
-      wave: planned.wave,
-      crash: planned.crash,
-    });
+    // A ferret that waits for a login that did not start is planned once, not at every look.
+    if (state.refused[`${deathKey(planned)}#waits`] === undefined)
+      await this.ports.events.emit(planned.id, 'warden.revive_planned', {
+        cause,
+        wave: planned.wave,
+        crash: planned.crash,
+      });
     const bootHeld =
       planned.cause.kind === 'reboot'
         ? await this.bootRecovery.guard(planned, async () =>
@@ -1065,6 +1125,35 @@ export class WardenReviveService {
         },
         revived: false,
       };
+    }
+    // Died on a login that was struck off: not started there again. It is moved on by itself (the login's own item already told the
+    // owner, so no line of its own), or left quietly while nothing can take it, and started as ever once the login is free again.
+    const view = this.ports.goOn === undefined ? undefined : input.fleet.find(entry => entry.config.id === planned.id);
+    if (view !== undefined && planned.login !== undefined) {
+      const went = await this.ports.goOn?.(view, input.config, nowMs);
+      if (went?.kind === 'moved')
+        return {
+          state: { ...state, refused: { ...state.refused, [deathKey(planned)]: at } },
+          action: {
+            ...base,
+            outcome: 'done',
+            detail: `Not started again on ${planned.login}, which did not start: moved on to another login instead.`,
+          },
+          revived: false,
+        };
+      // One line for the whole wait on a login that did not start: its reason carries an age ("last read 3 min ago") that is new at every look.
+      if (went?.kind === 'held' && state.refused[`${deathKey(planned)}#waits`] !== undefined)
+        return { state, revived: false };
+      if (went?.kind === 'held')
+        return {
+          state: { ...state, refused: { ...state.refused, [`${deathKey(planned)}#waits`]: at } },
+          action: {
+            ...base,
+            outcome: 'held',
+            detail: `Not started again on ${planned.login}, which did not start: ${went.reason}.`,
+          },
+          revived: false,
+        };
     }
     if (planned.move && planned.login !== undefined) {
       const moved = await this.proposeMove(planned, planned.login, input);
@@ -1191,7 +1280,10 @@ export class WardenReviveService {
       attempt: attempts,
       wave: planned.wave,
     });
-    await this.tellDied(planned, { status: 'revived' }, outcome.doubt);
+    // A ferret on a login that did not start: its deaths are the lead's to hear; the owner's line is the login's own item (or the question).
+    const seen = input.fleet.find(entry => entry.config.id === planned.id);
+    const broken = seen !== undefined && (await this.ports.loginBroken?.(seen, nowMs).catch(() => false)) === true;
+    await this.tellDied(planned, { status: 'revived' }, outcome.doubt, undefined, false, broken);
     return {
       state: {
         ...state,

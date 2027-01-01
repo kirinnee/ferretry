@@ -544,7 +544,8 @@ describe('the appended system prompt of a real agent runtime, for every combinat
     const separators = 2 * (Object.keys(sizes).length - 1);
     should(Object.values(sizes).reduce((sum, size) => sum + size, 0) + separators).be.below(FIXED_TEXT_ROOM);
     // Pack 1,046 → 1,106: a lead is told that done ends its helper and how to go on with it (`fy resume`), or it writes to an ended one.
-    should(sizes.pack).be.below(1_110);
+    // Pack 1,106 → 1,197: one line on a start with no lead, which only the owner can say yes to. A ferret that does not know of it starts a helper instead.
+    should(sizes.pack).be.below(1_200);
     should(sizes.tools).be.below(1_530);
     should(sizes.hypermedia).be.below(1_550);
     should(sizes.settings).be.below(600);

@@ -721,7 +721,7 @@ describe('hypermedia teaching', () => {
       should(teaching).containEql(part);
     // The app still shows an animation, tabs and an accordion as code (held-fence-parse.ts), so none is taught.
     for (const held of ['animation', ':::tabs', ':::accordion']) should(teaching).not.containEql(held);
-    // The `codewalk` is held as code, and mermaid is no part of Durian Markdown: neither is taught.
+    // The `codewalk` is taught by `fy render guide` alone, and mermaid is no part of Durian Markdown.
     should(teaching).not.containEql('codewalk');
     should(teaching).not.containEql('mermaid');
     // A picture and a chart are Durian's own, and what moves by the reader's hand is a chart with controls.
@@ -792,6 +792,7 @@ describe('Pack mode teaching', () => {
       '`zz status --subtree` instead of asking them',
       'Delegate screenshot review to a sub-ferret and keep only its verdict.',
       '`zz stop children',
+      'If interactive, ask the owner: `zz new --top-level --why',
     ])
       should(teaching).containEql(step);
     for (const code of [

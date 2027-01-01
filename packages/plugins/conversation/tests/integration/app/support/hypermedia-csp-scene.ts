@@ -538,6 +538,56 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
+    describe('a code walk whose files are written in it (phone)', () => {
+      it('shows the lines of a step, folds the others, and goes to the next step at a press, with nothing beside the edge', async () => {
+        const lines = Array.from(
+          { length: 12 },
+          (_, at) =>
+            `const bed${String(at + 1)} = 'a long name of a bed that grows herbs beside the shed ${String(at + 1)}';`,
+        );
+        const text = [
+          `${'`'.repeat(3)}codewalk`,
+          '@file src/beds.ts',
+          ...lines,
+          '@step src/beds.ts#L1-L2',
+          'The first two **beds**.',
+          '@step src/beds.ts#L9-L12 focus=12',
+          'The last ones.',
+          '`'.repeat(3),
+        ].join('\n');
+        const visit = await open(`text=${encodeURIComponent(text)}`);
+        try {
+          const code = visit.page.locator('.dh-doc .cw .cw-code');
+          await code.waitFor({ timeout: 20_000 });
+          expect(await code.textContent()).toContain('const bed1 =');
+          expect(await code.textContent()).not.toContain('const bed12 =');
+          expect(await visit.page.locator('.dh-doc .cw .cw-notes strong').textContent()).toBe('beds');
+          const beside = (): Promise<number> =>
+            visit.page.evaluate(() =>
+              Math.round(
+                Math.max(
+                  ...[...document.querySelectorAll('.dh-doc .cw, .dh-doc .cw .ch-row')].map(
+                    each => each.getBoundingClientRect().right,
+                  ),
+                ) - window.innerWidth,
+              ),
+            );
+          expect(await beside()).toBeLessThanOrEqual(0);
+          await visit.page.locator('.dh-doc .cw .btn-go').tap();
+          await until(
+            visit.page,
+            "document.querySelector('.dh-doc .cw .cw-code').textContent.includes('const bed12 =')",
+            5_000,
+          );
+          expect(await code.textContent()).not.toContain('const bed1 =');
+          expect(await beside()).toBeLessThanOrEqual(0);
+          await expectClean(visit, 'a code walk');
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+    });
+
     describe('a letter at rest (phone)', () => {
       const FENCE = '`'.repeat(3);
       const CHART = `${FENCE}chart\nkind: bar\nx: [Roses, Herbs]\nseries:\n  - name: Litres\n    data: [12, 4]\n${FENCE}`;

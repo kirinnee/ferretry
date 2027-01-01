@@ -32,17 +32,17 @@ export function PhonesPanel({
   /** What the host just asked of this panel: "show-phone" shows the phone a pressed `%phone:` named, and opens it first when it is not open. */
   readonly intent?: PanelIntent;
 }) {
-  const phones = usePhones(client, pollMs);
+  const store = useWorkspaceInstances();
+  const active = useSyncExternalStore(store?.subscribe ?? noListen, store?.active ?? none);
+  // Outside a shell there is no other panel to hide behind, so the screen is always on show.
+  const onShow = store === null || active === PANEL || active.startsWith(`${PANEL}:`);
+  const phones = usePhones(client, onShow, pollMs);
   const [shown, setShown] = useState<string>();
   const [listing, setListing] = useState(false);
   const all = phones.phones ?? [];
   const open = all.filter(phone => phone.open);
   // The list wins: while it is open there is no screen, whichever phone was shown last.
   const current = listing ? undefined : (open.find(phone => keyOf(phone) === shown) ?? open[0]);
-  const store = useWorkspaceInstances();
-  const active = useSyncExternalStore(store?.subscribe ?? noListen, store?.active ?? none);
-  // Outside a shell there is no other panel to hide behind, so the screen is always on show.
-  const onShow = store === null || active === PANEL || active.startsWith(`${PANEL}:`);
 
   useWorkspaceInstanceList(
     PANEL,

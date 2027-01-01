@@ -137,7 +137,15 @@ export interface WardenAutoMovePorts {
    * and its end: when a move there works, or the hour the Warden leaves it alone is over. Absent: nothing is raised.
    */
   readonly loginBroken?: {
-    raise(login: string, wrapper: string, untilMs: number): Promise<void>;
+    raise(
+      login: string,
+      wrapper: string,
+      untilMs: number,
+      ferret?: string,
+      more?: number,
+      again?: number,
+      waits?: boolean,
+    ): Promise<void>;
     clear(login: string, why: string): Promise<void>;
   };
   /**
