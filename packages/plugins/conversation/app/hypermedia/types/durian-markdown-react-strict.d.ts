@@ -11,6 +11,7 @@ import type {
   BlockDef,
   BlockType,
   ChartBlock,
+  ColumnsBlock,
   DiagramBlock,
   Document,
   EditorBlock,
@@ -142,5 +143,7 @@ export declare const TierListPart: ComponentType<{ readonly block: TierListBlock
 export declare const AlignmentPart: ComponentType<{ readonly block: AlignmentBlock }>;
 /** The `:::tabs` container. */
 export declare const TabsPart: ComponentType<{ readonly block: TabsBlock }>;
+/** The `:::columns` container. */
+export declare const ColumnsPart: ComponentType<{ readonly block: ColumnsBlock }>;
 /** The `:::accordion` container. */
 export declare const AccordionPart: ComponentType<{ readonly block: AccordionBlock }>;

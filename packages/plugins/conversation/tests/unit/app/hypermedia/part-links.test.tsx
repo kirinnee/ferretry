@@ -5,7 +5,7 @@ import { describe, expect, it } from 'bun:test';
 import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount, must, settleUntil, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
-import { HypermediaDocument } from '../../../../app/hypermedia/hypermedia-prose.tsx';
+import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
 
 const FENCE = '`'.repeat(3);
@@ -20,7 +20,7 @@ const show = async (text: string, more: object = {}, around = (node: ReactNode):
     inShell(
       around(
         <ReferenceSurfaceProvider surface={fixture().surface}>
-          <HypermediaDocument text={text} {...more} />
+          <HypermediaProse text={text} {...more} />
         </ReferenceSurfaceProvider>,
       ),
     ) as never,
@@ -46,7 +46,13 @@ describe('a link that a part draws itself', () => {
         sheet: null,
         destination: () => 'in-app',
       };
-      const shell = { runtime: { subscribe: () => () => {}, linkProvision: () => provision } };
+      const runtime = {
+        subscribe: () => () => {},
+        version: () => 0,
+        appHook: () => undefined,
+        linkProvision: () => provision,
+      };
+      const shell = { runtime };
       const { container, unmount } = await show(text, {}, node => (
         <ShellContext value={shell as never}>
           <WithViewPlace place={{ daemon: 'd1', machine: 'garden' } as never}>{node}</WithViewPlace>

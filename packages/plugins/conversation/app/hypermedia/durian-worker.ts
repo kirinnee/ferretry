@@ -1,4 +1,4 @@
-import { answer } from './durian-answer.ts';
+import { answer, warmUp } from './durian-answer.ts';
 import { isReadRequest } from './durian-wire.ts';
 
 /**
@@ -10,7 +10,7 @@ import { isReadRequest } from './durian-wire.ts';
  * A module worker, built as a same-origin chunk (`durian-worker-url.ts` names it for the bundler) and started under the
  * page's own policy: `worker-src 'self'` and the `fy-worker` Trusted Types policy, which accepts exactly this chunk's name.
  *
- * It says `ready` once its code is loaded, so the page does not count module loading against a message's budget, and then
+ * It says `ready` once its code is loaded and has read a first small text (`warmUp`), so the page does not count module loading against a message's budget, and then
  * answers each `read` ask with one message back. Anything that is not a well-formed ask is ignored.
  */
 interface WorkerScope {
@@ -23,4 +23,5 @@ const scope = self as unknown as WorkerScope;
 scope.onmessage = event => {
   if (isReadRequest(event.data)) scope.postMessage(answer(event.data));
 };
+warmUp();
 scope.postMessage({ kind: 'ready' });

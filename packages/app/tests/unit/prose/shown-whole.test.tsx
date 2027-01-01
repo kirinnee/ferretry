@@ -104,6 +104,18 @@ describe('a text with a yes beside it, looked at where it stands', () => {
     expect(said.at(-1)).toBe(true);
   });
 
+  it('stands there in its pieces instead, when the view has them, and then they say when all of it stands', async () => {
+    const said: boolean[] = [];
+    view = await mount(
+      <ShownWhole onShown={whole => said.push(whole)} pieces={<p>two pieces</p>} written="the bed and the peas">
+        the bed
+      </ShownWhole>,
+    );
+    expect(view.container.querySelector('[data-shown-whole]')?.getAttribute('data-shown-whole')).toBe('pieces');
+    expect(view.container.textContent).toBe('two pieces');
+    expect(said).toEqual([false]);
+  });
+
   it('reads the plain text back from the page’s when none is given', async () => {
     view = await mount(<ShownWhole written={'the &lt;b>'}>the</ShownWhole>);
     expect(view.container.querySelector('pre')?.textContent).toBe('the <b>');

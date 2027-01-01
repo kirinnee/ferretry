@@ -7,9 +7,11 @@ import type { HookInvoker } from '@ferretry/kernel/manifest';
 import daemon from '../../../daemon/index.ts';
 import { StateDraftRepository } from '../../../daemon/drafts/adapters/index.ts';
 import { KeyedSerialExecutor } from '../../../daemon/seams/keyed-serial-executor.ts';
-import type { HarnessGate } from '@ferretry/core-mailbox/contract';
+import { DRAWING_NOTES, type HarnessGate } from '@ferretry/core-mailbox/contract';
 import { buildConversationA } from '../../support/conversation-half.ts';
 import { TurnBoundaries } from '../../../daemon/turns/lib/index.ts';
+import turns from '../../../daemon/features/turns.feature.ts';
+import type { ConversationContext } from '../../../daemon/features/types.ts';
 import { type AskFull, AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 
@@ -109,6 +111,54 @@ describe('turn.ended', () => {
     changed?.({ ferret: ferretId('f1'), state: 'idle', previous: 'idle', change: 'renamed' });
     expect(seen.filter(entry => entry.hook === 'turn.ended')).toHaveLength(1);
     await host.stop();
+  });
+});
+
+describe('a ferret that drew in Mermaid in its chat', () => {
+  test('is left one line for its next message when the round ends, in the one voice that may leave it', async () => {
+    const F = '`'.repeat(3);
+    const sent: unknown[] = [];
+    const late: ConversationContext['late'] = {
+      channelOutbox: { forget: () => undefined } as never,
+      reading: {
+        api: {
+          transcriptEvents: async () => ({
+            ok: true,
+            value: {
+              v: 1,
+              ferret: 'f1',
+              events: [{ kind: 'message', role: 'assistant', text: `${F}mermaid\nA-->B\n${F}` }],
+            },
+          }),
+        },
+      } as never,
+    };
+    turns.register({
+      kernel: {
+        clock: { now: () => '2026-11-06T09:00:00.000Z' },
+        log: { warn: (line: string) => void sent.push(line) },
+      },
+      ferrets: {},
+      hooks: { observe: () => undefined },
+      mailbox: {
+        send: async (...asked: readonly unknown[]) => {
+          sent.push(asked);
+          return { ok: true, value: {} };
+        },
+      },
+      late,
+    } as never);
+    for (const phase of ['working', 'idle', 'working', 'idle'] as const) {
+      late.turns?.look('f1', phase);
+      await Bun.sleep(1);
+    }
+    expect(sent).toEqual([
+      [
+        'f1',
+        { kind: 'agenda', delivery: 'with-next' },
+        { message: DRAWING_NOTES.old, sendId: 'with-next-old-drawings-f1' },
+      ],
+    ]);
   });
 });
 

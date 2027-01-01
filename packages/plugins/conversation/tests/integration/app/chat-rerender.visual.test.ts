@@ -24,7 +24,7 @@ const SCENE_CSS = `
   .scene-chat .fy-transcript-shell { flex: 1 1 auto; margin: 0 auto; max-width: 760px; padding: 0 16px; width: 100%; box-sizing: border-box; }
 `;
 
-const FRAME = 'iframe[data-fy-render-frame="html"]';
+const FRAME = 'iframe.fy-interactive-frame';
 const GROUP_TOGGLE = '[data-transcript-kind="tool"] .kt-chrome > button';
 const GROUP_BODY = '[data-transcript-kind="tool"] .kt-chrome > div';
 

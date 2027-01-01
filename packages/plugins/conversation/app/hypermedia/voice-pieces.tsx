@@ -1,4 +1,4 @@
-import type { ProseTerm } from '@ferretry/app';
+import type { ProseProps, ProseTerm } from '@ferretry/app';
 import type { PostProcessingTarget } from '@ferretry/kernel/manifest';
 import { type ComponentType, useMemo } from 'react';
 import { splitVoice } from '../../contract/voice-tag.ts';
@@ -16,6 +16,8 @@ interface PieceProps {
   readonly fileKey?: string;
   /** A ferret's own words, which may hold a merge card (see `HypermediaProseProps`); never in a line said aloud. */
   readonly mergeCards?: boolean;
+  /** Whose words they are (see `HypermediaProseProps`). */
+  readonly by?: ProseProps['by'];
 }
 
 /**
@@ -39,6 +41,7 @@ export function VoicePieces({
   plugins,
   fileKey,
   mergeCards,
+  by,
   Document,
 }: PieceProps & { readonly Document: ComponentType<PieceProps> }) {
   const pieces = useMemo(
@@ -51,6 +54,7 @@ export function VoicePieces({
     ...(terms === undefined ? {} : { terms }),
     ...(plugins === undefined ? {} : { plugins }),
     ...(fileKey === undefined ? {} : { fileKey }),
+    ...(by === undefined ? {} : { by }),
   };
   const cards = mergeCards === true ? { mergeCards } : {};
   // A message with no `<voice>` is ONE Document. One that has the tag is drawn from its parsed pieces even when none holds a

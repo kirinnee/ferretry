@@ -73,7 +73,7 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
       '`fy agenda show <id> --yaml`',
       'Every such message ends on an item',
       'small answers to one message share ONE',
-      'It belongs to an open one: rewrite that one.',
+      'Rewrite the open one it belongs to.',
       'Only "thanks" or "ok" gets none',
     ])
       expect(section).toContain(word);

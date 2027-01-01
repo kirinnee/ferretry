@@ -6,6 +6,7 @@ import {
   SYNC_FRAME_MAX_BYTES,
   SYNC_MAX_PENDING_CHANGES,
 } from '../../../host/sync/lib/limits.ts';
+import { streamDataRecord } from '../../../host/session/wire/records.ts';
 import { FakeSource, append, text } from './support.ts';
 
 function follow(source: FakeSource): {
@@ -67,12 +68,55 @@ test('resume after a drop: only what is newer, in order, then idle at the last v
   for (const item of ['a', 'b', 'c', 'd']) source.push(append(item));
   const { feed, frames } = follow(source);
   feed.start({ epoch: 1, seq: 2 });
-  expect(frames.map(frame => frame.version)).toEqual([
-    { epoch: 1, seq: 3 },
-    { epoch: 1, seq: 4 },
-    { epoch: 1, seq: 4 },
+  expect(frames).toEqual([
+    {
+      t: 'sync-change',
+      object: 'thing:a',
+      version: { epoch: 1, seq: 4 },
+      change: { op: 'append', items: ['c', 'd'] },
+    },
+    { t: 'sync-idle', object: 'thing:a', version: { epoch: 1, seq: 4 } },
   ]);
-  expect(kinds(frames)).toEqual(['sync-change', 'sync-change', 'sync-idle']);
+  // What comes after it is a change of its own, in line.
+  source.push(append('e'));
+  expect(frames.at(-1)).toMatchObject({ version: { epoch: 1, seq: 5 }, change: { op: 'append', items: ['e'] } });
+});
+
+test('a hundred missed rows are one message, and nothing but rows in a row is joined', () => {
+  const source = new FakeSource();
+  for (let n = 1; n <= 100; n += 1) source.push(append(`${n}`));
+  source.push({ op: 'gap', reason: 'too-large' });
+  source.push(append('101'));
+  source.push(append('102'));
+  const { feed, frames } = follow(source);
+  feed.start({ epoch: 1, seq: 0 });
+  expect(
+    frames.map(({ t, version, change }) => [t, (version as { seq: number }).seq, (change as { op?: string })?.op]),
+  ).toEqual([
+    ['sync-change', 100, 'append'],
+    ['sync-change', 101, 'gap'],
+    ['sync-change', 103, 'append'],
+    ['sync-idle', 103, undefined],
+  ]);
+  const items = frames.flatMap(({ change }) => (change as { items?: string[] } | undefined)?.items ?? []);
+  expect(items).toEqual(Array.from({ length: 102 }, (_, at) => `${at + 1}`));
+  // What the source holds is as it was.
+  expect(source.log.every(({ change }) => change.op !== 'append' || change.items.length === 1)).toBe(true);
+});
+
+test('rows that do not fit one message go as several, each as full as it may be, and none is lost', () => {
+  const source = new FakeSource();
+  // Nothing but quotes: escaped twice on the way, so each takes about four times its letters.
+  for (let n = 0; n < 9; n += 1) source.push(append(`${n}${'"'.repeat(4_000)}`));
+  const { feed, frames } = follow(source);
+  feed.start({ epoch: 1, seq: 0 });
+  const changes = frames.filter(frame => frame.t === 'sync-change');
+  expect(changes.length).toBeGreaterThan(1);
+  expect(changes.length).toBeLessThan(9);
+  expect(changes.flatMap(({ change }) => (change as { items: string[] }).items.map(item => item[0]))).toEqual([
+    ...'012345678',
+  ]);
+  for (const change of changes) expect(streamDataRecord(JSON.stringify(change))).not.toBeNull();
 });
 
 test('skip-stale: a run of text changes is sent as its last one; other changes stay', () => {

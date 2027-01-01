@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { type ReferenceMedia, type ReferenceMediaFile, ReferenceSurfaceProvider } from '@ferretry/app';
 import { ensureDom, interact, mount, settleUntil } from '@ferretry/app/testing';
 import { heldFerretMedia } from '@ferretry/core-ferrets/contract';
-import { HypermediaDocument, type HypermediaProseProps } from '../../../../app/hypermedia/hypermedia-prose.tsx';
+import { HypermediaProse, type HypermediaProseProps } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import type { LoadMedia } from 'durian-markdown/react/strict';
 import { useMedia } from '../../../../app/hypermedia/use-media.ts';
 import { mediaAddress } from '../../../../contract/media-addresses.ts';
@@ -38,7 +38,7 @@ const show = async (text: string, media?: ReferenceMedia, more: Partial<Hypermed
   const mounted = await mount(
     inShell(
       <ReferenceSurfaceProvider surface={surface}>
-        <HypermediaDocument text={text} {...more} />
+        <HypermediaProse text={text} {...more} />
       </ReferenceSurfaceProvider>,
     ) as never,
   );

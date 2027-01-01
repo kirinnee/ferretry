@@ -76,7 +76,7 @@ const refusalOf = (error: unknown): FerretFileRead => {
 
 /**
  * A media-folder file the JSON read called too large, read in ranges from the streamed route
- * (`GET /v1/ferrets/:ferretId/fs/media`, docs/fy-render.md rule 11): each call asks for the next `bytes=a-b` of at most
+ * (`GET /v1/ferrets/:ferretId/fs/media`, docs/hypermedia.md): each call asks for the next `bytes=a-b` of at most
  * `MEDIA_CHUNK_BYTES` (the daemon's own piece), and the pieces are put back together in one buffer of the size the JSON read reported. The daemon
  * may answer with less than was asked (it clamps a range to what one session carries), so the loop goes on from where
  * the bytes stop; a piece that is empty, runs past the size, or is not bytes ends it as `unavailable` — never a

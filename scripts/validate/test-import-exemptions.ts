@@ -37,6 +37,7 @@ import { loginsRealAsksExemption } from './logins-real-asks-exemption.ts';
 import { moveRuntimesSceneExemption } from './move-runtimes-scene-exemption.ts';
 import { ulRealAsksExemption } from './ul-real-asks-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
+import { rulesItemSceneExemption } from './rules-item-scene-exemption.ts';
 import { valueWindowExemption } from './value-window-exemption.ts';
 
 /**
@@ -78,6 +79,7 @@ const ROWS: readonly Row[] = [
     ].some(
       ([target, area]) => to === area && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, target!),
     ),
+  ({ edge }) => rulesItemSceneExemption(edge), // One real Agenda page and Asks slot registration in the cold rules-item Chrome proof
   // Piece 20: only the named Warden proof and its child launcher may compose MCP's real wrapper.
   // A contract fake cannot prove that a real wrapper keeps serving after the provider expires its token.
   ({ edge, from, to, toPkg }) =>
@@ -108,7 +110,7 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/app/approved-random.test.tsx' &&
     toPkg.name === '@ferretry/plugin-conversation' &&
     to === 'tests' &&
-    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tests/unit/app/hypermedia/fy-render-draw.tsx'),
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tests/unit/app/hypermedia/chat-draw.tsx'),
   // One launch test asks the real rules source, so the pane and the rules a ferret is told cannot read different switches.
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&

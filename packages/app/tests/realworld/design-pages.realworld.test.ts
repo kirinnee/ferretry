@@ -71,12 +71,26 @@ const DRAWING = [
   'wet -> dry "a day of sun"',
   '```',
 ];
+/** Text side by side: a part that begins with words up to its edge. */
+const BESIDE = [
+  ':::columns',
+  'The left side tells of the bed in words that go on to the end of their line, so that one stands in the corner.',
+  '',
+  '---',
+  '',
+  'The right side is short.',
+  ':::',
+];
 const texts = Array.from({ length: PAGES }, (_, index) => {
   const number = index + 1;
   return [
     `# Bed ${number}`,
     '',
     ...(number === 1 ? ['![The plan of the bed](pictures/plan.svg)', '', ...DRAWING, ''] : []),
+    ...(number === 30 ? [...BESIDE, ''] : []),
+    // The same page twice; the signs of the one line more are drawn as something else, so that one is drawn piece by piece.
+    ...(number === 29 || number === 31 ? ['Words above.', '', '## Under them', ''] : []),
+    ...(number === 31 ? ['::toc{depth=2}', ''] : []),
     ...(number > 1 && number <= PICTURES ? [`![Bed ${number}](pictures/bed-${number}.png)`, ''] : []),
     ...Array.from(
       { length: 30 },
@@ -273,9 +287,11 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   expect(near).toEqual([true, true]);
   await sign.click();
   expect(await page.locator('[data-page-drawing] [data-source="asked"]').innerText()).toContain('a day of sun');
-  expect(await page.locator('[data-page-picture="pictures/plan.svg"] [data-source="open"]').innerText()).toContain(
-    'The bed stands north to south.',
-  );
+  // A picture whose file may hold words nobody sees says so, and the line opens them.
+  const plan = page.locator('[data-page-picture="pictures/plan.svg"]');
+  expect(await plan.innerText()).not.toContain('The bed stands north to south.');
+  await plan.getByRole('button', { name: 'This picture may hold words it does not show.' }).click();
+  expect(await plan.locator('[data-source="asked"]').innerText()).toContain('The bed stands north to south.');
   // No line of a source runs out of its box.
   const tooWide = await page
     .locator('.fy-page-source :is(pre, code)')
@@ -309,6 +325,60 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   await page.locator('[role="dialog"] .fy-doc-hit').first().click();
   await page.locator('[data-doc-page="bed-40"]').getByText('Only this bed has a lantern.').waitFor();
   await shot(page, 'found-390');
+});
+
+test('the sign of a source lies over no word of a text side by side', async () => {
+  const phone = windows[0]?.page;
+  if (phone === undefined) throw new Error('no phone');
+  await phone.goto(`${taskUrl()}?tab=design&page=bed-30`);
+  const beside = phone.locator('[data-doc-page="bed-30"] [data-page-drawing]');
+  await beside.locator('.columns').waitFor({ timeout: 90_000 });
+  const under = await beside.evaluate(part => {
+    const sign = part.querySelector('.fy-page-source__sign')?.getBoundingClientRect();
+    const words = part.querySelector('.columns p');
+    if (sign === undefined || words === null) throw new Error('no sign or no words');
+    const range = document.createRange();
+    range.selectNodeContents(words);
+    return [...range.getClientRects()].filter(line => line.top < sign.bottom && line.bottom > sign.top).length;
+  });
+  await shot(phone, 'beside-390');
+  expect(under).toBe(0);
+});
+
+test('one line that shows less than its text is code alone: the rest of the page stands as it always does', async () => {
+  const phone = windows[0]?.page;
+  if (phone === undefined) throw new Error('no phone');
+  const standing = async (bed: number) => {
+    await phone.goto(`${taskUrl()}?tab=design&page=bed-${String(bed)}`);
+    const text = phone.locator(`[data-doc-page="bed-${String(bed)}"]`);
+    await text.getByText(`Line 30 of bed ${String(bed)}:`).waitFor({ timeout: 90_000 });
+    await phone.getByRole('button', { name: 'Approve version 1' }).and(phone.locator(':enabled')).waitFor();
+    await shot(phone, `pieces-${String(bed)}`);
+    return text.evaluate(
+      (page, name) => {
+        const place = (words: string): DOMRect => {
+          const all = [...page.querySelectorAll('p, h2')];
+          // A heading begins with the sign of its own link.
+          const one = all.find(each => each.textContent?.replace(/^#/u, '').startsWith(words) === true);
+          if (one === undefined) throw new Error(`no "${words}"`);
+          return one.getBoundingClientRect();
+        };
+        return {
+          code: [...page.querySelectorAll('[data-shown-whole="code"]')].map(each => each.textContent),
+          overTheHeading: place('Under them').top - place('Words above').bottom,
+          betweenTwoLines: place(`Line 2 of ${name}`).top - place(`Line 1 of ${name}`).bottom,
+        };
+      },
+      `bed ${String(bed)}`,
+    );
+  };
+  const whole = await standing(29);
+  const pieces = await standing(31);
+  say(`drawn whole: ${JSON.stringify(whole)}, piece by piece: ${JSON.stringify(pieces)}`);
+  expect(whole.code).toEqual([]);
+  expect(pieces.code).toEqual(['::toc{depth=2}']);
+  expect(Math.abs(pieces.betweenTwoLines - whole.betweenTwoLines)).toBeLessThan(3);
+  expect(Math.abs(pieces.overTheHeading - whole.overTheHeading)).toBeLessThan(6);
 });
 
 test('two quick taps on Next page before the last page approve nothing', async () => {

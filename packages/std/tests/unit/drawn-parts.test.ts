@@ -6,7 +6,8 @@ describe('the line that opens a drawn part', () => {
     for (const word of [...DIAGRAM_WORDS, ...DRAWN_PART_WORDS, 'terminal', 'chart'])
       expect(opensDrawnFence(`${word} title="The shed"`), word).toBe(true);
     expect(opensDrawnFence('json explore')).toBe(true);
-    for (const info of ['', 'ts', 'json', 'mermaid', 'Chart', 'svg']) expect(opensDrawnFence(info), info).toBe(false);
+    for (const info of ['', 'ts', 'json', 'mermaid', 'Chart', 'svg', 'references', 'codewalk', 'tabs', 'human'])
+      expect(opensDrawnFence(info), info).toBe(false);
   });
 
   it('or a box of tabs or of rows that open, up to three colons alone', () => {
