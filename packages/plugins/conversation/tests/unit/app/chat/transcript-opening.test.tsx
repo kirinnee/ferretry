@@ -1,18 +1,19 @@
 /** An opening draws the newest pieces of a chat and the older ones behind them; the line a person reads stays where it is meanwhile. */
 import { afterEach, expect, test } from 'bun:test';
 import type { ChatScroll, ChatScrollSlot } from '@ferretry/app';
-import { interact, mount, must, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, must, type Mounted } from '@ferretry/app/testing';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { pageClock } from '../../../support/app/page-clock.ts';
 
+ensureDom();
 const clock = pageClock();
-const realRect = globalThis.Element?.prototype.getBoundingClientRect;
+const realRect = globalThis.Element.prototype.getBoundingClientRect;
 let view: Mounted | undefined;
 afterEach(async () => {
   await view?.unmount();
   view = undefined;
-  if (realRect !== undefined) globalThis.Element.prototype.getBoundingClientRect = realRect;
+  globalThis.Element.prototype.getBoundingClientRect = realRect;
 });
 
 const rows = (length: number): TranscriptEntry[] =>
@@ -229,7 +230,7 @@ const readsRow = async (id: string, at: number): Promise<void> => {
 const leave = async (): Promise<void> => {
   await view?.unmount();
   view = undefined;
-  if (realRect !== undefined) globalThis.Element.prototype.getBoundingClientRect = realRect;
+  globalThis.Element.prototype.getBoundingClientRect = realRect;
 };
 
 test('a chat left before its older rows were drawn opens again at the line that was read, not at the pixel', async () => {
