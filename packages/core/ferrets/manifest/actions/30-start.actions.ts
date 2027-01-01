@@ -134,6 +134,11 @@ export default fragment({
           flag: '--auto',
           help: 'let Ferretry choose the runtime: the models the routing prompt names, in its order; do not name a runtime with it',
         },
+        {
+          flag: '--top-level',
+          help: 'start an interactive ferret with no lead; an interactive ferret asks the owner for it, each time, and says --why',
+        },
+        { flag: '--why <sentence>', help: 'with --top-level: one sentence the owner reads beside the whole start' },
         { flag: '--allow-scratch', help: 'run it in a temporary or scratch folder anyway (refused otherwise)' },
         {
           flag: '--continue',

@@ -783,6 +783,19 @@ const refusedBy = (decision: { readonly reason: string; readonly code?: string }
 type LaunchStep = 'session' | 'runner' | 'prepare' | 'runner-start' | 'pane-open' | 'history' | 'first-turn' | 'revive';
 
 /** The harness and login a runtime launches with, as Runtimes resolved them. */
+/** A start as the owner is shown it before they say yes: what it would run on, and the request that runs it. */
+export interface SettledStart {
+  readonly request: StartRequest;
+  readonly runtime?: string;
+  readonly login?: string;
+  readonly model?: string;
+  readonly effort?: string;
+  /** Whether it asks before a risky step; absent when its harness can not say. */
+  readonly asksFirst?: boolean;
+  /** Nobody named the login: at the press it may be another one that serves the same model. */
+  readonly open: boolean;
+}
+
 type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model' | 'runtime'>;
 
 /** The record signed in on `login` (none: a harness signed in on the machine itself): the one login a launch reads. */
@@ -3852,6 +3865,65 @@ export class FerretsService
         why: pick.why,
       })),
     );
+  }
+
+  /**
+   * What a start would run on, read and not started: for a start that waits for the owner's yes. A runtime the caller named stays. Where Ferretry
+   * chooses, the model, effort and harness it chose are held in the request and the choice of the LOGIN is left open, so a press that comes when
+   * that login is full still starts the same thing on another one.
+   */
+  async settleStart(request: StartRequest): Promise<Result<SettledStart, StartFailure>> {
+    const anchor = this.ports.folder(request.folder);
+    if (!anchor.ok) return failed('folder', anchor.error);
+    const picks = await this.chooseFor(request);
+    if (!picks.ok) return picks;
+    let last: StartFailure = { code: 'refused', reason: AUTO_NO_CHOOSER };
+    for (const { request: pick } of picks.value) {
+      const mode = launchMode(pick.options?.mode);
+      const account = await this.resolveRuntime(
+        pick.runtime,
+        { harness: pick.harness, login: pick.login },
+        undefined,
+        mode,
+      );
+      if (!account.ok) {
+        last = account.error;
+        continue;
+      }
+      const model = pick.options?.model ?? account.value?.model;
+      const unserved = await this.ports.modelRefusal?.(account.value?.runtime ?? pick.runtime, pick.options?.model);
+      if (unserved !== undefined) {
+        last = { code: 'unservable_model', reason: unserved };
+        continue;
+      }
+      const open = request.options?.auto === true;
+      const harness = account.value?.harness ?? pick.harness;
+      const login = account.value?.login ?? pick.login;
+      const effort = pick.options?.effort;
+      const asksFirst = this.ports
+        .harness(harness ?? defaultHarnessKey(this.ports.harnessKeys()) ?? ('' as HarnessKey))
+        ?.asksFirst?.();
+      return ok({
+        request: open
+          ? {
+              ...request,
+              ...(harness === undefined ? {} : { harness }),
+              options: {
+                ...request.options,
+                ...(model === undefined ? {} : { model }),
+                ...(effort === undefined ? {} : { effort }),
+              },
+            }
+          : request,
+        ...(pick.runtime === undefined ? {} : { runtime: pick.runtime }),
+        ...(login === undefined ? {} : { login }),
+        ...(model === undefined ? {} : { model }),
+        ...(effort === undefined ? {} : { effort }),
+        ...(asksFirst === undefined ? {} : { asksFirst }),
+        open,
+      });
+    }
+    return err(last);
   }
 
   /** The default runtime when this start chose nothing (no runtime, login or harness), else none; a failed lookup refuses. */

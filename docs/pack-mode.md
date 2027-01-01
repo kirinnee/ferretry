@@ -137,6 +137,7 @@ Pack mode: hand self-contained parts to sub-ferrets, never to built-in helpers; 
 4. `fy wait <id>` prints its result; check it, then combine. Done ends a helper; to go on: `fy resume <id> "<message>"`. Label sends: `--kind blocker|action|fyi` (fyi rarely).
 Check children with `fy status --subtree` instead of asking them. Delegate screenshot review to a sub-ferret and keep only its verdict.
 Stop unneeded sub-ferrets: `fy stop children <your id> --yes`.
+Interactive, and the work is really a ferret of its own, no part of yours? The same `fy new` with `--top-level --why <one sentence>` asks the owner, each time.
 ```
 
 The Pack section then ends with the **whole routing prompt** ([The routing prompt](#the-routing-prompt)) as
@@ -432,6 +433,8 @@ adopting a conversation, a Warden investigation or a run with `spawn`, a learnin
 ([agent-tools.md](agent-tools.md#who-a-ferret-may-be-every-route-says)). A sub-ferret never inherits its
 parent's credential: it is minted its own.
 
+The one way to a start with no lead is the owner's yes to exactly that start ([below](#a-start-with-the-owners-yes)).
+
 | Limit                                           | `packs.yaml`                 | Default |
 | ----------------------------------------------- | ---------------------------- | ------- |
 | Running sub-ferrets of an interactive ferret    | `limits.interactiveChildren` | 20      |
@@ -441,6 +444,33 @@ parent's credential: it is minted its own.
 With depth 2 a sub-ferret may start its own and those may not. A child counts until it is completed,
 failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_reached` or
 `409 depth_exceeded`. Raising a limit is a loosening, held for the owner.
+
+## A start with the owner's yes
+
+`fy new --top-level --why "<one sentence>" …` (`topLevel: true` on `POST /v1/ferrets`) asks for a new **interactive** ferret
+with **no lead**. From the owner it is an ordinary start. Only an interactive ferret may ask; one that works by itself is told to ask its lead
+(`403 ask_lead`). From a ferret nothing runs: the daemon answers `403 top_level_asks_owner`, holds the
+start, and the command raises **one Request** for it, by the same way every refused call takes ([bypass.md](bypass.md)).
+
+- **The card** says who asks (and whose helper it is), the project, the folder, the login, the model and the **rights** the new
+  ferret runs with: whether it asks before a risky step or does everything by itself. Under that stands the whole first message it will get.
+  **Start** or **Not now**, each time; there is no "always". Only a paired device says Start, never the machine's own token.
+- **What starts is what stood there.** Another brief is another Request, and a ferret has one open at a time: the newest takes the place of the
+  older one. When what a ferret may do by itself was set to something else meanwhile, nothing starts and the ferret asks again.
+- **The login.** One the ferret named (`--runtime`) stays. With `--auto` the card names the one chosen and says "or another one with room": the
+  model is held, and a press starts it on another login that serves it when the first one is full by then.
+- **It runs as the person who pressed**, behind the same rights, passkey and folder rules as their own start; the security log names them, and the
+  ferret that asked. Two presses start it once.
+- **The new ferret's first message ends with who wrote it**: the words of a ferret never stand there as the owner's.
+- **The ferret that asked** hears the callsign, or the no with the owner's words. It gets no rights over the new ferret: it can write to it with
+  `fy send`, as to any other. Its lead, when it has one, gets one line when it asks.
+- The Request goes when the ferret that asked has ended. **After a restart** of Ferretry it goes too, and the ferret is told to run the same command
+  again at once, so the owner has nothing to remember.
+- Refused before anybody is asked: a folder in the state home, the Warden's label, a pack or a parent, a past conversation to continue, files, flags of
+  the agent program, `--mode auto`, no brief, one over 60,000 characters, one that holds something like a secret or signs nobody sees. A ferret held to secure
+  browsing asks for a secure one.
+
+It is always a new ferret: a helper that runs already is never made top level.
 
 ## Parent and child
 

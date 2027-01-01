@@ -1192,6 +1192,15 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     return await found.secureBrowser([folder, ...real]);
   };
 
+  /** What the project holding `folder` is called, for a card the owner reads; none when nobody can say. */
+  const projectNameOf = async (folder: string): Promise<string | undefined> => {
+    const found = hooks.provider(LaunchRoots, LAUNCH_ROOTS_KEY);
+    if (found === 'unavailable' || found.projectName === undefined) return undefined;
+    const bound = await kernel.paths.bindDirectory(folder).catch(() => undefined);
+    const real = bound?.ok === true ? [bound.value.realPath] : [];
+    return await found.projectName([folder, ...real]).catch(() => undefined);
+  };
+
   /** S47: an agent reaches only its own ferret and its helpers'; a person is unaffected. */
   const agentMayReach = (call: CallContext, target: FerretId): void => {
     if (!callerIsAgent(call)) return;
@@ -1366,6 +1375,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     body,
     stateHomeReach,
     knownLaunchRoots,
+    projectNameOf,
     publishChanged,
     isArchived,
     reviveArchived,

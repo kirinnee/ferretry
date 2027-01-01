@@ -161,6 +161,7 @@ export function dshHarness(
       },
       models: async () => DSH_MODELS,
     },
+    asksFirst: () => config().permissionMode === 'auto',
     discover,
     homeFor: homes.homeFor,
     prepareHome: homes.prepareHome,

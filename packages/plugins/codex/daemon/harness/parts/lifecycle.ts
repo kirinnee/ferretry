@@ -83,7 +83,7 @@ type ChildEnvironment = RunSpec['env'];
 type LaunchChannel = NonNullable<CodexLaunchSettingsRecord['channel']>;
 
 /** Starting, resuming and stopping a ferret through whichever runner Ferrets hands over. */
-export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context => {
+export const lifecyclePart: HarnessPart<'asksFirst' | 'start' | 'resume' | 'stop'> = context => {
   const {
     kernel,
     locate,
@@ -432,6 +432,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
   };
 
   return {
+    asksFirst: () => permissionModeNow() === 'auto',
     start: async (spec, runner, env) => {
       try {
         return await launch(spec, runner, env);

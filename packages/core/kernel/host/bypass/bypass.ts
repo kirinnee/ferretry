@@ -38,11 +38,16 @@ export const GONE_MS = 2_000;
 /** The button that runs it. */
 const YES = 'Allow';
 const NO = 'No';
+/** The words of a yes and of a no on every card: one that stands from before a restart is read by them alone. */
+const YES_WORDS: ReadonlySet<string> = new Set([YES, 'Start']);
+const NO_WORDS: ReadonlySet<string> = new Set([NO, 'Not now']);
 /** The title says the whole act: the chat keeps it as the line of what was allowed. Only a name nobody could read makes it longer. */
 const TITLE_MAX = 120;
 /** The parts of the card that are drawn as written, whole. */
 const WHY_TAB = 'Its reason';
 const CALL_TAB = 'What Allow runs';
+/** The same on a card with words of its own. */
+const SENT_TAB = 'All it sent';
 /** Where the names of projects stand (a door every ferret may read). */
 const PROJECTS = '/v1/projects';
 
@@ -311,7 +316,7 @@ export function bypass(sources: BypassSources): Bypass {
       });
       line = askLine(sources.binary, row.code);
       // An answer has a shape of its own that its client checks: the line stands in its sentence alone.
-      if (yes === undefined) extra = { bypass: row.code };
+      if (yes === undefined || response.status === 403) extra = { bypass: row.code };
     }
     const said = (from: ApiResponse): PlainApiResponse => {
       const { [field]: sentence, ...rest } = bodyOf(from);
@@ -417,11 +422,11 @@ export function bypass(sources: BypassSources): Bypass {
     if (given.raiseKey?.startsWith(BYPASS_KEY_PREFIX) !== true) return 'applied';
     const row = [...kept.values()].find(each => each.item === given.ask);
     const { answer } = given;
-    if (answer.effect !== 'choose' || answer.choice !== YES) {
+    if (answer.effect !== 'choose' || !YES_WORDS.has(answer.choice ?? '')) {
       if (row !== undefined) {
         over(row);
         // Their own words are no "no": the ferret does what they say, and may ask again.
-        const no = answer.effect === 'reject' || (answer.effect === 'choose' && answer.choice === NO);
+        const no = answer.effect === 'reject' || (answer.effect === 'choose' && NO_WORDS.has(answer.choice ?? ''));
         await tell(
           row.ferret,
           no
@@ -461,6 +466,22 @@ export function bypass(sources: BypassSources): Bypass {
   };
 
   const questionOf = (row: Kept, act: string, reason: string): BypassQuestion => {
+    const card = row.yes?.card;
+    if (card !== undefined)
+      return {
+        kind: 'choice',
+        title: cut(card.title, TITLE_MAX),
+        why: card.why,
+        tabs: [
+          ...card.parts.map(({ name, body }) => ({ name, body })),
+          { name: WHY_TAB, body: whyText(reason) },
+          { name: SENT_TAB, body: callText(row) },
+        ],
+        options: [{ label: card.yes }, { label: card.no }],
+        urgency: 2,
+        about: { kind: 'ferret', ref: row.ferret },
+        raisedBy: 'daemon',
+      };
     const lead = sources.ferrets()?.leadOf?.(row.ferret);
     const name = sources.ferrets()?.callsignOf?.(row.ferret) ?? 'A ferret';
     const title = `${capital(name)} asks ${act.replaceAll(/(?<= ):(?=\S)/gu, '')}`;
@@ -509,12 +530,20 @@ export function bypass(sources: BypassSources): Bypass {
       }),
     );
     for (const old of own)
-      if (old !== row && old.item !== undefined && old.running === undefined && sameCall(old, row)) {
-        // The older question is about what the call would have done then: a yes to it could only be refused.
+      if (
+        old !== row &&
+        old.item !== undefined &&
+        old.running === undefined &&
+        (sameCall(old, row) || (row.yes?.card !== undefined && old.yes?.card?.kind === row.yes.card.kind))
+      ) {
+        // The older question is about what the call would have done then: a yes to it could only be refused. Of a kind with a card of its own
+        // a ferret has one open question: the owner decides on the newest.
         over(old);
         await asks.close?.(old.item, { reason: 'withdrawn' }, { requestId: `kernel.bypass-moved:${old.item}` });
       }
     look();
+    const lead = row.yes?.card === undefined ? undefined : sources.ferrets()?.leadOf?.(ferret);
+    if (lead !== undefined && row.yes?.card !== undefined) await tell(lead, row.yes.card.leadHears, `${row.item}:lead`);
     return `The owner is asked ${act}. ${ASKED_ONCE}`;
   };
 
@@ -537,7 +566,7 @@ export function bypass(sources: BypassSources): Bypass {
         if (ferret !== undefined)
           await tell(
             ferret,
-            'Ferretry started again, so the call you asked the owner for is gone. If you still need it, run the command again and ask anew.',
+            'Ferretry started again, so the call you asked the owner for is gone. If you still need it, run the same command again now: that asks them anew, and they have nothing to remember.',
             `${id}:gone`,
           );
       }
@@ -549,7 +578,8 @@ export function bypass(sources: BypassSources): Bypass {
   const closed = async (asks: HeldRequestAsks): Promise<void> => {
     for (const row of [...kept.values()]) {
       if (row.item === undefined || row.running !== undefined) continue;
-      if (row.gone !== undefined || sources.ferrets()?.standingOf?.(row.ferret) === 'gone') {
+      const stands = sources.ferrets()?.standingOf?.(row.ferret);
+      if (row.gone !== undefined || stands === 'gone' || (stands === 'ended' && row.yes?.card !== undefined)) {
         await asks.close?.(
           row.item,
           row.gone === undefined ? { reason: 'withdrawn' } : { reason: 'source-gone', note: row.gone },

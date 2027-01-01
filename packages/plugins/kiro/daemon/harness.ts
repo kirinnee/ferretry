@@ -322,6 +322,7 @@ export function kiroHarness(
       },
       models: async () => kiroModels(),
     },
+    asksFirst: () => config().permissionMode === 'auto',
     discover,
     homeFor: homes.homeFor,
     // A launch writes the home again for its own route (`launchAcp` asks for the ACP engine setting), so this one is the pane's.
