@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
 import {
   FerretConfigFile,
   FerretFiles,
@@ -7,7 +8,9 @@ import {
   FerretsPort,
   FerretStateFile,
   type FerretSummary,
+  type HarnessRuntimeSwitch,
   PERSON_ORIGIN,
+  type RuntimeSwitchPane,
 } from '../../../../contract/index.ts';
 import {
   archiveWorld,
@@ -255,6 +258,63 @@ describe('the session archive: nothing is lost, and only a write brings a sessio
     expect((await h.request('GET', '/v1/ferrets')).status).toBe(200);
     expect(h.state('ferrets').raw(FerretStateFile, id)).toBe(registry);
     expect(await archivedIds(h)).toEqual([id]);
+    await h.stop();
+  });
+
+  test('its model list, which an open chat asks by itself, is read from its record on disk; changing the model brings it back', async () => {
+    const asked: string[] = [];
+    const { h, harness } = await archiveWorld({
+      afterHours: 24,
+      runtimes: {
+        login: async () => ({ ok: true }),
+        resolve: async runtime => ({ ok: true, harness: 'claude-code', runtime }),
+        catalog: async runtime => {
+          asked.push(runtime);
+          const choices = [{ value: 'sonnet', label: 'Sonnet', reasoningEfforts: [] }];
+          return { harness: 'claude', source: 'wrapper-inventory', choices };
+        },
+      },
+    });
+    const id = await startFerret(h, 'aniya', { runtime: 'quick' });
+    await finishFerret(h, id);
+    await pass(h, 25 * HOUR_MS);
+    await tickArchive(h);
+    expect(await archivedIds(h)).toEqual([id]);
+    asked.length = 0;
+    const panes: RuntimeSwitchPane[] = [];
+    Object.assign(harness, {
+      runtimeSwitch: (pane: RuntimeSwitchPane): HarnessRuntimeSwitch => {
+        panes.push(pane);
+        return {
+          quirks: {
+            planSwitch: () => ({ kind: 'refused', reason: 'no such model' }),
+            recoverFromFailedDrive: async () => ({ kind: 'recovered' }),
+            report: () => '',
+          },
+          catalogs: {
+            claudeRuntimeCatalog: account => ({
+              harness: 'claude',
+              source: 'wrapper-inventory',
+              choices: account.models.map(model => ({ value: model.id, label: model.id, reasoningEfforts: [] })),
+            }),
+          },
+        };
+      },
+    });
+    const control = h.provided(FerretsPort).runtimeControl!;
+    const listed = await control.models(undefined, id);
+    await settle(h);
+    expect(await archivedIds(h)).toEqual([id]);
+    // By the harness and the runtime its record names, over a pane nothing can be read from or typed into.
+    expect(listed.choices.map(choice => choice.value)).toEqual(['sonnet']);
+    expect(asked).toEqual(['quick']);
+    expect(panes).toHaveLength(1);
+    await expect(panes[0]!.observe()).rejects.toThrow('terminal is off');
+    await expect(panes[0]!.command('/model')).rejects.toThrow('no_pane');
+
+    await control.control(undefined, id, { action: 'model', model: 'opus' }, randomUUID()).catch(() => undefined);
+    await settle(h);
+    expect(await archivedIds(h)).toEqual([]);
     await h.stop();
   });
 
