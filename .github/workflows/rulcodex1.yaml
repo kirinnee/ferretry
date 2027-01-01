@@ -1,0 +1,57 @@
+{
+ "name": "A walk with three logins",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/rulcodex1"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "fail": {
+   "strategy": {
+    "fail-fast": false,
+    "matrix": {
+     "row": [
+      "codexquick"
+     ]
+    }
+   },
+   "runs-on": "ubuntu-24.04",
+   "timeout-minutes": 55,
+   "env": {
+    "FY_RELAY_DIRECTORY_ORIGIN": "off",
+    "ROW": "${{ matrix.row }}",
+    "WHERE": "claude",
+    "ONELINE": "1",
+    "SLOW": "20"
+   },
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "b73c3a9fa5b806f8128d50454bcbd1701e7c9adc",
+      "persist-credentials": false
+     }
+    },
+    {
+     "name": "The walk",
+     "run": "set +e\nsudo npm i -g bun >/dev/null 2>&1; bun --version\ncommand -v tmux || { sudo apt-get update -qq; sudo apt-get install -y -qq tmux >/dev/null; }\nbun install --frozen-lockfile 2>&1 | tail -1\nbash scripts/local/gen.sh 2>&1 | tail -1\nexport CODEX_SIT_BINARY=\"$(bun scripts/ci/pin-codex.ts)\"; ls -la \"$CODEX_SIT_BINARY\" | cut -c1-120\necho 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 | base64 -d | gunzip > packages/plugins/runtimes/tests/sit/zz-rulcodex.sit.test.ts\ngit rev-parse HEAD\ntimeout 1500 bun test --config=bunfig.sit.toml --timeout 900000 packages/plugins/runtimes/tests/sit/zz-rulcodex.sit.test.ts > /tmp/walk.txt 2>&1; rc=$?\ngrep -a \"WALK\\|error:\\|pass$\\|fail$\" /tmp/walk.txt | cut -c1-2800\nexit $rc\n"
+    },
+    {
+     "if": "always()",
+     "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+     "with": {
+      "name": "fail-${{ matrix.row }}",
+      "path": "/tmp/walk.txt",
+      "retention-days": 2,
+      "if-no-files-found": "error"
+     }
+    }
+   ]
+  }
+ }
+}
