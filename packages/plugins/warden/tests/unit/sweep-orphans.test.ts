@@ -170,6 +170,32 @@ describe('an orphaned card', () => {
       should(next.orphanItem.current).be.undefined();
     });
 
+    it('should go to the next lead after ten minutes in which the sweep looked, and not after a sleep of two days', async () => {
+      for (const slept of [0, 2 * 24 * 60]) {
+        let now = NOW;
+        const subject = harness({
+          config: enabled(),
+          fleet: [worker, under('lead', 'boss'), under('boss', undefined)],
+          board: boardPort(boardOf(orphanView())),
+          now: () => now,
+        });
+        const nudged = (): string[] =>
+          subject.remedies.filter(remedy => remedy.action === 'nudge').map(remedy => remedy.sessionId);
+        const lookAt = async (minute: number): Promise<void> => {
+          now = NOW + minute * MINUTE;
+          await subject.service.run({ force: false });
+        };
+
+        await lookAt(0);
+        await lookAt(2);
+        // No sweep from here until the computer wakes.
+        for (let minute = 2; minute < 10; minute += 2) await lookAt(slept + minute);
+        should(nudged()).eql(['lead']);
+        await lookAt(slept + 12);
+        should(nudged()).eql(['lead', 'boss']);
+      }
+    });
+
     it('should reach the owner silently on the list when no lead is left to tell', async () => {
       // Arrange: a top-level ferret's card: its line ends at the owner.
       const subject = harness({

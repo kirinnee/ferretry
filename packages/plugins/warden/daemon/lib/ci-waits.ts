@@ -205,7 +205,7 @@ export function widelyFailing(failing: readonly ReadonlySet<string>[]): readonly
 }
 
 /**
- * The lead at the top of a ferret's line: the live autonomous ferret that has no live autonomous lead of its own, and
+ * The lead at the top of a ferret's line: the live ferret that has no live lead of its own, and
  * `below`, the ferret under it on this line (its message is typed to `top`). `undefined` when the ferret has no lead at all.
  */
 export function topLeadOf(

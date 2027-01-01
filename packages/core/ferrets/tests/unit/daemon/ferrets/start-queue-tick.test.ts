@@ -35,7 +35,11 @@ function fixture(files: Map<string, QueuedStart>) {
   const state = {
     hold: HELD as MachineHold | undefined,
     leads: new Map<string, LeadState>([['lead', 'alive']]),
+    above: undefined as string | undefined,
+    refuse: false,
     now: Date.parse('2026-12-22T10:06:00.000Z'),
+    /** The waiting ferret whose request cannot be read. */
+    damaged: undefined as string | undefined,
     release: undefined as (() => Promise<void>) | undefined,
     failure: undefined as StartFailure | undefined,
   };
@@ -46,7 +50,10 @@ function fixture(files: Map<string, QueuedStart>) {
     save: async (ferret, document) => {
       files.set(ferret, document);
     },
-    read: async ferret => files.get(ferret),
+    read: async ferret => {
+      if (state.damaged === ferret) throw new Error('damaged');
+      return files.get(ferret);
+    },
     remove: async ferret => {
       files.delete(ferret);
     },
@@ -58,6 +65,11 @@ function fixture(files: Map<string, QueuedStart>) {
     candidates: () => [...files.keys()].map(id => ferretId(id)),
     hold: () => state.hold,
     leadState: ferret => state.leads.get(ferret) ?? 'ended',
+    leadAbove: () => (state.above === undefined ? undefined : ferretId(state.above)),
+    leadBy: async (ferret, lead) => {
+      if (state.refuse) throw new Error('the disk is full');
+      return await line.leadBy(ferret, lead);
+    },
     release: async ferret => {
       released.push(ferret);
       await state.release?.();
@@ -133,6 +145,59 @@ describe('one look at the line', () => {
     expect(f.told).toEqual([]);
   });
 
+  test('when a lead ends and one above it is up, its waiting helpers keep their places and are that one’s, also after a restart', async () => {
+    const files = FILES();
+    const f = fixture(files);
+    await f.tick.run(signal);
+    const places = f.line.entries().map(each => [each.id, each.since]);
+    f.state.leads.set('lead', 'ended');
+    f.state.leads.set('top', 'alive');
+    f.state.above = 'top';
+    await f.tick.run(signal);
+    f.state.now += LEAD_ENDED_GRACE_MS;
+    await f.tick.run(signal);
+    expect(f.stopped).toEqual([]);
+    expect(f.line.entries().map(each => [each.id, each.since])).toEqual(places);
+    expect(f.line.ofLead(ferretId('top')).map(String)).toEqual(['a', 'b']);
+    // The file says it too: a line rebuilt from the files has the new lead.
+    expect([...files.values()].map(each => each.request.parent)).toEqual([ferretId('top'), ferretId('top')]);
+    f.state.hold = OPEN;
+    await f.tick.run(signal);
+    expect(f.released).toEqual(['a']);
+    expect(f.told.map(each => each.lead)).toEqual(['top']);
+  });
+
+  test('a helper that cannot be passed on now still waits, and is passed on at a later look', async () => {
+    const f = fixture(FILES());
+    await f.tick.run(signal);
+    f.state.leads.set('lead', 'ended');
+    f.state.leads.set('top', 'alive');
+    f.state.above = 'top';
+    f.state.refuse = true;
+    await f.tick.run(signal);
+    f.state.now += LEAD_ENDED_GRACE_MS;
+    await f.tick.run(signal);
+    expect(f.stopped).toEqual([]);
+    expect(f.line.ofLead(ferretId('lead'))).toHaveLength(2);
+    f.state.refuse = false;
+    await f.tick.run(signal);
+    expect(f.line.ofLead(ferretId('top'))).toHaveLength(2);
+  });
+
+  test('a helper whose request cannot be read when its lead ends is stopped, and the others go to the next lead', async () => {
+    const f = fixture(FILES());
+    await f.tick.run(signal);
+    f.state.leads.set('lead', 'ended');
+    f.state.leads.set('top', 'alive');
+    f.state.above = 'top';
+    f.state.damaged = 'a';
+    await f.tick.run(signal);
+    f.state.now += LEAD_ENDED_GRACE_MS;
+    await f.tick.run(signal);
+    expect(f.stopped).toEqual([{ ferret: 'a', reason: 'its waiting request could not be read' }]);
+    expect(f.line.ofLead(ferretId('top')).map(String)).toEqual(['b']);
+  });
+
   test('a lead that went down like a crash is waited for (minutes), and a helper is never released while its lead is down', async () => {
     const f = fixture(FILES());
     await f.tick.run(signal);
@@ -188,6 +253,8 @@ describe('one look at the line', () => {
       candidates: () => [ferretId('a')],
       hold: () => OPEN,
       leadState: () => 'alive',
+      leadAbove: () => undefined,
+      leadBy: async () => false,
       release: async () => undefined,
       stop: async (ferret, reason) => {
         f.stopped.push({ ferret, reason });
@@ -208,6 +275,8 @@ describe('one look at the line', () => {
       candidates: () => [ferretId('a'), ferretId('b')],
       hold: () => OPEN,
       leadState: () => 'alive',
+      leadAbove: () => undefined,
+      leadBy: async () => false,
       release: async ferret => {
         const left = f.line.leave(ferret);
         return left === undefined
@@ -246,6 +315,8 @@ describe('one look at the line', () => {
       candidates: () => [],
       hold: () => OPEN,
       leadState: () => 'alive',
+      leadAbove: () => undefined,
+      leadBy: async () => false,
       release: async () => {
         throw new Error('boom');
       },

@@ -22,7 +22,7 @@ export interface SpendCapEvent {
   readonly stopped: readonly LeadFerret[];
 }
 
-/** One request per lead that has a live autonomous ferret to tell, naming that lead's stopped ferrets. */
+/** One request per lead that is a live ferret to tell, naming that lead's stopped ferrets. */
 export function spendCapRequests(
   event: SpendCapEvent,
   fleet: ReadonlyMap<string, WardenSessionView>,

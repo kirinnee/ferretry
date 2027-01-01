@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { lineSentence, queuedSentence, STARTS_BY_ITSELF } from '../../../contract/start-line-words.ts';
+import { lineSentence, queuedSentence, STARTS_BY_ITSELF, waitsInLine } from '../../../contract/start-line-words.ts';
 import { WAIT_TEXT_MAX } from '../../../contract/index.ts';
 import { lineWords, startNoteWords } from '../../../daemon/lib/ferrets/start-line.ts';
 
@@ -60,5 +60,14 @@ describe('what fy new says of a start in line', () => {
       expect(said).toBe(`nova: ${odd}.`);
       expect(said).not.toContain('you are told');
     }
+  });
+});
+
+describe('the place a wait says', () => {
+  test('is the place in the line, and nothing for words that are not the line’s', () => {
+    expect(waitsInLine(lineSentence('memory', 2))).toBe('2 ahead of it');
+    expect(waitsInLine(lineSentence('the machine to be less busy', 0))).toBe('it is next');
+    expect(waitsInLine('a green build')).toBeUndefined();
+    expect(waitsInLine(undefined)).toBeUndefined();
   });
 });

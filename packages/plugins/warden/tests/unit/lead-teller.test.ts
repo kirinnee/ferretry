@@ -198,7 +198,7 @@ describe('who is told', () => {
     should(journalled(h, 'fleet.warden_lead_owner_noted')).have.length(1);
   });
 
-  it('should never type into an interactive ferret: its lead is the owner', async () => {
+  it('should tell a lead the owner chats with as any other, and never the owner beside it', async () => {
     // Arrange
     const h = harness([view({ id: 'child', parent: 'chat' }), view({ id: 'chat', mode: 'interactive' })]);
 
@@ -206,9 +206,9 @@ describe('who is told', () => {
     const outcome = await h.tell(request());
 
     // Assert
-    should(outcome).equal('owner');
-    should(h.nudges).have.length(0);
-    should(h.notes).have.length(1);
+    should(outcome).equal('lead');
+    should(h.nudges.map(each => each.lead)).eql(['chat']);
+    should(h.notes).have.length(0);
   });
 
   it('should tell a silent ferret as a plain notice that is not tracked to resolution, and carry no sender', async () => {
@@ -1291,6 +1291,137 @@ describe('a lead that never reads its notice', () => {
     should(h.nudges).have.length(1);
     should(journalled(h, 'fleet.warden_lead_unread')).have.length(1);
     should(journalled(h, 'fleet.warden_lead_owner_noted')).have.length(0);
+  });
+
+  const HANG: LeadCause = { kind: 'unanswered', stopped: false };
+  const HANGING = (): readonly WardenSessionView[] => [
+    view({ id: 'child', parent: 'boss', status: 'running' }),
+    view({ id: 'boss', parent: 'top' }),
+    view({ id: 'top' }),
+  ];
+
+  it('should hand the report of a ferret that hangs over with the owner’s own words for its end', async () => {
+    const h = harness(HANGING());
+    const given: unknown[] = [];
+    const { nudge } = h.ports;
+    (h.ports as { nudge: WardenLeadTellerPorts['nudge'] }).nudge = async (...told) => {
+      given.push(told[4]);
+      await nudge(...told);
+    };
+    await h.tell(request({ cause: HANG }));
+    await h.tell(request({ cause: { kind: 'finished', fact: 'its task is closed' }, causeKey: 'child@done' }));
+    should(given).have.length(2);
+    should(given[0]).match({
+      sessionId: 'child',
+      subject: /does not answer$/,
+      why: /no lead has helped it in 10 minutes/,
+    });
+    should(given[1]).be.undefined();
+    should(h.nudges[0]?.message).containEql('fy send child');
+    should(h.nudges[0]?.message).containEql('but an act is');
+
+    // The Warden's own stop is told in the same way; there is nothing left to do about a hang.
+    await h.tell(request({ cause: { kind: 'unanswered', stopped: true }, causeKey: 'child@stopped' }));
+    should((given[2] as { sourceRef: string }).sourceRef).startWith('warden-lead-report.unanswered.stopped.');
+    should(h.nudges[2]?.message).endWith('No reply is needed.');
+  });
+
+  it('should buzz for one that nobody leads, and for no other: a loop, one with a lead, one that died', async () => {
+    const alone = view({ id: 'child', status: 'running' });
+    const pings = async (fleet: readonly WardenSessionView[], cause: LeadCause): Promise<unknown[]> => {
+      const h = harness(fleet, { nudgeFails: true });
+      await h.tell(request({ cause }));
+      return h.notes.map(note => note.ping);
+    };
+    should(await pings([alone], HANG)).eql([true]);
+    should(await pings([alone], { ...HANG, loop: true })).eql([undefined]);
+    should(await pings([view({ id: 'child', status: 'failed' })], DEATH)).eql([undefined]);
+    should(await pings(HANGING(), HANG)).eql([undefined]);
+  });
+
+  it('should say of one the Warden did not touch that it did nothing', async () => {
+    const h = harness(HANGING());
+    await h.tell(request({ cause: { kind: 'unanswered', stopped: false, untouched: true } }));
+    should(h.nudges[0]?.message).containEql('does not answer. The Warden did nothing to it.');
+  });
+
+  /** `child` under `boss` under `top`; `refuses` names the leads that cannot be given a notice. */
+  const LINE = (): readonly WardenSessionView[] => [
+    view({ id: 'child', parent: 'boss', status: 'failed' }),
+    view({ id: 'boss', parent: 'top' }),
+    view({ id: 'top' }),
+  ];
+  const refusing = (h: ReturnType<typeof harness>, refuses: Set<string>): void => {
+    const { nudge } = h.ports;
+    (h.ports as { nudge: WardenLeadTellerPorts['nudge'] }).nudge = async (lead, message, sendId) => {
+      if (refuses.has(lead)) throw new Error('typing refused');
+      await nudge(lead, message, sendId);
+    };
+  };
+
+  it('should go from lead to lead, thirty minutes at each, and to the owner only when the last one did not read it', async () => {
+    // Arrange
+    const h = harness(LINE());
+    h.ports.passiveRead = async () => 'unread';
+    await h.tell(request());
+
+    // Act + Assert
+    should(h.nudges.map(each => each.lead)).eql(['boss']);
+    h.advance(31 * MIN);
+    await h.teller.reconcile();
+    await h.teller.reconcile();
+    should(h.nudges.map(each => each.lead)).eql(['boss', 'top']);
+    should(h.nudges[1]?.message).equal(h.nudges[0]?.message);
+    should(Object.values(h.stored())[0]).containEql({ to: 'lead', lead: 'top' });
+    should(h.notes).eql([]);
+
+    h.advance(31 * MIN);
+    await h.teller.reconcile();
+    await h.teller.reconcile();
+    should(h.nudges).have.length(2);
+    should(h.notes).have.length(1);
+    should(h.notes[0]?.why).containEql('did not read its notice');
+  });
+
+  it('should go to the next lead above at once when it cannot be given to one, and to the owner when none takes it', async () => {
+    const h = harness(LINE());
+    refusing(h, new Set(['boss']));
+    should(await h.tell(request())).equal('lead');
+    should(h.nudges.map(each => each.lead)).eql(['top']);
+    should(h.notes).eql([]);
+
+    const nobody = harness(LINE(), { nudgeFails: true });
+    should(await nobody.tell(request())).equal('owner');
+    should(nobody.notes).have.length(1);
+    should(nobody.notes[0]?.why).containEql('no live autonomous lead could receive');
+  });
+
+  it('should finish a cut-off attempt with the lead it was for', async () => {
+    const h = harness(LINE());
+    await h.tell(request());
+    const [key, record] = Object.entries(h.stored())[0] ?? [];
+    await h.ports.memory.write({ [key ?? '']: { ...(record as object), lead: 'top', pending: true } as never });
+    await h.teller.reconcile();
+    should(h.nudges.map(each => each.lead)).eql(['boss', 'top']);
+  });
+
+  it('should keep the report when the internet goes on its way to the next lead', async () => {
+    const h = harness(LINE());
+    let down = false;
+    (h.ports as { offlineNow: () => Promise<boolean> }).offlineNow = async () => down;
+    const { nudge } = h.ports;
+    (h.ports as { nudge: WardenLeadTellerPorts['nudge'] }).nudge = async lead => {
+      down = lead === 'boss';
+      throw new Error('typing refused');
+    };
+    await h.teller.tell(request());
+    await h.teller.reconcile();
+    should(Object.values(h.stored())[0]).containEql({ lead: 'boss', pending: true });
+    should(h.notes).eql([]);
+    down = false;
+    (h.ports as { nudge: WardenLeadTellerPorts['nudge'] }).nudge = nudge;
+    await h.teller.reconcile();
+    should(h.nudges.map(each => each.lead)).eql(['boss']);
   });
 
   it('should say the lead did not read it even when the owner text was cut before its closing line', async () => {
