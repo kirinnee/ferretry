@@ -9,11 +9,14 @@ import type { CommandProcesses } from './serve.ts';
  */
 
 export const KEEPER_COMMAND = '__keep';
+const FOLLOW_EVERY_MS = 1_000;
 
 /** The keeper's whole life (`fyw __keep <mark>`): read the groups, wait for the pipe to close, end everything. */
 export async function keep(own: string, input: AsyncIterable<Uint8Array | string>): Promise<void> {
   const groups = new Set<number>();
   let partial = '';
+  // It follows what these groups start, as the worker does: once the worker is gone, a parent may be gone too.
+  const beat = setInterval(() => forgetEmpty(groups), FOLLOW_EVERY_MS);
   try {
     for await (const chunk of input) {
       partial += typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk);
@@ -30,6 +33,7 @@ export async function keep(own: string, input: AsyncIterable<Uint8Array | string
   } catch {
     // A pipe that broke is a pipe that closed.
   }
+  clearInterval(beat);
   await endMarked(`${own}.`, groups);
 }
 
@@ -111,6 +115,7 @@ export function kept(processes: Omit<CommandProcesses, 'ready' | 'hold'>, keeper
   };
   return {
     start: async spec => await processes.start(spec),
+    open: async spec => await processes.open(spec),
     ready: () => keeper.stands,
     hold: group => {
       standing.add(group);

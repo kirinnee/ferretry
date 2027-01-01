@@ -38,10 +38,11 @@ import {
 import { type DaemonContext, implementDaemon, serveEndpoints, type ToolResult } from '@ferretry/kernel/manifest';
 import type { RedactionScope } from '@ferretry/kernel/contract';
 import type { JsonValue } from '@ferretry/std';
-import { err, instantFromEpochMs, milliseconds } from '@ferretry/std';
+import { err, instantFromEpochMs, milliseconds, ok } from '@ferretry/std';
 import { z } from 'zod';
 import {
   type JobView,
+  SurfaceNameSchema,
   TERMINAL_MAX_GLOBAL,
   TERMINAL_MAX_PER_SESSION,
   TerminalAskOwnerInputSchema,
@@ -394,6 +395,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const typing = new TypingHold(nowMs);
   // ...and the Console's polling lease: a live read of a ferret's pane is the only trace an open Console leaves.
   const consoleWatch = new ConsoleWatch(nowMs);
+  /** `FY_HOME`, as this daemon owns it. */
+  const stateHome = socketPath.slice(0, socketPath.lastIndexOf('/state/'));
   const processes = buildProcesses({
     kernel,
     tmux,
@@ -406,7 +409,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     ...(effectiveLimits === undefined ? {} : { limits: effectiveLimits }),
     paneOf: async ferret => await panes.of(ferret),
     ...(overrides.processHost === undefined ? {} : { host: overrides.processHost }),
-    refusedOutputRoots: [socketPath.slice(0, socketPath.lastIndexOf('/state/'))],
+    refusedOutputRoots: [stateHome],
     binaryName: BINARY_NAME,
   });
 
@@ -609,6 +612,10 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       ),
   };
 
+  /** A ferret's terminal by its name or id, as it stands in tmux now. */
+  const recordOf = async (ferret: string, key: string) =>
+    (await runtime.list()).find(record => record.ownerId === ferret && (record.name === key || record.id === key));
+
   // ─── the terminal tools ─────────────────────────────────────────────────────────────────────────────────────────
   const tools = new TerminalToolService({
     terminals: subsystem,
@@ -619,6 +626,12 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     raiseInput: async (ferret, raise) => {
       const vault = ctx.needs.vault;
+      const key = raise.target.kind === 'terminal' ? raise.target.key : undefined;
+      const on = key === undefined ? undefined : (await recordOf(ferret, key))?.on;
+      if (on !== undefined)
+        return err(
+          `This terminal stands on ${on}, and a value the owner types for you here does not go to another computer. Ask the owner to type it into the terminal themselves: terminal_ask_owner.`,
+        );
       return await vault.raiseInput(ferret as FerretId, raise);
     },
     // Absent when the Vault offers none (it hands the raise to the plugins it names): the tool then says so.
@@ -676,10 +689,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   };
   const target = new TmuxInputTarget(
     overrides.inputs?.tmux ?? tmux,
-    {
-      locate: async (ferret, key) =>
-        (await runtime.list()).find(record => record.ownerId === ferret && (record.name === key || record.id === key)),
-    },
+    { locate: recordOf },
     overrides.inputs?.modes ?? new SttyTerminalModes(hostPlatform, run),
     run,
     // An echo-off code prompt stays a code only from a code program this account cannot replace (never the ps name).
@@ -994,6 +1004,34 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const provided: TerminalsApi = {
     ...(callMeter === undefined ? {} : { callMeter }),
     ferretMemory: async () => await processes.memory(),
+    bridge: async (ferret, { words, on: called, name }) => {
+      if (!(await terminalsOn(ferret))) return err(agentControlRefusal('terminal'));
+      const named = SurfaceNameSchema.safeParse(name);
+      if (!named.success) return err(named.error.issues[0]?.message ?? 'that is no name for a terminal');
+      // tmux reads a word that ends in one as the end of its command.
+      const on = called.replaceAll(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/[;\s]+$/u, '');
+      // The client beside this daemon. Only a daemon of a test, which runs from source, has none there and looks on its own PATH.
+      const fy =
+        (await kernel.hostFacts.launchedClient().catch(() => undefined)) ??
+        (testDaemon ? await kernel.paths.which(BINARY_NAME) : undefined);
+      if (fy === undefined)
+        return err(
+          `The ${BINARY_NAME} program does not stand beside this daemon, so the terminal could not be opened.`,
+        );
+      try {
+        const opened = await service.create(ferret, {
+          title: name,
+          name,
+          openedBy: { by: 'agent', sessionId: ferret },
+          bridge: { argv: [fy, ...words], environment: { FY_HOME: stateHome }, on },
+        });
+        kernel.events.publish(TerminalChanged, { ferret, terminal: opened.id, change: 'opened' });
+        return ok(opened);
+      } catch (error) {
+        if (error instanceof Error) return err(error.message);
+        throw error;
+      }
+    },
     of: async ferret => (await service.list(ferret).catch(() => ({ terminals: [] }))).terminals,
     holders: async () => await service.holders(),
     // The Warden's looks at a ferret's own pane: read only, through the attach proof (`lib/session/pane-look.ts`).
