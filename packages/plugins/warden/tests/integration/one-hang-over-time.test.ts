@@ -88,19 +88,32 @@ describe('one hang over a longer time', () => {
     should(await w.typedTo('boss')).have.length(2);
   });
 
-  it('should stay ONE item, with one buzz, of a command that stands still, also when Ferretry starts again', async () => {
-    const w = world({ lead: false, config: quiet });
-    w.panes.samples.f1 = { pane: 'waiting', paneHash: 'waiting', subprocessAlive: true, subprocessKey: 'pid:2' };
-    await watch(w, 60);
-    should(await w.items()).have.length(1);
-    w.restart();
-    for (let look = 0; look < 12; look += 1) {
-      await watch(w, 5);
+  it.each([
+    ['the screen stands still', () => 'waiting'],
+    [
+      'the clock of the harness runs',
+      (at: number) => `✢ Running… (${String(at)}m 5s · ↓ 1.2k tokens · esc to interrupt)`,
+    ],
+  ] as const)(
+    'should stay ONE item, with one buzz, of a command that stands still, also when Ferretry starts again, while %s',
+    async (_what, screen) => {
+      const w = world({ lead: false, config: quiet });
+      const looks = async (from: number, to: number, item?: 'there'): Promise<void> => {
+        for (let at = from; at < to; at += 5) {
+          const pane = screen(at);
+          w.panes.samples.f1 = { pane, paneHash: pane, subprocessAlive: true, subprocessKey: 'pid:2' };
+          await watch(w, 5);
+          if (item === 'there') should(await w.items()).have.length(1);
+        }
+      };
+      await looks(5, 65);
       should(await w.items()).have.length(1);
-    }
-    should(await w.everItems()).have.length(1);
-    should(await w.buzzes()).equal(1);
-  });
+      w.restart();
+      await looks(65, 125, 'there');
+      should(await w.everItems()).have.length(1);
+      should(await w.buzzes()).equal(1);
+    },
+  );
 
   describe.each([
     ['its lead', { chats: true }],

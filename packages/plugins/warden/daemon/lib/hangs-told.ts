@@ -21,6 +21,8 @@ export interface HangSigns {
   readonly wroteAt?: string | undefined;
   /** When a counter on its screen last rose. What is on the screen otherwise is no life: a key moves that too. */
   readonly countedAt?: string | undefined;
+  /** When the count of its tokens last rose: the model at work, and not only a clock. */
+  readonly tokensAt?: string | undefined;
   /** When a command was last seen running under it, and which one (its process). */
   readonly commandAt?: string | undefined;
   readonly command?: string | undefined;
@@ -55,11 +57,13 @@ export function hangIsOver(mark: Omit<HangMark, 'by'>, now: HangSigns, turnBefor
   if (!now.runs || now.atRest) return true;
   const since = (at: string | undefined, before: string): boolean =>
     (instantMs(at) ?? -Infinity) > (instantMs(before) ?? Infinity);
+  // The harness shows its own clock while a command runs, also a stuck one: under the very command of the mark only tokens are life.
+  const isSameCommand = now.command !== undefined && now.command === mark.command;
   return (
     (now.launch !== undefined && mark.launch !== '' && now.launch !== mark.launch) ||
     since(now.wroteAt, mark.wroteAt === '' ? mark.at : mark.wroteAt) ||
-    since(now.countedAt, mark.at) ||
-    (since(now.commandAt, mark.at) && (now.command === undefined || now.command !== mark.command)) ||
+    since(isSameCommand ? now.tokensAt : now.countedAt, mark.at) ||
+    (!isSameCommand && since(now.commandAt, mark.at)) ||
     (now.turn !== undefined && turnBefore !== undefined && now.turn !== turnBefore)
   );
 }

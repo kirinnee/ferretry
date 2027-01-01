@@ -61,6 +61,7 @@ function register({
         launch,
         wroteAt,
         countedAt: ledger?.lastCounterAdvanceAt,
+        tokensAt: ledger?.lastTokenAdvanceAt,
         commandAt: ledger?.lastSubprocessAt,
         command: ledger?.subprocessKey,
         turn,

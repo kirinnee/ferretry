@@ -71,6 +71,10 @@ describe('the mark of a hang that was told', () => {
     const runs = (command: string | undefined, seen: number) => over({ commandAt: at(seen), command });
     should([runs('pid:7', -1), runs('pid:8', -20)]).eql([false, false]);
     should([runs('pid:8', -1), runs(undefined, -1)]).eql([true, true]);
+    // Under that same command the harness's clock goes on by itself; only tokens are life. Once it ended, the clock counts again.
+    should(over({ command: 'pid:7', commandAt: at(-1), countedAt: at(-1) })).be.false();
+    should(over({ command: 'pid:7', commandAt: at(-1), countedAt: at(-1), tokensAt: at(-1) })).be.true();
+    should(over({ commandAt: at(-20), countedAt: at(-1) })).be.true();
     // What could not be read when it was marked is compared with the instant of the mark.
     const blind = { ...mark, launch: '', wroteAt: '' };
     should([over({}, undefined, blind), over({ wroteAt: at(-1) }, undefined, blind)]).eql([false, true]);
