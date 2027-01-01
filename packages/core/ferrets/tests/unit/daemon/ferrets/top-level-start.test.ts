@@ -89,14 +89,15 @@ describe('the card', () => {
     expect(text).toEndWith(`The whole first message it gets:\n\n${signedBrief(ASKED.prompt ?? '', 'wren')}`);
   });
 
-  it('should begin with what a yes gives away and what it costs: a phone shows the first lines beside Start', () => {
+  it('should begin with what the owner answers for: a phone shows the first lines beside Start', () => {
     const text = body({ asked: { ...ASKED, name: 'finch', options: { ...ASKED.options, fast: true } } });
-    expect(text.split('\n', 5).map(each => each.split(':', 1)[0])).toEqual([
+    expect(text.split('\n', 6).map(each => each.split(':', 1)[0])).toEqual([
       'Asked by',
+      'Project',
+      'Login',
+      'Model',
       'Rights',
       'Fast mode',
-      'Model',
-      'Effort',
     ]);
   });
 

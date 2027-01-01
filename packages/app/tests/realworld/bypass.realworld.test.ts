@@ -4,7 +4,8 @@
  *
  * - Allow: the project is off the list and the ferret is told in its chat;
  * - No: nothing happens and the ferret is told, with the owner's words where there are some;
- * - a card stands whole on a phone: who asks, what it is, the exact call, why, and both buttons in reach.
+ * - a card stands whole on a phone: who asks, what it is, the exact call, why, and both buttons in reach;
+ * - a start with no lead (docs/pack-mode.md): the rights and fast mode stand in the first view of a phone, above the buttons.
  *
  * Every word is made up. With FY_BYPASS_SHOTS_DIR set it saves pictures.
  */
@@ -193,4 +194,45 @@ test('No: nothing happens, and the ferret is told', async () => {
   await no.click();
   await until('the ferret is told', async () => (await heard()).includes('The owner said no'));
   expect(await listed('orchard')).toBe(true);
+});
+
+test('a start with no lead: what the owner answers for stands in the first view of a phone', async () => {
+  const brief = Array.from({ length: 20 }, (_, line) => `Look after bed ${String(line + 1)} of the garden.`).join('\n');
+  const why = ['--why', 'The garden is work of its own, for weeks.'];
+  const words = ['new', '--top-level', '--runtime', 'claude-default', '--fast', '--name', 'gardener', ...why, brief];
+  const asked = await fy(words);
+  expect([asked.exit, asked.err]).toEqual([0, '']);
+  const start = page.locator('[data-right-question-answer="Start"]');
+  await shows(start.and(page.locator(':enabled')));
+  await page.emulateMedia({ colorScheme: 'light' });
+  await sleep(700);
+  await shot('4-start');
+  const foot = (await start.boundingBox())?.y ?? 0;
+  /** Where the line that begins so ends, with nothing scrolled. */
+  const endOf = async (begins: string): Promise<number> =>
+    await page.locator('[data-requests-modal] [data-right-question]').evaluate((card, word) => {
+      const walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+      for (let node = walk.nextNode(); node !== null; node = walk.nextNode()) {
+        const whole = node.textContent ?? '';
+        const at = whole.startsWith(word) ? 0 : whole.indexOf(`\n${word}`) + 1;
+        if (at === 0 && !whole.startsWith(word)) continue;
+        const line = document.createRange();
+        line.setStart(node, at);
+        const stop = whole.indexOf('\n', at);
+        line.setEnd(node, stop < 0 ? whole.length : stop);
+        return line.getBoundingClientRect().bottom;
+      }
+      return Number.NaN;
+    }, begins);
+  const ends = [];
+  for (const line of ['Asked by: ', 'Project: ', 'Login: ', 'Model: ', 'Rights: ', 'Fast mode: '])
+    ends.push(await endOf(line));
+  process.stderr.write(`[bypass] Start at ${String(foot)}, the lines end at ${ends.map(Math.round).join(' ')}\n`);
+  for (const end of ends) expect(end, `${ends.join(' ')} above ${String(foot)}`).toBeLessThan(foot);
+  expect(
+    [...ends].sort((a, b) => a - b),
+    'in this order',
+  ).toEqual(ends);
+  await page.locator('[data-right-question-answer="Not now"]').click();
+  await until('the ferret is told', async () => (await heard()).includes('said no'));
 });

@@ -156,26 +156,26 @@ export interface TopLevelFacts {
   readonly secure: boolean;
 }
 
-/** Every fact the owner decides on, then the brief, whole. What a yes gives away and what it costs stand first: a phone shows the first lines beside Start. */
+/** Every fact the owner decides on, then the brief, whole. What the owner answers for stands first: a phone shows the first lines beside Start. */
 function startText({ asked, settled, asker, lead, project, secure }: TopLevelFacts): string {
   const options = asked.options;
   const login = settled.login ?? settled.runtime;
   const rows: readonly (readonly [string, string | undefined])[] = [
     ['Asked by', lead === undefined ? asker : `${asker}, a helper of ${lead}`],
+    ['Project', project ?? 'none that Ferretry knows'],
+    ['Login', settled.open ? `${login ?? 'the one with room'}, or another one with room when you press` : login],
+    ['Model', settled.model === undefined ? 'the one this login starts with' : settled.model],
     [
       'Rights',
       RIGHTS[String(settled.asksFirst)] ??
         'not known: its agent program does not say whether it asks before a risky step',
     ],
     ['Fast mode', options?.fast === true ? 'on, which can cost more' : undefined],
-    ['Model', settled.model === undefined ? 'the one this login starts with' : settled.model],
-    ['Effort', settled.effort ?? 'the one this login starts with'],
     ['Browser', secure ? 'secure: no saved logins' : undefined],
-    ['Login', settled.open ? `${login ?? 'the one with room'}, or another one with room when you press` : login],
-    ['Runtime', settled.open || settled.runtime === login ? undefined : settled.runtime],
-    ['Project', project ?? 'none that Ferretry knows'],
+    ['Effort', settled.effort ?? 'the one this login starts with'],
+    ['Kind', `interactive: it stays, and you talk with it. ${asker} gets no rights over it`],
     ['Folder', asked.folder],
-    ['Kind', 'interactive: it stays, and you talk with it'],
+    ['Runtime', settled.open || settled.runtime === login ? undefined : settled.runtime],
     [
       'Name',
       asked.name === undefined
@@ -194,7 +194,7 @@ export function topLevelCard(facts: TopLevelFacts): OwnCard {
   const name = facts.asker.charAt(0).toUpperCase() + facts.asker.slice(1);
   return {
     title: `${name} asks to start a top-level ferret`,
-    why: 'Start runs exactly this, once, as you. The new ferret stands at the top of your list like one you started: it has no lead, so what gets stuck there comes to you. The ferret that asks gets no rights over it.',
+    why: 'Start runs exactly this, once, as you. It has no lead, so what gets stuck there comes to you.',
     parts: [{ name: 'What starts', body: startText(facts) }],
     yes: 'Start',
     no: 'Not now',
