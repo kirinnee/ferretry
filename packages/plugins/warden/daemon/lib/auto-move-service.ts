@@ -3435,9 +3435,11 @@ export class WardenAutoMoveService {
         const reason = failureMessage(error);
         const others = Math.max(0, (this.lookAtLimit.get(subject.agent) ?? this.lastAtLimit.get(subject.agent) ?? 1) - 1);
         const short = clipAtWord(reason, 160);
-        // Written down WITH the hold: a miss (the facts did not answer, Ferretry started again) is tried again at the next look, and the login is marked for every ferret.
-        const held = withLoginFailed(
-          withSession(start, subject.id, entry => ({
+        // ONLY a program that PROVED ended at its start strikes the login off for every ferret (a slow start or a turn that could not be typed strikes nothing off).
+        const struckHere = error instanceof MovePreflightRefusal && error.refusal.code === 'ended_at_start';
+        const struckBeforeHere = loginFailedNow(start, target.credential.id, nowMs);
+        // Written down WITH the hold: a miss (the facts did not answer, Ferretry started again) is tried again at the next look.
+        const marked = withSession(start, subject.id, entry => ({
             ...entry,
             held: autoMoveHoldKey(subject, 'failed'),
             landed: {
@@ -3460,13 +3462,24 @@ export class WardenAutoMoveService {
                 ...(subject.resetAt === undefined ? {} : { resetAt: subject.resetAt }),
               },
             },
-          })),
-          // the strike is keyed by the login's credential, as everywhere else (the wrapper is only what the card names)
-          target.credential.id,
-          short,
-          nowMs,
-        );
+          }));
+        // the strike is keyed by the login's credential, as everywhere else (the wrapper is only what the card names)
+        const held = struckHere ? withLoginFailed(marked, target.credential.id, short, nowMs) : marked;
         this.afterLanded(subject.id, config, nowMs);
+        // The owner's ONE item for the login, once per strike: it names the ferret and counts the others that wait on it.
+        if (struckHere && !struckBeforeHere) {
+          this.waitingOnStruck.set(target.credential.id, {
+            first: subject.name ?? subject.id,
+            firstId: subject.id,
+            ids: new Set([subject.id]),
+            untilMs: nowMs + HOUR_MS,
+            lookMs: nowMs,
+            told: 0,
+          });
+          await this.ports.loginBroken
+            ?.raise(target.credential.id, target.wrapper, nowMs + HOUR_MS, subject.name ?? subject.id)
+            .catch(() => undefined);
+        }
         const landed = `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${reason}. It stands on ${landedOn} now; the Warden asks you where it goes.`;
         return {
           memory: held,
