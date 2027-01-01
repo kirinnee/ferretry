@@ -330,6 +330,22 @@ describe('ManagedTerminalService — one create at a time', () => {
     should([...runtime.records.values()].filter(record => record.name === 'dev')).have.length(1);
   });
 
+  it('should say who opened a terminal while it runs and after it ended, closed here or by its own shell', async () => {
+    const openedBy = { by: 'agent', sessionId: 'mse7wwti-2a75bd9c' } as const;
+    const { runtime, service } = subject();
+    const closed = await service.create('session-a', { openedBy });
+    should(await service.known('session-a', closed.id)).deepEqual({ live: true, openedBy });
+    await service.close('session-a', closed.id);
+    should(await service.known('session-a', closed.id)).deepEqual({ live: false, openedBy });
+
+    const unattributed = await service.create('session-a');
+    should(await service.known('session-a', unattributed.id)).deepEqual({ live: true });
+    runtime.records.clear();
+    should(await service.known('session-a', unattributed.id)).deepEqual({ live: false });
+    should(await service.known('session-a', 'ffffffffffff')).be.undefined();
+    should(await service.known('session-b', unattributed.id)).be.undefined();
+  });
+
   it('should publish ended once when a terminal is closed through the service', async () => {
     // Arrange
     const ended: string[] = [];

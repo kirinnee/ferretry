@@ -120,6 +120,8 @@ export class DroppedAsks {
     const task = await this.get(id);
     const over = task === undefined ? undefined : overOf(task);
     if (read === undefined || over === undefined || !over.kinds.includes(kind)) return;
+    // It is looked at anew when it is back at its plan, also when that is in this very moment.
+    this.back.delete(id);
     // `superseded` is the one reason whose words the page shows as the program's own.
     await this.asks.closeIfRevision(
       row.id,

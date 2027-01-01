@@ -560,7 +560,9 @@ its own).
   session are a person's for that reason: a fork (its target descends from nothing), adopting a conversation, a
   Warden investigation, a learning scan, `fy learning run --spawn` and a Warden run with `spawn` (a ferret may
   still read the run's manifest and ask for a sweep that only looks). A ferret may hand over only its OWN session
-  (a handover starts a new top-level session in the source's place). **Honest limit:** the admin token with a
+  (a handover starts a new top-level session in the source's place). A start typed in a terminal that is in a ferret's hand, or in a job it started, is that ferret's too
+  ([pack-mode.md](pack-mode.md#a-start-typed-in-a-terminal)); what `fy` sends for it is the terminal's name, and a call that names none is as
+  before. **Honest limit:** the admin token with a
   session header (an older `fy`, a pane with no credential) still starts with the body's parent, as before.
 - **`any` routes take a session credential as that session, always.** Its actor is `peer:<its session>`
   — never the owner, on the board and the agenda too — whatever any header says. That covers everything a
