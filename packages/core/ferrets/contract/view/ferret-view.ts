@@ -357,7 +357,7 @@ export const LaunchInstructionSectionSchema = z.object({
  * A LAUNCH FACT, refreshed by every launch and relaunch: a switch flipped while the session runs
  * reaches the agent only at its next launch, so the stored environment is not what it was told. Words
  * of Ferretry's own that an update changed are told to a running ferret with its next message; that is kept
- * in `launch-record.json`, not here (docs/launch-settings.md).
+ * in `rules-read.json`, not here (docs/launch-settings.md).
  */
 export const SessionLaunchInstructionsSchema = z.object({
   sections: z.array(LaunchInstructionSectionSchema),
