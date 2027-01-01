@@ -21,11 +21,24 @@ const PLACE = 'fy:onboarding:express:';
 const READY = { at: 'ready', have: 'deepseek', tool: 'claude-code', login: 'deepseek', secret: 'DEEPSEEK_API_KEY' };
 let view: Mounted | undefined;
 let clock: ManualClock | null = null;
+/**
+ * The hashes the page is making right now. Before it asks for the first ferret it hashes that request (`crypto.subtle`, on a thread of its
+ * own), and no clock of ours drives that: on a busy machine the hash comes long after the page's clock has gone by.
+ */
+const hashing = new Set<Promise<unknown>>();
+const digest = crypto.subtle.digest;
 beforeEach(() => {
   sessionStorage.clear();
   clock = installManualClock();
+  crypto.subtle.digest = (...asked: Parameters<typeof digest>) => {
+    const made = digest.apply(crypto.subtle, asked);
+    hashing.add(made);
+    return made.finally(() => hashing.delete(made));
+  };
 });
 afterEach(async () => {
+  crypto.subtle.digest = digest;
+  hashing.clear();
   clock?.restore();
   clock = null;
   await view?.unmount();
@@ -39,16 +52,20 @@ const dropView = async (): Promise<void> => {
 };
 const find = (selector: string): HTMLElement | null => view?.container.querySelector<HTMLElement>(selector) ?? null;
 const text = (): string => view?.container.textContent ?? '';
+/** Until the page has nothing left to do at this time of its clock: one turn of the loop runs every answer of the made-up machine, and a hash is waited for. */
+const atRest = async (): Promise<void> => {
+  do {
+    await Promise.allSettled(hashing);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  } while (hashing.size > 0);
+};
 /** The page's clock moves in steps of 100 ms, each in its own act, so a timer that a render starts is really started before the clock goes on. */
 const wait = async (ms = 60): Promise<void> => {
-  const turns = async (): Promise<void> => {
-    for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
-  };
-  await interact(turns);
+  await interact(atRest);
   for (let left = ms; left > 0; left -= 100) {
     await interact(async () => {
       clock?.advance(Math.min(100, left));
-      await turns();
+      await atRest();
     });
   }
 };

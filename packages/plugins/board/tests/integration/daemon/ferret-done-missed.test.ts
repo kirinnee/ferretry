@@ -38,7 +38,21 @@ afterEach(() => {
 
 /** `lead` has a task at work and holds a part of it, on the quick path; `helper` is its helper. `full`: no project may run anything, with dispatch on or off. */
 async function missedWorld(full?: 'on' | 'off') {
-  const clock = fixedClock(T0);
+  const driven = fixedClock(T0);
+  const sleep = driven.sleep;
+  /** The pauses somebody waits in right now, by their length. */
+  const pauses = new Set<{ readonly ms: number }>();
+  const clock = Object.assign(driven, {
+    sleep: async (...[ms, signal]: Parameters<typeof sleep>) => {
+      const pause = { ms };
+      pauses.add(pause);
+      try {
+        await sleep(ms, signal);
+      } finally {
+        pauses.delete(pause);
+      }
+    },
+  });
   const projects = fakeProjects();
   const find = projects.find.bind(projects);
   /** The project is archived, so its board is read-only; the conversation of a ferret is there, or cannot be read. */
@@ -113,7 +127,8 @@ async function missedWorld(full?: 'on' | 'off') {
       if (await is()) return;
       await Bun.sleep(25);
     }
-    throw new Error(`never came: ${what}`);
+    const waits = [...pauses].map(pause => pause.ms).join(', ');
+    throw new Error(`never came: ${what}; the daemon stands in pauses of ${waits === '' ? 'no' : waits} ms`);
   };
   return {
     ...booted,
@@ -124,6 +139,9 @@ async function missedWorld(full?: 'on' | 'off') {
     ferret,
     signalDone,
     until,
+    /** The Board stands in a pause of `ms`. Another timer of the daemon says nothing of it: the clock moved before the pause began never ends it. */
+    paused: async (ms: number) =>
+      await until(`a pause of ${String(ms)} ms`, async () => [...pauses].some(pause => pause.ms === ms)),
     notes: async (of = id) =>
       (await task(of)).history.flatMap(event => (event.type === 'note' ? [event.text ?? ''] : [])),
     /** The ferret's done is answered, and the daemon stops before the Board has heard it, or has looked at its last turn. */
@@ -412,7 +430,7 @@ describe('a done that wrote nothing on purpose is not a missed one', () => {
     await w.start();
     expect((await w.task(id)).history).toEqual(before);
     w.now.readable = true;
-    await w.until('the pause', async () => w.clock.pending() > 0);
+    await w.paused(60 * SECOND);
     await w.clock.advance(60 * SECOND);
     await w.until('the note', async () => (await w.notes(id)).includes('done: changed the day'));
     await w.stop();
