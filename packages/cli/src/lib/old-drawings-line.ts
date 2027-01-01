@@ -1,10 +1,10 @@
 import { oldDrawingsLine } from '@ferretry/std/drawn-parts';
 
 /**
- * The plugins whose commands write what a person reads in the app: an item, a task with its spec, design, plan and comments, a topic. A text for another place
+ * The plugins whose commands write what a person reads in the app: an item, a task with its spec, design, plan and comments, a topic, a loop. A text for another place
  * hears nothing: GitHub draws Mermaid itself, and a terminal draws nothing.
  */
-const READ_IN_THE_APP: ReadonlySet<string> = new Set(['asks', 'board', 'topics']);
+const READ_IN_THE_APP: ReadonlySet<string> = new Set(['asks', 'board', 'rounds', 'topics']);
 
 /**
  * WHAT A COMMAND ADDS TO ITS ANSWER when the text a ferret gave it draws in a language that is no longer drawn: one line, on the error stream, so an answer

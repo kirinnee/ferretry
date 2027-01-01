@@ -163,10 +163,12 @@ export function PeerMessageRow({
         <WrittenBy ferret={peer.sessionId}>
           {body ??
             (files === null ? (
-              <LetterWords className="fy-peer-body" text={framed} />
+              <LetterWords by="ferret" className="fy-peer-body" text={framed} />
             ) : (
               <>
-                {files.message.trim() === '' ? null : <LetterWords className="fy-peer-body" text={files.message} />}
+                {files.message.trim() === '' ? null : (
+                  <LetterWords by="ferret" className="fy-peer-body" text={files.message} />
+                )}
                 <HandoffFiles attachments={files.attachments} source={filesSource} />
               </>
             ))}

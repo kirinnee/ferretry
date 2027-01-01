@@ -8,7 +8,7 @@ import { plainWords } from '@ferretry/std';
 import { type TaskView, formatTaskRef, onMergeWords } from '../../../contract/index.ts';
 import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { prHistory } from '../../../contract/pr-selection.ts';
-import { type ProseTerm, WorkProse } from '@ferretry/app';
+import { type ProseTerm, type WhoseWords, WorkProse } from '@ferretry/app';
 import { ItemNumber, Loading, TextLink } from '@ferretry/app/ui';
 import { ExternalLink, GitBranch } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
@@ -64,8 +64,11 @@ export function Prose({
   text,
   docKey,
   terms,
+  by = 'ferret',
 }: {
   readonly text: string;
+  /** Whose words they are: a task's texts are a ferret's, but for what the person asked. */
+  readonly by?: WhoseWords;
   readonly docKey?: string;
   /** The task's glossary, for the text as it is now. */
   readonly terms?: readonly ProseTerm[];
@@ -73,9 +76,9 @@ export function Prose({
   return (
     <div className="fy-board-detail__prose">
       {docKey === undefined ? (
-        taskProse(text)
+        taskProse(text, by)
       ) : (
-        <WorkProse className="fy-seg" docKey={docKey} text={text} {...(terms === undefined ? {} : { terms })} />
+        <WorkProse by={by} className="fy-seg" docKey={docKey} text={text} {...(terms === undefined ? {} : { terms })} />
       )}
     </div>
   );
@@ -192,7 +195,7 @@ export function AskSection({
 }) {
   return (
     <>
-      <blockquote className="fy-board-detail__ask">{renderProse(askWords(task.ask.text))}</blockquote>
+      <blockquote className="fy-board-detail__ask">{renderProse(askWords(task.ask.text), 'person')}</blockquote>
       {task.clarifications.length === 0 ? null : (
         <ul className="fy-board-detail__list" data-kind="clarifications">
           {task.clarifications.map(clarification => (
@@ -206,7 +209,9 @@ export function AskSection({
                     : 'you'}
                 {clarification.by.kind === 'ferret' ? ` (${names(clarification.by.ferret)})` : ''}:{' '}
               </span>
-              <div className="fy-board-detail__clarified">{renderProse(clarification.text)}</div>
+              <div className="fy-board-detail__clarified">
+                {renderProse(clarification.text, clarification.by.kind === 'owner' ? 'person' : 'ferret')}
+              </div>
             </li>
           ))}
         </ul>

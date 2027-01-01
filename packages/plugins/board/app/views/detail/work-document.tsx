@@ -427,6 +427,7 @@ export function WorkDocument({
                       ) : (
                         looked(
                           <WorkProse
+                            by="ferret"
                             className="fy-seg"
                             docKey={docKey}
                             fileKey={`page:${docKey}`}

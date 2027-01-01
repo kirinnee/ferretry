@@ -15,11 +15,12 @@ const LateInteractive = lazyPiece<{ readonly page: string; readonly title: strin
 );
 
 /**
- * WHOSE CODE MAY RUN: a ferret's, on every page that draws its text. In a FILE it waits for a press, for nobody knows who wrote it (a cloned project).
- * Never a stranger's (a pull request, an issue), and never what a person typed or pasted: there the part is the code it is. Each text says it once.
+ * WHOSE CODE MAY RUN: a ferret's, on every page that draws its text. Where nobody said whose words they are it WAITS FOR A PRESS: a file (a cloned
+ * project), a line of the program's, and a new page that forgot to say it. Never a stranger's (a pull request, an issue), and never what a person
+ * typed or pasted: there the part is the code it is. The place that draws the text says it (`ProseProps.by`).
  */
 export type PartRuns = 'at once' | 'on a press' | 'never';
-export const MayRun = createContext<PartRuns>('at once');
+export const MayRun = createContext<PartRuns>('on a press');
 
 function OnPress({ title, children }: { readonly title: string; readonly children: ReactNode }) {
   const [pressed, setPressed] = useState(false);

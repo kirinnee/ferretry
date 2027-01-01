@@ -544,7 +544,7 @@ export {
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
 export { MarkdownDiffView, type MarkdownDiffProps, type MarkdownDiffProvision } from './prose/markdown-diff.tsx';
-export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
+export { type ProseProps, type ProseTerm, ProseView, type WhoseWords } from './prose/prose-view.tsx';
 export { type LiveOnPage, ShownWhole } from './prose/shown-whole.tsx';
 export {
   PROSE_WORDS_HOOK,

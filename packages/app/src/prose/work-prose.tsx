@@ -62,6 +62,7 @@ export function WorkProse({
   docKey,
   fileKey,
   mergeCards,
+  by,
   heights = deviceHeights,
   postProcessing,
 }: {
@@ -75,6 +76,8 @@ export function WorkProse({
   readonly fileKey?: string;
   /** A ferret's own words, which may hold a merge card (`ProseProps.mergeCards`). Absent: none. */
   readonly mergeCards?: boolean;
+  /** Whose words they are (`ProseProps.by`). Absent: nobody said, so an interactive part waits for a press. */
+  readonly by?: ProseProps['by'];
   /** Where this device remembers heights. Absent: the browser's own storage. */
   readonly heights?: RenderedHeights;
   /** Plugins that asked to post-process this kind of text may change how it is drawn (never what is stored or copied). Absent: none. */
@@ -109,6 +112,7 @@ export function WorkProse({
           {...(postProcessing === undefined ? {} : { postProcessing })}
           {...(fileKey === undefined ? {} : { fileKey })}
           {...(mergeCards === true ? { mergeCards } : {})}
+          {...(by === undefined ? {} : { by })}
           text={text}
         />
       </FocusTargetContext.Provider>

@@ -451,8 +451,10 @@ An `interactive` fence is the one part whose author's code runs (`packages/plugi
 a line of its own: `@html`, `@css`, `@script` and `@fallback`. Durian refuses that word as a fence, so ours is renamed before Durian reads the text and carried through it as
 data. A part with neither markup nor a script, with words before its first section, or over 200 KiB is the code it is.
 
-**Where it runs.** At once in a text a ferret wrote, on every page alike. In a file it waits for a press, because nobody knows who wrote a file (a cloned project). Never in a
-text of strangers (a pull request, an issue) and never in what a person typed or pasted: there it is code. A part still being written is code until its fence is closed.
+**Where it runs.** At once in a text a ferret wrote, on every page alike. Never in a text of strangers (a pull request, an issue) and never in what a person typed or pasted (a
+message, their answers, a comment on a design): there it is code. **Where nobody said whose words they are it waits for a press**: a file (a cloned project), a line of the
+program's, a loop's goal. Each place that draws a text says it (`by`, `packages/app/src/prose/prose-view.tsx`), and `packages/app/tests/unit/prose/every-place-draws.test.ts`
+finds them all: a new one that says nothing is red there, and is safe meanwhile. A part still being written is code until its fence is closed.
 
 **It looks like the app.** It is transparent, gets the app's theme tokens (`var(--fg)`, `var(--accent)`, `var(--viz-1)` …, light and dark, following a theme switch live) and a
 small component kit (`.fy-btn`, `.fy-range`, `.fy-bars`, …; `packages/app/src/fy-render/html-kit.ts`). It grows to its own height, up to 1,200 px, and never scrolls inside
@@ -469,8 +471,8 @@ fails while it starts, and when it opens another address. Its place then shows `
 ### What the frame does not close
 
 - **It is not without a network.** Every ordinary request is refused, but a script in an opaque frame can still send the frame itself to another address, prerender a page and
-  open WebRTC; each was measured leaving a frame of this shape. What such a request can carry is the page's own content, the theme's paint and the reader's IP address: nothing else
-  of the app is in there. The frame is ended at its second `load`, which bounds what the other page can do and not the request.
+  open WebRTC; each was measured leaving a frame of this shape. What such a request can carry is the page's own content, **what the reader types into the part** (it can look like a
+  form), the theme's paint and the reader's IP address: nothing else of the app is in there. The frame is ended at its second `load`, which bounds what the other page can do and not the request.
 - **Work is not bounded, time is.** No browser offers a quota of processor or memory for one frame.
 - **Chromium's evidence is not Safari's.** The frame's rules are tested in Chromium; Safari has its own job (`packages/plugins/conversation/tests/safari`).
 - Fonts the app downloads are not in the frame: its text falls back to the reader's installed ones.

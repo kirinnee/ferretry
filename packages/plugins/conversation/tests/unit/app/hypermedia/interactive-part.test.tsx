@@ -80,7 +80,7 @@ describe('shown as an example, it is code', () => {
 
 describe('whose words they are', () => {
   it('a text of strangers and what a person typed show the code, and offer nothing to press', async () => {
-    for (const more of [{ strangers: QUIET }, { typed: text(PART) }]) {
+    for (const more of [{ strangers: QUIET }, { typed: text(PART) }, { by: 'person' as const }]) {
       const { container, unmount } = await draw(text(PART), more);
       expect(container.querySelector('iframe, [data-fy-interactive]')).toBeNull();
       expect(container.textContent).toContain('let n = 1;');
@@ -88,8 +88,19 @@ describe('whose words they are', () => {
     }
   });
 
-  it('a file asks first, by the part’s name, and runs it after the press', async () => {
-    const { container, unmount } = await draw(text(PART), { fileKey: 'file:notes.md' });
+  it('a page of a ferret’s, read like a file, runs it at once', async () => {
+    expect(await running(text(PART), { fileKey: 'page:design' })).toEqual(RUNS);
+  });
+
+  it('a line a person wrote to be said aloud is the text it is', async () => {
+    const { container, unmount } = await draw('<voice>Water the beds.</voice>', { by: 'person' });
+    expect(container.textContent).toContain('<voice>');
+    await unmount();
+  });
+
+  it('where nobody said whose words they are, a file among them, it asks first by its name, and runs after the press', async () => {
+    expect(await running(text(PART), { by: undefined } as never)).toEqual(NOTHING);
+    const { container, unmount } = await draw(text(PART), { by: undefined, fileKey: 'file:notes.md' } as never);
     expect(container.querySelector('iframe')).toBeNull();
     const ask = must(container.querySelector<HTMLButtonElement>('button[data-fy-interactive="asks"]'), 'the button');
     expect(ask.textContent?.trim()).toBe('Run “Rain”');

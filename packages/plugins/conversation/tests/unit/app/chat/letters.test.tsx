@@ -85,6 +85,26 @@ describe('a letter in the chat', () => {
       await end();
     });
 
+  it('a part that runs stands there as code in the answers a person gave, with nothing to press, and as a part in a ferret’s letter', async () => {
+    const text = [`${FENCE}interactive title="Rain"`, '@html', '<input type="range">', FENCE].join('\n');
+    const given: HandoffSource = { ...source, read: async () => ({ ...FILE, message: text }) };
+    const own = await mount(
+      withDurianReader(
+        <HandoffSourceProvider source={given}>
+          <TranscriptRow entry={BY_FILE} />
+        </HandoffSourceProvider>,
+      ),
+    );
+    await untilDrawn(own.container, '.dh-doc');
+    expect(own.container.textContent).toContain('@html');
+    expect(own.container.querySelector('iframe, [data-fy-interactive]')).toBeNull();
+    await own.unmount();
+    const letter = await drawn(<TranscriptRow entry={{ ...RECEIVED, text }} />);
+    await untilDrawn(letter.box, '.fy-interactive');
+    expect(letter.box.querySelector('[data-fy-interactive="asks"]')).toBeNull();
+    await letter.end();
+  });
+
   for (const [name, entry, words] of [
     ['received', RECEIVED, '.fy-peer-text'],
     ['sent', SENT, '.fy-sent-text'],

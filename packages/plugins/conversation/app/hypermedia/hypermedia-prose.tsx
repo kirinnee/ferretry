@@ -91,6 +91,8 @@ export interface HypermediaProseProps {
   readonly typed?: string;
   /** A ferret's own words: `%merge:owner/repo#7` alone in a paragraph is a card (`with-merge-cards.ts`). Not while the text is still arriving. */
   readonly mergeCards?: boolean;
+  /** Whose words they are (see `ProseProps`): whether an interactive part in them runs. */
+  readonly by?: ProseProps['by'];
 }
 
 /** The document alone, with no plugin asked and no voice line cut out of it: what a stranger's text is drawn by. */
@@ -104,6 +106,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
   strangers,
   typed,
   mergeCards = false,
+  by,
 }: HypermediaProseProps) {
   const { mode, shape, header } = useSyncExternalStore(subscribeToLook, readLook, serverLook);
   // The message is read in the Durian worker, never on this thread (`durian-reader.ts`): its plain text is drawn until the
@@ -160,9 +163,9 @@ const HypermediaDocument = memo(function HypermediaDocument({
         {rich !== null ? (
           <MayRun
             value={
-              strangers !== undefined || typed !== undefined
+              strangers !== undefined || typed !== undefined || by === 'person'
                 ? 'never'
-                : fileKey === undefined
+                : by === 'ferret'
                   ? 'at once'
                   : 'on a press'
             }
@@ -207,7 +210,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
  */
 export const HypermediaProse = memo(function HypermediaProse(props: HypermediaProseProps) {
   const { plugins: _plugins, ...own } = props;
-  return own.strangers === undefined && own.typed === undefined ? (
+  return own.strangers === undefined && own.typed === undefined && own.by !== 'person' ? (
     <VoicePieces {...props} Document={HypermediaDocument} />
   ) : (
     <HypermediaDocument {...own} />

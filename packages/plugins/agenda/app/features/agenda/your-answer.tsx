@@ -12,6 +12,7 @@ import { closedWord } from '../../lib/closed-words.ts';
 import type { AgendaRound } from '../../lib/agenda-round.ts';
 import { itemPageOf } from '../../lib/item-page.ts';
 import { WorkProse } from '../../shell.ts';
+import { useFerretsWordsHere } from './merge-cards-here.tsx';
 import { takenOf } from './unsent-words.tsx';
 import './given-answers.css';
 
@@ -74,6 +75,7 @@ export interface YourAnswerProps {
 }
 
 export function YourAnswer({ round, ask, lead, closeReason, question, facts }: YourAnswerProps) {
+  const whose = useFerretsWordsHere();
   const reply =
     round === undefined
       ? undefined
@@ -157,12 +159,12 @@ export function YourAnswer({ round, ask, lead, closeReason, question, facts }: Y
       </div>
       {question === undefined ? null : (
         <div className="fy-your-answer__question" data-ask-part="needed">
-          <WorkProse docKey={`agenda:${round?.id ?? ask?.id ?? 'ask'}:asked`} text={question} />
+          <WorkProse docKey={`agenda:${round?.id ?? ask?.id ?? 'ask'}:asked`} text={question} {...whose} />
         </div>
       )}
       {facts === undefined ? null : (
         <div className="fy-your-answer__facts" data-ask-facts="">
-          <WorkProse docKey={`agenda:${round?.id ?? ask?.id ?? 'ask'}:asked-facts`} text={facts} />
+          <WorkProse docKey={`agenda:${round?.id ?? ask?.id ?? 'ask'}:asked-facts`} text={facts} {...whose} />
         </div>
       )}
       {lines.map(line => (

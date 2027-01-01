@@ -56,7 +56,7 @@ export const draw = async (text: string, more: Omit<HypermediaProseProps, 'text'
   const mounted = await mount(
     inShell(
       <ReferenceSurfaceProvider surface={fixture().surface}>
-        <HypermediaProse text={text} {...more} />
+        <HypermediaProse by="ferret" text={text} {...more} />
       </ReferenceSurfaceProvider>,
     ) as ReactNode as never,
   );
