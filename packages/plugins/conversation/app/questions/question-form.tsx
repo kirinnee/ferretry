@@ -54,6 +54,15 @@ export const pendingQuestionOf = (question: Question): PendingQuestion => ({
   ],
 });
 
+/** The question a new read leaves standing: the one that stands, itself, when the read says the same, so nothing is drawn or filled in again. */
+export const questionAfterRead = (
+  standing: PendingQuestion | null | undefined,
+  asked: Question | null,
+): PendingQuestion | null => {
+  const next = asked === null ? null : pendingQuestionOf(asked);
+  return standing && next !== null && JSON.stringify(standing) === JSON.stringify(next) ? standing : next;
+};
+
 export interface QuestionAnswerApi {
   /** The client is this exact daemon's; ferret ids are not fleet-global. */
   answer(

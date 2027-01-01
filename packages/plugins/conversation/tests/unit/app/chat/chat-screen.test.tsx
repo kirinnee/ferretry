@@ -833,6 +833,96 @@ describe('a question read that failed once', () => {
   });
 });
 
+describe('a question whose word was lost: nobody told the page that it was asked, or answered', () => {
+  const PROMPT = 'GET /v1/ferrets/:ferretId/prompt';
+  const ASKED = {
+    format: 1,
+    toolUseId: 'ask-untold',
+    text: 'Shall I go on?',
+    options: [{ label: 'Yes' }, { label: 'Later' }],
+    multiple: false,
+    askedAt: '2026-11-13T18:48:06.695Z',
+  };
+
+  /** The page of a ferret whose question is read from `held`, and no wake-up ever comes. */
+  const openUntold = async (held: { question: unknown; prompt: unknown; state?: 'stopped' }) => {
+    const client = daemon(() => '');
+    client.on(VIEW, call => ferretSummary(call.params['ferretId'] ?? '', { state: held.state ?? 'idle' }));
+    client.on(PROMPT, () => held.prompt);
+    client.on(QUESTION, () => ({ question: held.question }));
+    const view = await open(client, 'shared');
+    await waitFor(() => client.callsTo(QUESTION).length === 1, 'the first question read');
+    return { client, view };
+  };
+  const RESTING = { turnState: 'your-turn' };
+  const STANDING = { turnState: 'needs-input' };
+
+  test('stands on the page with the next beats once the ferret stands on a person, and is not asked for before', async () => {
+    const held: { question: unknown; prompt: unknown } = { question: null, prompt: RESTING };
+    const { client, view } = await openUntold(held);
+    await clock.wait(30_000);
+    expect(client.callsTo(QUESTION)).toHaveLength(1);
+
+    held.question = ASKED;
+    held.prompt = STANDING;
+    await clock.wait(3_500);
+    expect(view.container.textContent).toContain('Shall I go on?');
+  });
+
+  test('leaves the page with the next beat when it was answered elsewhere, and is then asked for no more', async () => {
+    const held: { question: unknown; prompt: unknown } = { question: ASKED, prompt: STANDING };
+    const { client, view } = await openUntold(held);
+    await waitFor(() => view.container.textContent?.includes('Shall I go on?') === true, 'the question');
+
+    held.question = null;
+    held.prompt = RESTING;
+    await clock.wait(3_500);
+    expect(view.container.textContent).not.toContain('Shall I go on?');
+    const reads = client.callsTo(QUESTION).length;
+    await clock.wait(30_000);
+    expect(client.callsTo(QUESTION)).toHaveLength(reads);
+  });
+
+  test('keeps what the person picked while it is read again and says the same', async () => {
+    const { client, view } = await openUntold({ question: ASKED, prompt: STANDING });
+    await waitFor(() => view.container.textContent?.includes('Shall I go on?') === true, 'the question');
+    const later = () => view.container.querySelectorAll<HTMLInputElement>('.fy-question-option input')[1];
+    await runAsync(async () => later()?.click());
+    const picked = later();
+    expect(picked?.checked).toBe(true);
+
+    const reads = client.callsTo(QUESTION).length;
+    await clock.wait(9_500);
+    expect(client.callsTo(QUESTION).length).toBeGreaterThan(reads);
+    expect(later()).toBe(picked);
+    expect(later()?.checked).toBe(true);
+  });
+
+  test('a slow read is waited for, never begun again over itself', async () => {
+    const held: { question: unknown; prompt: unknown } = { question: null, prompt: RESTING };
+    const { client, view } = await openUntold(held);
+    let answer = (): void => undefined;
+    client.on(QUESTION, async () => {
+      await new Promise<void>(resolve => {
+        answer = resolve;
+      });
+      return { question: ASKED };
+    });
+    held.prompt = STANDING;
+    await clock.wait(20_000);
+    expect(client.callsTo(QUESTION)).toHaveLength(2);
+
+    answer();
+    await waitFor(() => view.container.textContent?.includes('Shall I go on?') === true, 'the slow question');
+  });
+
+  test('of a ferret that stopped is not asked for with every beat', async () => {
+    const { client } = await openUntold({ question: ASKED, prompt: {}, state: 'stopped' });
+    await clock.wait(30_000);
+    expect(client.callsTo(QUESTION)).toHaveLength(1);
+  });
+});
+
 describe('the slot above the composer, as the screen feeds it', () => {
   test('hands a panel the rows, a live turn and the daemon’s send ids from the screen’s own reads, never a send’s words', async () => {
     const SECRET = 'sk-live-typed-secret';
