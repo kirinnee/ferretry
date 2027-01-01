@@ -1,38 +1,68 @@
-import { AskIdSchema, type AskRef, RaiseKeySchema } from '../../../contract/v2/index.ts';
+import { AskIdSchema, type AskRef, type AgendaRead, RaiseKeySchema } from '../../../contract/v2/index.ts';
 import type { AsksService } from '../service.ts';
 
 /** Rules choose no item themselves. This port only reads, settles and removes duplicate quiet notices. */
 export interface RuleAgenda {
   isOwnOpen(ferret: string, item: string): Promise<boolean>;
-  close(ferret: string, item: string): Promise<void>;
+  close(ferret: string, item: string, reason: 'approved' | 'withdrawn'): Promise<void>;
   clearNotices(ferret: string, rules: readonly string[]): Promise<void>;
 }
 
 /** The same asks store owns the item and its notices, even with the Agenda plugin off. */
 export class RulesAgenda implements RuleAgenda {
-  constructor(private readonly asks: Pick<AsksService, 'show' | 'find' | 'closeIfRevision'>) {}
+  constructor(
+    private readonly asks: Pick<AsksService, 'show' | 'find' | 'closeIfRevision'>,
+    private readonly readAgenda: (ref: AskRef) => Promise<AgendaRead | undefined>,
+  ) {}
 
   async isOwnOpen(ferret: string, item: string): Promise<boolean> {
-    const row = await this.asks.show(AskIdSchema.parse(item));
-    return row?.state === 'open' && row.raisedBy === 'agent' && row.raiser === ferret && row.from === ferret;
+    return (await this.informational(ferret, AskIdSchema.parse(item))) !== undefined;
   }
 
-  async close(ferret: string, item: string): Promise<void> {
-    const ref = AskIdSchema.parse(item);
+  private async informational(ferret: string, ref: AskRef) {
     const row = await this.asks.show(ref);
-    if (row?.state !== 'open' || row.raisedBy !== 'agent' || row.raiser !== ferret || row.from !== ferret) return;
-    // The rules were decided by the owner. This records their outcome without a second answer or delivery.
-    const closed = await this.asks.closeIfRevision(
-      'asks',
-      ref,
-      row.version,
-      { reason: 'approved' },
-      {
-        by: 'host',
-        requestId: `rules-settled:${item}:${String(row.version)}`,
-      },
-    );
-    if (!closed.consumed) throw new Error('the item changed while its rules were being settled');
+    if (
+      row?.state !== 'open' ||
+      row.raisedBy !== 'agent' ||
+      row.raiser !== ferret ||
+      row.from !== ferret ||
+      row.type !== 'agenda'
+    )
+      return undefined;
+    const read = await this.readAgenda(ref);
+    // A rule's yes must never answer a choice, a form, a task or a Request beside it. Words do not decide eligibility.
+    if (
+      read?.page?.type !== 'got-it' ||
+      read.action.type !== 'got-it' ||
+      read.request !== undefined ||
+      read.answering === true ||
+      read.hungMore === true ||
+      read.hung?.some(act => act.state !== 'ended') === true ||
+      read.requests?.some(request => request.state === 'open') === true
+    )
+      return undefined;
+    return row;
+  }
+
+  async close(ferret: string, item: string, reason: 'approved' | 'withdrawn'): Promise<void> {
+    const ref = AskIdSchema.parse(item);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const row = await this.informational(ferret, ref);
+      // An item that now asks something else stays open; the rules service only clears its link.
+      if (row === undefined) return;
+      const closed = await this.asks.closeIfRevision(
+        'asks',
+        ref,
+        row.version,
+        { reason },
+        {
+          by: 'host',
+          requestId: `rules-settled:${item}:${String(row.version)}`,
+        },
+      );
+      if (closed.consumed) return;
+    }
+    throw new Error('the item changed twice while its rules were being settled');
   }
 
   async clearNotices(ferret: string, rules: readonly string[]): Promise<void> {

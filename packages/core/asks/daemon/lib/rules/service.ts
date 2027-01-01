@@ -137,7 +137,12 @@ export class RulesService {
     return await this.#changes.run(ferret, async () => {
       const done =
         action.action === 'on' ? await this.link(ferret, by, action.item) : await this.apply(ferret, by, action);
-      await this.settled(ferret, done);
+      if (action.action !== 'on')
+        await this.settled(
+          ferret,
+          done,
+          by === 'owner' && (action.action === 'approve' || action.action === 'replace') ? 'approved' : 'withdrawn',
+        );
       this.deps.changed?.();
       const read = await this.read(ferret, false);
       return { ...done, ...(read.agendaItem === undefined ? {} : { agendaItem: read.agendaItem }) };
@@ -316,7 +321,14 @@ export class RulesService {
   private async link(ferret: string, by: RuleActor, item: string): Promise<RulesDone> {
     if (by !== 'ferret') throw new RuleRefusal('only the ferret itself chooses the item for its rules', 403);
     if (!(await this.shownOn(ferret, item)))
-      throw new RuleRefusal('choose an open item you raised yourself for your rules', 403);
+      throw new RuleRefusal(
+        'raise an open got-it item of your own that asks nothing else, then put your rules on it',
+        403,
+      );
+    const before = await this.read(ferret, false);
+    if (before.damaged !== undefined) throw new RuleRefusal(before.damaged, 503);
+    if (before.waiting.length === 0)
+      throw new RuleRefusal('write the rule first, then put its waiting words on your item', 409);
     const written = await this.deps.state.update(
       AsksRulesFile,
       current => ({
@@ -339,13 +351,13 @@ export class RulesService {
   }
 
   /** A settled list rests its item quietly; a failure never undoes the owner's decision. */
-  private async settled(ferret: string, done: RulesDone): Promise<void> {
+  private async settled(ferret: string, done: RulesDone, reason: 'approved' | 'withdrawn'): Promise<void> {
     if (done.waiting.length > 0 || this.deps.agenda === undefined) return;
     try {
       const read = await this.deps.state.read(AsksRulesFile, ferret);
       const item = read.ok ? read.value?.agendaItem : undefined;
       if (item === undefined) return;
-      await this.deps.agenda.close(ferret, item);
+      await this.deps.agenda.close(ferret, item, reason);
       const cleared = await this.deps.state.update(
         AsksRulesFile,
         current => {
@@ -415,8 +427,10 @@ export class RulesService {
         await notices.toFerret(ferret, text, `rule:${ferret}:${before.id}:${action}:${rule.endedAt ?? rule.at}`);
         return;
       }
-      const file = await this.deps.state.read(AsksRulesFile, ferret);
-      if (file.ok && (await this.shownOn(ferret, file.value?.agendaItem))) return;
+      if (action !== 'drop') {
+        const file = await this.deps.state.read(AsksRulesFile, ferret);
+        if (file.ok && (await this.shownOn(ferret, file.value?.agendaItem))) return;
+      }
       const change = action === 'add' ? 'added' : action === 'drop' ? 'dropped' : 'replaced';
       const words = ferretChangedNotice(ferret, change, rule, before);
       // One notice per change, never bundled: bundling would swallow the old and new words of a replaced rule behind a harmless one.

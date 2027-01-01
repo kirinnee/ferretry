@@ -13,6 +13,7 @@ const world = () => {
   const notices: unknown[] = [];
   const told: string[] = [];
   const warnings: string[] = [];
+  const closed: unknown[] = [];
   let failClear = false;
   let failRead = false;
   let failClose = false;
@@ -26,8 +27,9 @@ const world = () => {
       if (failClear) throw new Error('notices unavailable');
       removed.push([ferret, ids]);
     },
-    close: async (_ferret, item) => {
+    close: async (ferret, item, reason) => {
       if (failClose) throw new Error('item unavailable');
+      closed.push([ferret, item, reason]);
       open.delete(item);
     },
   };
@@ -60,6 +62,7 @@ const world = () => {
     notices,
     told,
     warnings,
+    closed,
     add,
     link,
     failRead: () => {
@@ -90,6 +93,7 @@ describe('linking rules to one item', () => {
     should(w.open.has('A1')).be.true();
     await w.service.act('lead', 'owner', { action: 'drop', id: 'R3' });
     should(w.open.has('A1')).be.false();
+    should(w.closed).deepEqual([['lead', 'A1', 'withdrawn']]);
     const file = await w.state.read(AsksRulesFile, 'lead');
     should(file.ok && file.value?.agendaItem).equal(undefined);
     should(w.told).have.length(2);
@@ -103,13 +107,15 @@ describe('linking rules to one item', () => {
       'only the ferret itself chooses the item for its rules',
     );
     await should(w.service.act('other', 'ferret', { action: 'on', item: 'A1' })).be.rejectedWith(
-      'choose an open item you raised yourself for your rules',
+      'raise an open got-it item of your own that asks nothing else, then put your rules on it',
     );
     w.open.clear();
-    await should(w.link()).be.rejectedWith('choose an open item you raised yourself for your rules');
+    await should(w.link()).be.rejectedWith(
+      'raise an open got-it item of your own that asks nothing else, then put your rules on it',
+    );
     const noAgenda = new RulesService({ state: w.state, now: () => 'fixed' });
     await should(noAgenda.act('lead', 'ferret', { action: 'on', item: 'A1' })).be.rejectedWith(
-      'choose an open item you raised yourself for your rules',
+      'raise an open got-it item of your own that asks nothing else, then put your rules on it',
     );
   });
 
@@ -141,6 +147,7 @@ describe('linking rules to one item', () => {
     await w.link();
     await w.service.act('lead', 'owner', { action: 'replace', id: 'R1', words: 'use clear words' });
     should(w.open.has('A1')).be.false();
+    should(w.closed).deepEqual([['lead', 'A1', 'approved']]);
     await w.service.act('lead', 'owner', { action: 'drop', id: 'R2' });
     should((await w.service.read('lead', false)).inForce).deepEqual([]);
   });
@@ -166,5 +173,53 @@ describe('linking rules to one item', () => {
     await w.add('always use metric units');
     should(w.notices).have.length(2);
     should(w.warnings.join('\n')).containEql('rules item could not be read');
+  });
+
+  it('should refuse a link with no waiting rule and leave the item open, even after all rules were approved', async () => {
+    const w = world();
+    await should(w.link()).be.rejectedWith('write the rule first, then put its waiting words on your item');
+    should(w.open.has('A1')).be.true();
+    should(w.closed).deepEqual([]);
+    await w.add();
+    await w.service.act('lead', 'owner', { action: 'approve', ids: ['R1'] });
+    await should(w.link()).be.rejectedWith('write the rule first, then put its waiting words on your item');
+    should(w.open.has('A1')).be.true();
+    const file = await w.state.read(AsksRulesFile, 'lead');
+    should(file.ok && file.value?.agendaItem).equal(undefined);
+  });
+
+  it('should tell the owner when a ferret drops an approved rule while its item shows other waiting rules', async () => {
+    const w = world();
+    await w.add();
+    await w.service.act('lead', 'owner', { action: 'approve', ids: ['R1'] });
+    await w.add('use metric units');
+    await w.link();
+    const before = w.notices.length;
+    await w.service.act('lead', 'ferret', { action: 'drop', id: 'R1' });
+    should(w.notices).have.length(before + 1);
+    should(w.notices.at(-1))
+      .have.property('key')
+      .match(/:drop:R1:/u);
+    should(w.open.has('A1')).be.true();
+    should((await w.service.read('lead', false)).waiting.map(rule => rule.id)).deepEqual(['R2']);
+  });
+
+  it('should close truthfully after the final waiting rule is dropped by the ferret, and still raise its notice', async () => {
+    const w = world();
+    await w.add();
+    await w.link();
+    await w.service.act('lead', 'ferret', { action: 'drop', id: 'R1' });
+    should(w.closed).deepEqual([['lead', 'A1', 'withdrawn']]);
+    should(w.notices).have.length(2);
+  });
+
+  it('should refuse to link a damaged rules file without overwriting it', async () => {
+    const w = world();
+    const service = new RulesService({
+      state: { ...w.state, read: async () => ({ ok: false, error: { sentence: 'rules damaged' } }) } as never,
+      agenda: { isOwnOpen: async () => true } as never,
+      now: () => 'fixed',
+    });
+    await should(service.act('lead', 'ferret', { action: 'on', item: 'A1' })).be.rejectedWith('rules damaged');
   });
 });

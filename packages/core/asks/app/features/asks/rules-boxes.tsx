@@ -387,7 +387,6 @@ export function RulesBoxes({ client, ferret, item }: RulesBoxesProps) {
               <summary className="min-h-[44px] cursor-pointer text-cell leading-base text-muted">
                 {String(inForce.length)} already in force
               </summary>
-              <h3 className="m-0 text-title font-semibold leading-tight text-fg">Already in force</h3>
               <ul className="m-0 flex min-w-0 list-none flex-col gap-3 p-0">{inForce.map(card(false))}</ul>
             </details>
           ) : (

@@ -337,7 +337,7 @@ export default implementDaemon(manifest, {
 
     const rules = new RulesService({
       state: kernel.state,
-      agenda: new RulesAgenda(v2),
+      agenda: new RulesAgenda(v2, ref => topics.readAgenda(ref, { existing: false })),
       changed: () => announceChanged({}),
       now,
       warn,

@@ -5,7 +5,7 @@ import { settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(24_000);
 const scene = visualScene({
-  entry: new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname,
+  entry: new URL('./fixtures/rules-item-scene.tsx', import.meta.url).pathname,
   shots: 'RULES_ITEM',
 });
 
@@ -14,7 +14,7 @@ describe('rules on one item', () => {
     await Promise.all(
       [390, 1280].map(async width => {
         await scene.open({ width, height: 844, mode: 'light' }, async (page, run) => {
-          await run.goto('/d/ws/agenda/zoe/A1?asks=1&cards=notice&rules=item&theme=studio-light');
+          await run.goto('/d/ws/agenda/zoe/A1');
           await page.waitForSelector('[data-slot="agenda.item-notes"] [data-ferret-rules]');
           const rules = page.locator('[data-slot="agenda.item-notes"] [data-ferret-rules]');
           await settled(page, { within: 15_000 });
@@ -34,6 +34,7 @@ describe('rules on one item', () => {
           await rules.locator('[data-rules-waiting] h3').scrollIntoViewIfNeeded();
           await run.shot(page, `rules-item-${String(width)}-waiting`);
           await rules.locator('summary').click();
+          should(await rules.locator('[data-rules-in-force] h3').count()).equal(0);
           await run.shot(page, `rules-item-${String(width)}-old-open`);
           const row = rules.locator('[data-rule="R7"]');
           await row.getByRole('button', { name: 'Approve', exact: true }).click();
