@@ -10,7 +10,7 @@ import { fakeCheckouts } from './fake-checkouts.ts';
 
 function world(writable = true) {
   const files = new Map<string, string>();
-  const now = { linked: true, servable: true, signing: true, unread: false, below: false };
+  const now = { linked: true, servable: true, signing: true, unread: false };
   const settings = new FerretSettings({
     folder: {
       path: '/gh',
@@ -22,7 +22,9 @@ function world(writable = true) {
     person: async () => ({ rules: [], transports: new Map() }),
     log: { warn: () => undefined },
   });
-  const projects = () => [project('/work/app', now.linked ? { accounts: ['github-1'] } : {})];
+  const projects = () => [
+    project('/work/app', { repos: [{ path: '.' }] as never, ...(now.linked ? { accounts: ['github-1'] } : {}) }),
+  ];
   const start = async (folder: string, harness = 'claude-code') => {
     const parts = await accountLaunchParts({
       settings,
@@ -77,11 +79,11 @@ describe('the person’s ssh keys', () => {
     expect(says(await w.start('/work/app'))).toEqual([undefined]);
   });
   test('stay above linked repositories, where Git is the person’s, also for a ferret that had an account', async () => {
-    const w = world();
-    expect(says(await w.start('/work'))).toEqual([undefined]);
-    const had = world();
-    await had.start('/work/app');
-    expect(says(await had.start('/work'))).toEqual([undefined]);
-    expect([...had.files.values()].join('')).toContain('closed-pushes.gitconfig');
+    for (const before of [false, true]) {
+      const w = world();
+      if (before) await w.start('/work/app');
+      expect(says(await w.start('/work'))).toEqual([undefined]);
+      expect([...w.files.values()].join('')).toContain('closed-pushes.gitconfig');
+    }
   });
 });

@@ -177,6 +177,7 @@ describe('a start', () => {
     expect(await r.settings.start('f1', NONE, true)).toEqual({
       env: { ...words(...CLOSED, NO_NAME, LINE), GIT_SSH_COMMAND: '/gh/shims/git-ssh' },
       accountGone: false,
+      held: true,
     });
     expect(r.text()).toBe(before);
     expect((await r.settings.start('f2', NONE, true))?.env).toEqual(words(lineOf('f2')));
