@@ -4,6 +4,7 @@ import { judgeLoosening } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import { TerminalsConfigSchema, terminalsLoosens, type TerminalsConfig } from '../../../contract/index.ts';
+import { TmuxJobRuntime } from '../../../daemon/adapters/jobs/tmux-job-runtime.ts';
 import { TmuxTerminalRuntime } from '../../../daemon/adapters/terminal/tmux-terminal-runtime.ts';
 import { buildTerminals } from '../../../daemon/index.ts';
 import manifest from '../../../manifest.ts';
@@ -19,6 +20,9 @@ const PREVIEW_ENV = {
 
 const entries = (argv: readonly string[]): string[] =>
   argv.flatMap((word, at) => (argv[at - 1] === '-e' ? [word] : []));
+
+/** What a shell Ferretry opens holds as its own name: the Ferretry it is of, the ferret it stands under, and its id. */
+const NAMED = new RegExp(`^FY_TERMINAL=fy_daemon_[\\w-]+/${FERRET}/[0-9a-f]{12}$`, 'u');
 
 describe('the terminal environment: the runtime', () => {
   const create = {
@@ -77,6 +81,35 @@ describe('the terminal environment: the runtime', () => {
     await new TmuxTerminalRuntime(tmux, () => 1_000, { shell: async () => '/bin/sh' }).create(create);
     expect((tmux.calls[0] as readonly string[]).includes('-e')).toBe(false);
   });
+
+  it('gives a terminal and a job the name it is told, and never a configured one in its place', async () => {
+    const shell = { shell: async () => '/bin/sh' };
+    const forged = () => ({ FY_TERMINAL: 'another/0' });
+    const nameOf = (owner: string, id: string) => `${owner}+${id}`;
+    const tmux = new ScriptedTmux();
+    await new TmuxTerminalRuntime(
+      tmux,
+      () => 1_000,
+      shell,
+      undefined,
+      forged,
+      undefined,
+      undefined,
+      undefined,
+      nameOf,
+    ).create(create);
+    expect(entries(tmux.calls[0] as readonly string[])).toEqual(['FY_TERMINAL=session-a+0123456789ab']);
+    const jobs = new ScriptedTmux();
+    await new TmuxJobRuntime(jobs, shell, undefined, forged, undefined, undefined, undefined, nameOf).start({
+      owner: 'session-a',
+      id: 'abcdef012345',
+      dir: '/state/j',
+      cwd: '/work',
+      command: 'true',
+      limited: false,
+    });
+    expect(entries(jobs.calls[0] as readonly string[])).toEqual(['FY_TERMINAL=session-a+abcdef012345']);
+  });
 });
 
 describe('the terminal environment: the daemon reads the file live', () => {
@@ -114,7 +147,7 @@ describe('the terminal environment: the daemon reads the file live', () => {
     host.setConfig('terminals.yaml', { environment: { ONLY: 'x' } });
     as('owner');
     await host.request('POST', `/v1/ferrets/${FERRET}/terminals`, { body: {} });
-    expect(lastOpen(tmux)).toEqual(['ONLY=x']);
+    expect(lastOpen(tmux)).toEqual(['ONLY=x', expect.stringMatching(NAMED)]);
     await host.stop();
   });
 
@@ -125,7 +158,7 @@ describe('the terminal environment: the daemon reads the file live', () => {
     const opened = await host.request('POST', `/v1/ferrets/${FERRET}/terminals`, { body: {} });
 
     expect(opened.status).toBe(201);
-    expect(lastOpen(tmux)).toEqual([]);
+    expect(lastOpen(tmux)).toEqual([expect.stringMatching(NAMED)]);
     await host.stop();
   });
 });
