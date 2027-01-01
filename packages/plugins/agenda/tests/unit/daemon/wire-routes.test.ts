@@ -153,6 +153,18 @@ test('a ferret with many open asks: every one is in the roll-up, in groups a rea
   expect(after.sessions.map(group => [group.sessionId, group.items.length])).toEqual([['quiet', 1]]);
 });
 
+test('the machine with more than twenty open asks of its own: the list and the answer to an act hold them all', async () => {
+  const store = new StubAsksV2Store();
+  for (let at = 1; at <= 23; at += 1) await raiseMachine(store, `The ${at}. disk is full`);
+  const handlers = routes(store.view('agenda'));
+  const listed = await call(handlers['GET /v1/machine/agenda']);
+  expect(listed.status).toBe(200);
+  expect((listed.json() as { items: unknown[] }).items).toHaveLength(23);
+  const snoozed = await call(handlers['POST /v1/machine/agenda'], { action: 'snooze', id: 'A1', until: UNTIL });
+  expect(snoozed.status).toBe(200);
+  expect((snoozed.json() as { items: unknown[] }).items).toHaveLength(23);
+});
+
 test('R-0044 a ferret with no open ask is not in the roll-up', async () => {
   const store = new StubAsksV2Store();
   const ref = await raiseAsk(store, 'quiet', 'q1');
