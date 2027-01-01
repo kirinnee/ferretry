@@ -657,6 +657,24 @@ failed) or was stopped. The refusal and its remedy, one fact owned by
 - A ferret is told how to start the recipient: `fy resume <id> "<message>"` (a lead for its own helpers), or to ask
   the owner. A stop the owner made holds until the owner starts the ferret, and `fy resume` says so.
 
+## The turn a relaunch owes
+
+A move, a Restart or a resume types one line into the pane it opened: the pointer to the new turn's document. A harness can need longer
+for its start than that typing waits (about 13 seconds). Then the relaunch has worked, the ferret stands there, and nobody hands it its turn.
+
+- **The turn waits and comes by itself.** Ferrets hands the line to the Mailbox (`WakeDelivery.owe`), which keeps it in the ferret's ordinary
+  queue and types it, as it is, when the pane is ready. Messages of a person or of a ferret that waited already go first. The
+  relaunch answers that it worked. An interactive ferret is served too, although other lines of the daemon do not wait in its queue.
+- **Only where nothing was typed for sure** (`mayTypeAgain`: still starting, a dialog, words in the box, a box that cannot be read). A line that
+  may have landed, a hold, a program that ended and a failure of no known kind are refused as before. So is a relaunch that a message
+  made: that message's own row types it again.
+- **It belongs to one launch.** Its send id names the launch and the turn (`owedTurnId`). A stop, or another launch, ends it: it is taken out of
+  the queue, and the same is asked again as the last step before the keys, inside the ferret's act queue.
+- **It is no message.** The page's queue and sends leave it out; the chat shows the turn when it was typed, as after any relaunch.
+  Notices that wait for the next message are not put under it, because the line must be read back as the pointer it is.
+- **Not ready after 10 minutes:** it counts as urgently as a person's message for [the stuck inbox](#b148-a-ferret-whose-inbox-is-stuck),
+  which tells the lead first. A line typed later whose landing is never proven is not told there.
+
 ## A message a revive carried
 
 The owner's own send to a session whose harness has exited (a ferret that finished or was stopped) becomes the first

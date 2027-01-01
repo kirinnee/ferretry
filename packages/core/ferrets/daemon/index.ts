@@ -37,7 +37,9 @@ import {
   type FerretId,
   type Runner,
   type RunnerHandle,
+  FERRET_WAKE_KEY,
   FerretChanged,
+  FerretWake,
   FerretStopping,
   FerretStarted,
   FerretFiles,
@@ -865,6 +867,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     // A harness's `login-ended` dialog, passed to the kind that holds the login (`LoginKind.hintEnded`): Logins reads its file
     // soon and only that read decides. Nothing awaited, nothing quoted; a kind with no entry ignores it.
     untyped: fields => log.warn('a turn did not get into the pane opened for it', fields),
+    owe: async (ferret, turn) => {
+      const mailbox = hooks.provider(FerretWake, FERRET_WAKE_KEY);
+      return mailbox !== 'unavailable' && (await mailbox.owe?.(ferret, turn)) === true;
+    },
     owedFirst: (ferret, outcome) => logOwedFirstTask(log, ferret, outcome),
     loginHint: login => {
       const kind = loginKindOf(login);

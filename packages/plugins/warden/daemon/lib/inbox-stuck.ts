@@ -34,6 +34,7 @@
  *
  * Pure: the fleet, the queues, the ledgers and the memory arrive through the arguments.
  */
+import { owedTurnLaunch } from '@ferretry/core-ferrets/contract';
 import type { QueuedMessage } from './protocol.ts';
 import { inWardenLineage, type WardenAnomaly } from './detect.ts';
 import { drivenMayRun } from './interactive-gate.ts';
@@ -130,9 +131,13 @@ export function inboxStuckCandidates(fleet: readonly WardenSessionView[]): reado
   return fleet.filter(view => drivenMayRun('stuck-queue', view.config.mode) && !inWardenLineage(view, byId));
 }
 
-/** How urgent a message is — the queue's own rule (`effectiveLabel`): a person's, a blocker, `--now`, a question. */
+/**
+ * How urgent a message is — the queue's own rule (`effectiveLabel`): a person's, a blocker, `--now`, a question. And the turn a relaunch owes:
+ * without it the ferret stands idle on its new login.
+ */
 export function inboxUrgency(message: QueuedMessage): InboxUrgency {
   if (
+    owedTurnLaunch(message.id) !== undefined ||
     message.sender === 'human' ||
     message.label === 'blocker' ||
     message.interrupt === true ||
@@ -274,13 +279,15 @@ export function inboxStuckOf(
   const due = inboxDueMs(oldest);
   const idleMinutes = minutes(nowMs, due);
   const from =
-    oldest.sender === 'human'
-      ? 'from you'
-      : oldest.sender === 'daemon'
-        ? 'from Ferretry'
-        : oldest.fromName === undefined
-          ? 'from a ferret'
-          : `from ${oldest.fromName}`;
+    owedTurnLaunch(oldest.id) !== undefined
+      ? 'its own next turn, since it was started again'
+      : oldest.sender === 'human'
+        ? 'from you'
+        : oldest.sender === 'daemon'
+          ? 'from Ferretry'
+          : oldest.fromName === undefined
+            ? 'from a ferret'
+            : `from ${oldest.fromName}`;
   const count = open.length === 1 ? '1 message' : `${open.length} messages`;
   return {
     kind: 'inbox_stuck',

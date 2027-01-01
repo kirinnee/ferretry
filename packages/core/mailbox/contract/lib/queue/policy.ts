@@ -1,3 +1,4 @@
+import { owedTurnLaunch } from '@ferretry/core-ferrets/contract';
 import type { InteractionMode } from '../../ferret-types.ts';
 import type { PeerMessageLabel } from '../../peer-messages.ts';
 import type { QueuedMessage } from '../../wire-send.ts';
@@ -18,9 +19,11 @@ const SENDER_RANK: Readonly<Record<SendSenderKind, number>> = { human: 0, agent:
  * A daemon notice to an INTERACTIVE session is never typed into it: that session is the owner's own chat,
  * where a notice lands in the middle of their conversation, or sits unsent in its composer ahead of what
  * they type. It belongs on the session's board, not in its queue's delivery order.
+ *
+ * Not the turn its own relaunch owes it: that is the chat going on, and left out here it would lie there for ever.
  */
-export function boardOnly(message: Pick<QueuedMessage, 'sender'>, mode: InteractionMode): boolean {
-  return message.sender === 'daemon' && mode === 'interactive';
+export function boardOnly(message: Pick<QueuedMessage, 'sender' | 'id'>, mode: InteractionMode): boolean {
+  return message.sender === 'daemon' && mode === 'interactive' && owedTurnLaunch(message.id) === undefined;
 }
 
 /** The `queued` messages that may be typed into a session of this mode, in the order they are to go. */

@@ -47,7 +47,7 @@ import { createLoginEnded, type LoginEnded } from './login-ended.ts';
 import { KeyedSerialExecutor } from './serial.ts';
 import { START_ASKER_REFUSAL, START_ASKERS } from './start-askers.ts';
 import { MAX_GIT_TEXT, workBranchOf } from './work-branch.ts';
-import { typePointer } from './pointer-retry.ts';
+import { mayTypeAgain, typePointer } from './pointer-retry.ts';
 import type { SerialExecutor } from '../ports.ts';
 import { claimConversationLease, conversationLeaseGuard } from './conversation-lease-guard.ts';
 import type { FerretLaunchLeases } from './launch-leases.ts';
@@ -69,6 +69,7 @@ import {
   birthOf,
   launchIsFenced,
   originIsAgent,
+  owedTurnId,
   SAY_NOTHING,
   RUNTIME_START_DEADLINE_MS,
   START_EXPLAINED_MAX,
@@ -474,6 +475,8 @@ export interface FerretsPorts {
   loginHint?(login: string): void;
   /** Keeps why a turn did not get into the pane opened for it (a start or a relaunch), in closed words (`untyped-start.ts`): never a pane's or an error's text. */
   untyped?(fields: UntypedStart['fields']): void;
+  /** Hands the turn of a relaunch whose harness was not ready to whoever types it later ({@link WakeDelivery.owe}). False or unbound: nobody did. */
+  owe?(ferret: FerretId, turn: { readonly key: string; readonly text: string }): Promise<boolean>;
   /** Says, in a closed word and the ferret's id only, what a resume did about a first task a refused start left owed. */
   owedFirst?(ferret: FerretId, outcome: OwedFirstTask): void;
   vault: Pick<VaultApi, 'childEnvironment' | 'stillAdmitted'>;
@@ -3452,6 +3455,17 @@ export class FerretsService
    * a bounded number of times ({@link typePointer}, today's revive); one that never takes it leaves the ferret running with
    * its turn counted and its document on disk, and the next revive takes the next number. The failure is said, never quoted.
    */
+  /**
+   * The harness is up and only slow, and nothing was typed for sure: the turn is kept and typed when the ferret is ready, so the relaunch HAS
+   * worked. Never for one a message made (`carried`): that message's own row types it again. A stop or another launch in between ends it.
+   */
+  private async owed(ferret: FerretId, handle: RunnerHandle, turn: ReviveTurn): Promise<boolean> {
+    const record = this.registry.get(ferret);
+    if (record?.handle !== handle || this.stopFirst.stopping(ferret)) return false;
+    const key = owedTurnId(ferret, record.launchCount ?? 0, turn.turn);
+    return (await this.ports.owe?.(ferret, { key, text: turn.instruction }).catch(() => false)) === true;
+  }
+
   /** PROVED ended: the runner said `exited`, or asked by the ferret's name its pane is gone or holds only a dead program. Not known is no. */
   private async programEnded(runner: Runner, ferret: FerretId, error: unknown): Promise<boolean> {
     const failure = runnerDeliveryFailure(error);
@@ -3495,6 +3509,13 @@ export class FerretsService
         !this.stopFirst.stopping(ferret)
       )
         this.endedAtStartOf.add(ferret);
+      else if (
+        carried === undefined &&
+        handle !== undefined &&
+        mayTypeAgain(error) &&
+        (await this.owed(ferret, handle, turn))
+      )
+        return ok(ferret);
       return failed(
         'failed',
         'the ferret was relaunched, but its new turn could not be typed into its pane; stop and resume it to hand it a turn again',

@@ -17,7 +17,7 @@ const POINTER_RETRY_DELAY_MS = 2_000;
  * a hold, `unconfirmed` (it may have landed: typing it twice would hand the ferret the turn twice) and any rejection
  * that says nothing about the keys never do.
  */
-function mayTypeAgain(error: unknown): boolean {
+export function mayTypeAgain(error: unknown): boolean {
   const failure = runnerDeliveryFailure(error);
   if (failure === undefined) return false;
   if (failure.kind === 'not_ready') return failure.why !== 'exited';

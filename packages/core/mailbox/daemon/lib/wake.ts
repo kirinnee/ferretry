@@ -78,6 +78,14 @@ const isRefusal = (error: unknown): error is Error =>
 export function wakeDelivery(parts: () => MailboxParts): WakeDelivery {
   return {
     pendingFor: async ferret => await pendingFor(parts, ferret),
+    owe: async (ferret, turn) => {
+      try {
+        await parts().send.owe(parseSessionId(ferret), turn.key, turn.text);
+        return true;
+      } catch {
+        return false;
+      }
+    },
     wake: async (ferret: FerretId, request): Promise<WakeReceipt> => {
       try {
         const { send } = parts();

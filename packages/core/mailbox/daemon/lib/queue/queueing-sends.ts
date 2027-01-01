@@ -70,7 +70,8 @@ export class QueueingSends {
     const by = request.retryOf === undefined ? this.authorOf(sender) : (request.by ?? this.authorOf(sender));
     // The direct path has no queue item to say who sent it, so it carries the sender itself: otherwise the
     // record reads as the owner's own words.
-    if (boardOnly({ sender }, target.mode)) return await this.ports.direct.send({ ...request, origin: 'daemon', by });
+    if (boardOnly({ sender, id: request.sendId }, target.mode))
+      return await this.ports.direct.send({ ...request, origin: 'daemon', by });
     await this.ports.direct.authorize(request.id, request.attachmentIds ?? []);
     await this.ports.queue.enqueue(request.id, {
       id: request.sendId,

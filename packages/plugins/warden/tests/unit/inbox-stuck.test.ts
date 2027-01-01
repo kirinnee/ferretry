@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { owedTurnId } from '@ferretry/core-ferrets/contract';
 import type { QueuedMessage } from '../../daemon/lib/protocol.ts';
 import should from 'should';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
@@ -92,6 +93,29 @@ describe('inbox_stuck: what is undelivered, and when it is stuck', () => {
     should(flag?.status).equal('waiting');
     should(flag?.detail).match(/^4 messages undelivered .* oldest \(action from maryjane\) has waited 30m past due/);
     should(flag?.detail).match(/never typed and nothing is watching it/);
+  });
+
+  it('should name a turn a relaunch still owes after 10 minutes, as a person’s message, and say what it is', () => {
+    const at = (minutes: number) =>
+      inboxStuckOf(
+        ferret('f'),
+        [
+          message(owedTurnId('f' as never, 3, 2), minutes, {
+            sender: 'daemon',
+            from: undefined,
+            fromName: undefined,
+            waitReason: 'dialog',
+          }),
+        ],
+        [],
+        NOW,
+      );
+
+    should(at(9)).be.undefined();
+    should(at(10)?.cause).equal('dialog');
+    should(at(10)?.detail).match(
+      /its own next turn, since it was started again\) has waited 10m .* a dialog on its screen/,
+    );
   });
 
   it('should wait each urgency out: 10 minutes for a blocker or a person, 20 for an action or the daemon, 45 for an FYI', () => {

@@ -1,6 +1,6 @@
 import { err, milliseconds, ok } from '@ferretry/std';
 import { ApiError, type KernelPorts } from '@ferretry/kernel/contract';
-import { AGENT_ORIGIN, type LaunchOrigin, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
+import { AGENT_ORIGIN, type LaunchOrigin, owedTurnLaunch, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import {
   type InterruptCause,
   type MailboxApi,
@@ -270,16 +270,20 @@ export function sendRoutes(
         }),
       interrupt: async (id: string, cause?: InterruptCause, by?: 'ferret') =>
         await interruptFerret(id, cause, by === undefined),
-      sends: records,
+      sends: async id => (await records(id)).filter(send => owedTurnLaunch(send.sendId) === undefined),
       // The same look a read takes first (a send the pane has settled), then a page cut from the index and the log's end.
       sendsPage: async (id, query) => {
         const ferret = parseSessionId(id);
         await send.lookFirst(ferret);
-        return await pager.page(ferret, query);
+        const page = await pager.page(ferret, query);
+        return page === undefined
+          ? undefined
+          : { ...page, sends: page.sends.filter(each => owedTurnLaunch(each.sendId) === undefined) };
       },
       sendsStamp,
       sendStatus: async (id, sendId, options) => await awaitStatus(parseSessionId(id), sendId, options),
-      queue: queueMessages,
+      // The turn a relaunch owes is the ferret's own, no message: the chat shows it when it is typed, as the turn of any other move.
+      queue: async id => (await queueMessages(id)).filter(message => owedTurnLaunch(message.id) === undefined),
       queueStamp,
       editQueued: async (id, messageId, text) =>
         await changeQueued(id, messageId, async () => await queue.edit(parseSessionId(id), messageId, text)),

@@ -88,6 +88,8 @@ export interface QueueDeliveryPorts {
   /** The session as delivery reads it before typing. Throws when its pane cannot be read. */
   view(id: SessionId): Promise<DeliveryView>;
   readonly transport: QueueTransport;
+  /** Whether this message is the turn of a relaunch that is over (`owedTurnId`): its ferret stopped or was launched again, so it is taken back. */
+  turnOver?(id: SessionId, messageId: string): Promise<boolean>;
   /** Every session this daemon holds, for the look a restart owes the messages it left open. */
   sessions(): readonly SessionId[];
   /** Waiting is a capability, not a decision: the composition root owns how this process sleeps. */
@@ -220,6 +222,9 @@ export class QueueDeliverer {
 
   private async lookLocked(id: SessionId): Promise<void> {
     await this.settle(id);
+    for (const message of await this.messages(id))
+      if (message.state === 'queued' && (await this.ports.turnOver?.(id, message.id)) === true)
+        await this.move(id, message.id, 'cancelled');
     let more = true;
     for (let handed = 0; more && handed < this.settings.perLook; handed += 1)
       more = await this.handOverNext(id, await this.messages(id));

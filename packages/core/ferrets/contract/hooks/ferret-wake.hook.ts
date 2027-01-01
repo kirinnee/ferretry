@@ -41,6 +41,11 @@ export interface PendingFacts {
 export interface WakeDelivery {
   /** Hand the wake to whoever delivers messages; `key` is the park's (`wakeSendId`), so a repeat is the same message. */
   wake(ferret: FerretId, request: { readonly key: string; readonly text: string }): Promise<WakeReceipt>;
+  /**
+   * Keeps the turn a relaunch could not type (`owedTurnId`) and types it when the ferret is ready. Called from inside the ferret's own act
+   * queue, which the typing needs too: it answers once the turn is on disk and never waits for its delivery. False: nobody took it.
+   */
+  owe?(ferret: FerretId, turn: { readonly key: string; readonly text: string }): Promise<boolean>;
   /** What is queued for the ferret and when the last messages were typed into it ({@link PendingFacts}); only `none` lets the judge ask. */
   pendingFor(ferret: FerretId): Promise<PendingFacts>;
 }

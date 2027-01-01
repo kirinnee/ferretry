@@ -12,6 +12,7 @@ import {
   AGENT_ORIGIN,
   type FerretsApi,
   type FerretTurnAuthor,
+  owedTurnLaunch,
   type QueueOutcome,
 } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
@@ -962,6 +963,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
    */
   const channelled = (ferret: SessionId, target: SendTarget, request: TypedSend): boolean =>
     request.warden !== true &&
+    // The ferret's own next turn is typed, as any relaunch types it: it is nobody's message.
+    owedTurnLaunch(request.sendId) === undefined &&
     // Never a turn that holds the owner's own words (a mixed burst): they are not another ferret's to carry.
     request.parts?.some(part => part.senderReference === '') !== true &&
     request.now !== true &&
@@ -1064,6 +1067,14 @@ export function buildSendHalf(deps: SendHalfDeps) {
       ),
     );
   };
+  const TURN_OVER = 'the ferret was stopped or launched again before this turn was typed, so nothing was typed';
+  /** Whether this is the turn a relaunch owed and that launch is over: the ferret stopped, or was launched again. */
+  const turnOver = async (ferret: SessionId, sendId: string): Promise<boolean> => {
+    const launch = owedTurnLaunch(sendId);
+    if (launch === undefined) return false;
+    const now = await ferrets.get(ferret);
+    return now === undefined || now.state === 'stopped' || (now.launchCount ?? 0) !== launch;
+  };
   const typeLocked = async (ferret: SessionId, request: TypedSend, resume?: MailboxResume): Promise<SendResult> => {
     const first = await readTarget(ferret);
     // Also for a stopped ferret: it types nothing, and a note from before the stop must find the newer one beside it.
@@ -1089,6 +1100,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // The order is always lane, then queue (the revive above takes only the queue, inside its resume), so it cannot deadlock.
     // Ferrets offering no queue (a unit fixture) leaves the lane as the only guard, as before.
     const typed = async (): Promise<SendResult> => {
+      // Asked here, where no stop and no relaunch can come in between: the turn of an earlier launch is never typed into this one.
+      if (await turnOver(ferret, request.sendId)) {
+        if (resume !== undefined) await ledger.withdraw(ferret, request.sendId, 'nothing was typed');
+        throw new SessionSendError('refused', TURN_OVER);
+      }
       const rights = await rightsOf(request, ferret);
       const notCut = request.now === true && !rights.stop ? NOT_CUT_WORDS : undefined;
       const sent = await typeOnPane(
@@ -1134,7 +1150,12 @@ export function buildSendHalf(deps: SendHalfDeps) {
       return await passiveSend(ledger, bound, ferret, request.sendId, payloadOf(request.message), kernel.clock.now());
     const words = resume?.words ?? (await typedText(ferret, request));
     // Pending passive notices follow the sender's own words as one daemon-authored block; the row keeps its words apart.
-    const carry = resume?.carry ?? passiveBlock(await ledger.list(ferret), words.text);
+    // Not under a turn a relaunch owes: its line is read back as a pointer to the turn's document, and with more under it it is none.
+    const carry =
+      resume?.carry ??
+      (owedTurnLaunch(request.sendId) === undefined
+        ? passiveBlock(await ledger.list(ferret), words.text)
+        : { block: '', notices: [] });
     const { fromName } = words;
     // SEND-NOW: the turn is stopped FIRST and BEFORE the record exists: a stop that is refused (a hold, a gone pane, a
     // runner that cannot stop) types nothing and keeps nothing, so the id starts over. The pane is READ before any key.
@@ -1497,6 +1518,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
   const deliverer = new QueueDeliverer(
     {
       store: deps.queueStore,
+      turnOver,
       // The queue's own lock, never the ferret's send lane: the hand-over takes that one.
       serial: new KeyedSerialExecutor(),
       clock,
@@ -1638,6 +1660,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
     mayGo,
     deliverAttachments,
     submit: oneSendAtATime(timing.registered(submit)),
+    /** Keeps the turn a relaunch owes. The look that types it is NOT awaited: the caller holds the act queue the typing waits for. */
+    owe: async (ferret: SessionId, sendId: string, text: string): Promise<void> => {
+      await queue.enqueue(ferret, { id: sendId, sender: 'daemon', by: { kind: 'ferretry', feature: 'Monitor' }, text });
+      void deliverer.enqueued(ferret).catch(() => undefined);
+    },
     resumeMailbox: async (ferret: SessionId, sendId: string): Promise<SendResult | undefined> => {
       try {
         return await timing.onLane(
