@@ -148,7 +148,12 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     });
     if (!settled.ok) return startFailure(settled.error);
     const project = await projectNameOf(asked.folder);
-    const held: StartRequest = { ...settled.value.request, prompt: signedBrief(asked.prompt ?? '', asker) };
+    // Answered once it is recorded, as the app's own starts are: the one who pressed does not wait for a program to come up.
+    const held: StartRequest = {
+      ...settled.value.request,
+      prompt: signedBrief(asked.prompt ?? '', asker),
+      detach: true,
+    };
     call.wouldPass?.({
       act: TOP_LEVEL_ACT,
       capability: FLEET_START,
@@ -188,7 +193,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             refused: gated.error.code === 'digest-mismatch' ? 'press it again' : gated.error.reason,
           });
         return jsonResponse({
-          told: `It runs as :${nameOf(gated.value.ferret)}, at the top level. It is not your helper: write to it with send, as to any other ferret.`,
+          told: `It is :${nameOf(gated.value.ferret)}, at the top level. It is not your helper: write to it with send, as to any other ferret.`,
         });
       },
     });

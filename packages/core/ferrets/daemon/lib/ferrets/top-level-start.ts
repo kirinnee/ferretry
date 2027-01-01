@@ -99,7 +99,11 @@ function startText({ asked, settled, asker, lead, project, secure }: TopLevelFac
     ['Model', settled.model === undefined ? 'the one this login starts with' : settled.model],
     ['Effort', settled.effort],
     ['Kind', 'interactive: it stays, and you talk with it'],
-    ['Rights', RIGHTS[String(settled.asksFirst)]],
+    [
+      'Rights',
+      RIGHTS[String(settled.asksFirst)] ??
+        'not known: its agent program does not say whether it asks before a risky step',
+    ],
     ['Browser', secure ? 'secure: no saved logins' : undefined],
   ];
   const facts = rows.flatMap(([name, value]) =>

@@ -224,3 +224,103 @@ test('a yes that is answered with a no of the same kind is no yes: both are told
   expect(await w.press('A1', ALLOW)).toEqual({ refused: 'Not done: That pull request is not open.' });
   expect(w.told[0]?.text).toContain('did not go through: That pull request is not open.');
 });
+
+/** A door with a card of its own (a top-level start): a 403 that carries a yes, and words that the door wrote. */
+const START_KEY = 'POST /v1/ferrets';
+const CARD = {
+  title: 'Wren asks to start a top-level ferret',
+  why: 'Start runs exactly this, once.',
+  parts: [{ name: 'What starts', body: 'Folder: /work' }],
+  yes: 'Start',
+  no: 'Not now',
+  kind: 'top-level-start',
+  leadHears: 'Your helper :wren asked the owner.',
+} as const;
+const START = { effect: 'choose', choice: 'Start' } as const;
+const asksStart = async (w: ReturnType<typeof world>, brief: string, told = 'It is :otis.') => {
+  const request = call('POST', '/v1/ferrets', { topLevel: true, prompt: brief });
+  const answer = await w.way.offer(
+    {
+      request,
+      key: START_KEY,
+      owner: 'Ferrets',
+      yes: wouldPass(() => jsonResponse({ told }), { act: 'to start a top-level ferret', card: CARD }),
+    },
+    FERRET,
+    jsonResponse({ error: 'only with the owner', code: 'top_level_asks_owner' }, 403),
+  );
+  const { bypass } = JSON.parse(answer.body) as { bypass: string };
+  await w.way.ask({ code: bypass, why: 'It is work of its own.' }, FERRET, OWN);
+  return bypass;
+};
+
+test('a door’s own card stands whole: its words, its parts, the reason, the call, and its buttons', async () => {
+  const w = world();
+  expect(await asksStart(w, 'a')).toMatch(/^[a-z0-9]{6}$/u);
+  expect(w.raised[0]).toMatchObject({ title: CARD.title, why: CARD.why });
+  expect(w.raised[0]?.tabs?.map(tab => tab.name)).toEqual(['What starts', 'Its reason', 'All it sent']);
+  expect(w.raised[0]?.options.map(each => each.label)).toEqual(['Start', 'Not now']);
+  expect(await w.press('A1', START)).toBe('applied');
+  expect(w.ran).toHaveLength(1);
+  expect(w.told.map(each => each.text)).toEqual([
+    '[ferretry] The owner allowed “start a top-level ferret”. It is :otis.',
+  ]);
+});
+
+test('two presses of Start at once run it once', async () => {
+  const w = world();
+  await asksStart(w, 'a');
+  await Promise.all([w.press('A1', START), w.press('A1', START)]);
+  expect(w.ran).toHaveLength(1);
+});
+
+test('Not now runs nothing, and the words beside it arrive', async () => {
+  const w = world();
+  await asksStart(w, 'a');
+  expect(await w.press('A1', { effect: 'choose', choice: 'Not now', text: 'tomorrow' })).toBe('applied');
+  expect(w.ran).toEqual([]);
+  expect(w.told[0]?.text).toBe('[ferretry] The owner said no to “start a top-level ferret”. Their words: “tomorrow”');
+});
+
+test('another brief takes the place of the one that waits: one question of a kind, and the old one starts nothing', async () => {
+  const w = world();
+  await asksStart(w, 'a');
+  await asksStart(w, 'b');
+  expect(w.shelf.rows.map(row => [row.id, row.open])).toEqual([
+    ['A1', false],
+    ['A2', true],
+  ]);
+  expect(await w.press('A1', START)).toMatchObject({ refused: expect.stringContaining('asks anew') });
+  expect(w.ran).toEqual([]);
+});
+
+test('a ferret that has ended takes such a question with it; the call of another door waits on', async () => {
+  const w = world();
+  await asksStart(w, 'a');
+  const { bypass } = await w.refused(call('POST', '/v1/projects/alpha/archive'));
+  await w.way.ask({ code: bypass, why: 'x' }, FERRET, OWN);
+  w.state.standing = 'ended';
+  await w.tick(LOOK_MS);
+  expect(w.shelf.rows.map(row => row.open)).toEqual([false, true]);
+});
+
+test('the lead of a helper is told once; a ferret with none tells nobody', async () => {
+  const w = world({ lead: 'f-0' as typeof FERRET });
+  await asksStart(w, 'a');
+  expect(w.told).toMatchObject([{ ferret: 'f-0', text: `[ferretry] ${CARD.leadHears}` }]);
+  const alone = world();
+  await asksStart(alone, 'a');
+  expect(alone.told).toEqual([]);
+});
+
+test('after a restart the question goes, Start on it starts nothing, and the ferret is told to run the same command again now', async () => {
+  const first = world();
+  await asksStart(first, 'a');
+  first.stop();
+  const again = world({ shelf: first.shelf });
+  expect(await again.press('A1', START)).toMatchObject({ refused: expect.stringContaining('asks anew') });
+  await again.tick(LOOK_MS);
+  expect(again.ran).toEqual([]);
+  expect(again.shelf.rows[0]?.open).toBe(false);
+  expect(again.told[0]?.text).toContain('run the same command again now');
+});
