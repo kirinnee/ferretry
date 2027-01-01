@@ -1,4 +1,14 @@
-import { Badge, Button, cn, localQr, PanelSlot, SettingGroup, SettingRow, viewerTime } from '@ferretry/app';
+import {
+  Badge,
+  Button,
+  cn,
+  localQr,
+  PanelSlot,
+  SettingGroup,
+  SettingRow,
+  useSlotHasUsablePanels,
+  viewerTime,
+} from '@ferretry/app';
 import { browserClipboardWriter, CopyButton, Dialog } from '@ferretry/app/ui';
 import {
   invitationRedeemableByAnotherDevice,
@@ -15,6 +25,7 @@ import {
   type Machine,
   MACHINE_ROW_SLOT,
 } from '../contract/index.ts';
+import { KeepConnected } from './keep-connected.tsx';
 import { usePairingScreenMarker } from './pairing-screen-marker.ts';
 
 /** The render-only Machines panel: it takes the list and reports intent. It fetches nothing and keeps no code of its own. */
@@ -180,6 +191,7 @@ interface AddMachineDialogProps {
  */
 function AddMachineDialog({ daemon, invite, nowMs, onDone }: AddMachineDialogProps) {
   const [yesFrom, setYesFrom] = useState<string | undefined>(undefined);
+  const asked = useSlotHasUsablePanels(daemon ?? '', ADD_MACHINE_SLOT);
   // Each new code begins with its plain line.
   const pairing = invite?.pairingId;
   // biome-ignore lint/correctness/useExhaustiveDependencies: another code is the whole reason to begin anew
@@ -223,11 +235,7 @@ function AddMachineDialog({ daemon, invite, nowMs, onDone }: AddMachineDialogPro
             touch
           />
         </div>
-        <p className="m-0 text-meta text-faint">
-          Then keep it connected with{' '}
-          <code>fyw install --offer {yesFrom === undefined ? 'browser' : 'browser,terminal'}</code> (name what it can
-          run).
-        </p>
+        <KeepConnected commands={yesFrom !== undefined ? 'yes' : asked ? 'asked' : 'not-here'} />
         {daemon === undefined ? null : (
           <PanelSlot
             daemon={daemon}

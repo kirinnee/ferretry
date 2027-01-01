@@ -183,22 +183,74 @@ const lookForWorker = async (tab: Page): Promise<{ installing: boolean; waiting:
     return { installing: registration.installing !== null, waiting: registration.waiting !== null };
   });
 
+const ROUNDS = 3;
+
+/** When the worker last wrote down an answer of the site, in ms since the epoch: the end of that check. `null` after `makeCheckDue`. */
+const checkOverAt = async (tab: Page): Promise<number | null> =>
+  await tab.evaluate(
+    () =>
+      new Promise<number | null>((done, fail) => {
+        const open = indexedDB.open('fy-app', 1);
+        open.onerror = () => fail(open.error);
+        open.onsuccess = () => {
+          const read = open.result.transaction('state', 'readonly').objectStore('state').get('keeper');
+          read.onerror = () => fail(read.error);
+          read.onsuccess = () => done((read.result as { checkedAt: number | null }).checkedAt);
+        };
+      }),
+  );
+
+/**
+ * A fresh site, a newer release on it, ONE reload. `null` = the reload showed the new release. Otherwise how long the load's check took,
+ * counted from before the reload: the old release may be shown only when that is longer than the deadline, or the row is red here.
+ */
+const reloadOnce = async (): Promise<number | null> => {
+  const site = openSite();
+  await site.publish('release-1', 1);
+  const { context, tab } = await install(site);
+  try {
+    expect(await shown(tab)).toBe('release-1');
+    await makeCheckDue(tab);
+    await site.publish('release-2', 2);
+    const reloadedAt = Date.now();
+    await tab.reload();
+    const release = await shown(tab);
+    if (release === 'release-2') return null;
+    expect(release).toBe('release-1');
+    // This load's own check is known by its time: the word 'updated' may be left from the first install.
+    let overAt: number | null = null;
+    await waitFor(
+      async () => {
+        overAt = await checkOverAt(tab);
+        return overAt !== null && overAt >= reloadedAt;
+      },
+      'the check behind the load to land',
+      { within: 30_000 },
+    );
+    expect(await outcome(tab)).toMatchObject({ status: 'updated' });
+    const took = Number(overAt) - reloadedAt;
+    expect(took, 'the old release was shown although its check was over in time').toBeGreaterThan(
+      RELEASE_CHECK_DEADLINE_MS,
+    );
+    return took;
+  } finally {
+    await context.close();
+    await site.stop();
+  }
+};
+
 describe('a reload after a newer signed release was published', () => {
   test.concurrent('one reload shows the new release, not two', async () => {
-    const site = openSite();
-    await site.publish('release-1', 1);
-    const { context, tab } = await install(site);
-    try {
-      expect(await shown(tab)).toBe('release-1');
-      await makeCheckDue(tab);
-      await site.publish('release-2', 2);
-      await tab.reload();
-      expect(await shown(tab)).toBe('release-2');
-    } finally {
-      await context.close();
-      await site.stop();
+    // A load waits for its check no longer than the deadline, and on a full computer a check may take longer than that. Such a round
+    // says nothing about one reload: it begins again with a fresh site. Only a round that showed the new release ends the row green.
+    const late: number[] = [];
+    while (late.length < ROUNDS) {
+      const took = await reloadOnce();
+      if (took === null) return;
+      late.push(took);
     }
-  }, 60_000);
+    throw new Error(`no check of ${ROUNDS} was over within ${RELEASE_CHECK_DEADLINE_MS} ms: ${late.join(', ')} ms`);
+  }, 180_000);
 
   test.concurrent('the site being down starts the installed release', async () => {
     const site = openSite();

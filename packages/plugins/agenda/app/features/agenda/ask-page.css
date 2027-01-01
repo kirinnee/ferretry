@@ -337,7 +337,7 @@
 .fy-ask-page__answers[data-listed] {
   flex-direction: column;
 }
-/* The way back to the note over a spec: one line, never more. While the note is in sight it keeps its room, so no button moves. */
+/* One line over the buttons, never more: the text a yes is for could not be read. */
 .fy-ask-need__below.fy-ask-note-line {
   overflow: hidden;
   flex: none;
@@ -345,13 +345,6 @@
   min-height: var(--control-h);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.fy-ask-note-line[data-note-line='in-sight'] {
-  visibility: hidden;
-}
-/* Clear of the head above and of the answers below when the line leads here. */
-.fy-ask-note-card {
-  scroll-margin-block-end: 9rem;
 }
 /* An answer is the ferret's own words, often a whole sentence: the button wraps and grows with it. */
 .kt-btn.fy-ask-choice {
@@ -580,36 +573,12 @@
     padding: 0;
   }
 }
-/* What is asked, in one short line at the buttons, while another tab than the first stands open. */
-.fy-dock-asked {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--gap-sm);
-  padding: var(--gap-sm) var(--ask-dock-gutter) 0;
-  color: var(--fg);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-}
-/* No message box: the line stands alone at the foot, on the edges of the item's words and clear of the screen's own. */
+/* No message box: what stands at the foot keeps the edges of the item's words. */
 .fy-ask-foot {
   --ask-dock-gutter: var(--ask-inset);
 }
-.fy-ask-foot > .fy-dock-asked {
-  padding-block-end: max(var(--gap-md), env(safe-area-inset-bottom, 0px));
-}
-.fy-dock-asked > .fy-ask-need__below {
-  align-self: center;
-  flex: none;
-}
-.fy-ask-need__below:is([data-dock-asked-way], [data-item-to-list]) {
+.fy-ask-need__below[data-item-to-list] {
   min-height: var(--control-h);
-}
-.fy-dock-asked > :first-child {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 /* The words went and the item stays: what became of them, and the one way on, cut at the end of the line. */
 .fy-dock-stays {
@@ -640,7 +609,7 @@
   max-height: 40vh;
   padding: var(--gap-xs) var(--ask-dock-gutter);
 }
-/* The way to the note, on the edges of the answers under them. */
+/* A line over the answers, on their edges. */
 :is(.fy-ask-reply, .fy-ask-foot) > :is(.fy-plan-newer, .fy-ask-note-line) {
   margin-inline: var(--ask-dock-gutter);
 }
