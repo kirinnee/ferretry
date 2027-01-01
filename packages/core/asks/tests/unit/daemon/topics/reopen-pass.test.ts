@@ -137,7 +137,7 @@ const join = async (by: string, mine: string, into: string, tells = false) => {
   });
 };
 /** Two open questions an older build's lead tied to each other (no ferret ties those of two any more): the owner's own tie writes the same, but for who. */
-const tied = async (by: string, mine: AskId, theirs: AskId) => {
+const tieThem = async (by: string, mine: AskId, theirs: AskId) => {
   await topics.joinItems('host', theirs, { from: [mine], why: 'the same question' });
   await write(
     "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', ?) WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
@@ -246,7 +246,7 @@ describe("a question that stood with another ferret's opens again at its own fer
     const theirs = await item('theo');
     const mine = await item('mara');
     tick += 1;
-    await tied('boss', mine, theirs);
+    await tieThem('boss', mine, theirs);
     expect(await stateOf(mine)).toBe('open');
     expect(await pass()).toBe(0);
     expect(await pass()).toBe(0);
@@ -278,7 +278,7 @@ describe("a question that stood with another ferret's opens again at its own fer
     const theirs = await item('theo');
     const mine = await item('mara');
     tick += 1;
-    await tied('boss', mine, theirs);
+    await tieThem('boss', mine, theirs);
     await write(
       "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
       num(mine),
@@ -581,7 +581,7 @@ describe('the opened question is in sight', () => {
     const mine = await item('mara');
     await putOn(mine, was);
     tick += 1;
-    await tied('boss', mine, theirs);
+    await tieThem('boss', mine, theirs);
     await write(
       "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
       num(mine),
@@ -709,7 +709,7 @@ describe('what cannot be read is waited for also by items only tied', () => {
     const theirs = await item('theo');
     const mine = await item('mara');
     tick += 1;
-    await tied('boss', mine, theirs);
+    await tieThem('boss', mine, theirs);
     await write(
       "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
       num(mine),
@@ -942,7 +942,7 @@ describe('many at once, and rest', () => {
     for (let each = 0; each < 3; each += 1) {
       const [theirs, mine] = [await item('theo'), await item('mara')];
       tick += 1;
-      await tied('boss', mine, theirs);
+      await tieThem('boss', mine, theirs);
       await write(
         "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
         num(mine),
@@ -969,7 +969,7 @@ describe('many at once, and rest', () => {
     for (let each = 0; each < 2; each += 1) {
       const [theirs, mine] = [await item('theo'), await item('mara')];
       tick += 1;
-      await tied('boss', mine, theirs);
+      await tieThem('boss', mine, theirs);
       await write(
         "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
         num(mine),

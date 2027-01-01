@@ -159,7 +159,7 @@ describe('one yes never stands for two questions', () => {
     const section = (body: string) => ({
       ...bare,
       type: 'long-form',
-      sections: [{ id: 'one', title: 'One', body, field: { id: 'f', type: 'text', label: 'How many?' } }],
+      sections: [{ id: 'one', title: 'One', body, field: { type: 'text', label: 'How many?' } }],
     });
     for (const shape of [step, field, section]) {
       const who = asker();

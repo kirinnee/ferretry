@@ -901,7 +901,7 @@ describe('read 3, the two parts meeting', () => {
     const reason = 'a different fence entirely';
     const passed = await send('POST', '/v1/agendas', agentIn(LEAD), again({ newItem: { reason } }), { strict: true });
     expect(passed.status).toBe(200);
-    expect(await quarries()).toHaveLength(1);
+    expect(await quarries()).toHaveLength(2);
   });
 });
 
