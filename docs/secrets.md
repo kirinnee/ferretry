@@ -3738,12 +3738,52 @@ name or token in it (such text is never written down), other capital letters or 
 and `.gitops` are not), and, when the person's own settings put a token into the address, every name that begins with a linked one.
 Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a linked project: it says so and does nothing.
 
-- A ferret that runs already keeps what it was given. Restart it to get the account.
+- **A ferret that runs gets the account at once, without a restart.** Every ferret has ONE settings file of its own
+  (`ferret-<id>.gitconfig` in the plugin's private folder, `0700`, the file `0600`), and its start hands Git one line,
+  `include.path`, at the end of `GIT_CONFIG_PARAMETERS`. A ferret of Claude is given the same words a second time, as `GIT_CONFIG_COUNT` with its
+  numbered pairs, for Claude's sandbox puts its own `GIT_CONFIG_PARAMETERS` in the place of ours. No other harness is: a shell that takes every variable with
+  `KEY` in its name away (dsh's always, Codex's when its person asked for it) leaves the count without its names, and Git then stops at every command. Ferrets
+  puts our words behind a login's or a shell's own settings, so all of theirs stay. Git reads the file at every command. Ferretry writes it at a start and again
+  whenever a project, a link, an account or a key (a GPG key too) changes, once after the daemon started, and once when a ferret's start is
+  through. What could not be told then is asked again after 1, 2, 5, 15 and 60 minutes, and every hour from then on, for
+  that ferret alone and by a count of its own: one that stays open for hours holds no new one back. A new ferret in a work tree outside its project's folder that starts while Git gives no answer has the person's own Git
+  until that second look, about a minute: before there were files it kept it for life. It is written whole or not at all, a link in its
+  place is refused, and it holds names, addresses and paths: no key and no token.
 
-- **What the pane gets** (a `pane-env` launch part, `core/ferrets`' seam; plain names and paths, never a value read
-  from anywhere): `SSH_AUTH_SOCK`, and `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` for `user.name`,
+  | The folder now               | A ferret that has a file                                                             | One without a file            |
+  | ---------------------------- | ------------------------------------------------------------------------------------ | ----------------------------- |
+  | an account                   | that account                                                                         | that account, from now on     |
+  | no account                   | no identity if it ever had an account, else the person's own Git                     | nothing: the person's own Git |
+  | claimed twice, or not listed | no identity                                                                          | nothing                       |
+  | above linked repositories    | the closed pushes (above), by an include in this file; the last account's name stays | nothing                       |
+  | cannot be asked right now    | stays as it is (Git gave no answer about the folder, or a key is late)               | nothing                       |
+
+  **No identity:** ssh is the managed helper, which refuses in a sentence; nothing is signed, and `git commit -S` is refused too (it would take
+  the person's key); the commits keep the last account's name and address. The first line of the file says that the
+  ferret once had an account, and it stays through every later state, after Restart CLI too, so a ferret whose account was taken away never
+  goes on as the person. A ferret that only ever had the closed pushes has no such line: when the links go, it has the person's own Git back
+  at once. Where its file cannot be used at that start, it gets no
+  identity by its environment instead. (If the private folder itself is refused and the file cannot even be looked for, nobody can tell that there
+  was one: the start is then that of a folder without an account, and the log says so.)
+  A ferret that runs is told ONCE, when its file goes over to no identity (the second line of the file says so, and a file that is only written
+  anew says nothing). One at work gets a notice of Ferretry (Git accounts) at the end of its turn. One at rest gets the sentence under its next
+  message, whoever sends it: no turn is started for it. When Git works there again, one sentence says so in the same way, never as a turn, and takes
+  the place of the first where that still waits. Nothing is said when an account comes to a ferret that had none, or changes.
+  **The file gone:** a start with an account, with no identity or above linked repositories forbids Git ssh and https first and the file allows them
+  again, so without it nothing is pushed. Where the file names an account the same words take the name away first: without the file Git makes no commit
+  either, never one of the person.
+  Nothing removes the small files: one stays after its ferret is gone, and holds no secret.
+  The words in `GIT_CONFIG_PARAMETERS` have key and value in one pair of quotes, the spelling that a Git before 2.31 reads too.
+  Names and nicknames are words of strangers, and the same file can name a program: every value goes through one writer that quotes it by Git's rules.
+  **What it cannot do:** a ferret whose login sets `GIT_SSH_COMMAND` itself and that started without an account keeps that ssh until its
+  next start. A ferret started before this version has no such line: it needs one restart. A ferret that started without an account has no forbidding
+  words, so its file removed by hand means the person's own Git. A ferret with full access can write the file, as it can the person's own Git settings.
+
+- **What the account is, for Git** (in the ferret's settings file; only where that file cannot be written, in the pane's environment,
+  the same way as the line, and then fixed for the ferret's life). The pane itself gets `SSH_AUTH_SOCK`,
+  the line and `GIT_SSH_COMMAND` (a `pane-env` launch part, `core/ferrets`' seam; plain names and paths, never a value read from anywhere). The settings: `user.name`,
   `user.email` (`<id>+<login>@users.noreply.github.com`, an address GitHub counts as verified), and, for what is
-  registered: `gpg.format=ssh`, `user.signingkey=<public key file>`, `commit.gpgsign`, `tag.gpgsign`, and
+  registered: `gpg.format=ssh`, `user.signingkey=<public key file>`, `gpg.ssh.program=<a small program that names the signing-only socket itself>`, `commit.gpgsign`, `tag.gpgsign`, and
   `core.sshCommand=<managed git-ssh helper>`, `GIT_SSH_COMMAND` with the same helper, and `ssh.variant=ssh`,
   with `url.git@github.com:.insteadOf=https://github.com/`. Recorded nickname hosts are rewritten too. The helper
   calls `fy git-ssh -- <args>`, which asks `POST /v1/git-accounts/ssh/check` on the ferret's own credential.
@@ -3769,16 +3809,15 @@ Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a 
 **GAP — a process of that ferret can push and sign as the account while it runs.** That is "use". Every ferret that
 shares the project is given the same account's socket, and the key opens every repository the account can reach.
 
-**GAP — unlinking a project does not cut a running ferret.** The agent socket is at a stable path on purpose (a ferret
-that outlives a daemon restart must keep its `SSH_AUTH_SOCK`), so removing a project's link to the account does not stop
-a ferret that already holds the socket: it can push and sign until it ends or the agent stops. Linking the account
-again hands the same socket to older ferrets too. The socket is not rotated. What DOES cut it: removing the account's
-**last** key registration (the agent is stopped and the private key forgotten) or removing the account itself.
+**Unlinking a project cuts a running ferret.** Its settings file says "no identity" (above), the project's key is retired and its agent ends, and the
+signing-only socket in front of it then refuses. The socket is at a stable path on purpose (a ferret that outlives a daemon restart must keep its
+`SSH_AUTH_SOCK`), so linking the same account again opens it for older ferrets too.
 
 **A key that cannot be started is said in the pane, and the pane is given no identity.** When the account has a key
 Ferretry made (a push key or a signing-only one) but its agent cannot be served for a launch (the agent fails to start,
 or the recorded key's sealed entry is gone), the ferret still starts, with one instruction sentence that its Git account
-key is unavailable; no error text is put in it. The pane's environment is then given the no-identity ssh command (no
+key is unavailable; no error text is put in it. Its settings file says "no identity" (above) with the account's own name, and ssh is the
+managed helper, so a push works as soon as the key does. Only where that file cannot be written, the pane's environment is given the no-identity ssh command (no
 agent, no default key file, no password) as `GIT_SSH_COMMAND` AND as `core.sshCommand`, and `https://github.com/` is
 rewritten to ssh so a host credential helper is not used; signing is switched off: every Git setting that makes Git
 sign by default (`commit.gpgsign`, `tag.gpgsign`, `tag.forceSignAnnotated` and `push.gpgSign`, the four git-config(1)

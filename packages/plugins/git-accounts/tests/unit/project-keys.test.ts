@@ -7,7 +7,7 @@ import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
-import type { LaunchPart } from '@ferretry/core-ferrets/contract';
+import type { FerretChangedPayload, LaunchPart } from '@ferretry/core-ferrets/contract';
 import type { SealedDocumentDef, SealedDocumentHandle } from '@ferretry/core-vault/contract';
 import { FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
 import type { ChildHandle, SpawnOptions, SpawnResult, StatePort } from '@ferretry/kernel/contract';
@@ -22,6 +22,7 @@ import {
   projectKeyName,
 } from '../../contract/index.ts';
 import { ProjectAccountsChanged, ProjectChanged, ProjectRemoved } from '@ferretry/plugin-projects/contract';
+import { GIT_IS_BACK, NO_ACCOUNT_NOW } from '../../daemon/features/launch/renewal.ts';
 import { gitAccountsDaemon } from '../../daemon/index.ts';
 import type { AgentProcessTable } from '../../daemon/features/ssh-keys/sweep.ts';
 import { titleFor } from '../../daemon/features/project-keys/service.ts';
@@ -49,6 +50,8 @@ afterAll(() => {
 
 const baseName = (program: string) => program.slice(program.lastIndexOf('/') + 1);
 const CLIENT = 'Ov23FAKECLIENTID';
+/** What a folder without an account is given: the one line to its settings file, both ways Git reads. */
+const ONE_LINE = ['GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'];
 const A = 'github-4242';
 const B = 'github-77';
 const P1 = '3f2b8c1e-aaaa-4bbb-8ccc-123456789abc';
@@ -166,6 +169,12 @@ interface BootOptions {
   readonly watch?: boolean;
   /** A test's own process table for the boot sweep. */
   readonly table?: AgentProcessTable;
+  /** The ferrets that run, each with its folder. */
+  readonly running?: Readonly<Record<string, string>>;
+  /** Those of them that work now; the others are at rest. */
+  readonly working?: readonly string[];
+  /** What Conversation is asked to tell a ferret, and how it answers. */
+  readonly tell?: (ferret: string, caller: unknown, request: unknown) => Promise<{ readonly ok: boolean }>;
 }
 
 async function boot(
@@ -179,7 +188,8 @@ async function boot(
   const runFolder = tmpRunFolder();
   folders.push(runFolder);
   const projects = { list: [...initial] as Project[], down: false };
-  const held: { source?: Source } = {};
+  /** What the daemon gives a launch, and what it does when Ferrets says that a ferret changed. */
+  const held: { source?: Source; changed?: (payload: FerretChangedPayload) => void } = {};
   /** The boot the host started for the latest build (it does not wait for it): a test that needs a quiet daemon waits for this. */
   let latestBoot: Promise<void> = Promise.resolve();
   const impl = gitAccountsDaemon({
@@ -207,9 +217,13 @@ async function boot(
     ...impl,
     build: (ctx: never) => {
       const half = (impl.build as (ctx: never) => unknown)(ctx) as {
-        hooks: { 'launch.parts': () => readonly { item: Source }[] };
+        hooks: {
+          'launch.parts': () => readonly { item: Source }[];
+          'ferret.changed': (payload: FerretChangedPayload) => void;
+        };
       };
       held.source = half.hooks['launch.parts']()[0]?.item;
+      held.changed = half.hooks['ferret.changed'];
       return half;
     },
   } as unknown as ReturnType<typeof gitAccountsDaemon>;
@@ -219,6 +233,19 @@ async function boot(
     fakes: { sealed, gate },
     uses: {
       sshAgents: lent,
+      ...(options.tell === undefined ? {} : { conversation: { send: options.tell } }),
+      ...(options.running === undefined
+        ? {}
+        : {
+            ferrets: {
+              list: async () =>
+                Object.keys(options.running ?? {}).map(id => ({
+                  id,
+                  state: options.working?.includes(id) === true ? 'working' : 'idle',
+                })),
+              workFolder: async (id: string) => ({ folder: options.running?.[id] }),
+            },
+          }),
       projects: {
         list: async () => {
           if (projects.down) throw new Error('projects is not answering');
@@ -227,7 +254,7 @@ async function boot(
       },
     },
     fetch: github.keyFetch,
-    ...ghHost('/usr/bin', ['/usr/bin/ssh-agent', '/usr/bin/ssh-add', '/usr/bin/fy']),
+    ...ghHost('/usr/bin', ['/usr/bin/ssh-agent', '/usr/bin/ssh-add', '/usr/bin/fy', '/usr/bin/git']),
     spawn: (program, args, options) => rec.fakeRun(baseName(program), args, options),
     start: (program, args) => rec.fakeStart(baseName(program), args),
     config: { 'git-accounts.yaml': { providers: { github: { clientId: CLIENT } } } },
@@ -511,7 +538,8 @@ describe('a project that goes', () => {
 });
 
 describe('a launch gets the project’s key', () => {
-  const spec = (folder: string) => ({ folder }) as object;
+  // Each folder has a ferret of its own: what one was given stays with it.
+  const spec = (folder: string) => ({ ferret: folder.replaceAll('/', '-'), folder, harness: 'claude-code' }) as object;
   const envOf = (parts: readonly LaunchPart[]) =>
     (parts.find(part => part.kind === 'pane-env') as { env: Record<string, string> } | undefined)?.env;
 
@@ -536,8 +564,131 @@ describe('a launch gets the project’s key', () => {
       // git's ssh is Ferretry's checked helper; the daemon answers it with this project's agent (push-check.test.ts).
       expect(env?.['GIT_SSH_COMMAND']).toBe(`${world.runFolder.path}/shims/git-ssh`);
     }
-    expect(await world.held.source?.parts(spec('/elsewhere'))).toEqual([]);
-    expect(await world.held.source?.parts(spec('/work-worktrees/other-99999999/x'))).toEqual([]);
+    for (const folder of ['/elsewhere', '/work-worktrees/other-99999999/x']) {
+      const env = envOf((await world.held.source?.parts(spec(folder))) ?? []);
+      // The line to a file that is not there, and nothing else: Git stays the person's own.
+      expect(Object.keys(env ?? {})).toEqual(ONE_LINE);
+      expect(env?.['GIT_CONFIG_PARAMETERS']).toMatch(/^'include\.path=[^']+\.gitconfig'$/u);
+    }
+  });
+
+  test('a ferret that runs: its file comes with the account, says no identity when the link goes, and stays when Projects cannot be asked', async () => {
+    const github = new KeyGithub();
+    const told: unknown[] = [];
+    const world = await boot(github, [app()], new SpySealed(), {
+      running: { f1: '/work/app', f2: '/elsewhere' },
+      tell: async (...asked) => {
+        told.push(asked);
+        return { ok: false };
+      },
+    });
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    const file = (ferret: string) => world.host.rootText('agent-homes', `gh/ferret-${ferret}.gitconfig`);
+    const says = async (word: string) => {
+      const mine = token;
+      while (!mine.over && file('f1')?.includes(word) !== true) {
+        await world.host.settle();
+        await new Promise(resolve => setTimeout(resolve, 1));
+      }
+      return file('f1') ?? '';
+    };
+    const start = async () =>
+      (await world.held.source?.parts({ ferret: 'f1', folder: '/work/app', harness: 'claude-code' })) ?? [];
+    expect(Object.keys(envOf(await start()) ?? {})).toEqual(ONE_LINE);
+    expect(file('f1')).toBeUndefined();
+
+    (world.projects.list[0] as Project).accounts = [A];
+    world.host.emit(ProjectAccountsChanged, { id: P1 as never });
+    const linked = await says('name = "octo-fake"');
+    expect(told).toEqual([]);
+    expect(linked).toContain(`sshCommand = "${world.runFolder.path}/shims/git-ssh"`);
+    expect(linked).toContain(`program = "${world.runFolder.path}/${agentKey(P1, A)}.ssh-sign"`);
+    expect(linked).not.toMatch(/PRIVATE|\.sock/u);
+    expect(file('f2')).toBeUndefined();
+
+    world.projects.down = true;
+    world.host.emit(ProjectAccountsChanged, { id: P1 as never });
+    // Until the daemon says that it left the files alone: a look before that would be green whatever it does.
+    const left = () =>
+      world.host.logs.some(
+        log => log.message === 'git-accounts: the Git settings of the running ferrets stay as they are',
+      );
+    const mine = token;
+    while (!mine.over && !left() && file('f1') === linked) {
+      await world.host.settle();
+      await new Promise(resolve => setTimeout(resolve, 1));
+    }
+    expect(file('f1')).toBe(linked);
+    expect(left()).toBe(true);
+    world.projects.down = false;
+
+    (world.projects.list[0] as Project).accounts = [];
+    world.host.emit(ProjectAccountsChanged, { id: P1 as never });
+    const gone = await says('git-refuse-to-sign');
+    expect(gone).toContain('name = "octo-fake"');
+    expect(gone).not.toContain('.ssh-sign');
+    await world.host.settle();
+    expect(told).toEqual([
+      ['f1', { kind: 'git-accounts', delivery: 'with-next' }, { message: NO_ACCOUNT_NOW, label: 'fyi' }],
+    ]);
+    // It could not be told here: that stands in the log, and nothing else is different.
+    expect(world.host.logs.map(log => log.message)).toContain(
+      'git-accounts: a ferret could not be told about its Git account',
+    );
+    const again = await start();
+    expect(again.some(part => part.kind === 'instruction' && part.id === 'git-accounts-account-gone')).toBe(true);
+    expect(envOf(again)?.['GIT_CONFIG_PARAMETERS']).toStartWith("'protocol.ssh.allow=never' ");
+    expect(file('f1')).toBe(gone);
+
+    // Three more moments the file is looked at, each after a change nobody announced: a GPG key made, one removed, and a start that is through.
+    const silently = (accounts: string[]) => {
+      (world.projects.list[0] as Project).accounts = accounts;
+    };
+    silently([A]);
+    await world.request('POST', `/v1/git-accounts/${A}/keys`, { purpose: 'signing', format: 'gpg' });
+    expect(await says('.ssh-sign')).toContain('name = "octo-fake"');
+    silently([]);
+    await world.request('DELETE', `/v1/git-accounts/${A}/keys/signing`);
+    expect(await says('git-refuse-to-sign')).not.toContain('.ssh-sign');
+    silently([A]);
+    world.held.changed?.({ ferret: 'f1' as never, state: 'idle', previous: 'starting', change: 'state' });
+    expect(await says('.ssh-sign')).not.toContain('git-refuse-to-sign');
+  });
+
+  test('the link goes while ten ferrets are at rest and one works: the ten get it with their next message, no turn for it; the one hears it now', async () => {
+    const told: [string, unknown, { message: string }][] = [];
+    const rest = Array.from({ length: 10 }, (_, n) => `rest-${String(n)}`);
+    const world = await boot(new KeyGithub(), [app({ accounts: [A] })], new SpySealed(), {
+      running: Object.fromEntries([...rest, 'busy'].map(id => [id, '/work/app'])),
+      working: ['busy'],
+      tell: async (ferret, caller, request) => {
+        told.push([ferret, caller, request as { message: string }]);
+        return { ok: true };
+      },
+    });
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    for (const ferret of [...rest, 'busy']) await world.held.source?.parts({ ferret, folder: '/work/app' });
+    const change = async (accounts: string[], count: number) => {
+      (world.projects.list[0] as Project).accounts = accounts;
+      world.host.emit(ProjectAccountsChanged, { id: P1 as never });
+      const mine = token;
+      while (!mine.over && told.length < count) {
+        await world.host.settle();
+        await new Promise(resolve => setTimeout(resolve, 1));
+      }
+      return told.splice(0);
+    };
+    const waits = { kind: 'git-accounts', delivery: 'with-next' };
+    const gone = await change([], 11);
+    expect(gone.map(([ferret, caller]) => [ferret, caller])).toEqual([
+      ...rest.map(ferret => [ferret, waits]),
+      ['busy', { kind: 'git-accounts' }],
+    ]);
+    expect(new Set(gone.map(([, , request]) => request.message))).toEqual(new Set([NO_ACCOUNT_NOW]));
+    // That it is back is worth nobody a turn.
+    const back = await change([A], 11);
+    expect(back.map(([ferret, caller]) => [ferret, caller])).toEqual([...rest, 'busy'].map(ferret => [ferret, waits]));
+    expect(new Set(back.map(([, , request]) => request.message))).toEqual(new Set([GIT_IS_BACK]));
   });
 
   test('a daemon boot brings the signing-only .sig path back with no launch: a ferret that outlived the restart finds it answering', async () => {
@@ -613,8 +764,12 @@ describe('a launch gets the project’s key', () => {
     await world.until(each => each.problems.length === 1);
     const parts = (await world.held.source?.parts(spec('/work/app'))) ?? [];
     expect(parts.some(part => part.kind === 'instruction' && part.id === 'git-accounts-key-unavailable')).toBe(true);
-    expect(envOf(parts)?.['GIT_SSH_COMMAND']).toContain('IdentityAgent=none');
+    // The managed helper, which asks at each push: it refuses now, and lets the push through once the key is there.
+    expect(envOf(parts)?.['GIT_SSH_COMMAND']).toBe(`${world.runFolder.path}/shims/git-ssh`);
     expect(envOf(parts)?.['SSH_AUTH_SOCK']).toBeUndefined();
+    const file = world.host.rootText('agent-homes', 'gh/ferret--work-app.gitconfig');
+    expect(file).toContain('name = "octo-fake"');
+    expect(file).toContain('git-refuse-to-sign');
   });
 
   test('the same project key is what the port hands any other caller (the push check asks the same function)', async () => {

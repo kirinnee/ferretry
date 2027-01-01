@@ -86,7 +86,7 @@ describe('what git is told for a GPG key (the launch environment)', () => {
     const settings = new Map(settingsOf(none));
     expect(settings.get('commit.gpgsign')).toBe('false');
     expect(settings.get('tag.gpgsign')).toBe('false');
-    expect(none['GIT_CONFIG_PARAMETERS']).toContain("'commit.gpgsign'='false'");
+    expect(none['GIT_CONFIG_PARAMETERS']).toContain("'commit.gpgsign=false'");
     // An imported key is Ferretry's to speak for too.
     expect(
       Object.keys(

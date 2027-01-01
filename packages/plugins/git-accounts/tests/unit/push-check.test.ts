@@ -14,11 +14,27 @@ import { gitEnvironment } from '../../daemon/features/launch/environment.ts';
 import { accountLaunchParts } from '../../daemon/features/launch/parts.ts';
 import type { LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { gitSshVerb } from '../../cli/git-ssh.ts';
+import { CHECKOUT_UNREAD } from '../../daemon/lib/account-for-folder.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
 import { account, gitSshCheck as check, kit, other, project, refused } from '../support/push-check-world.ts';
 
 // The cases over real git (a nickname remote reaching the helper as GitHub) are
 // tests/integration/daemon/push-check-real.test.ts.
+
+test('Git gave no answer about the folder: the refusal says so and sends nobody to the person; the next push goes', async () => {
+  const trees = fakeCheckouts([project], { '/trees/x': project.path });
+  let silent = true;
+  const ssh = check([project], {
+    workFolder: async () => '/trees/x',
+    checkout: async folder => (silent ? CHECKOUT_UNREAD : await trees(folder)),
+  });
+  const argv = ['git@github.com', "git-upload-pack 'acme/app'"];
+  expect(await ssh.check('f1', { argv })).toEqual({
+    refused: 'Refused: Ferretry could not read this folder just now, so nothing was sent. Try again in a moment.',
+  });
+  silent = false;
+  expect(await ssh.check('f1', { argv })).toHaveProperty('program');
+});
 
 describe('whole Git remote commands', () => {
   test('dot-prefixed repository names are valid, while dot path components are refused', () => {
@@ -115,6 +131,23 @@ test('the caller’s project fences pushes; fetches and LFS downloads stay open'
   expect(await check().check(undefined, { argv: ['git@github.com', "git-receive-pack 'acme/app'"] })).toHaveProperty(
     'refused',
   );
+});
+
+test('the account was taken away under a ferret that runs: the push is refused in a sentence that says what to do, and goes through once an account is linked', async () => {
+  const push = { argv: ['git@github.com', "git-receive-pack 'acme/app'"] };
+  const unlinked: ProjectInfo = { ...project, accounts: [] };
+  const gone =
+    'Refused: this ferret’s project has no Git account in Ferretry now, so nothing was sent. Tell the person: when they link an account to the project, push again, no restart is needed.';
+  expect(await check([unlinked]).check('mine', push)).toEqual({ refused: gone });
+  // The account itself was removed from Ferretry while the project still names it.
+  expect(await check([project], { accounts: { list: async () => [other] } }).check('mine', push)).toEqual({
+    refused: gone,
+  });
+  let linked = false;
+  const now = check([unlinked], { projects: async () => [linked ? project : unlinked] });
+  expect(await now.check('mine', push)).toEqual({ refused: gone });
+  linked = true;
+  expect(await now.check('mine', push)).toHaveProperty('argv');
 });
 
 test('the check takes the project’s key from the one launchKit(account, project) function, also from a work tree', async () => {

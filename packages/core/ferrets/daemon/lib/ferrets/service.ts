@@ -54,7 +54,7 @@ import type { FerretLaunchLeases } from './launch-leases.ts';
 import { type FollowedRecordChange, withFollowedConversation } from './followed-record.ts';
 import { withLaunch } from './launch-evidence.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
-import { paneEnvironment, partEnvironment, pathBehindShell } from './pane-env.ts';
+import { behindGitSettings, paneEnvironment, partEnvironment, pathBehindShell } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
 import { type BoundRemote, type MachineSeat, resumeOnMachine, startOnMachine, stopOnMachine } from '../remote/index.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
@@ -4019,15 +4019,7 @@ export class FerretsService
       return own === undefined || own === '' ? this.ports.daemonPath?.() : own;
     });
     if (!contributed.ok) return err(contributed.error);
-    // Git applies GIT_CONFIG_PARAMETERS last, in order: a part's entries are APPENDED to the pane's own, never replacing them.
-    const priorParameters = env['GIT_CONFIG_PARAMETERS'];
-    Object.assign(env, contributed.value);
-    if (
-      priorParameters !== undefined &&
-      priorParameters !== '' &&
-      contributed.value['GIT_CONFIG_PARAMETERS'] !== undefined
-    )
-      env['GIT_CONFIG_PARAMETERS'] = `${priorParameters} ${contributed.value['GIT_CONFIG_PARAMETERS']}`;
+    Object.assign(env, behindGitSettings(env, contributed.value));
     // Mode comes from the record, after parts. Clear any part's value before applying the wrapper's auto-only switch.
     delete env['FY_SESSION_MODE'];
     Object.assign(env, sessionModeSwitch(mode));

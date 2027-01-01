@@ -54,6 +54,27 @@ export function pathBehindShell(shell: string, rest: string | undefined): string
   return folders.join(':');
 }
 
+/**
+ * A plugin's settings for Git go BEHIND the ones the pane has already (its login's, a shell's), never in their place: Git takes the last word, so the
+ * plugin's wins where both name one setting, and every other one stays. Git has two ways in: `GIT_CONFIG_PARAMETERS`, one list in one variable, and
+ * `GIT_CONFIG_COUNT`, which numbers its settings from 0, so the plugin's are numbered on. A count of the pane's that is no number is no list.
+ */
+export function behindGitSettings(
+  pane: Readonly<Record<string, string>>,
+  given: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  const joined: Record<string, string> = {};
+  const before = /^\d{1,6}$/u.test(pane['GIT_CONFIG_COUNT'] ?? '') ? Number(pane['GIT_CONFIG_COUNT']) : 0;
+  for (const [name, value] of Object.entries(given)) {
+    const numbered = /^(GIT_CONFIG_(?:KEY|VALUE)_)(\d{1,6})$/u.exec(name);
+    if (numbered !== null) joined[`${String(numbered[1])}${String(before + Number(numbered[2]))}`] = value;
+    else if (name === 'GIT_CONFIG_COUNT') joined[name] = String(before + Number(value));
+    else if (name === 'GIT_CONFIG_PARAMETERS') joined[name] = [pane[name] ?? '', value].filter(Boolean).join(' ');
+    else joined[name] = value;
+  }
+  return joined;
+}
+
 /** The merged pairs of every `pane-env` part (and a composed `PATH` when one asks to prepend), or the sentence that refuses the launch. */
 export function paneEnvironment(
   parts: readonly LaunchPart[],

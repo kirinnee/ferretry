@@ -37,6 +37,7 @@ export const launchWithKit = (
   who: GitAccount,
   kit: () => Promise<AccountKit>,
   gpg?: () => Promise<GpgKit | undefined>,
+  harness = 'claude-code',
 ) =>
   accountLaunchParts({
     commonDirectory: fakeCheckouts([project('/work/app')]),
@@ -44,7 +45,7 @@ export const launchWithKit = (
     accounts: async () => [who],
     kit,
     ...(gpg === undefined ? {} : { gpg }),
-  }).parts({ folder: '/work/app' } as unknown as Omit<LaunchSpec, 'parts' | 'credential'>);
+  }).parts({ folder: '/work/app', harness } as unknown as Omit<LaunchSpec, 'parts' | 'credential'>);
 
 /** A key that cannot be served, as when its agent did not start. */
 export const unavailableKit = async (): Promise<AccountKit> => {
