@@ -27,6 +27,10 @@ export const COMMAND_CHUNK_BYTES = 32 * 1024;
 export const COMMAND_OUTPUT_MAX_BYTES = 4 * 1_048_576;
 /** The most commands one worker runs at once. */
 export const MAX_COMMANDS = 8;
+/** The most live terminals beside them. */
+export const MAX_TERMINALS = 8;
+/** The raw bytes one frame carries into a terminal. */
+export const TERMINAL_INPUT_MAX_BYTES = 16 * 1024;
 
 const SENTENCE_MAX = 400;
 /** Names one run, or one press of the owner's, for ever. */
@@ -39,6 +43,7 @@ const proof = z.strictObject({
   signature: z.string().min(1).max(1_366),
 });
 const channel = z.number().int().min(1).max(0x7fffffff);
+const size = { cols: z.number().int().min(1).max(1_000), rows: z.number().int().min(1).max(1_000) };
 
 /** Daemon to worker. */
 export const CommandHostFrameSchema = z.discriminatedUnion('t', [
@@ -56,6 +61,9 @@ export const CommandHostFrameSchema = z.discriminatedUnion('t', [
     ferret,
     minutes: z.number().int().min(1).max(YES_MAX_MINUTES),
     why: z.string().max(WHY_MAX * 8),
+    /** What the card said it allows. Sent only to a worker that says it can more than run commands; an older one knows no such field. Read loosely, so
+     * that a list the worker does not know is a No with its sentence and not a broken link. */
+    allows: z.array(z.string().max(16)).max(8).optional(),
     proof,
   }),
   /** The owner's new line of what this worker reaches. */
@@ -72,7 +80,26 @@ export const CommandHostFrameSchema = z.discriminatedUnion('t', [
     argv: z.array(z.string()).min(1).max(COMMAND_ARGV_MAX),
     dir: z.string().min(1).max(COMMAND_DIR_MAX).optional(),
   }),
-  /** Ends one command and what it started. */
+  /**
+   * A live terminal: that user's own login shell, so no program is named here. Sent, as the two after it, only to a worker that says
+   * `terminal`. What it prints comes as `out` on stream 1, and its end as a command's.
+   */
+  z.strictObject({
+    t: z.literal('open'),
+    ch: channel,
+    id: once,
+    ferret,
+    ...size,
+    dir: z.string().min(1).max(COMMAND_DIR_MAX).optional(),
+  }),
+  /** What is typed into it. */
+  z.strictObject({
+    t: z.literal('in'),
+    ch: channel,
+    b64: z.base64().max(Math.ceil(TERMINAL_INPUT_MAX_BYTES / 3) * 4),
+  }),
+  z.strictObject({ t: z.literal('size'), ch: channel, ...size }),
+  /** Ends one command or terminal and what it started. */
   z.strictObject({ t: z.literal('stop'), ch: channel }),
 ]);
 export type CommandHostFrame = z.infer<typeof CommandHostFrameSchema>;

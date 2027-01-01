@@ -37,6 +37,18 @@ export function normalizeTerminalTitle(value: unknown): string {
   return title;
 }
 
+/** The most of a computer's name a title shows. */
+const ON_MAX_LENGTH = 30;
+
+/** A title that always ends by saying on which other computer the terminal stands. What is too long gives way before that. */
+export function onTold(title: unknown, on: string | undefined): unknown {
+  if (on === undefined || typeof title !== 'string') return title;
+  const where = `, on ${on.length > ON_MAX_LENGTH ? `${on.slice(0, ON_MAX_LENGTH - 1)}…` : on}`;
+  const own = title.trim();
+  const said = own.endsWith(where) ? own.slice(0, -where.length) : own;
+  return said === '' ? '' : `${said.slice(0, TERMINAL_MAX_TITLE_LENGTH - where.length)}${where}`;
+}
+
 export function nextTerminalTitle(existingTitles: readonly string[], maximumPerSession: number): string {
   const used = new Set(existingTitles);
   for (let index = 1; index <= maximumPerSession + 1; index += 1) {

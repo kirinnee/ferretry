@@ -42,8 +42,10 @@ leave a worker looking like a browser by omission) and applies one rule, **befor
 
 **What a ferret may do on a worker is no grant of this page.** No capability here opens one. The owner says yes for one ferret, one worker and a
 time, with a passkey the WORKER checks ([commands on a worker](remotes.md#commands-on-a-worker)), and the worker holds that yes. The daemon's doors around it:
-asking, running and reading want `fleet.use` and act only as the ferret the credential names; answering, ending and writing what a computer
-reaches are a person's, and want `fleet.configure` in the device's grants without the daemon's own passkey, since the worker asks for its own.
+asking, running and reading want `fleet.use` (opening a live terminal: `terminal.use`) and act only as the ferret the credential names; answering, ending and writing what a computer
+reaches are a person's, and want `fleet.configure` in the device's grants without the daemon's own passkey, since the worker asks for its own. The pane of a live terminal comes in
+at a door of its own (`terminal.use`) that knows it by a word counted once, never by who it says it is; watching and typing into it are the
+ordinary doors of Terminals.
 
 ## A browser on the host is an ordinary device
 

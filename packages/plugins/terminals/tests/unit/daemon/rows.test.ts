@@ -111,6 +111,21 @@ describe('the terminal rows', () => {
     should(half.runtime.typed).have.length(0);
   });
 
+  it('terminal_request_input raises no card for a terminal that stands on another computer, and says what to do', async () => {
+    const half = await opened();
+    Object.assign(half.runtime.records[0] ?? {}, { on: 'office-box' });
+    const asked = await half.host.tool('terminal_request_input', {
+      name: 'dev',
+      prompt: 'sudo asks for your password',
+      sensitivity: 'secret',
+    });
+    should(asked.isError).equal(true);
+    should(asked.text).containEql('This terminal stands on office-box');
+    should(asked.text).containEql('terminal_ask_owner');
+    should(half.raised).have.length(0);
+    should(half.runtime.typed).have.length(0);
+  });
+
   it('the owner’s page can read every card a ferret asks for in a terminal: no word of it is one the Vault does not know', async () => {
     const half = await opened();
     const call = { name: 'dev', prompt: 'sudo asks for your password', sensitivity: 'secret' };

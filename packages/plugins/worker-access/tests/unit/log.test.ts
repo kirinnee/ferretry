@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { COMMAND_LOG_MAX_BYTES, type CommandLine } from '../../contract/index.ts';
+import { readFileSync } from 'node:fs';
+import { MemoryStateFolder } from '@ferretry/kernel/testing';
+import { COMMAND_LOG_MAX_BYTES, type CommandLine, WorkerCommandsLog } from '../../contract/index.ts';
+import { sameLine } from '../../contract/command-lines.upgrade.ts';
 import { CommandLog } from '../../daemon/lib/log.ts';
 import { LAB, OFFICE, WILLOW } from '../support/world.ts';
 
@@ -26,7 +29,7 @@ function disk() {
 const runOf = (at: number): string => `run${String(at).padStart(13, '0')}`;
 /** One command whose words alone take an eighth of the file. */
 const long = (at: number): CommandLine => ({
-  format: 1,
+  format: 2,
   line: 'sent',
   run: runOf(at),
   at,
@@ -37,6 +40,32 @@ const long = (at: number): CommandLine => ({
 });
 
 describe('the file of the commands on one computer', () => {
+  test('a file of the format before is read whole, and a live terminal is written beside its lines', async () => {
+    const folder = new MemoryStateFolder();
+    folder.plant(
+      WorkerCommandsLog,
+      readFileSync(new URL('../fixtures/upgrade/worker-commands.v1.jsonl', import.meta.url), 'utf8'),
+      OFFICE,
+    );
+    const log = new CommandLog(folder.port([WorkerCommandsLog]));
+    await log.add(OFFICE, {
+      format: 2,
+      line: 'opened',
+      run: runOf(2),
+      at: 1_797_670_900_000,
+      ferret: WILLOW,
+      ferretName: 'willow',
+      grant: WILLOW,
+      terminal: 'build',
+    });
+    const { rows } = await log.rows(OFFICE, 50);
+    expect(rows).toMatchObject([
+      { run: runOf(2), command: [], terminal: 'build' },
+      { run: runOf(1), command: ['df', '-h'], dir: '/srv', end: { kind: 'ended', code: 0 } },
+    ]);
+    expect(() => sameLine({ line: 'sung' })).toThrow();
+  });
+
   test('past its bound the older half goes, and the newest stay whole with their ends', async () => {
     const { log, files, bytes } = disk();
     await log.add(LAB, long(0));
@@ -49,7 +78,7 @@ describe('the file of the commands on one computer', () => {
     expect(left.more).toBe(false);
     expect(bytes(OFFICE)).toBeLessThanOrEqual(COMMAND_LOG_MAX_BYTES / 2);
     const end = { kind: 'ended', code: 0, dropped: 0 } as const;
-    await log.add(OFFICE, { format: 1, line: 'over', run: runOf(8), at: 9, end });
+    await log.add(OFFICE, { format: 2, line: 'over', run: runOf(8), at: 9, end });
     expect((await log.rows(OFFICE, 1)).rows[0]).toMatchObject({ run: runOf(8), end });
     // Another computer's file is its own.
     expect(files[LAB]).toHaveLength(1);
