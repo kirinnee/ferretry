@@ -54,7 +54,7 @@ test('loops and the warden read a task’s pull requests through Board’s liveP
 
 test('Board begins the note before a yes with the words the item looks for', () => {
   const [board, agenda] =
-    texts('board/daemon/lib/work/plan-item.ts', 'agenda/app/features/agenda/before-yes.tsx') ?? [];
+    texts('board/daemon/lib/work/plan-item.ts', 'agenda/app/lib/yes-warnings.ts') ?? [];
   if (board === undefined) return;
   const begins = named(agenda, /const NOTE = '([^']+)'/u);
   expect(begins).toBeDefined();

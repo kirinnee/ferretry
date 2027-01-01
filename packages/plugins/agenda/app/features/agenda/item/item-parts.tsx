@@ -115,11 +115,6 @@ export interface ItemAskProps {
   readonly onReply?: ((reply: AgendaRoundReply | undefined) => void) | undefined;
 }
 
-export interface PlanTabAt {
-  readonly tab: string;
-  readonly open: boolean;
-}
-
 export interface ItemPartsProps {
   readonly read: AgendaRound;
   readonly daemon: string;
@@ -131,8 +126,6 @@ export interface ItemPartsProps {
   readonly todo?: ReactNode;
   /** Whose item it is: where a task's document leads to its task. */
   readonly ferret?: string | undefined;
-  /** Stands over the document the yes is for: what the program says to look at before that yes ("Where we are"). It is pressed there, not on "Now". */
-  readonly overPlan?: ReactNode;
   /** A tab the page asks for (a press on "2 of 5 done"): opened once for each `turn`. */
   readonly go?:
     | {
@@ -167,8 +160,6 @@ export interface ItemPartsProps {
   readonly todoLeft?: number | undefined;
   /** The item is the yes to a plan: the tab of that plan stands open, drawn by the Board where it can show the very version asked about. */
   readonly plan?: PlanOnPage | undefined;
-  /** Told where the document the yes is for stands: its tab, whether that is open, and whether the yes waits for it to be opened. */
-  readonly onPlanTab?: ((at: PlanTabAt | undefined) => void) | undefined;
   /** The topic is being read for the first time: the row's height is kept free, so its tabs move no answer under a thumb. */
   readonly topicComing?: boolean | undefined;
 }
@@ -585,7 +576,6 @@ export function ItemParts({
   overNow,
   todo,
   ferret,
-  overPlan,
   go,
   onOpen,
   renderTopicTab,
@@ -600,7 +590,6 @@ export function ItemParts({
   requestName,
   todoLeft = 0,
   plan,
-  onPlanTab,
 }: ItemPartsProps) {
   const page = itemPageOf(read);
   const base = useId();
@@ -787,13 +776,6 @@ export function ItemParts({
       setListed(how === 'press' ? group.name.toLowerCase() : undefined);
     } else setListed(undefined);
   };
-  const planTab = byPanel ?? copies[0];
-  const planAt = planTab?.id;
-  const planOpen = tab !== undefined && (tab === byPanel || copies.includes(tab));
-  useEffect(
-    () => onPlanTab?.(planAt === undefined ? undefined : { tab: planAt, open: planOpen }),
-    [planAt, planOpen, onPlanTab],
-  );
   const count = tabs.length + parts.length;
   // FULL SCREEN for a document to read (a design, a spec, a plan): the item's head, cards and tabs give way, and what stays is one slim bar, the text,
   // the answers and the message box. Back is the bar's button, Esc and the phone's back; nothing is unmounted, so what was typed and the place read stay.
@@ -886,7 +868,6 @@ export function ItemParts({
             {each.node}
           </div>
         ))}
-        {plan !== undefined && tab !== undefined && (tab === byPanel || copies.includes(tab)) ? overPlan : null}
         {tab === undefined ? null : plan !== undefined && tab === byPanel ? (
           <>
             {bar}
