@@ -22,6 +22,7 @@ import {
   type SessionDeviceClaim,
 } from './session-client.ts';
 import { isFenceRefusal, NO_PLACE, RELAY_PLACES_TAKEN } from './session-error.ts';
+import { isOfPage } from './of-page.ts';
 import { type ExtraPlace, Places } from './places.ts';
 import { sharingIdenticalReads } from './shared-reads.ts';
 import {
@@ -238,6 +239,9 @@ interface OpenedSession {
 /** A person is looking at this app: a tab in the background polls, it does not use the device (the daemon's idle clock). */
 const tabVisible = (): boolean => globalThis.document?.visibilityState === 'visible';
 
+/** The request is about what the page on screen shows, so a person waits for it. */
+const ofPageOnScreen = (path: string): boolean => isOfPage(path, globalThis.location?.pathname ?? '');
+
 function openSession(
   options: SessionTransportOptions,
   dial: CarrierDial,
@@ -263,6 +267,7 @@ function openSession(
     mode,
     socket,
     attended: tabVisible,
+    first: ofPageOnScreen,
     ...(onData === undefined ? {} : { onData }),
   });
   return { session, socket };
