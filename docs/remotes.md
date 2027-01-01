@@ -132,6 +132,12 @@ one running per identity), starts Chrome with DevTools on a loopback port, accep
 `/json/version` agrees, runs the proxy sign-in relay in its own memory, then runs itself as the browser worker against that Chrome.
 When the worker or the link ends, Chrome is reaped (SIGTERM, then SIGKILL, confirmed) before the profile is freed. The stop handling is installed before Chrome is started, Chrome runs as its own process group (a signal reaches every process it started), and a stop during the up-to-20 s startup cuts the wait short and reaps Chrome first, so a `close` or a link drop at that moment leaves no browser behind.
 
+**What the daemon may ask of it is decided there.** The program holds one table of every request it takes (`packages/plugins/browsers/daemon/worker/elsewhere.ts`), and a request that is
+not in it is refused, a new one too until it has its row. An address the daemon names is `http` or `https`; uploads, downloads and PDFs are refused; a page that shows something not from
+the web can only be left. What a page makes by itself (an empty popup, `blob:`, `data:`) stays usable, for sign-ins need it. The program takes its table from its own start (`--host`), never from
+the `launch`, and a word after `--host` that it does not know starts nothing. Requests on the daemon's own computer are the program without `--host`: nothing of this holds there.
+**Offer `browser` only on a computer whose files this computer may see.**
+
 **Declared gap: loopback on a worker.** On a worker the DevTools port and the proxy sign-in relay are random loopback ports, as in the daemon's own default, with no per-user firewall (`browserPorts` has no worker equivalent). Any process of the same user on that worker can reach them, and on a worker other people log in to, they can drive the identity's browser (CDP has no authentication) and send traffic through the proxy as the owner's sign-in; they still cannot read the credential. This is the same caveat as the proxy-credential GAP in [secrets.md](secrets.md) and the "Declared limits" of [multi-user-host.md](multi-user-host.md). The worker also has no orphan-Chrome sweep: a host killed with SIGKILL leaves its Chrome running.
 
 ## The worker program: registering

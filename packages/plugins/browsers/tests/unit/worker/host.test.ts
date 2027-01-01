@@ -3,6 +3,7 @@
 // case with the real listener is tests/integration/worker/host-proxy-relay.test.ts.
 import { describe, expect, spyOn, test } from 'bun:test';
 import { ProxySignInRelay } from '../../../daemon/proxy/adapters/sign-in-relay.ts';
+import { ELSEWHERE_ENVIRONMENT } from '../../../daemon/worker/elsewhere.ts';
 import { type HostPorts, startHost } from '../../../daemon/worker/host.ts';
 import { ENDPOINT, fakeChild, go, world } from '../../support/worker/host-rig.ts';
 
@@ -16,6 +17,8 @@ describe('the browser host on a worker machine', () => {
     expect(w.started[0]?.args).toContain('--remote-debugging-port=9333');
     expect(w.started[0]?.args.join(' ')).toContain('/state/browsers/work');
     expect(w.workers[0]?.args).toEqual([ENDPOINT, '/state/.stage/work']);
+    // The worker is told that it runs on a computer that is not the daemon's, by this program and not by the launch.
+    expect(w.workers[0]?.env[ELSEWHERE_ENVIRONMENT]).toBe('1');
     // Only the allowlist reaches either child.
     expect(Object.keys(w.started[0]?.env ?? {})).not.toContain('FY_SECRET');
     expect(Object.keys(w.workers[0]?.env ?? {})).not.toContain('FY_SECRET');

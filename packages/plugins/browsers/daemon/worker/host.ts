@@ -9,6 +9,7 @@ import {
   STEALTH_WORKER_ENVIRONMENT,
   workerEnvironment,
 } from './client.ts';
+import { ELSEWHERE_ENVIRONMENT } from './elsewhere.ts';
 import { chromiumEngine } from './engine.ts';
 
 /**
@@ -204,6 +205,8 @@ export async function startHost(
       ...(launch.stealth === undefined ? {} : STEALTH_WORKER_ENVIRONMENT),
       ...(launch.pagePrefix === undefined ? {} : { [PAGE_PREFIX_ENVIRONMENT]: launch.pagePrefix }),
       [PROFILE_ENVIRONMENT]: leased.path,
+      // Said by this program and never by the launch, which the daemon writes.
+      [ELSEWHERE_ENVIRONMENT]: '1',
     });
     void (async () => {
       for await (const text of worker.output) ports.pass(text);
