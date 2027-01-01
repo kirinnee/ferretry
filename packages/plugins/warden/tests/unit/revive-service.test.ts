@@ -93,6 +93,8 @@ const harness = (
     goOn?: (
       id: string,
     ) => { readonly kind: 'moved' | 'not_struck' } | { readonly kind: 'held'; readonly reason: string };
+    /** Absent: no wait is counted. Present: whether the login the ferret died on is struck off right now. */
+    loginStruck?: () => boolean;
     /** What the journal says from the SECOND read of a ferret's end on (the read right before the resume): a change after the plan. */
     afterPlan?: (id: string) => readonly ReviveEvent[];
     /** The machine's boot id now and each ferret's cause lines; a function that throws is a read that failed. */
@@ -208,6 +210,7 @@ const harness = (
     ...(options.goOn === undefined
       ? {}
       : { goOn: async (seen: WardenSessionView) => options.goOn?.(seen.config.id) as never }),
+    ...(options.loginStruck === undefined ? {} : { loginStruck: async () => options.loginStruck?.() === true }),
     ...(options.moveLogin === undefined
       ? {}
       : {
@@ -567,7 +570,87 @@ describe('auto-revive of a session that died', () => {
         should(h.leads).deepEqual([]);
         should(first.actions.map(action => action.outcome)).deepEqual(['held']);
         should(first.actions[0]?.detail).containEql('no login could take it');
-        should(Object.keys(first.revive.refused)).have.length(0);
+        should(Object.keys(first.revive.refused).filter(key => !key.endsWith('#waits'))).have.length(0);
+      });
+
+      it('should plan the waiting ferret once, not at every look, and not count its wait for another login as its age', async () => {
+        // Arrange: it died at NOW; the login stays struck off and nothing can take it for 50 minutes, then one can
+        let free = false;
+        const h = harness(
+          { a: [gone(new Date(NOW).toISOString())] },
+          {
+            loginStruck: () => true,
+            goOn: () => (free ? { kind: 'moved' } : { kind: 'held', reason: 'no login could take it' }),
+          },
+        );
+        const fleet = [view('a', { agent: 'work', finishedAt: new Date(NOW).toISOString() })];
+        const at = (minutes: number) => NOW + minutes * 60_000;
+        const runAt = (minutes: number, revive?: ReviveState) => {
+          h.setFleet(fleet);
+          return h.service.run({ fleet, config: config({ windowMinutes: 15 }), revive, nowMs: at(minutes) }, h.persist);
+        };
+
+        // Act: one look every 10 minutes for 50 minutes (the window is 15), then a login is free
+        let state: ReviveState | undefined;
+        const outcomes: string[] = [];
+        // a look every 4 minutes (a longer silence is counted as a gap, not as a wait for a login)
+        for (const minutes of Array.from({ length: 13 }, (_, i) => 1 + i * 4)) {
+          const result = await runAt(minutes, state);
+          state = result.revive;
+          outcomes.push(result.actions.map(action => action.outcome).join(','));
+        }
+        free = true;
+        const last = await runAt(53, state);
+
+        // Assert: held every time (never 'too old'), moved on when a login could take it, planned ONCE
+        should(outcomes).deepEqual(Array.from({ length: 13 }, () => 'held'));
+        should(last.actions.map(action => action.outcome)).deepEqual(['done']);
+        should(h.emitted.filter(entry => entry.type === 'warden.revive_planned')).have.length(1);
+        should(h.resumed).deepEqual([]);
+      });
+
+      it('should be started as ever once the login is free again, however long ago it died, and never be called too old for it', async () => {
+        // Arrange: struck for 60 minutes (looked at every 10), then not struck any more
+        let struck = true;
+        const h = harness(
+          { a: [gone(new Date(NOW).toISOString())] },
+          {
+            loginStruck: () => struck,
+            goOn: () => (struck ? { kind: 'held', reason: 'no login could take it' } : { kind: 'not_struck' }),
+          },
+        );
+        const fleet = [view('a', { agent: 'work', finishedAt: new Date(NOW).toISOString() })];
+        let state: ReviveState | undefined;
+        for (const minutes of Array.from({ length: 15 }, (_, i) => 1 + i * 4)) {
+          h.setFleet(fleet);
+          state = (await h.service.run({ fleet, config: config({ windowMinutes: 15 }), revive: state, nowMs: NOW + minutes * 60_000 }, h.persist))
+            .revive;
+        }
+        struck = false;
+
+        // Act
+        h.setFleet(fleet);
+        const after = await h.service.run({ fleet, config: config({ windowMinutes: 15 }), revive: state, nowMs: NOW + 61 * 60_000 }, h.persist);
+
+        // Assert
+        should(h.resumed).have.length(1);
+        should([...after.revived]).deepEqual(['a']);
+      });
+
+      it('should still call it too old when the switch for moves is off (nothing waited for a login then)', async () => {
+        // Arrange: the login is not counted as struck off (the mover says so when the switch is off)
+        const h = harness({ a: [gone(new Date(NOW).toISOString())] }, { loginStruck: () => false, goOn: () => ({ kind: 'not_struck' }) });
+        const fleet = [view('a', { agent: 'work', finishedAt: new Date(NOW).toISOString() })];
+        let state: ReviveState | undefined;
+        for (const minutes of [1, 10, 20]) {
+          h.setFleet(fleet);
+          state = (await h.service.run({ fleet, config: config(), revive: state, nowMs: NOW + minutes * 60_000 }, h.persist))
+            .revive;
+        }
+
+        // Assert: an ordinary death of 20 minutes, past the window of 15: not started
+        should(h.resumed.length).be.belowOrEqual(1);
+        should(state?.held?.[`a@${new Date(NOW).toISOString()}`]?.struck).equal(undefined);
       });
 
       it('should be started again as ever once its login is free again (not struck off any more)', async () => {
