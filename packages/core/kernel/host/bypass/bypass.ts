@@ -139,7 +139,14 @@ interface Kept {
 type Call = Omit<Kept, 'code' | 'tries' | 'act' | 'item' | 'running' | 'left' | 'gone'>;
 
 type Outcome =
-  | { readonly kind: 'done'; readonly says?: string; readonly answer?: string; readonly printed?: true }
+  | {
+      readonly kind: 'done';
+      readonly says?: string;
+      /** One line for the person who pressed: what came of it. The ferret is told `says`. */
+      readonly did?: string;
+      readonly answer?: string;
+      readonly printed?: true;
+    }
   | { readonly kind: 'passkey'; readonly error: ApiError }
   | {
       readonly kind: 'no';
@@ -372,7 +379,8 @@ export function bypass(sources: BypassSources): Bypass {
     if (response.status < 400) {
       if (row.yes !== undefined && typeof said.refused === 'string')
         return { kind: 'no', says: said.refused, ...(said.gone === true ? { gone: true } : {}) };
-      if (row.yes !== undefined && typeof said.told === 'string') return { kind: 'done', says: said.told };
+      if (row.yes !== undefined && typeof said.told === 'string')
+        return { kind: 'done', says: said.told, ...(typeof said.did === 'string' ? { did: said.did } : {}) };
       return { kind: 'done', ...(row.method === 'GET' || row.kind === 'work' ? answerTold(response.body) : {}) };
     }
     const { error, code, ...rest } = said;
@@ -423,7 +431,9 @@ export function bypass(sources: BypassSources): Bypass {
     );
   };
 
-  const apply = async (given: ApplyingBypass): Promise<'applied' | { readonly refused: string }> => {
+  const apply = async (
+    given: ApplyingBypass,
+  ): Promise<'applied' | { readonly did: string } | { readonly refused: string }> => {
     // The kernel's other Requests are decided at their own place.
     if (given.raiseKey?.startsWith(BYPASS_KEY_PREFIX) !== true) return 'applied';
     const row = [...kept.values()].find(each => each.item === given.ask);
@@ -466,7 +476,8 @@ export function bypass(sources: BypassSources): Bypass {
     ]);
     cancel();
     if (outcome === 'long') row.left = true;
-    if (outcome === 'long' || outcome.kind === 'done') return 'applied';
+    if (outcome === 'long') return 'applied';
+    if (outcome.kind === 'done') return outcome.did === undefined ? 'applied' : { did: outcome.did };
     if (outcome.kind === 'passkey') throw outcome.error;
     return { refused: `Not done: ${outcome.says}` };
   };

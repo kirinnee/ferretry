@@ -58,7 +58,7 @@ const refusedWords = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that answer.';
 
 /** How the card sends one answer: the fleet's, so the outbox and the lists of this device keep one account of it. */
-export type GiveAnswer = (ask: AskFull, body: AnswerBody) => Promise<unknown>;
+export type GiveAnswer = (ask: AskFull, body: AnswerBody, onDid?: (line: string) => void) => Promise<unknown>;
 
 interface CardProps {
   readonly daemon: string;
@@ -109,7 +109,7 @@ export function RightQuestionCard({
   const beside = !merge.holdsYes && merge.tells ? mergeWordsBeside(ask.title, ask.why, merge.stand) : undefined;
   const [sending, setSending] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  /** The answer that was taken: once it was, nothing is left to press and the card says what was sent. */
+  /** What is said of the answer that was taken: what the machine did with it, else what was sent. Once it stands, nothing is left to press. */
   const [sent, setSent] = useState<string | null>(null);
   /** A button that allows waits for the whole text to be in hand and shown whole; the one that gives nothing never waits. */
   const { allowed, words } = useAllowedText(ask, tabs, tabsRead);
@@ -118,15 +118,22 @@ export function RightQuestionCard({
   const right = { raiser: ask.raiser, raiseKey: ask.raiseKey };
   const details = new Map((ask.options ?? []).map(option => [option.label, yesWords(right, option, now)]));
   const strong = answers.find(answer => !NO_LABELS.includes(answer.label));
-  const press = async (key: string, label: string, send: () => Promise<unknown>): Promise<void> => {
+  const press = async (
+    key: string,
+    label: string,
+    send: (onDid: (line: string) => void) => Promise<unknown>,
+  ): Promise<void> => {
     if (sending !== null || sent !== null) return;
     setSending(key);
     setNotice(null);
     try {
-      await send();
+      let says = sentWords(label);
+      await send(line => {
+        says = line;
+      });
       // The machine took his press: the words he left in the box follow it.
       onTaken?.();
-      setSent(label);
+      setSent(says);
       onDone();
     } catch (failure) {
       // A question that moved, ended or may not be answered from here says so; the list is read again, so a rewritten one is shown anew.
@@ -174,7 +181,7 @@ export function RightQuestionCard({
             // Where the finger was: at the foot of the window, under a card longer than the screen, a line behind its words is out of sight.
             sent !== null ? (
               <p className="m-0 min-w-0 break-words text-ui text-muted" data-right-question-sent="" role="status">
-                {sentWords(sent)}
+                {sent}
               </p>
             ) : notice === null ? null : (
               <p className="m-0 min-w-0 break-words text-ui text-err" data-right-question-notice="" role="alert">
@@ -213,7 +220,7 @@ export function RightQuestionCard({
                       data-right-question-strong={answer === strong && tone !== 'danger' ? '' : undefined}
                       data-right-question-tone={tone}
                       disabled={sending !== null || (!gives && !allowed) || (merge.yesWaits && answer.label === 'Yes')}
-                      onClick={() => void press(answer.key, says, () => give(ask, answer.body('')))}
+                      onClick={() => void press(answer.key, says, onDid => give(ask, answer.body(''), onDid))}
                       type="button"
                       variant={tone === 'danger' ? 'destructive' : answer === strong ? 'primary' : 'secondary'}
                     >
@@ -290,7 +297,7 @@ export function rightQuestionKind(
   fleet: AgendaFleet,
   mayAnswer = true,
 ): RequestKind {
-  const give: GiveAnswer = (ask, body) => fleet.answers.give(daemonId(daemon), ask, body);
+  const give: GiveAnswer = (ask, body, onDid) => fleet.answers.give(daemonId(daemon), ask, body, false, onDid);
   /** The tabs read by question and version: a question that did not change is not read twice. Only the ones listed last stay. */
   let tabsKept = new Map<string, readonly AskTabText[]>();
   return {

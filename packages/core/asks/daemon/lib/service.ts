@@ -39,6 +39,7 @@ import {
   hungThingOf,
   AskRefusedError,
   type AskRow,
+  type AppliedAnswer,
   type AskSourceV2,
   type AskTab,
   type AskTarget,
@@ -97,6 +98,7 @@ import {
   type ReplyItem,
   type StepsNote,
   toldFerret,
+  tookAnswer,
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
 import { planItemFacts } from '../find/plans.ts';
@@ -220,6 +222,11 @@ interface Decision {
   readonly answered?: { readonly answerId: AnswerId; readonly raiser: string };
   /** The item was closed with all its ferret had: what the owner did was not about this one. */
   readonly withItsFerret?: true;
+}
+
+/** What came of an answer, in the raiser's one line for the person who gave it. */
+export interface Did {
+  readonly did?: string;
 }
 
 /** What the giver of a reply hears back: the ferret its words go to, `null` when they go to none. An older machine says nothing. */
@@ -419,7 +426,7 @@ export class AsksService {
       registerSource: source => void this.#sources.set(caller, source),
       ownerAnswerBarrier: () => this.#deps.store.barrier(),
       ownerAction: (action, meta) => this.ownerAction(caller, action, meta),
-      answer: (ref, answer, meta) => this.answer(caller, ref, answer, meta),
+      answer: async (ref, answer, meta) => void (await this.answer(caller, ref, answer, meta)),
       close: (ref, input, meta) => this.close(caller, ref, input, meta),
       closeIfRevision: (ref, revision, input, meta) => this.closeIfRevision(caller, ref, revision, input, meta),
       snooze: (ref, input, meta) => this.snooze(caller, ref, input, meta),
@@ -561,14 +568,14 @@ export class AsksService {
     throw new AskRefusedError('the ask kept changing while it was raised; try again', 'busy');
   }
 
-  async answer(caller: string, ref: AskRef, input: AnswerInput, meta: RequestMeta): Promise<void> {
+  async answer(caller: string, ref: AskRef, input: AnswerInput, meta: RequestMeta): Promise<Did> {
     const answer = AnswerInputSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
-    await this.#act(by, requestId, 'answer', ref, answer, {
+    return (await this.#act(by, requestId, 'answer', ref, answer, {
       authorize: async row => await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'answering'),
       decide: async row => await this.#decideAnswer(by, requestId, row, answer, { ref, durable: false }),
-    });
+    })) as Did;
   }
 
   /**
@@ -1656,10 +1663,10 @@ export class AsksService {
     const holding = options.durable && source?.apply !== undefined;
     if (holding) await this.#markAnswering(row, given);
     const settled = holding
-      ? (running: Promise<'applied' | { readonly refused: string }>): void =>
+      ? (running: Promise<AppliedAnswer>): void =>
           this.#lands(row.id, options.ref, given, running)
       : undefined;
-    let applied: 'applied' | { readonly refused: string } | undefined;
+    let applied: AppliedAnswer | undefined;
     try {
       applied = await this.#withDeadline(row.raiser, row.id, act.answerId, source?.apply?.(applying), settled);
     } catch (error) {
@@ -1669,11 +1676,11 @@ export class AsksService {
       throw error;
     }
     this.#warned.delete(act.answerId);
-    if (applied !== undefined && applied !== 'applied') {
+    if (!tookAnswer(applied)) {
       if (holding) await this.#unmark(row.id, given.attempt);
       throw new AskRefusedError(applied.refused, 'source_refused');
     }
-    return this.#answered(
+    const decision = this.#answered(
       row,
       by,
       answer,
@@ -1685,6 +1692,8 @@ export class AsksService {
       await this.#choiceLabel(row, answer),
       await this.#itemOf(row),
     );
+    // Kept with the request, so the same press again hears the same.
+    return typeof applied === 'object' ? { ...decision, result: { did: applied.did } satisfies Did } : decision;
   }
 
   /**
@@ -1890,7 +1899,7 @@ export class AsksService {
     const asked = Promise.resolve()
       .then(() => apply(applying))
       .then(
-        value => (value === 'applied' ? ('applied' as const) : ('refused' as const)),
+        value => (tookAnswer(value) ? ('applied' as const) : ('refused' as const)),
         () => 'refused' as const,
       );
     try {
@@ -1953,7 +1962,7 @@ export class AsksService {
       const applied = await this.#withDeadline(row.raiser, row.id, pending.answerId, source.apply(applying), running =>
         this.#lands(row.id, ref, pending, running),
       );
-      outcome = applied === 'applied' ? 'applied' : 'refused';
+      outcome = tookAnswer(applied) ? 'applied' : 'refused';
     } catch (error) {
       if (error instanceof AskRefusedError && error.code === 'source_timeout') throw error;
       outcome = 'refused';
@@ -1967,7 +1976,7 @@ export class AsksService {
     id: number,
     ref: AskRef,
     pending: PendingAnswer,
-    running: Promise<'applied' | { readonly refused: string }>,
+    running: Promise<AppliedAnswer>,
   ): void {
     this.#owned.set(id, pending.attempt);
     void this.#landed(id, ref, pending, running).catch((error: unknown) =>
@@ -1979,10 +1988,10 @@ export class AsksService {
     id: number,
     ref: AskRef,
     pending: PendingAnswer,
-    running: Promise<'applied' | { readonly refused: string }>,
+    running: Promise<AppliedAnswer>,
   ): Promise<void> {
     const outcome = await running.then(
-      value => (value === 'applied' ? ('applied' as const) : ('refused' as const)),
+      value => (tookAnswer(value) ? ('applied' as const) : ('refused' as const)),
       () => 'refused' as const,
     );
     try {
