@@ -34,9 +34,6 @@ const HEADER = `/**
  * compiled binary, because a release has no repository beside it. Edit the doc, then run
  * \`bun packages/plugins/conversation/tests/support/guide-text/generate.ts\`; \`tests/unit/cli/guide-drift.test.ts\` fails
  * the commit that lets the two disagree.
- *
- * The section carries no example fence of the \`fy-render\` kind on purpose: this file is source, where
- * scripts/validate/no-fy-render-in-docs.sh refuses a fence opener.
  */
 `;
 

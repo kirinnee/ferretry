@@ -273,9 +273,11 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   expect(near).toEqual([true, true]);
   await sign.click();
   expect(await page.locator('[data-page-drawing] [data-source="asked"]').innerText()).toContain('a day of sun');
-  expect(await page.locator('[data-page-picture="pictures/plan.svg"] [data-source="open"]').innerText()).toContain(
-    'The bed stands north to south.',
-  );
+  // A picture whose file may hold words nobody sees says so, and the line opens them.
+  const plan = page.locator('[data-page-picture="pictures/plan.svg"]');
+  expect(await plan.innerText()).not.toContain('The bed stands north to south.');
+  await plan.getByRole('button', { name: 'This picture may hold words it does not show.' }).click();
+  expect(await plan.locator('[data-source="asked"]').innerText()).toContain('The bed stands north to south.');
   // No line of a source runs out of its box.
   const tooWide = await page
     .locator('.fy-page-source :is(pre, code)')

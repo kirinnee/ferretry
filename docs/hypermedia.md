@@ -1,18 +1,15 @@
 # Hypermedia
 
-A ferret explains with more than words when words are not enough: a Mermaid diagram of a flow, an
-interactive chart of numbers, an SVG drawing, a static HTML fragment, or a video, recording, PDF or
-picture it made or found, rendered inline in the Chat transcript. **Hypermedia** is the per-ferret switch that tells a ferret it
+A ferret explains with more than words when words are not enough: a graph of a flow, a chart with a
+slider, a video, a recording, a PDF or a picture it made, drawn in the text itself. **Hypermedia** is the per-ferret switch that tells a ferret it
 may — and should, when an idea is not straightforward — communicate that way.
 
 This page is the contract for the switch, the instruction it injects, and the guide an agent reads to
 write the markup (`fy render guide`, `fy render check`). A message is Markdown with rich parts
-(Durian Markdown, the package `durian-markdown`: the `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `mermaid` and `animation` fences,
-`:::tabs` and `:::accordion`, and `:::human` and `:::llm` text); charts, pictures, media, maps and
-live tasks are the `fy-render` fence, whose grammar, caps, sinks and declared
-gaps are owned by [docs/fy-render.md](fy-render.md). **The teaching names only what the app draws today**: the
+(Durian Markdown, the package `durian-markdown`: the `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `chart`, `graph`, `sequence`, `state` and `animation` fences,
+`:::tabs` and `:::accordion`, and `:::human` and `:::llm` text), and there is no second language beside it. **The teaching names only what the app draws today**: the
 prompt and this guide must not present a part whose renderer is not drawing, because it would show as text. One Durian
-part is deliberately NOT taught: the `codewalk` is held as plain code (r12 H4 review: its notes are set as HTML). `tests/unit/app/hypermedia/teaching-examples.test.tsx` fails the change that teaches a part the app does not draw:
+part is deliberately NOT taught: the `codewalk` is held as plain code (r12 H4 review: its notes are set as HTML). `packages/plugins/conversation/tests/unit/app/hypermedia/teaching-examples.test.tsx` fails the change that teaches a part the app does not draw:
 every example of the guide must pass `fy render check` and draw.
 An `animation` fence is drawn by Durian (`late-animation.tsx`): its engine is a chunk of its own, and its 3D stage another. It is laid out on the page's
 own thread, so it is drawn only near the screen, one at a time, and only while the page has time for it (`drawing-room.ts`, which a `chart` stands in too): 1.5 seconds at once,
@@ -33,11 +30,14 @@ address of the web is never fetched. A picture that is an SVG file is refused by
 too**, in a chunk of its own (`late-chart.tsx`), its marks in the palette's colours. Its formulas are read in the Durian worker, which is ended after its time, and once more on
 the page for what is drawn; so what is drawn is bounded: 1,000 values a chart, 12 steps, 3,000 values for all the charts of a text. `fy render check` holds a
 chart and an animation to the same numbers (`PART_LIMITS` in `contract/durian-fences.ts`). One that does not read as a chart, or
-is past that, is the code it is, that one alone. An `svg` and an
-`interactive` fence, which Durian refuses as a fence, and a `codewalk`, which reads the files of a repository, are the code they are; a formula in
-dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are
-(`@ferretry/std/drawn-parts`; a test fails when a release adds a part nobody decided about). A `mermaid` fence is a block of ours, not
-Durian's (`mermaid-parse.ts`, `mermaid-slot.tsx`), drawn through the `fy-render` door. A `references` fence is a list of sources **only when
+is past that, is the code it is, that one alone. An `svg` fence, which Durian refuses,
+and a `codewalk`, which reads the files of a repository, are the code they are, and so are a `mermaid` and an `fy-render` fence, which older texts hold; a formula in
+dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are (but for [a live task](reference-standard.md))
+(`@ferretry/std/drawn-parts`; a test fails when a release adds a part nobody decided about). A ferret that writes one of the two old fences is told what to
+write instead: in the answer of the command that took its item, task, spec, design, plan, comment or topic, which keeps the text as it is
+(`packages/cli/src/lib/old-drawings-line.ts`), and once in its chat ([a note that goes with the next message](message-delivery.md#a-note-that-goes-with-the-next-message)). No command saves a picture any more: `fy render <file>` answers in one line what to write
+instead, and what an older program kept under `state/renders` in the home stays there, untouched and unread. The [`interactive`](#the-interactive-part) part is the one
+whose code runs. A `references` fence is a list of sources **only when
 the same text cites one of its ids** (`[@smith2020]`); otherwise both stay as written (`contract/cited-references.ts`). And a message over the
 pre-parse limits (5,000 link openers or 10,000 runs of `*`, `_` or `~` in the WHOLE message, code blocks included) is not parsed at all: it is
 shown as plain text under the note "shown as plain text" (`app/hypermedia/limits.ts`, `plain-fallback.tsx`). Nothing is counted per line or per
@@ -56,7 +56,7 @@ and the same filesystem proof.
 | Changing it             | `PATCH /v1/ferrets/:ferretId/hypermedia {enabled}` — `operator`                               |
 | The UI                  | Info › Runtime "Hypermedia" row, Actions › "Hypermedia" toggle, an icon on the session header |
 
-- **The default follows the mode.** An **interactive** ferret — one a person is talking to — is on by default: the start and the adopt record `hypermedia: true`. A ferret that runs **auto** (a worker, and the background helpers: wardens, learning miners) is **off** by default, because nobody is reading its chat to look at a picture and the instruction is context it pays for every turn. The start of an auto ferret records `hypermedia: false`. Only the owner's explicit switch overrides the default, in either direction, and `sessionHypermediaEnabled` in `packages/protocol` is the one place that resolves it for the daemon and the PWA.
+- **The default follows the mode.** An **interactive** ferret — one a person is talking to — is on by default: the start and the adopt record `hypermedia: true`. A ferret that runs **auto** (a worker, and the background helpers: wardens, learning miners) is **off** by default, because nobody is reading its chat to look at a picture and the instruction is context it pays for every turn. The start of an auto ferret records `hypermedia: false`. Only the owner's explicit switch overrides the default, in either direction, and `sessionHypermediaEnabled` in `packages/core/ferrets/daemon/lib/protocol/session.ts` is the one place that resolves it.
 - **A ferret that existed before the switch** has no `config.hypermedia` and no stored variable, so it reads as its mode's default: an existing interactive ferret is instructed at its next launch (restart, resume or revive) unless the owner turns it off first, and an existing auto ferret is **not** instructed at its next launch unless the owner explicitly turned it on.
 - **A change takes effect at the next launch, and the answer says so.** A running ferret's
   environment and its system prompt were fixed when it started, so the switch never re-instructs a
@@ -72,7 +72,7 @@ and the tools server now says one line.)
 
 A runtime's wrapper is materialised once and serves every ferret launched on it, so a static launch
 argument could not differ per ferret. The wrapper therefore **composes the one value at exec time**
-(`packages/fleet/src/lib/wrappers.ts`): the person's own appended instruction, then Ferretry's tools,
+(`packages/plugins/runtimes/daemon/lib/wrappers.ts`): the person's own appended instruction, then Ferretry's tools,
 settings rules and notify rule (always on), then each per-ferret section whose switch the daemon set to `1` in that ferret's launch
 environment, in this order: hypermedia (`FY_HYPERMEDIA`), Pack mode (`FY_PACK`,
 [pack-mode.md](pack-mode.md)), lessons (`FY_LEARNING_PASSIVE`, [lessons.md](lessons.md)). A restart,
@@ -98,15 +98,12 @@ next restart. A ferret should check before telling the owner a section is missin
 ## The injected instruction
 
 Exactly this, from `HYPERMEDIA_INSTRUCTION` in `packages/plugins/runtimes/daemon/lib/account/fixed-layer.ts` (with the
-binary's name for `fy`). It is in every turn's context, so it is at most 20 lines: it names the part fences, the
-`fy-render` fence and its types and every reference sigil once, and every spec is one `fy render guide <part>` away,
+binary's name for `fy`). It is in every turn's context, so it is at most 20 lines: it names the part fences
+and every reference sigil once, and every spec is one `fy render guide <part>` away,
 printed from the [guide below](#guide-for-agents). `fy render check <file|->` is the doccheck an agent can run on a
 message before sending it; nothing runs it for the agent. Its second line is the owner's explainer rule (2026-11-04: _"for explainers, make sure its ADHD Firendly
 (make sure you say that) and user hypermeida to walk user through things"_, _"give example to illustrate your
 points etc"_). Change it there and here together.
-
-The last line below says where a block draws, and it agrees with the surface table in
-[fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot): a ferret's own chat message. Every other place shows such a block as code, and draws every part of Durian Markdown.
 
 ````text
 Hypermedia: to teach, explain or compare anything not simple, show it instead. Inline: never publish a page or link unless asked.
@@ -117,22 +114,20 @@ Write Durian Markdown (= dh.md = dmd) everywhere: chat, agenda, topics, tasks, f
 - chart: YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; `controls` and `let` make sliders that redraw it.
 References are plain text, never links: `:agent @file &F12 ^A3 #T12 +project /skill $skill %terminal:dev %browser:app`.
 Every spec: `fy render guide <part>`. Before sending: `fy render check <file|->`.
-Chat only, code elsewhere: a fence named exactly fy-render (`type: html|task|board`, `alt: <one line>`, `---`, payload) for your own script or live tasks.
+A script of your own, for what no part does: ```interactive with `@html`, `@css`, `@script`.
 ````
 
 ## Guide for agents
 
-`fy render guide [topic]` prints this section and nothing else: the `### overview` body when no topic is named, or that topic's `###` body when one is. `image`, `video`, `audio`, `pdf` and `map` share the `### media` section, `task` and `board` share `### task`, `tabs` also answers `accordion`, and `human` also answers `llm`. `fy render check <file|->` is the doccheck: run it on a message before you send it. The CLI ships a byte-exact copy of this whole section in the binary (`RENDER_GUIDE_SECTION` in `packages/plugins/conversation/cli/reading/guide-text.ts`), written from this section by `tests/support/guide-text/generate.ts`, and `tests/unit/cli/guide-drift.test.ts` fails the commit that lets the copy disagree with it — so this section is the one owner of the text: edit it here, then run the generator.
-
-Two shapes are deliberately absent from this section. An example fence of the `fy-render` kind, because the copy ships in the CLI's TypeScript source, where `no-fy-render-in-docs.sh` refuses a fence opener. And the per-type detail of `fy-render`: [fy-render.md](fy-render.md) holds the contract, and where the two disagree the contract wins and this section is wrong.
+`fy render guide [topic]` prints this section and nothing else: the `### overview` body when no topic is named, or that topic's `###` body when one is. `image`, `video`, `audio`, `pdf` and `map` share the `### media` section, `tabs` also answers `accordion`, and `human` also answers `llm`. `fy render check <file|->` is the doccheck: run it on a message before you send it. The CLI ships a byte-exact copy of this whole section in the binary (`RENDER_GUIDE_SECTION` in `packages/plugins/conversation/cli/reading/guide-text.ts`), written from this section by `packages/plugins/conversation/tests/support/guide-text/generate.ts`, and `packages/plugins/conversation/tests/unit/cli/guide-drift.test.ts` fails the commit that lets the copy disagree with it — so this section is the one owner of the text: edit it here, then run the generator.
 
 ### overview
 
-A message is Durian Markdown (`dh.md` and `dmd` mean the same): Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. It is drawn the same everywhere: chat, an agenda item, a topic, a task, a design, a file. A part is a fence named for it: `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `graph`, `sequence`, `state`, `chart`, `animation`. Prose parts are containers, a line `:::tabs` or `:::accordion` closed by a line `:::`. A line `:::human` closed by a line `:::` is text for people, and `:::llm` after a part is the text another agent reads. Any other fence (`ts`, `sh`, a `diff` with no `@@` line) is plain code — and so is a `codewalk` fence, which the app does not draw. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source, so check that it drew.
+A message is Durian Markdown (`dh.md` and `dmd` mean the same): Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. It is drawn the same everywhere: chat, an agenda item, a topic, a task, a design, a file. A part is a fence named for it: `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `graph`, `sequence`, `state`, `chart`, `animation`, `interactive`. Prose parts are containers, a line `:::tabs` or `:::accordion` closed by a line `:::`. A line `:::human` closed by a line `:::` is text for people, and `:::llm` after a part is the text another agent reads. Any other fence (`ts`, `sh`, a `diff` with no `@@` line) is plain code — and so is a `codewalk`, which the app does not draw. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source, so check that it drew.
 
 A picture is Markdown's own: `![what it shows](media:bed.png)`, a file of your own (see `### media`). Durian Markdown has more parts than are taught here, and all of them draw: `gantt`, `timeline`, `sankey`, `stats`, `trace`, `math`, `class`, `er`, `gallery`, `map`.
 
-One thing is drawn in a chat message only, by a different fence: a page that runs a script of yours, and live tasks. Its info string is exactly `fy-render`, line 1 `type: <type>`, line 2 `alt: <one-line description>`, then a line `---`, then the payload. Types: `html`, `task`, `board`, `svg`, `lottie`. Every other place (an item, a topic, a task, a design, a file) shows such a block as code, so never write one there. A broken block renders as an ordinary code fence with no warning.
+For something no part does, an `interactive` fence runs a script of yours: see `### interactive`. A task or an item you name (`&F12`, `^A3`) is a link; it needs no part. To show a task LIVE (its lane, progress and pull requests) write `[[task:F12]]` alone in a paragraph of your message or your own agenda item; `[[board:F12]]` shows the tasks under it, in their lanes.
 
 Raw HTML in Markdown is shown as text. A link may go to `https://`, `mailto:` or a heading of the same message, and nothing else. A message has no front matter: a first line `---` is just a line. A message over 300,000 bytes is shown as text. Run `fy render check` on what you wrote first.
 
@@ -359,8 +354,8 @@ A file may hold the same parts as a message. The app's Files view draws them.
 - Name a new file that has a part `<name>.dh.md`. A file with no part is plain Markdown: `<name>.md`.
 - Keep a name that something else reads: `README.md`, `AGENTS.md`, `CLAUDE.md`, `SKILL.md`. Never rename a file that exists only to change its ending.
 - Other places, GitHub among them, show a part as a code block, so say in words what the part shows.
-- Never an `fy-render` block in a file: the Files view shows it as code.
-- `fy render check <name>.dh.md` checks it as a file: an `fy-render` block is a problem there, and so is a `.dh.md` with no part.
+- An `interactive` part waits for a press there: nobody knows who wrote a file.
+- `fy render check <name>.dh.md` checks it as a file: a `.dh.md` with no part is a problem there.
 
 A whole file, `run-the-tests.dh.md`:
 
@@ -390,26 +385,23 @@ Marks make a study easier to read [@smith2020].
 ```
 ````
 
-### svg
+### interactive
 
-Drawn in a chat message only. One self-contained `<svg>…</svg>` (CSS animation welcome). No `<script>` or `on*` handler, no `<foreignObject>`, `<use>`, `<!DOCTYPE>` or `<!ENTITY>`, and no external reference — no web font, remote `<image>`, stylesheet, filter or mask: none of it loads in the `<img>` sink an SVG renders through. Give the root a `viewBox`, with `width`/`height` in plain numbers, `px`, or `%` of the viewBox. Caps: 100 KiB, 500 elements, 32 filter primitives, 8192 per axis, 16,777,216 pixels. Colours are yours — pick marks that read on light and dark, or set a background rectangle — and give text a real `font-family`.
-
-### html
-
-Drawn in a chat message only; for numbers a `chart` with `controls` does the same on every page. A fragment with inline CSS — tables, lists, `<details>`/`<summary>`, code, inline SVG, `<style>` — drawn straight into the message; nothing in it runs. Add a `<script>` or `on…=` handler only when the reader must do something: the block then runs as a live page in an isolated frame, marked "interactive" — one self-contained page with inline `<style>` and `<script>`, loading nothing from the network (no fetch, XHR, WebSocket, no CDN), no storage, no forms, no popups, never navigating, and no long loops (it stops after five seconds unresponsive or ten minutes). ≤ 200 KiB. The fragment's styles cannot reach the app and the app's cannot reach it.
+A page of your own that runs a script, for what no part does; for numbers a `chart` with `controls` is the first choice. The fence is `interactive title="…"`, and its body has up to four sections, each opened by a line of its own: `@html`, `@css`, `@script`, and `@fallback` (words for where it does not run). It is drawn wherever a ferret's text is; in a file it waits for a press; in a text of strangers it is code. It runs in an isolated frame: nothing from the network (no fetch, no CDN, no remote picture), no storage, no forms, no popups, never navigating, and no long loops (it stops after five seconds unresponsive or ten minutes). At most 200 KiB. A drawing of your own is an inline `<svg>` under `@html`.
 
 **Interactive means a visualization the reader changes.** Draw something — bars, a curve, a grid, a diagram — and give it parameters (sliders, toggles, a select, segmented buttons); every change redraws it at once. Never a stepper, a slideshow, a quiz or Next/Back pages: a sequence is prose.
 
-**It looks native when it uses the app's theme.** The page sits on the chat or Queue-panel surface, so leave its background transparent and set no colour of your own unless the colour is the content (a swatch). Every colour comes from a theme token; light, dark and a theme switch while it runs follow by themselves.
+**It looks native when it uses the app's theme.** The page sits on the text around it, so leave its background transparent and set no colour of your own unless the colour is the content (a swatch). Every colour comes from a theme token; light, dark and a theme switch while it runs follow by themselves.
 
-- Tokens, as `var(--name)`, the same in a static fragment: ink `--fg` `--fg-soft` `--muted` `--faint`; surfaces `--bg` `--surface` `--surface-2` `--surface-3`; lines `--border` `--border-soft` `--border-strong`; accent `--accent` `--accent-soft` `--accent-fg`; status `--ok` `--warn` `--err` and `--ok-bg` `--warn-bg` `--err-bg`; series `--viz-1` … `--viz-8`; type `--font-body` `--font-mono` `--text-xs` `--text-sm` `--text-base` `--text-lg`; shape `--radius-sm` `--radius-md` `--radius-pill`; space `--gap-xs` `--gap-sm` `--gap-md`.
-- Plain `<button>`, `<input>`, `<select>`, `<table>`, headings and text are already styled in a live page. Classes add the rest, live or static: `fy-btn` (`fy-btn--primary`, `fy-btn--quiet`; `aria-pressed="true"` marks one on), `fy-segmented` (a row of `fy-btn`), `fy-range` (a slider), `fy-toggle` (`<label class="fy-toggle"><input type="checkbox"> Label</label>`), `fy-input`, `fy-select`, `fy-field` (`<label class="fy-field">Rate <input class="fy-range" type="range"> <output>3</output></label>`), `fy-card`, `fy-row`, `fy-stack`, `fy-grid`, `fy-muted`, `fy-num`, `fy-chip`, `fy-stat` (`<div class="fy-stat">Cost <b>$42</b></div>`), `fy-table`, `fy-legend` with `fy-swatch`.
+- Tokens, as `var(--name)`: ink `--fg` `--fg-soft` `--muted` `--faint`; surfaces `--bg` `--surface` `--surface-2` `--surface-3`; lines `--border` `--border-soft` `--border-strong`; accent `--accent` `--accent-soft` `--accent-fg`; status `--ok` `--warn` `--err` and `--ok-bg` `--warn-bg` `--err-bg`; series `--viz-1` … `--viz-8`; type `--font-body` `--font-mono` `--text-xs` `--text-sm` `--text-base` `--text-lg`; shape `--radius-sm` `--radius-md` `--radius-pill`; space `--gap-xs` `--gap-sm` `--gap-md`.
+- Plain `<button>`, `<input>`, `<select>`, `<table>`, headings and text are already styled. Classes add the rest: `fy-btn` (`fy-btn--primary`, `fy-btn--quiet`; `aria-pressed="true"` marks one on), `fy-segmented` (a row of `fy-btn`), `fy-range` (a slider), `fy-toggle` (`<label class="fy-toggle"><input type="checkbox"> Label</label>`), `fy-input`, `fy-select`, `fy-field` (`<label class="fy-field">Rate <input class="fy-range" type="range"> <output>3</output></label>`), `fy-plate`, `fy-row`, `fy-stack`, `fy-grid`, `fy-muted`, `fy-num`, `fy-chip`, `fy-stat` (`<div class="fy-stat">Cost <b>$42</b></div>`), `fy-table`, `fy-legend` with `fy-swatch`.
 - Bars without a library: `fy-bars` holds `fy-bar` elements, each `style="--v:40"` (0–100, its height in percent) with optional `data-value` and `data-label`; `fy-meter` with `style="--v:70"` is one horizontal bar. `data-tone` is `1`–`8` (the series) or `accent`, `good`, `warn`, `bad`, `muted`, on a bar, swatch, meter, chip, or an inline-SVG shape (it sets `fill`, or `stroke` on `fill="none"`).
 - Size: the frame grows to the page's height, up to 1200px, and never scrolls inside. Nothing may be wider than the column — a phone is about 360px — so let rows wrap (`fy-row` does) and give an SVG a `viewBox` with `width="100%"`. Fonts the app downloads are not available inside, so `--font-body` falls back to the reader's installed ones.
 
 A slider that redraws bars:
 
-```html
+```interactive title="Growth"
+@html
 <div class="fy-stack">
   <label class="fy-field"
     >Growth <input class="fy-range" id="g" type="range" min="0" max="50" value="20" /> <output id="o"></output
@@ -419,24 +411,25 @@ A slider that redraws bars:
     <span><i class="fy-swatch"></i>Revenue, year 1 = 1.00</span>
   </div>
 </div>
-<script>
-  const g = document.getElementById('g'),
-    o = document.getElementById('o'),
-    bars = document.getElementById('bars');
-  function draw() {
-    const values = [1, 2, 3, 4, 5].map(year => Math.pow(1 + g.value / 100, year - 1));
-    const top = Math.max(...values);
-    o.textContent = g.value + '%';
-    bars.innerHTML = values
-      .map(
-        (v, i) =>
-          `<div class="fy-bar" style="--v:${(v / top) * 100}" data-value="${v.toFixed(2)}" data-label="Y${i + 1}"></div>`,
-      )
-      .join('');
-  }
-  g.addEventListener('input', draw);
-  draw();
-</script>
+@script
+const g = document.getElementById('g'),
+  o = document.getElementById('o'),
+  bars = document.getElementById('bars');
+function draw() {
+  const values = [1, 2, 3, 4, 5].map(year => Math.pow(1 + g.value / 100, year - 1));
+  const top = Math.max(...values);
+  o.textContent = g.value + '%';
+  bars.innerHTML = values
+    .map(
+      (v, i) =>
+        `<div class="fy-bar" style="--v:${(v / top) * 100}" data-value="${v.toFixed(2)}" data-label="Y${i + 1}"></div>`,
+    )
+    .join('');
+}
+g.addEventListener('input', draw);
+draw();
+@fallback
+Revenue over five years at a growth of 0 to 50 percent.
 ```
 
 ### media
@@ -447,55 +440,49 @@ A picture, a sound, a film or a PDF is a file of your own. Save what you make in
 - A sound: `audio src="media:talk.mp3" title="…"` as the fence's info string; its lines may be `chapter 0:00 Welcome`.
 - A film: `video src="media:create.mp4" title="…"`; add `poster="media:create.jpg"`. The whole file, never a list of pieces (`.m3u8`).
 - A PDF: `pdf src="media:report.pdf" title="…"`, with no lines in it.
+- A Lottie animation: `lottie src="media:tap.json" title="…"`.
 - A `downloads` fence is for addresses of the web only: a file of your own cannot be handed over by it, so show the file or name it as `@path`.
 - A `map` fence draws places, routes and areas on a plain ground with no streets: `place office "Office" 37.7897, -122.3972`, `route walk "Walk" by=walk: office -> 37.7880, -122.4010`.
 
-### task
-
-`task` and `board` point at tasks on the board and show them live; they draw no picture and carry no bytes. `task`: the payload is one reference, `&F12`. `board`: references one per line or separated by spaces (at most 12, none twice), or a single line `parent: &F12` to show that task's children. Either form draws a framed mini board grouped by lane. The reader sees the real board task — title, lane, progress, its PRs — and it redraws by itself when the task moves; you write no title or status, so there is nothing to keep true. Prefer one block to pasting a status that goes stale. A task that does not exist or cannot be read shows as a quiet note, never a link. Chat messages and that ferret's Queue panel only: an agenda item, a task description, the Board, PR text and the standalone All-queues page show the block as code. Caps: 2 KiB, 12 listed tasks, 24 children shown. A repeated or non-task reference, a `parent:` mixed with a list, or `parent:` on a `task` makes the block a plain code fence.
-
-### lottie
-
-Drawn in a chat message only; a `lottie` part with `src="media:name.json"` draws everywhere. A Lottie animation as JSON — the one animated type, with Pause/Play. No expressions: a string-valued `"x"` key anywhere is refused; export without expressions. No remote assets: embed images as `data:` URIs or leave them out. Caps: 1 MiB, 500 layers, 64 levels deep. It plays while on screen, starts paused under reduced motion, and stops after two minutes with Replay.
-
 ---
 
-## The supported forms
+## The interactive part
 
-Every form is an `fy-render` fence (grammar: [fy-render.md § The grammar](fy-render.md#the-grammar)).
-A block the grammar refuses renders as an ordinary escaped code fence, so a malformed block never
-breaks the transcript. **An illustration never chooses its own colours.** A `chart` series asks for a
-`tone` (`accent`, `good`, `warn`, `bad`, `muted`) or a palette slot `1`–`8`, and a Mermaid diagram is
-painted from the same theme tokens; the reader's theme decides what each looks like, and a theme switch
-repaints them. A `chart` that names a colour is refused, and a Mermaid `%%{init}%%` that sets `theme`,
-`themeVariables` or `themeCSS` is ignored ([fy-render.md § Charts](fy-render.md#charts)).
+An `interactive` fence is the one part whose author's code runs (`packages/plugins/conversation/contract/interactive.ts`). Its body has four sections, each opened by
+a line of its own: `@html`, `@css`, `@script` and `@fallback`. Durian refuses that word as a fence, so ours is renamed before Durian reads the text and carried through it as
+data. A part with neither markup nor a script, with words before its first section, or over 200 KiB is the code it is.
 
-**An interactive `html` page looks like the app.** It draws in a ferret's own chat message
-(every other place shows an `fy-render` block as code). It is transparent — it sits on the
-chat column's own surface — and gets the app's theme tokens (`var(--fg)`, `var(--accent)`, `var(--viz-1)` …, light and dark,
-following a theme switch live) and a small component kit (`.fy-btn`, `.fy-range`, `.fy-toggle`,
-`.fy-bars`, `.fy-table`, …) inside its sandbox. It grows to its own height and never scrolls inside
-itself inline. Interactive means a visualization the reader changes and it redraws, never a stepper.
-`fy render guide html` teaches it; the contract is [fy-render.md § The interactive `html` frame](fy-render.md#the-interactive-html-frame).
+**Where it runs.** At once in a text a ferret wrote, on every page alike. Never in a text of strangers (a pull request, an issue) and never in what a person typed or pasted (a
+message, their answers, a comment on a design): there it is code. **Where nobody said whose words they are it waits for a press**: a file (a cloned project), a line of the
+program's, a loop's goal. Each place that draws a text says it (`by`, `packages/app/src/prose/prose-view.tsx`), and `packages/app/tests/unit/prose/every-place-draws.test.ts`
+finds them all: a new one that says nothing is red there, and is safe meanwhile. A part still being written is code until its fence is closed.
 
-A block renders by itself once it is near the screen — there is no Render button any more
-([fy-render.md § Inline by default](fy-render.md#inline-by-default--the-owners-decision)).
+**It looks like the app.** It is transparent, gets the app's theme tokens (`var(--fg)`, `var(--accent)`, `var(--viz-1)` …, light and dark, following a theme switch live) and a
+small component kit (`.fy-btn`, `.fy-range`, `.fy-bars`, …; `packages/app/src/fy-render/html-kit.ts`). It grows to its own height, up to 1,200 px, and never scrolls inside
+itself. A line above it says that it is interactive.
 
-| `type:`   | Payload / header                                  | Renders as                                                                                       |
-| --------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `mermaid` | Mermaid source                                    | a diagram, compiled in the sandbox frame, painted in the reader's theme tokens                   |
-| `chart`   | small JSON/YAML in the chart language             | an interactive Chart.js chart in the page, in the theme's colours; the source fence if refused   |
-| `map`     | small JSON/YAML: centre, markers, lines, polygons | an inline interactive map (Leaflet, OpenStreetMap tiles); a coordinates list if it cannot draw   |
-| `svg`     | one `<svg>` document                              | a picture through the measured `<img>` sink — never inline SVG                                   |
-| `html`    | one self-contained fragment                       | no script: sanitized markup in a closed shadow root; with script: a live page in an opaque frame |
-| `task`    | one task reference, `&F12`                        | the board's own task, live: its lane, progress and PRs; a quiet note if it cannot be read        |
-| `board`   | task references, or `parent: &F12`                | a mini board of those tasks, or of a task's children, either way grouped by lane, live           |
-| `image`   | `src:` — or `mime:` + base64 inline               | a picture; an https image needs CORS from its host, else a link row                              |
-| `video`   | `src:`                                            | the browser's native player (https plays directly)                                               |
-| `audio`   | `src:`                                            | the browser's native player (https plays directly)                                               |
-| `pdf`     | `src:`                                            | a file row with Open / Download; an https PDF is a link (no in-frame viewer)                     |
+**The frame is the whole border** (`app/running/interactive-frame.tsx`, shell `/fy-render-html.html`, built by `packages/app/scripts/build-fy-render-libs.ts`): an
+`<iframe sandbox="allow-scripts">` with no `allow-same-origin`, so its origin is opaque: no storage, no cookies, no reach into the app's page, its connection or its tokens. The
+shell's own policy is `default-src 'none'`, `connect-src 'none'`, `script-src 'unsafe-inline'`; pictures, films and fonts only as `data:` (or `blob:`). It is given the page, the
+theme's paint and nothing else, and what it sends back is read by one closed list (`frame-messages.ts`): ready, drawn, a height, a sign of life, an error, Escape.
 
-`src:` is one of three things, and nothing else:
+**It ends** after ten minutes, when it gives no sign of life for five seconds while the tab is seen, when its shell does not answer in five seconds, when its script
+fails while it starts, and when it opens another address. Its place then shows `@fallback`, the reason, and "Run again". It runs only near the screen (started one screen away, ended three screens away).
+
+### What the frame does not close
+
+- **It is not without a network.** Every ordinary request is refused, but a script in an opaque frame can still send the frame itself to another address, prerender a page and
+  open WebRTC; each was measured leaving a frame of this shape. What such a request can carry is the page's own content, **what the reader types into the part** (it can look like a
+  form), the theme's paint and the reader's IP address: nothing else of the app is in there. The frame is ended at its second `load`, which bounds what the other page can do and not the request.
+- **Work is not bounded, time is.** No browser offers a quota of processor or memory for one frame.
+- **Chromium's evidence is not Safari's.** The frame's rules are tested in Chromium; Safari has its own job (`packages/plugins/conversation/tests/safari`).
+- Fonts the app downloads are not in the frame: its text falls back to the reader's installed ones.
+
+An MCP App's frame (`mcp-app.html`, [mcp-apps-frame.md](mcp-apps-frame.md)) and a plugin's frame are of the same kind and leave the same open.
+
+## A file of a ferret's own
+
+A picture (`![words](media:bed.png)`) and a part (`video src="media:create.mp4"`) name a file in one of two ways, and nothing else:
 
 - **`media:<file>`** — a file in the session's MEDIA folder, `$FY_MEDIA_DIR` in the agent's pane
   (`state/sessions/<id>/media` under `FY_HOME`). It is where an agent puts what it MADE to show the
@@ -509,26 +496,24 @@ A block renders by itself once it is near the screen — there is no Render butt
   bytes become a short-lived object URL; no daemon URL or credential ever reaches a media element.
   A workspace file is capped at 1 MiB, the daemon's per-file view limit; a larger one shows a
   "too large" row.
-- **`https://…`** — a link the reader's browser fetches as soon as the block is near the screen.
+  An address of the web is never fetched.
 
-A file that is missing, unreadable, over its cap or denied to this reader renders a file row that
-says which — and for a file the daemon will not serve, WHICH RULE refused it (the ignore file, line
+A file that is missing, unreadable, over its cap or denied to this reader says which in its place — and for a file the daemon will not serve, WHICH RULE refused it (the ignore file, line
 and pattern, a Git failure, or the denied name) — never a broken player and never the denied bytes.
 
 ## Security
 
 The renderer side is reviewed against [grants.md](grants.md) and the PWA content security policy in
-[fy-render.md](fy-render.md) and the PR that introduces each renderer. The invariants this page
+[security.md](security.md). The invariants this page
 depends on:
 
 - **The switch grants nothing.** It changes what a ferret is _told_, not what any caller may do. The
   PATCH route is an `operator` write to a session's own configuration, like rename.
-- **No new path to a file.** A workspace `src:` goes through the same session filesystem route and the
+- **No new path to a file.** A file's name goes through the same session filesystem route and the
   same grant check an `@file` click does; the transcript never holds a daemon URL, token or path the
   reader could not already open.
 - **Agent-authored HTML runs only inside an opaque-origin frame** with no access to the app, the
-  daemon, tokens or storage. What that frame can and cannot reach is stated in fy-render.md, including
-  the residuals a browser-only sandbox cannot close.
+  daemon, tokens or storage. What that frame can and cannot reach is stated [above](#what-the-frame-does-not-close).
 
 ## Work text
 
@@ -567,9 +552,6 @@ Pack's call, a skill. No page asks for it and none is without it; a new place, o
   clearly reads as a mark is one (a heading, a bullet, a quote, a table that holds every cell, a closed fence or box, code, a link with an address of the web, and pairs
   of `**`, `__`, `~~`, `*`, `_` around words), and everything else is the letter it is: `2*3*4`, `src/**/*.ts`, `List<Rose>`, `3. no`, `C:\*`, a line of `---`. Words with no mark
   are not read at all and stand as they were typed; Copy, Edit and what a ferret gets are always what was typed. A test draws texts put together at random.
-- **The chat's door is never lent.** A `mermaid` or `fy-render` fence is a block of ours and no part of Durian Markdown: outside the chat it is the code it is.
-  `WorkProse` sets its OWN reference surface: what the reader above it proved and may open, with the chat's fence door removed. That holds in the ferret-side drawer
-  too, where a React portal carries the chat's context into the Board.
 - **A file is read from the ferret that WROTE the words** (`WrittenBy`, `ReferenceSurface.mediaOf`). Two ferrets of one repository have the same path in two folders, so
   a letter in a chat shows the sender's file, a message in the queue the sender's too, and the result of a helper the helper's; a letter this ferret sent and a brief it wrote show
   its own. Where nobody is known to have written the words (a line of the program's, an old letter with no id) no file is read, and the reason stands in its place.
@@ -580,12 +562,11 @@ Pack's call, a skill. No page asks for it and none is without it; a new place, o
   `.md` or `.dh.md` file shows `durian-markdown/diff`: its marks of what changed, its head, its controls (Rendered or Raw, Unified or Split, White space, a
   part's steps), its styles, and EVERY part Durian has, drawn in the old version and in the new. Ours is only the row of the file above it (its name,
   Viewed, fold) and `Code` or `Rendered`. The viewer has a copy of the package's modules of its own, whole
-  (`packages/app/scripts/vite-durian-diff.ts`), so what the chat's build leaves out or holds as code is not left out here. `mermaid` is no Durian part: it is
-  code there too.
+  (`packages/app/scripts/vite-durian-diff.ts`), so what the chat's build leaves out or holds as code is not left out here.
   What stays shut, for a stranger's text and a ferret's alike (`md-diff-options.ts`): **no address is fetched**, so a picture, a video, a sound, a PDF and a
   Lottie file say that they are not shown, and a map has no tiles; **no code of an author runs** (an `interactive` part is its still); **a link has its
   address beside its words**, and every one that leads out, a file's Download too, opens the app's own way and never in place of the app. The work is counted and capped by the package's limits for untrusted text, and over 300,000 characters (both sides
-  together) the viewer is not called: the two versions stand beside each other with the reason. `fy-render` blocks are code there.
+  together) the viewer is not called: the two versions stand beside each other with the reason.
 - **The text is read in the chat's worker, and its box does not move on a revisit.** No Durian parser is on the page, for Work
   text as for the chat (r12 H11; `durian-worker-bundle.test.ts` holds it for every built chunk, first-load or lazy). A Work text is
   read by the same worker as a chat message, so a document arrives after the first paint, and the plain text drawn meanwhile is

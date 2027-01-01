@@ -501,7 +501,7 @@ and could otherwise have rewritten notes it is not allowed to see. It is `use`, 
 behaviour, and `configure` would put the passkey step-up on the app's ordinary pin button. Admission is unchanged for a
 ferret's own credential and for the owner over loopback. The owner's sidebar pin (`…/pin`, `…/unpin`, below) asks `fleet.use` too.
 This list is what that change touched and no more: it says nothing about any other route that names a ferret (the
-asks and agenda reads, `/v1/gc`, the skills inventory, `/v1/projects`, `/v1/renders`), which are
+asks and agenda reads, `/v1/gc`, the skills inventory, `/v1/projects`), which are
 neither opened nor closed by it.
 **Declared GAP — what an agent reads of ANOTHER ferret is 4.x's and is not fenced here.** A ferret calling these routes
 gets the full record, archive, pin board, journal, transcript, question and result of an unrelated ferret, as 4.x gave it: `fy ps -a`, `fy status <id>`,
@@ -643,19 +643,6 @@ archived ferret back. So a device narrowed off fleet use could read through it w
 now ask the same `fleet.use` as those reads, and a test pins it
 (`packages/core/gate/tests/unit/daemon/ferret-pin-writes-fleet-use.test.ts`).
 
-<a id="saved-pictures"></a>
-
-**Saved pictures are content a ferret put into a conversation.** `GET /v1/renders/:id` and
-`GET /v1/renders/:id/meta` ([renders.md](renders.md)) are `operator` with **no capability**, like the
-transcript image route: a picture is shown in a conversation, a task or an agenda, all of which a device that may
-read them already reads, so a second gate would be a second copy of the first. `POST /v1/renders` is also
-`operator` with no capability, and is narrower than its credential: the handler admits only a ferret's own session
-credential or the host's admin token **over a loopback carrier** (`arrivedOnHost`) and refuses everyone else —
-a paired device, a browser on the host, a relayed session (never loopback, whatever address it appears to carry)
-and the warden — with `403 render_save_host_only` before the body is read. Nothing in the app saves a picture, so
-there is no remote write to govern. Tests pin this choice (`tests/unit/runtime/mounts/renders.test.ts`), so making
-renders governed is a reviewed decision.
-
 **A known widening, stated rather than hidden:** today an `image` block's `src: media:<file>` is read under
 `filesystem` _use_. A saved picture is read at `operator`. A device whose `filesystem` use is denied will therefore
 see saved `svg` and `html` pictures it could not see as `media:` files. That is the exposure an inline `svg` or
@@ -665,8 +652,8 @@ only these two text kinds; a future store of media would need this decision made
 <a id="media-bytes"></a>
 
 **The media byte route is `filesystem` _use_, and no new capability.** `GET /v1/ferrets/:ferretId/fs/media?name=<file>`
-serves one file of a ferret's MEDIA folder (`media:<file>` in an `fy-render` block) as raw bytes, in ranges, so a clip or
-a song over the JSON read's mebibyte can be played ([fy-render.md](fy-render.md) rule 11). It is the same read as
+serves one file of a ferret's MEDIA folder (`media:<file>` in a picture or a part) as raw bytes, in ranges, so a clip or
+a song over the JSON read's mebibyte can be played ([hypermedia.md](hypermedia.md#a-file-of-a-ferrets-own)). It is the same read as
 `fs/file?scope=media` with a larger cap and a different body, so it asks the same question of the same grant:
 `operator`, `caller: 'any'`, `filesystem` _use_, `noStore`, audit skipped (a read records nothing, as the file read does
 not), `guard: 'secrets'`. A device whose `filesystem` use is denied is refused with the same `403` before any byte is
@@ -677,7 +664,7 @@ make one fact two switches. The review, one row per risk:
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A device reads media of a ferret it may not see | The route resolves the ferret by the same `reach` the file browser uses: an agent credential reads its own ferret's folder and its helpers' (`agentMayReach`, `403 not_own_ferret` otherwise) and never inside the state home; a person (a paired device, the owner) reads the media of any ferret the daemon holds, exactly as it already reads that ferret's files. Per-ferret visibility is not a device grant here or anywhere else; the route claims nothing beyond the file browser's. |
 | A name that escapes the folder                  | The request names `name`, one bare file, never a path: a `/`, a `\`, a NUL, `.`, `..`, an empty or over-255-character name is `400 invalid_path` before any walk. The folder is chosen by the route from the ferret id (`mediaRoot`), never by the caller. Then the same pinned, no-follow descriptor walk as every file read: a link leaving the folder is `403 escapes_root`; an agent is refused a hard-linked file.                                                                      |
-| A file that is not media is served as a page    | The `Content-Type` is read from the extension out of a fixed table (`MEDIA_TYPES` in `core/ferrets/contract/media-bytes.ts`: the `fy-render` image, video, audio and pdf extensions) and nowhere else; any other extension, SVG and HTML included, is `415 unsupported_type` before a walk. Every answer carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cross-Origin-Resource-Policy: same-origin`.                                  |
+| A file that is not media is served as a page    | The `Content-Type` is read from the extension out of a fixed table (`MEDIA_TYPES` in `core/ferrets/contract/media-bytes.ts`: the image, video, audio and pdf extensions) and nowhere else; any other extension, SVG and HTML included, is `415 unsupported_type` before a walk. Every answer carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cross-Origin-Resource-Policy: same-origin`.                                              |
 | A secret inside a media file                    | The file is scanned as the JSON read scans it (the vault's read scope, text and bytes alike). It is refused whole to everyone — `403 holds_secret` — because a masked copy of binary bytes is not the file and would be shown as it; the JSON read masks for a person and refuses an agent. The vault opens after every gate, so a refused name never opens it, and one that cannot open serves nothing.                                                                                     |
 | A hidden or ignored file                        | The ignore gate, the protected-secrets denylist and the hard-link fence are the file read's, unchanged: `403 denied` or `403 ignored`, with the `rule` that refused it.                                                                                                                                                                                                                                                                                                                      |
 | A body no session can carry                     | A file over `MAX_MEDIA_BYTES` (32 MiB) is `413 too_large`; an answer is at most `MEDIA_CHUNK_BYTES` (4 MiB, an open or oversized range is clamped to it) and a larger file asked for with no `Range` is `413 range_required`. The session wire's own 32 MiB bound on a body (§14) is never reached.                                                                                                                                                                                          |

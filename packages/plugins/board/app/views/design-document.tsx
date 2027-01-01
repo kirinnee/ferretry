@@ -423,6 +423,7 @@ function DesignReading({
       >
         {changes === null || open === undefined ? null : (
           <ChangesSince
+            by="ferret"
             compare={diffBlocks}
             id={`${task.id}-${open}`}
             reads={changes}

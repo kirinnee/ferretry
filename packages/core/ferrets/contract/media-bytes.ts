@@ -1,7 +1,7 @@
 /**
  * THE MEDIA BYTE ROUTE'S RULES, with no I/O: which names it serves, as what, and which bytes a `Range` asks for.
  *
- * `GET /v1/ferrets/:ferretId/fs/media` serves one file of a ferret's MEDIA folder (`media:<file>` in an `fy-render`
+ * `GET /v1/ferrets/:ferretId/fs/media` serves one file of a ferret's MEDIA folder (`media:<file>` in a part
  * block) as raw bytes, in pieces, so a clip or a song larger than the JSON read's 1 MiB ({@link MAX_FILE_BYTES}) can be
  * played. It is the same read as `fs/file?scope=media` (the same pinned walk, gates, fence and `filesystem` _use_ grant);
  * what is new is only how the bytes leave. The rules that make that safe are here so each one has a test:
@@ -27,8 +27,8 @@ export const MAX_MEDIA_BYTES = 32 * 1024 * 1024;
 export const MEDIA_CHUNK_BYTES = 4 * 1024 * 1024;
 
 /**
- * Extension → `Content-Type`, the whole allowlist. The extensions are the ones `fy-render` admits for `image`, `video`,
- * `audio` and `pdf` (docs/fy-render.md); the types are the registered ones a browser's media element reads.
+ * Extension → `Content-Type`, the whole allowlist. The extensions are the ones the app shows for `image`, `video`,
+ * `audio` and `pdf` (docs/hypermedia.md); the types are the registered ones a browser's media element reads.
  */
 export const MEDIA_TYPES: Readonly<Record<string, string>> = {
   aac: 'audio/aac',

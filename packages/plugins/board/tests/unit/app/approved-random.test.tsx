@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'bun:test';
 import { ShownWhole, WorkProse } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, settleUntil } from '@ferretry/app/testing';
-import { draw, installFyRenderDom } from '../../../../conversation/tests/unit/app/hypermedia/fy-render-draw.tsx';
+import { draw, installFrameDom } from '../../../../conversation/tests/unit/app/hypermedia/chat-draw.tsx';
 import { ApprovedProse } from '../../../app/views/prose.tsx';
 import { letterForLetter } from '../../../contract/index.ts';
 
@@ -12,7 +12,7 @@ import { letterForLetter } from '../../../contract/index.ts';
  */
 
 ensureDom();
-installFyRenderDom();
+installFrameDom();
 let view: Mounted | null = null;
 afterEach(async () => {
   await view?.unmount();

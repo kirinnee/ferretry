@@ -53,6 +53,7 @@ import {
   refusal,
   requestDigest,
   type Serial,
+  shownAs,
   type Store,
   type ToolAnswer,
 } from './paid-call.ts';
@@ -209,12 +210,7 @@ const overrunWords = (finished: Pick<Finished, 'overrunMicroUsd'>): string =>
 const pasteOf = (job: Submitted, where: string, costLine: string = job.costLine): string[] => [
   'Put these lines in your reply:',
   costLine,
-  '```fy-render',
-  'type: video',
-  `alt: ${job.alt}`,
-  `src: media:${where}`,
-  '---',
-  '```',
+  ...shownAs('video', job.alt, where),
 ];
 
 function generateAvatarVideo(deps: AvatarVideoDeps) {

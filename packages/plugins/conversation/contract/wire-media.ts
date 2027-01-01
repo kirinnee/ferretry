@@ -1,4 +1,4 @@
-/** Attachments and renders (today's `service.ts` attachment schemas and `renders.ts`). */
+/** Attachments (today's `service.ts` attachment schemas). */
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 
@@ -75,60 +75,3 @@ export type AttachmentUnlockRequest = z.infer<typeof AttachmentUnlockRequestSche
 
 export const AttachmentDownloadSchema = z.strictObject({ attachment: AttachmentViewSchema, base64: z.string().min(1) });
 export type AttachmentDownload = z.infer<typeof AttachmentDownloadSchema>;
-
-// ── renders ──────────────────────────────────────────────────────────────────────────────────────
-
-export const RENDER_KINDS = ['svg', 'html'] as const;
-export const RenderKindSchema = z.enum(RENDER_KINDS);
-export type RenderKind = z.infer<typeof RenderKindSchema>;
-
-export const RenderIdSchema = z
-  .string()
-  .regex(/^[0-9a-hjkmnp-tv-z]{6,52}$/u, 'a render id is 6 to 52 lowercase base32 characters (no i, l, o or u)');
-export type RenderId = z.infer<typeof RenderIdSchema>;
-
-/** The token a ferret writes to show a render in its message: `%svg:<id>` / `%html:<id>`. */
-export const renderToken = (kind: RenderKind, id: RenderId): string => `%${kind}:${id}`;
-
-export const RENDER_QUOTAS = {
-  perFerretCount: 2000,
-  perFerretBytes: 64 * 1024 * 1024,
-  machineCount: 20_000,
-  machineBytes: 1024 * 1024 * 1024,
-} as const;
-export const RENDER_MAX_PENDING_SAVES = 8;
-
-export const RenderSaveRequestSchema = z.strictObject({
-  kind: RenderKindSchema,
-  alt: z.string(),
-  payload: z.string(),
-  supersedes: RenderIdSchema.optional(),
-});
-export type RenderSaveRequest = z.infer<typeof RenderSaveRequestSchema>;
-
-export const StoredRenderMetaSchema = z.strictObject({
-  v: z.literal(1),
-  id: RenderIdSchema,
-  kind: RenderKindSchema,
-  alt: z.string(),
-  bytes: NonNegativeInteger,
-  sha256: z.string().regex(/^[0-9a-f]{64}$/u),
-  createdAt: InstantSchema,
-  author: z.strictObject({ ferret: z.string().min(1).optional() }),
-  supersedes: RenderIdSchema.optional(),
-});
-export type StoredRenderMeta = z.infer<typeof StoredRenderMetaSchema>;
-
-export const RenderMetaSchema = StoredRenderMetaSchema.extend({ supersededBy: RenderIdSchema.optional() });
-export type RenderMeta = z.infer<typeof RenderMetaSchema>;
-
-export const RenderSaveResponseSchema = z.strictObject({
-  id: RenderIdSchema,
-  token: z.string(),
-  created: z.boolean(),
-  meta: RenderMetaSchema,
-});
-export type RenderSaveResponse = z.infer<typeof RenderSaveResponseSchema>;
-
-export const RenderBodySchema = z.strictObject({ meta: StoredRenderMetaSchema, payload: z.string() });
-export type RenderBody = z.infer<typeof RenderBodySchema>;

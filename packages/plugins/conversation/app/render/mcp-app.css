@@ -1,6 +1,8 @@
 /* An MCP App in the chat: the frame's box, the parent-drawn sheets and the "not shown" note. */
-.fy-render-frame--mcp-app {
+.fy-mcp-app-frame {
   display: block;
+  width: 100%;
+  color-scheme: normal;
   border: 0;
   background: transparent;
   min-height: 2rem;
@@ -8,7 +10,7 @@
   transition: opacity 120ms ease;
 }
 
-.fy-render-frame--mcp-app[data-mcp-app-ready='true'] {
+.fy-mcp-app-frame[data-mcp-app-ready='true'] {
   opacity: 1;
 }
 
@@ -19,7 +21,7 @@
   margin-block: 8px;
 }
 
-.fy-mcp-app[data-prefers-border='true'] .fy-render-frame--mcp-app {
+.fy-mcp-app[data-prefers-border='true'] .fy-mcp-app-frame {
   border: 1px solid var(--border, currentcolor);
   border-radius: var(--radius-sm);
 }

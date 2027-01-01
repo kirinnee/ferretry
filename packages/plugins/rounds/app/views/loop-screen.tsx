@@ -74,7 +74,7 @@ function Run({
       {why === undefined ? null : <p>{why}</p>}
       {run.report === null || run.report.trim() === ''
         ? null
-        : reader(run.ferret ?? undefined, <WorkProse docKey={`loop:${run.runId}`} text={run.report} />)}
+        : reader(run.ferret ?? undefined, <WorkProse by="ferret" docKey={`loop:${run.runId}`} text={run.report} />)}
     </li>
   );
 }

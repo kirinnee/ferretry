@@ -9,6 +9,7 @@ import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts
 import { doneCount, type ItemPageView, todoReply } from '../../../lib/item-page.ts';
 import { Button, WorkProse } from '../../../shell.ts';
 import { useTellReply } from '../ask-form.tsx';
+import { useFerretsWordsHere } from '../merge-cards-here.tsx';
 import type { ItemTicks } from './use-item-ticks.ts';
 
 export function ItemTodo({
@@ -40,6 +41,7 @@ export function ItemTodo({
   /** Told what the ticks answer now; nothing while none is set. */
   readonly onReply?: ((reply: AgendaRoundReply | undefined) => void) | undefined;
 }) {
+  const whose = useFerretsWordsHere();
   const [working, setWorking] = useState(false);
   const everyOne = page.steps.every(step => ticks.isDone(step.id));
   const ticked = page.steps.filter(step => ticks.isDone(step.id));
@@ -87,7 +89,7 @@ export function ItemTodo({
               </label>
               {step.detail === undefined ? null : (
                 <div className="fy-item__stepDetail" id={`${inputId}-detail`}>
-                  <WorkProse docKey={`agenda:${read.id}:step:${step.id}`} text={step.detail} />
+                  <WorkProse docKey={`agenda:${read.id}:step:${step.id}`} text={step.detail} {...whose} />
                 </div>
               )}
             </li>
