@@ -8,6 +8,7 @@ import {
   type Asleep,
   isTake,
   standingTake,
+  standingTakes,
   type Take,
   takesOf,
   type Task,
@@ -82,16 +83,16 @@ const dayFromMs = ({ task, workedAtMs, told, asleep }: TakeNow): number => {
 /** Ferrets had it for a day in all, and nothing happened on it: then none of them keeps it silent any longer, whatever it works on. */
 export const dayIsOver = (now: TakeNow): boolean => awakeMs(dayFromMs(now), now.nowMs, now.asleep) >= TAKE_DAY_MS;
 
-/** The take that holds now; `undefined`: nobody has it, or whoever said so has it no more. */
-export const takeThatHolds = (now: TakeNow): Take | undefined => {
-  const { task, asleep, nowMs } = now;
-  const take = standingTake(task.history);
-  if (take === undefined) return undefined;
-  const { presence, works, signalAt, word, leadToldAt } = now.takerOf(take.by);
-  if (presence === 'dead' && !(nowMs - ms(signalAt) < BACK_WITHIN_MS)) return undefined;
-  if (ms(leadToldAt) > ms(take.at)) return undefined;
+/** Whether the ferret that said it still has it: it has not ended, rests no two hours, and its lead has not heard of it since. */
+const holds = ({ asleep, nowMs, takerOf }: TakeNow, take: Take): boolean => {
+  const { presence, works, signalAt, word, leadToldAt } = takerOf(take.by);
+  if (presence === 'dead' && !(nowMs - ms(signalAt) < BACK_WITHIN_MS)) return false;
+  if (ms(leadToldAt) > ms(take.at)) return false;
   const waits = word !== undefined && (word.until === undefined || nowMs < ms(word.until));
   const restsFrom = Math.max(ms(take.at), ms(signalAt));
-  if (presence === 'alive' && !works && !waits && awakeMs(restsFrom, nowMs, asleep) >= TAKE_HOLDS_MS) return undefined;
-  return dayIsOver(now) ? undefined : take;
+  return presence !== 'alive' || works || waits || awakeMs(restsFrom, nowMs, asleep) < TAKE_HOLDS_MS;
 };
+
+/** The last take that holds now: a helper that says it too and then rests takes nothing from its lead. `undefined`: nobody has the task. */
+export const takeThatHolds = (now: TakeNow): Take | undefined =>
+  dayIsOver(now) ? undefined : standingTakes(now.task.history).findLast(take => holds(now, take));
