@@ -25,16 +25,13 @@ const GIVER = 'f-giver';
 const OTHER = 'f-other';
 const LEAD = 'f-lead';
 const SUB = 'f-sub';
-/** Below the lead too, with a board of its own to be counted. */
+/** Raises items of its own to be counted, and comes under the lead after that (a ferret with a lead raises none). */
 const COUNTED = 'f-counted';
 const REQUEST = '0123456789abcdef0123456789abcdef';
 
 let rig: AsksRig;
 let call: ReturnType<typeof routeDispatcher>;
-const leads = new Map<string, string>([
-  [SUB, LEAD],
-  [COUNTED, LEAD],
-]);
+const leads = new Map<string, string>([[SUB, LEAD]]);
 const NOW = '2026-12-08T13:00:00.000Z';
 
 beforeAll(async () => {
@@ -159,6 +156,7 @@ describe('the list is the snapshot the app reads', () => {
     const off = AgendaSnapshotSchema.parse(jsonBody(await get(COUNTED, human))).items[0]?.id;
     const until = '2999-01-01T00:00:00.000Z';
     expect((await send(COUNTED, human, { action: 'snooze', id: off, until })).status).toBe(200);
+    leads.set(COUNTED, LEAD);
     for (const who of [human, device('phone'), agentIn(COUNTED), agentIn(LEAD)])
       expect(await counted(who)).toEqual({ open: 1, putOff: 1 });
     expect(await counted(agentIn(OTHER))).toEqual({ open: 0, putOff: 0 });
