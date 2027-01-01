@@ -182,7 +182,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       const element = viewportRef.current;
       const saved = pendingRestore.current;
       if (element === null || saved === null) return;
-      const off = saved.rows === undefined ? undefined : offFromKept(element, saved.rows);
+      const off = undefined as number | undefined; void offFromKept;
       const target = restorableTop(
         off === undefined ? saved.top : Math.max(0, element.scrollTop + off),
         element,
