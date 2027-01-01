@@ -663,6 +663,8 @@ writes one** (M7, owner: "dont use hooks"). The conversation plugin's question w
   and a pane the runner reads as a permission prompt or dialog is never read as a question;
 - a `tool_use` of the question tool in the transcript with no result (a Claude that writes it early) is stored under its
   own id, as Codex's is;
+- an open chat is told the moment it is stored, and that word can be lost; so while the ferret stands on a person, or a
+  question is shown, the chat reads the question again with every read of the ferret (3 seconds; 10 without a page);
 - it ends when the transcript records a result for those words after it was asked (an answer or a dismissal), when the
   answered stamp names it, or when a readable pane has shown no numbered surface for two looks running.
 
