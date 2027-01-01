@@ -48,7 +48,6 @@ describe('the parts of a page of a design', () => {
       { kind: 'text' },
     ]);
     for (const text of [
-      'It is $a + b$ here.',
       `words\n${formula}`,
       '$$\n\n$$',
       '$$\na\n\nb\n$$',
@@ -58,6 +57,64 @@ describe('the parts of a page of a design', () => {
       `${FENCE}\n\n${formula}\n\n${FENCE}`,
     ])
       expect(kinds(text), text).toEqual(['text']);
+  });
+
+  it('are a sentence with a formula or a small part in it, drawn whole from empty line to empty line, with its source', () => {
+    const page =
+      'Before.\n\nThe area is $x^2$\nand the tap ran :spark[3,5,2] litres.\n\nIt costs $5 and $10.\n\n| a |\n|---|\n| $y$ |\n\nAfter.';
+    const all = parts(page);
+    expect(all.map(part => part.kind)).toEqual(['text', 'sentence', 'text', 'sentence', 'text']);
+    const words = 'The area is $x^2$\nand the tap ran :spark[3,5,2] litres.';
+    expect(all[1]).toEqual({
+      kind: 'sentence',
+      written: words,
+      source: letterForLetter(words),
+      plain: words,
+      lines: 2,
+    });
+    expect(all[2]).toMatchObject({ written: 'It costs \\$5 and \\$10.\n' });
+    expect(all[3]).toMatchObject({ plain: '| a |\n|---|\n| $y$ |', lines: 3 });
+    for (const text of [
+      'Press `:kbd[Enter]`.',
+      'a:kbd[b]',
+      '\\$x$',
+      'a :kbd[] b',
+      ':other[x]',
+      `${FENCE}\n$x$\n${FENCE}`,
+    ])
+      expect(kinds(text), text).toEqual(['text']);
+    expect(kinds('Press :kbd[Enter] or :mouse[click Next].')).toEqual(['sentence']);
+  });
+
+  it('are the list of its headings where the page asks for it, each by its letters', () => {
+    const page = `# Rain\n\n::toc\n\n## The *dry* bed\n\n### Peas [1]\n\n#### Deep\n\n${FENCE}\n## no heading\n${FENCE}`;
+    expect(parts(page)[1]).toEqual({
+      kind: 'drawing',
+      block: '- The *dry* bed\n  - Peas \\[1]',
+      source: '\\::toc',
+      plain: '::toc',
+      lines: 1,
+    });
+    expect(parts(page.replace('::toc', '::toc{depth=2}'))[1]).toMatchObject({ block: '- The *dry* bed' });
+    // The name of a tab is no heading of the page.
+    expect(parts(`::toc\n\n## Bed\n\n:::tabs\n## Dry\nWait.\n:::\n\n## Peas`)[0]).toMatchObject({
+      block: '- Bed\n- Peas',
+    });
+    // A page without headings, and a wish nobody knows, are words.
+    for (const text of ['::toc', '## a\n\n::toc{depth=9}', '## a\n\n::tocs'])
+      expect(kinds(text), text).toEqual(['text']);
+  });
+
+  it('say for whom a piece is that is for one reader only, and hold all that stands in it', () => {
+    const page = `Before.\n\n:::human llm=none\nSee the bed.\n\n${drawing}\n:::\n\n:::llm\nAlso dig the leek.\n:::\n\nAfter.`;
+    const all = parts(page);
+    expect(all.map(part => part.kind)).toEqual(['text', 'for', 'text', 'drawing', 'end', 'for', 'text', 'end', 'text']);
+    expect(all[1]).toEqual({ kind: 'for', reader: 'human', line: ':::human llm=none' });
+    expect(all[5]).toEqual({ kind: 'for', reader: 'llm', line: ':::llm' });
+    expect(all[6]).toMatchObject({ plain: 'Also dig the leek.' });
+    // One that never ends, or holds another box, is words.
+    for (const text of [':::llm\nAlso dig.', ':::human\n:::tabs\n:::\n:::', ':::llms\na\n:::'])
+      expect(kinds(text), text).not.toContain('for');
   });
 
   it('of a text with no pictures of its own are its ferret’s files too: a line of its own with such an address, and no other', () => {
@@ -102,8 +159,13 @@ describe('the parts of a page of a design', () => {
     expect(all[1]).toMatchObject({ block: tabs, plain: tabs, lines: 8 });
     expect(all[2]).toMatchObject({ plain: '\nAfter.' });
     expect(kinds(tabs.replace('tabs', 'accordion'))).toEqual(['drawing']);
-    // One that nothing closes, one in another, one in a comment, and a box that is not drawn: the words they are.
-    for (const page of [tabs.slice(0, -4), `:::tabs\n## A\n${tabs}`, `<!--\n${tabs}\n-->`, tabs.replace('tabs', 'llm')])
+    // One that nothing closes, one in another, one in a comment, and a box nobody knows: the words they are.
+    for (const page of [
+      tabs.slice(0, -4),
+      `:::tabs\n## A\n${tabs}`,
+      `<!--\n${tabs}\n-->`,
+      tabs.replace('tabs', 'notes'),
+    ])
       expect(kinds(page)[0], page).toBe('text');
   });
 

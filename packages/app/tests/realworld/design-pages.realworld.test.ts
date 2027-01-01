@@ -88,9 +88,20 @@ const texts = Array.from({ length: PAGES }, (_, index) => {
     '',
     ...(number === 1 ? ['![The plan of the bed](pictures/plan.svg)', '', ...DRAWING, ''] : []),
     ...(number === 30 ? [...BESIDE, ''] : []),
-    // The same page twice; the signs of the one line more are drawn as something else, so that one is drawn piece by piece.
+    // Both with a heading in their middle; the second has what is drawn of a sentence, of a wish for the headings, and of a box for one reader.
     ...(number === 29 || number === 31 ? ['Words above.', '', '## Under them', ''] : []),
-    ...(number === 31 ? ['::toc{depth=2}', ''] : []),
+    ...(number === 31
+      ? [
+          '::toc{depth=2}',
+          '',
+          'The bed has the area $A = \\pi r^2$, and the tap ran :spark[3,5,2,8] litres in all of this week.',
+          '',
+          ':::llm',
+          'Also dig the leek.',
+          ':::',
+          '',
+        ]
+      : []),
     ...(number > 1 && number <= PICTURES ? [`![Bed ${number}](pictures/bed-${number}.png)`, ''] : []),
     ...Array.from(
       { length: 30 },
@@ -345,15 +356,48 @@ test('the sign of a source lies over no word of a text side by side', async () =
   expect(under).toBe(0);
 });
 
-test('one line that shows less than its text is code alone: the rest of the page stands as it always does', async () => {
+test('a sentence with a formula, a list of headings and what is for an agent are drawn, and the sign of a source lies over no word', async () => {
   const phone = windows[0]?.page;
   if (phone === undefined) throw new Error('no phone');
-  const standing = async (bed: number) => {
+  await phone.goto(`${taskUrl()}?tab=design&page=bed-31`);
+  const text = phone.locator('[data-doc-page="bed-31"]');
+  await text.locator('.fy-page-sentence .katex').first().waitFor({ timeout: 90_000 });
+  await phone.getByRole('button', { name: 'Approve version 1' }).and(phone.locator(':enabled')).waitFor();
+  await shot(phone, 'sentence-390');
+  expect(await text.locator('[data-page-for="llm"]').innerText()).toContain('For an agent only');
+  expect(await text.locator('[data-page-drawing] li').allInnerTexts()).toContain('Under them');
+  expect(await text.locator('.fy-page-sentence .spark').count()).toBe(1);
+  const under = await text.locator('.fy-page-sentence').evaluate(part => {
+    const sign = part.querySelector('.fy-page-source__sign')?.getBoundingClientRect();
+    const words = part.querySelector('p');
+    if (sign === undefined || words === null) throw new Error('no sign or no words');
+    const range = document.createRange();
+    range.selectNodeContents(words);
+    return [...range.getClientRects()].filter(
+      line => line.top < sign.bottom && line.bottom > sign.top && line.right > sign.left && line.left < sign.right,
+    ).length;
+  });
+  expect(under).toBe(0);
+});
+
+test('a page drawn piece by piece has the room between its lines that it has as one', async () => {
+  const phone = windows[0]?.page;
+  if (phone === undefined) throw new Error('no phone');
+  const standing = async (bed: number, lose: boolean) => {
     await phone.goto(`${taskUrl()}?tab=design&page=bed-${String(bed)}`);
     const text = phone.locator(`[data-doc-page="bed-${String(bed)}"]`);
     await text.getByText(`Line 30 of bed ${String(bed)}:`).waitFor({ timeout: 90_000 });
-    await phone.getByRole('button', { name: 'Approve version 1' }).and(phone.locator(':enabled')).waitFor();
-    await shot(phone, `pieces-${String(bed)}`);
+    const yes = phone.getByRole('button', { name: 'Approve version 1' }).and(phone.locator(':enabled'));
+    await yes.waitFor();
+    if (lose) {
+      // A line loses its words: the page is taken apart, and each piece is drawn anew.
+      await text.getByText(`Line 30 of bed ${String(bed)}:`).evaluate(line => {
+        for (const each of line.childNodes) each.nodeValue = '';
+      });
+      await text.locator('[data-shown-whole="pieces"]').waitFor();
+      await yes.waitFor();
+    }
+    await shot(phone, `pieces-${lose ? 'apart' : 'one'}`);
     return text.evaluate(
       (page, name) => {
         const place = (words: string): DOMRect => {
@@ -372,11 +416,11 @@ test('one line that shows less than its text is code alone: the rest of the page
       `bed ${String(bed)}`,
     );
   };
-  const whole = await standing(29);
-  const pieces = await standing(31);
+  const whole = await standing(29, false);
+  const pieces = await standing(29, true);
   say(`drawn whole: ${JSON.stringify(whole)}, piece by piece: ${JSON.stringify(pieces)}`);
   expect(whole.code).toEqual([]);
-  expect(pieces.code).toEqual(['::toc{depth=2}']);
+  expect(pieces.code).toEqual([]);
   expect(Math.abs(pieces.betweenTwoLines - whole.betweenTwoLines)).toBeLessThan(3);
   expect(Math.abs(pieces.overTheHeading - whole.overTheHeading)).toBeLessThan(6);
 });

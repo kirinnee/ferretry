@@ -36,13 +36,15 @@ describe('a text that is approved, in a view that shows links and task boxes', (
       expect(beside(text), text).toBe(letterForLetter(text));
   });
 
-  it('has neither where nobody asked for it', () => {
-    for (const text of ['[a](https://b.example)', '- [x] a']) expect(letterForLetter(text)).toContain('\\');
+  it('has neither where nobody asked for it, and a formula only with its source', () => {
+    for (const text of ['[a](https://b.example)', '- [x] a', '$x^2$ :spark[3,5]'])
+      expect(letterForLetter(text)).toContain('\\');
+    expect(beside('$x^2$ :spark[3,5]')).toBe(letterForLetter('$x^2$ :spark[3,5]'));
   });
 
   it('is read at once, however many signs begin a part that never ends', () => {
-    for (const sign of ['[', '[a](https://'])
-      expect(letterForLetter(sign.repeat(20_000), { beside: true }).length).toBeGreaterThan(20_000);
+    for (const sign of ['[', '$', ':kbd[', '[a](https://', '$a '])
+      expect(letterForLetter(sign.repeat(20_000), { beside: true, sourced: true }).length).toBeGreaterThan(20_000);
   });
 });
 

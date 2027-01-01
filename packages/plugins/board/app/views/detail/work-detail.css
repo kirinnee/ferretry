@@ -717,6 +717,17 @@
   + [data-shown-whole]:has(:is(.dh-doc, .md) > :is(h1, h2, h3, h4):first-child) {
   margin-top: 1.6em;
 }
+/* A piece of the text that is for one reader only: whoever says yes sees it, and for whom it is. */
+.fy-page-for {
+  margin: var(--gap-md) 0;
+  border-left: 3px solid var(--border);
+  padding-left: var(--gap-md);
+}
+.fy-page-for__name {
+  margin: 0 0 var(--gap-xs);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
 /* A drawing or a picture on a page of a design, and what stands behind it (page-body.tsx). */
 .fy-page-drawing,
 .fy-page-picture {
@@ -734,6 +745,13 @@
 /* Text side by side begins with words, with no frame of its own: they start under the half of the sign that stands inside. */
 .fy-page-drawing:has(.columns) {
   padding-top: var(--gap-md);
+}
+/* A sentence begins with words too: its first line ends before the sign, and no other line gives up any of its width. */
+.fy-page-sentence .fy-seg::before {
+  float: right;
+  width: calc(24px + var(--gap-sm) * 2);
+  height: var(--gap-md);
+  content: '';
 }
 :is(.fy-page-drawing, .fy-page-picture[data-page-file]) > :first-child {
   align-self: stretch;

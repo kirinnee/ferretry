@@ -263,10 +263,23 @@ describe('a text with a yes beside it, looked at where it stands', () => {
     }
   });
 
+  it('asks nothing of a formula or a small part whose source the view shows, and everything of the words around it', async () => {
+    const live: LiveOnPage = { sourced: true };
+    const written = 'The area $x^2$ and :spark[3,5] cost \\$5.';
+    expect((await look(written, <p>The area and cost $5.</p>, live)).as()).toBe('page');
+    await view?.unmount();
+    expect((await look(written, <p>The area and cost.</p>, live)).as()).toBe('code');
+    await view?.unmount();
+    expect((await look(written, <p>The area and cost $5.</p>)).as()).toBe('code');
+    await view?.unmount();
+    // A dollar sign inside a formula does not end it: the words behind it are words.
+    expect((await look('$a\\$b$ and dig $x$', <p>nothing else</p>, live)).as()).toBe('code');
+  });
+
   it('reads a long line of opened links at once', () => {
     const line = '[a'.repeat(50_000);
     expect(signsOf(line, { written: () => true })).toBe(line);
-    expect(signsOf(line, { beside: true })).toBe(line);
+    expect(signsOf(line, { beside: true, sourced: true })).toBe(line);
   });
 
   it('counts no word that is out of sight, none of a button, and leaves out the meaning of a term', async () => {

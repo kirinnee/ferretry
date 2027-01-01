@@ -6,6 +6,10 @@
  *    table of tiers …), a formula between two lines `$$`, or tabs and rows that open (`:::tabs`), from their first line to their last. Where a block begins and ends is told by the one
  *    reader of an approved text (`writtenLines`), so a block that only quotes another stays the code it is. Its `source` is what the page would
  *    show of it as text, and a sign nobody sees stands in it by its number, in the drawing too.
+ *  - A SENTENCE with a formula or a small part in it (`$x^2$`, `:spark[3,5]`) is drawn as one piece, from empty line to empty line, with its `source`.
+ *  - THE LIST OF THE HEADINGS (`::toc` on a line of its own) is a drawing made of this page's headings.
+ *  - WHAT IS FOR ONE READER ONLY (`:::human`, `:::llm`) is never folded away: whoever says yes sees it. Its two lines become the marks `for` and
+ *    `end`, and what stands between them is parts as everywhere else.
  *  - A PICTURE is a line of its own, `![words](pictures/bed.png)`, that names a picture of this very version.
  *  - A FILE is such a line in a text that has no pictures of its own (a spec, plans): `![words](media:bed.png)` or `![words](@path)`, a picture of the
  *    ferret's. Its words and its address always stand under it, so a file that changes, or is gone, hides nothing of what is approved.
@@ -15,7 +19,7 @@
 import { closesBox, opensDrawnBox, opensDrawnFence } from '@ferretry/std/drawn-parts';
 import { everySignSeen } from '@ferretry/std';
 import type { DesignPicture } from './design.ts';
-import { type letterForLetter, type WrittenLine, writtenLines } from './plan-letters.ts';
+import { letterForLetter, type WrittenLine, writtenLines } from './plan-letters.ts';
 
 /** A picture as far as its place in a page goes. */
 type Named = Pick<DesignPicture, 'path'>;
@@ -31,6 +35,17 @@ export type PagePart<P extends Named = DesignPicture> =
       readonly plain: string;
       readonly lines: number;
     }
+  /** `written`: as it is drawn, and looked at. `source`: the same lines letter for letter. */
+  | {
+      readonly kind: 'sentence';
+      readonly written: string;
+      readonly source: string;
+      readonly plain: string;
+      readonly lines: number;
+    }
+  /** What follows, up to `end`, is for one reader only; `line`: the line that says so, as its author wrote it. */
+  | { readonly kind: 'for'; readonly reader: 'human' | 'llm'; readonly line: string }
+  | { readonly kind: 'end' }
   /** `line`: which line of the page it is, from 1 on. */
   | { readonly kind: 'picture'; readonly words: string; readonly picture: P; readonly line: number }
   /** `block`: the line alone, for the reader that draws it. */
@@ -80,22 +95,44 @@ const formulaEnd = (written: readonly WrittenLine[], raw: readonly string[], fro
   return undefined;
 };
 
+const READER = /^:::(human|llm)(?![\w-])/u;
+
+/** The list of the headings, and how deep it goes, as Durian reads it: three steps when nothing is said. */
+const CONTENTS = /^::toc(?:\{depth=([2-4])\})?[ \t]*$/u;
+const HEADING = /^ {0,3}(#{1,6})[ \t]+(?=\S)(.*?)(?:[ \t]+#*)?[ \t]*$/u;
+
+/** The headings of a page down to `depth` as a list, each by its letters; empty: it has none. */
+const headingsOf = (written: readonly WrittenLine[], raw: readonly string[], depth: number): string => {
+  const out: string[] = [];
+  let code = false;
+  // In tabs and in rows that open, a heading is the name of one.
+  let names = false;
+  for (const line of written) {
+    if (line.opens !== undefined) code = true;
+    else if (line.closes === true) code = false;
+    else if (!code) {
+      const own = raw[line.at] ?? '';
+      names = /^:::(?:tabs|accordion)(?![\w-])/u.test(own) || (names && !closesBox(own));
+      const [, marks = '', words = ''] = HEADING.exec(own) ?? [];
+      if (!names && marks.length > 1 && marks.length <= depth)
+        out.push(`${'  '.repeat(marks.length - 2)}- ${letterForLetter(words).trimStart()}`);
+    }
+  }
+  return out.join('\n');
+};
+
 /** A piece of a text, as it goes to the page and as its author wrote it. */
 interface TextPiece {
   readonly written: string;
   readonly plain: string;
 }
 
-/**
- * A text taken apart where a page would part it anyway: at an empty line, outside a block of code, in front of a line at the very edge (what stands
- * further in may be words of the list above it). All of them in their order are the whole text but for the empty lines between them.
- */
-export const textPieces = (markdown: string, live?: Parameters<typeof letterForLetter>[1]): readonly TextPiece[] => {
-  const raw = markdown.split(/\r\n|\r|\n/u);
+/** The lines of a text in its pieces: one begins behind an empty line, outside a block of code, with a line at the very edge. */
+const inPieces = (lines: readonly WrittenLine[]): readonly (readonly WrittenLine[])[] => {
   const pieces: WrittenLine[][] = [];
   let code = false;
   let gap = true;
-  for (const line of writtenLines(markdown, live)) {
+  for (const line of lines) {
     const empty = !code && line.text.trim() === '';
     if (!empty) {
       if (gap && !code && /^\S/u.test(line.text)) pieces.push([]);
@@ -106,7 +143,16 @@ export const textPieces = (markdown: string, live?: Parameters<typeof letterForL
     if (line.opens !== undefined) code = true;
     else if (line.closes === true) code = false;
   }
-  return pieces.map(lines => ({
+  return pieces;
+};
+
+/**
+ * A text taken apart where a page would part it anyway: at an empty line, outside a block of code, in front of a line at the very edge (what stands
+ * further in may be words of the list above it). All of them in their order are the whole text but for the empty lines between them.
+ */
+export const textPieces = (markdown: string, live?: Parameters<typeof letterForLetter>[1]): readonly TextPiece[] => {
+  const raw = markdown.split(/\r\n|\r|\n/u);
+  return inPieces(writtenLines(markdown, live)).map(lines => ({
     written: lines
       .map(line => line.text)
       .join('\n')
@@ -125,20 +171,44 @@ export const pageParts = <P extends Named = DesignPicture>(
   pictures: readonly P[] | undefined,
 ): readonly PagePart<P>[] => {
   const raw = markdown.split(/\r\n|\r|\n/u);
-  const written = writtenLines(markdown, { ...live, beside: true });
+  const written = writtenLines(markdown, { ...live, beside: true, sourced: true });
   const letters = writtenLines(markdown, live);
   const named = new Map((pictures ?? []).map(picture => [picture.path, picture]));
   const parts: PagePart<P>[] = [];
+  const byLetters = new Map(written.map((line, index) => [line, letters[index]?.text]));
   let text: WrittenLine[] = [];
-  const endText = (): void => {
-    const first = text[0]?.at;
-    const last = text.at(-1)?.at;
-    if (first !== undefined && last !== undefined && text.some(line => line.text.trim() !== ''))
+  const sourceOf = (lines: readonly WrittenLine[]): string =>
+    lines.map(line => byLetters.get(line) ?? line.text).join('\n');
+  const pushText = (lines: readonly WrittenLine[]): void => {
+    const first = lines[0]?.at;
+    const last = lines.at(-1)?.at;
+    if (first !== undefined && last !== undefined && lines.some(line => line.text.trim() !== ''))
       parts.push({
         kind: 'text',
-        written: text.map(line => line.text).join('\n'),
+        written: lines.map(line => line.text).join('\n'),
         plain: raw.slice(first, last + 1).join('\n'),
       });
+  };
+  const endText = (): void => {
+    let plain: WrittenLine[] = [];
+    for (const piece of text.some(line => line.sourced === true) ? inPieces(text) : [text]) {
+      if (!piece.some(line => line.sourced === true)) {
+        plain.push(...piece);
+        continue;
+      }
+      pushText(plain);
+      plain = [];
+      const lines = piece.slice(0, piece.findLastIndex(line => line.text.trim() !== '') + 1);
+      const [from, upto] = [lines[0]?.at ?? 0, lines.at(-1)?.at ?? 0];
+      parts.push({
+        kind: 'sentence',
+        written: lines.map(line => line.text).join('\n'),
+        source: sourceOf(lines),
+        plain: raw.slice(from, upto + 1).join('\n'),
+        lines: upto - from + 1,
+      });
+    }
+    pushText(plain);
     text = [];
   };
   const blank = (at: number): boolean => (raw[at] ?? '').trim() === '';
@@ -149,14 +219,14 @@ export const pageParts = <P extends Named = DesignPicture>(
     parts.push({
       kind: 'drawing',
       block: everySignSeen(block),
-      source: [...above.map(each => letters[written.indexOf(each)] ?? each), ...letters.slice(from, upto + 1)]
-        .map(each => each.text)
-        .join('\n'),
+      source: sourceOf([...above, ...written.slice(from, upto + 1)]),
       plain: raw.slice(first.at, last.at + 1).join('\n'),
       lines: last.at - first.at - 1,
     });
   };
   let hidden = false;
+  /** Where the box for one reader ends that stands open. */
+  let forOne: number | undefined;
   for (let index = 0; index < written.length; index += 1) {
     const line = written[index] as WrittenLine;
     if (line.opens !== undefined) {
@@ -175,6 +245,28 @@ export const pageParts = <P extends Named = DesignPicture>(
       continue;
     }
     const own = raw[line.at] ?? '';
+    if (index === forOne) {
+      endText();
+      parts.push({ kind: 'end' });
+      forOne = undefined;
+      continue;
+    }
+    const [, reader] = hidden ? [] : (READER.exec(own) ?? []);
+    if (reader === 'human' || reader === 'llm') {
+      forOne = boxEnd(written, raw, index);
+      if (forOne !== undefined) {
+        endText();
+        parts.push({ kind: 'for', reader, line: everySignSeen(own.trimEnd()) });
+        continue;
+      }
+    }
+    const [contents, depth = '3'] = hidden ? [] : (CONTENTS.exec(own) ?? []);
+    const headings = contents === undefined ? '' : headingsOf(written, raw, Number(depth));
+    if (headings !== '') {
+      endText();
+      parts.push({ kind: 'drawing', block: headings, source: letters[index]?.text ?? own, plain: own, lines: 1 });
+      continue;
+    }
     const box = hidden
       ? undefined
       : opensDrawnBox(own)

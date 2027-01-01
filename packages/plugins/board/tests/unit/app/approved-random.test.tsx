@@ -96,6 +96,9 @@ const PIECES: readonly (string | (() => string))[] = [
   () => `\n- ${word()}\n---\n`,
   '\n\n    ',
   '\n- [x] ',
+  '\n\n:::llm\n',
+  '\n:::\n\n',
+  () => `$${word()}$`,
   () => `[a ${word()}](https://${word()}.example/a?b=1&c=2)`,
 ];
 
@@ -163,7 +166,15 @@ it('draws every sign of any text, in both readers', async () => {
     await settleUntil(() => shown === true, 'the text stands', interact);
     const own = view.container as HTMLElement;
     if (own.querySelector('[data-shown-whole="page"]') === null) bad.push(`${JSON.stringify(text)}: stands as code`);
-    const other = faultOf(text, own, true);
+    let other = faultOf(text, own, true);
+    // A formula is asked nothing where it stands: its signs are those of its source, one press away.
+    const sources = own.querySelectorAll<HTMLButtonElement>('.fy-page-source__sign');
+    if (other !== undefined && sources.length > 0) {
+      await interact(() => {
+        for (const source of sources) source.click();
+      });
+      other = faultOf(text, own, true);
+    }
     if (other !== undefined) bad.push(`${JSON.stringify(text)}: ${other}, in the shell's own reader`);
     await view.unmount();
     view = null;

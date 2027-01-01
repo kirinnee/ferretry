@@ -32,6 +32,8 @@ export interface LiveOnPage {
   readonly written?: (address: string) => boolean;
   /** An outside link may hide its address behind its words when the same address stands right behind it, in brackets; and a task's box may be a box. */
   readonly beside?: boolean;
+  /** What a formula or a small part of a sentence shows is not compared: the view puts the source of its line beside it. */
+  readonly sourced?: boolean;
 }
 
 const NOTHING: LiveOnPage = {};
@@ -41,6 +43,8 @@ const LINK = /\[((?:\\.|[^\\\]]){0,2000})\]\(([^\s()]{1,2000})\)/uy;
 
 /** An outside link with its address behind it, as a text written for a yes holds it (`plan-letters.ts` of the board). */
 const BESIDE = /\[((?:\\.|[^\\\]]){1,2000})\]\((https?:[^\s()]{1,2000})\) \(<\2>\)/uy;
+/** A formula or a small part of a sentence: in a text written for a yes only one that is drawn stands without a backslash. */
+const SOURCED = /\$(?:\\.|[^$\\\n])+\$|:(?:kbd|mouse|spark)\[[^\]\n]+\]/uy;
 /** A task's box behind its list mark, and the two signs that stand for one here. */
 const TASK = /^\[([ xX])\] (?=\S)/u;
 const LIST_MARK = /^[ \t]*[-*+][ \t]+$/u;
@@ -80,6 +84,11 @@ const inlineSigns = (rest: string, whole: boolean, live: LiveOnPage): string => 
     } else if (rest.startsWith('&amp;', at)) {
       out += '&';
       at += 5;
+    } else if (live.sourced === true && !whole && (sign === '$' || sign === ':')) {
+      SOURCED.lastIndex = at;
+      const part = SOURCED.exec(rest)?.[0];
+      out += part === undefined ? sign : '';
+      at += part?.length ?? 1;
     } else if (sign === '[' && !whole && live.beside === true && besideAt(rest, at) !== undefined) {
       const [all = sign, words = '', address = ''] = besideAt(rest, at) ?? [];
       out += `${inlineSigns(words, whole, NOTHING)}(${address})`;
