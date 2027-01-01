@@ -9,7 +9,7 @@ import { directDial, pairOnLeg, WebCryptoRelayCrypto, type SocketLike } from '@f
 import { HOSTED_RELAY_DIRECTORY_ORIGIN } from '@ferretry/plugin-connections/contract';
 import { readHostedRelayFallback } from '@ferretry/plugin-connections/discovery';
 import { secretMemoryRefusal } from '@ferretry/kernel/worker';
-import { COMMANDS_OFFER, type RemoteCapability, readYesKey, yesKeyMark } from '../contract/index.ts';
+import { COMMANDS_OFFER, type RemoteCapability, readYesKey, type YesAllows, yesKeyMark } from '../contract/index.ts';
 import { advertise } from './advertise.ts';
 import { checkYes } from './commands/check.ts';
 import { endMarked, forgetEmpty, startCommand, whatIsLeft } from './commands/child.ts';
@@ -132,6 +132,9 @@ async function yesFromCommand(text: string, env: Env): Promise<number> {
   return 0;
 }
 
+/** What a yes to this worker can allow. The hello says it and a yes is held against it. */
+const CAN: readonly YesAllows[] = ['run'];
+
 /** Everything that runs commands here, or nothing when this worker was not started for them. */
 function commandsHere(env: Env, directory: string, deviceId: string, name: string) {
   const own = createHash('sha256').update(identityPath(directory)).digest('hex').slice(0, 16);
@@ -141,6 +144,7 @@ function commandsHere(env: Env, directory: string, deviceId: string, name: strin
   const owner = new OwnersYes({
     self: { worker: deviceId, name, user },
     keys,
+    can: CAN,
     check: checkYes,
     random: () => Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(16))).toString('hex'),
     forward: () => performance.now(),
@@ -177,7 +181,7 @@ function commandsHere(env: Env, directory: string, deviceId: string, name: strin
         return undefined;
       }
       return {
-        offer: { user, reaches: await owner.reaches(), can: ['run'] },
+        offer: { user, reaches: await owner.reaches(), can: CAN },
         serve: lane => server.serve(lane),
       };
     },

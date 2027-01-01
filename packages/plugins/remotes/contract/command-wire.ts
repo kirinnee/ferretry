@@ -56,6 +56,9 @@ export const CommandHostFrameSchema = z.discriminatedUnion('t', [
     ferret,
     minutes: z.number().int().min(1).max(YES_MAX_MINUTES),
     why: z.string().max(WHY_MAX * 8),
+    /** What the card said it allows. Sent only to a worker that says it can more than run commands; an older one knows no such field. Read loosely, so
+     * that a list the worker does not know is a No with its sentence and not a broken link. */
+    allows: z.array(z.string().max(16)).max(8).optional(),
     proof,
   }),
   /** The owner's new line of what this worker reaches. */
