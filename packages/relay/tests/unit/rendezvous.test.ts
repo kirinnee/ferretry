@@ -491,11 +491,11 @@ describe('rendezvous: sessions', () => {
   });
 
   it('should carry several clients at once and then refuse the next, still announcing the number every client parses', () => {
-    // Three devices on a chat hold five sessions each; every installed app and daemon refuses a `ready` whose limit is not 8.
-    should(ADMITTED_SESSIONS_PER_RENDEZVOUS).equal(16);
+    // Eight devices on a chat hold five sessions each; every installed app and daemon refuses a `ready` whose limit is not 8.
+    should(ADMITTED_SESSIONS_PER_RENDEZVOUS).equal(40);
     should(MAX_SESSIONS_PER_RENDEZVOUS).equal(8);
     let state = withDaemon().daemon === null ? initialRendezvousState(daemonId) : withDaemon();
-    for (let index = 0; index < 16; index += 1) {
+    for (let index = 0; index < 40; index += 1) {
       const step = reduceRendezvous(state, {
         kind: 'client-arrived',
         socketId: `client-${index}`,
@@ -507,7 +507,7 @@ describe('rendezvous: sessions', () => {
       should(ready?.t === 'ready' ? ready.limits.maxSessions : undefined).equal(8);
       state = step.state;
     }
-    should(state.sessions.length).equal(16);
+    should(state.sessions.length).equal(40);
     const overflowing = reduceRendezvous(state, {
       kind: 'client-arrived',
       socketId: 'one-too-many',
