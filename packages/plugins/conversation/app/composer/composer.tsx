@@ -102,6 +102,7 @@ import {
 import { useSendOutbox } from './send-outbox-wiring.ts';
 import { goOnIn, isBack, keepWords, useLateWords } from './keep-words.ts';
 import { useSavedDraft } from './use-saved-draft.ts';
+import { rebaseTyped } from './rebase-typed.ts';
 import { useShownBox } from './use-shown-box.ts';
 import { useViewerImages } from './use-viewer-images.ts';
 import { STILL_UNCONFIRMED_LINE, type UnconfirmedAction, unconfirmedSendOf } from './unconfirmed-send.ts';
@@ -637,7 +638,33 @@ export function Composer({
   const [draftState, setDraftState] = useState(() => ({ key: scopeKey, text: draftStore.load(scope) }));
   const draft = draftState.key === scopeKey ? draftState.text : draftStore.load(scope);
   if (sentFrom.current !== null && sentFrom.current !== draft) sentFrom.current = null;
-  const setDraft = useCallback((text: string) => setDraftState({ key: daemonFerretKey(scope), text }), [scope]);
+  /**
+   * WORDS WRITTEN INTO THE BOX FROM OUTSIDE ARE DRAWN A MOMENT LATER, and a key in that moment arrives with the text the field still shows plus its
+   * letter. Taking that as the whole draft threw the written words away (a refused send's words, dictation, a chip, an answer put back), from the box
+   * and from the saved draft. So a write from outside is remembered with what the field showed when it was made, until the box has drawn it, and
+   * a key in between is put INTO the written words (`rebaseTyped`), never over them.
+   */
+  const unpainted = useRef<{ readonly key: string; readonly text: string; readonly shown: string } | null>(null);
+  const shownNow = useRef<() => string | undefined>(() => undefined);
+  /** A typed change: the field's own text is the truth of a key, so it is no write from outside. */
+  const setDraftTyped = useCallback((text: string) => setDraftState({ key: daemonFerretKey(scope), text }), [scope]);
+  const setDraft = useCallback(
+    (text: string) => {
+      // SET OR TAKEN AWAY at every write: a write that the field already shows, or one that undoes an earlier write before it was drawn, leaves no note,
+      // so a key much later can never bring words back that were taken out.
+      const shown = shownNow.current();
+      unpainted.current = shown === undefined || shown === text ? null : { key: daemonFerretKey(scope), text, shown };
+      setDraftTyped(text);
+    },
+    [scope, setDraftTyped],
+  );
+  // Drawn: the box shows the draft now, and a key arrives with the truth again.
+  // It hangs on the state OBJECT, not on the text: every write makes a new one, so each draw of a write takes the note away, also when a write and the
+  // key after it give together the very text that was drawn before (then the text does not change, and a note that stayed would make Send ask itself again for ever).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs after each draw of the draft, which is what it waits for
+  useLayoutEffect(() => {
+    unpainted.current = null;
+  }, [draftState]);
   const [sending, setSending] = useState(false);
   /** A press that ended a composition, waiting for the render that holds the word it read (`submit`). */
   const [resubmit, setResubmit] = useState<{ readonly interrupt: boolean } | null>(null);
@@ -691,6 +718,7 @@ export function Composer({
   const references = useReferenceSurface();
   /** The field every editing path reads and writes: the textarea, or the live editor's handle. */
   const inputRef = useRef<(ComposerField & ComposerFieldSelection) | null>(null);
+  shownNow.current = () => inputRef.current?.value;
   /** The Plain textarea itself, whose height the composer measures. */
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   /** The editable element, for the dictation shortcut's focus check. */
@@ -996,7 +1024,16 @@ export function Composer({
   // Words put back from the transcription log land at the end of THIS composer's draft, when it is the visible one.
   const draftNow = useRef(draft);
   draftNow.current = draft;
-  useShownBox(scope, draftNow, setDraft);
+  // Words a refused send gave back stand in front of nothing the person typed: the caret goes BEHIND them, as for every other programmatic edit,
+  // or the next words typed land in front of the person's own.
+  const setDraftCaretBehind = useCallback(
+    (text: string) => {
+      pendingSelection.current = { value: text, start: text.length, end: text.length };
+      setDraft(text);
+    },
+    [setDraft],
+  );
+  useShownBox(scope, draftNow, setDraftCaretBehind);
   useEffect(() => {
     const onReinsert = (event: Event): void => {
       const element = elementRef.current;
@@ -1094,6 +1131,12 @@ export function Composer({
   };
 
   const submit = async (interrupt = false, byKey = false) => {
+    // Words were written into the box from outside and it has not drawn them yet: a send from the draft of the last drawing would send the old
+    // text and empty the box over the written words. The press waits for the draw and is made again on the draft that holds both.
+    if (unpainted.current !== null && unpainted.current.text !== draft) {
+      setResubmit({ interrupt });
+      return;
+    }
     // An interrupt is for the agent at work: with anything in the box it is a message, whatever item is in sight.
     const worded = draft.trim() !== '';
     const leaves = formLeaves?.(draft, interrupt);
@@ -1590,6 +1633,26 @@ export function Composer({
    */
   const onFieldKeyDown = (event: ComposerKeyEvent): void => {
     if (composing.current || event.nativeEvent.isComposing) return;
+    // Words written into the box from outside are not drawn yet (see `unpainted`). A plain letter is put in by `onChange`, a press that sends waits for
+    // the draw (`submit`); every other key that edits the draft (Vim, a format shortcut, the list going on, the last message recalled) would work on the
+    // draft of the last drawing and throw the written words away, so it is not taken and is pressed again.
+    if (unpainted.current !== null && unpainted.current.text !== draft) {
+      const withModifier = event.metaKey || event.ctrlKey;
+      if (event.key === 'Enter' && (withModifier || sendsOnEnter(event))) {
+        event.preventDefault();
+        void submit(withModifier && event.shiftKey, true);
+        return;
+      }
+      if (
+        (vimMode && !(vim.mode === 'insert' && event.key.length === 1 && !withModifier)) ||
+        withModifier ||
+        event.key === 'ArrowUp' ||
+        (event.key === 'Enter' && formatting && !event.shiftKey)
+      ) {
+        event.preventDefault();
+        return;
+      }
+    }
     const completionKey = event.key === 'Enter' || event.key === 'Tab';
     const hasAcceptableCompletion = autocomplete.open && autocomplete.activeIndex >= 0;
     if (completionKey) {
@@ -1652,17 +1715,31 @@ export function Composer({
   const fieldEvents = {
     onChange: (event: { readonly currentTarget: ComposerFieldSelection & { readonly value: string } }) => {
       const input = event.currentTarget;
+      // Words written into the box from outside that it has not drawn yet: this key goes INTO them (see `unpainted`).
+      const behind = unpainted.current;
+      const rebased =
+        behind !== null && behind.key === scopeKey
+          ? rebaseTyped(behind.shown, input.value, behind.text, input.selectionStart)
+          : undefined;
+      if (rebased !== undefined) {
+        beganBy(rebased.text);
+        pendingSelection.current = { value: rebased.text, start: rebased.caret, end: rebased.caret };
+        setDraftTyped(rebased.text);
+        draftChange.current?.(rebased.text);
+        autocomplete.syncSelection({ start: rebased.caret, end: rebased.caret });
+        return;
+      }
       beganBy(input.value);
       // `#2` followed by a space is the mark of picture 2 (when the box holds a file with that number).
       const marked = markFromHash(input.value, input.selectionStart, heldNumbers());
       if (marked !== undefined) {
         pendingSelection.current = { value: marked.text, start: marked.caret, end: marked.caret };
-        setDraft(marked.text);
+        setDraftTyped(marked.text);
         draftChange.current?.(marked.text);
         autocomplete.syncSelection({ start: marked.caret, end: marked.caret });
         return;
       }
-      setDraft(input.value);
+      setDraftTyped(input.value);
       // The host hears a typed change IN the event, so its update and this box's are ONE draw: told from the effect below, every key drew twice
       // and a chain of such draws at a machine's typing speed ended in React error 185. The effect still tells every other change (a restore).
       draftChange.current?.(input.value);

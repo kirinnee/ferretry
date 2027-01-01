@@ -3,7 +3,7 @@
  * shell's `connector` and sealed sessions, Connections' socket walk, and the REAL kernel session layer, with a paired
  * device the kernel admits. Only the network and the timers are scripted.
  */
-import { describe, expect, onTestFinished, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import {
   CONTROL_UNREACHABLE,
   type ConnectPorts,
@@ -27,7 +27,7 @@ import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { BrowserNetwork, HandTimers, type ScriptedHost } from '../../support/browser-network.ts';
 import { kernelFixture } from '../../support/kernel-session.ts';
 import { BUSY_RETRIES_MAX } from '../../../app/lib/keepalive-timing.ts';
-import { carriedOver, promptBusyRetries, rig } from '../../support/router-rig.ts';
+import { armed, carriedOver, promptBusyRetries, rig, until } from '../../support/router-rig.ts';
 
 const shellCrypto = new WebCryptoRelayCrypto();
 const DIRECT = 'https://laptop.example.test';
@@ -312,22 +312,6 @@ describe('hosted relay discovery (R580)', () => {
 });
 
 const pause = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 15));
-/**
- * Waits until `done` holds, or the test is over (then it says what it was waiting for). A fixed `pause()` is a guess about how
- * long sealing and delivery take, and a busy server outlasts it.
- */
-const until = async (done: () => boolean, what: string): Promise<void> => {
-  let over = false;
-  onTestFinished(() => {
-    over = true;
-  });
-  while (!over && !done()) await new Promise(resolve => setTimeout(resolve, 1));
-  if (over && !done()) console.warn(`carrier-router: the test ended while waiting for ${what}`);
-};
-/** True once a deadline of exactly `ms` is armed `count` times: the walk is parked on it. */
-const armed = (timers: { pending: readonly { ms: number }[] }, ms: number, count = 1): (() => boolean) => {
-  return () => timers.pending.filter(timer => timer.ms === ms).length >= count;
-};
 /** Reports, after the browser's own close handler ran, that the carrier's close reached it. */
 const closeSeen = (socket: BrowserSocket | undefined): (() => boolean) => {
   let seen = false;

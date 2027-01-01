@@ -2,7 +2,7 @@
  * A FAKE VOICE HOST for the tests: the same frames (requests on stdin, answers on fd 3) as `daemon/worker/voice-host.ts` (it answers `host.open` and `host.close` and ignores the channel of everything else), with the
  * behaviours a real native library can have, chosen by the text it is asked to speak (or, for a transcribe, by 7 samples) (a sealed child has no environment to
  * carry a script in): (`SEGV` and `ABORT`) kill this process with that signal in the middle of a call (what a fault inside
- * onnxruntime does), `OOMKILL` is killed outright (what the kernel's out-of-memory killer does), `HANG` never answers, `NOISE` prints a native library's kind of noise on stdout AND stderr between frames (whole lines, partial lines with no end, binary junk, more lines than any log should keep) and still answers, `BADFRAME` writes bytes that are not a frame on the frame descriptor, `EXIT` exits with a code, `LATER` holds its answer, `FLUSHEND` writes every held answer and its own and exits 0 at once, `TRUNCATE` writes all but the last byte of its answer and closes the frame descriptor (stdin stays open), `CLOSEPIPE` closes the frame descriptor between answers (stdin stays open), `PRIVATE` prints the text it was asked to speak on stderr, the way a native library puts it in a failure message, `STRAY` sends an answer nobody asked for and a message that is no answer before its real one, `ENDCHANNEL` says its channel's worker ended on its own (`ENDCHANNELNOWORDS`: without saying why), `REFUSE` fails the call without a sentence; a `bulk.hash` is never answered; a probe of an addon whose path says `WRONGKIND` is answered as something else; `HANGCLOSE` answers, and from then on the host never answers a close. Anything
+ * onnxruntime does), `OOMKILL` is killed outright (what the kernel's out-of-memory killer does), `HANG` never answers, `NOISE` prints a native library's kind of noise on stdout AND stderr between frames (whole lines, partial lines with no end, binary junk, more lines than any log should keep) and still answers, `BADFRAME` writes bytes that are not a frame on the frame descriptor and nothing after them (it stays until it is killed), `EXIT` exits with a code, `LATER` holds its answer, `FLUSHEND` writes every held answer and its own and exits 0 at once, `TRUNCATE` writes all but the last byte of its answer and closes the frame descriptor (stdin stays open), `CLOSEPIPE` closes the frame descriptor between answers (stdin stays open), `PRIVATE` prints the text it was asked to speak on stderr, the way a native library puts it in a failure message, `STRAY` sends an answer nobody asked for and a message that is no answer before its real one, `ENDCHANNEL` says its channel's worker ended on its own (`ENDCHANNELNOWORDS`: without saying why), `REFUSE` fails the call without a sentence; a `bulk.hash` is never answered; a probe of an addon whose path says `WRONGKIND` is answered as something else; `HANGCLOSE` answers, and from then on the host never answers a close. Anything
  * else is spoken. Its pid is in every answer so a test can see which child answered.
  */
 import { closeSync, writeSync } from 'node:fs';
@@ -76,8 +76,11 @@ for await (const chunk of Bun.stdin.stream()) {
         if (text.includes('OOMKILL')) process.kill(process.pid, 'SIGKILL');
         if (text.includes('EXIT')) process.exit(3);
         if (text.includes('NOISE')) noise();
-        if (text.includes('BADFRAME'))
+        if (text.includes('BADFRAME')) {
           sendBytes(new TextEncoder().encode('this is not a frame at all, just a library printing'));
+          // Nothing after it: the reader gives up on this host and closes the pipe, and an answer written then would end this process by itself.
+          break;
+        }
         if (text.includes('HANGCLOSE')) closeHangs = true;
         if (text.includes('HANG') && !text.includes('HANGCLOSE')) break;
         if (text.includes('STRAY')) {
