@@ -20,6 +20,8 @@ export interface PreviewBuild {
   readonly commit: string;
   /** The unix time, in seconds, of that commit: what its programs carry as `BUILD_TIME`. */
   readonly stamp: number;
+  /** Its public number (`config/public-versions.txt`, "69.13"); absent in a text from before there were numbers. */
+  readonly number?: string;
 }
 
 /** Reads `preview.txt`. A text without a whole commit or a stamp (the ones before Dec 26) says nothing: `undefined`. */
@@ -33,7 +35,8 @@ export function parsePreviewText(text: string): PreviewBuild | undefined {
   const commit = facts.get('commit') ?? '';
   const stamp = facts.get('stamp') ?? '';
   if (!/^[0-9a-f]{40}$/u.test(commit) || !/^[1-9][0-9]{0,11}$/u.test(stamp)) return undefined;
-  return { commit, stamp: Number(stamp) };
+  const number = facts.get('number') ?? '';
+  return { commit, stamp: Number(stamp), ...(/^\d+\.\d+$/u.test(number) ? { number } : {}) };
 }
 
 /** A Nix profile entry that follows the preview's branch, by the address it was installed from (`nix profile list --json`, `originalUrl`). */
@@ -80,6 +83,12 @@ export function previewWay(facts: InstallFacts, method: InstallMethod, previewBu
     : { kind: 'line', on: 'other' };
 }
 
+/** One public version, as a person is told of it: its number, and when it was made (ISO 8601). */
+export interface PublicBuild {
+  readonly number?: string;
+  readonly at: string;
+}
+
 /**
  * What `GET /v1/update-door` answers. ITS FORM IS FROZEN: an app of any later build reads it on a computer that is behind, where
  * nothing else can be read. A field may be added; none may go, change its type or its meaning
@@ -96,4 +105,7 @@ export interface UpdateDoor {
   readonly running: boolean;
   /** How the last update ended, and when (ISO 8601); the app knows its own press by a new `ended`. */
   readonly last: { readonly ok: boolean; readonly ended: string } | null;
+  /** The version that runs, and the newest one there is. Absent where it is not known, and from a computer of an older build. */
+  readonly runs?: PublicBuild;
+  readonly newest?: PublicBuild;
 }
