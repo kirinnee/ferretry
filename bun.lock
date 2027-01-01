@@ -1435,6 +1435,28 @@
         "react-test-renderer": "^19.0.0",
       },
     },
+    "packages/plugins/worker-access": {
+      "name": "@ferretry/plugin-worker-access",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/app": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-access": "workspace:*",
+        "@ferretry/plugin-remotes": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "lucide-react": "^0.468.0",
+        "react": "^19.0.0",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@happy-dom/global-registrator": "^20.11.1",
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "happy-dom": "20.14.6",
+        "react-dom": "^19.0.0",
+      },
+    },
     "packages/plugins/writing": {
       "name": "@ferretry/plugin-writing",
       "version": "5.0.0",
@@ -1668,6 +1690,8 @@
     "@ferretry/plugin-voice": ["@ferretry/plugin-voice@workspace:packages/plugins/voice"],
 
     "@ferretry/plugin-warden": ["@ferretry/plugin-warden@workspace:packages/plugins/warden"],
+
+    "@ferretry/plugin-worker-access": ["@ferretry/plugin-worker-access@workspace:packages/plugins/worker-access"],
 
     "@ferretry/plugin-writing": ["@ferretry/plugin-writing@workspace:packages/plugins/writing"],
 

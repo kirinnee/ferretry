@@ -1,0 +1,33 @@
+{
+  "name": "@ferretry/plugin-worker-access",
+  "version": "5.0.0",
+  "private": true,
+  "description": "Commands on worker computers: a ferret asks, the owner says yes with a passkey the worker checks itself, and every command is written down",
+  "type": "module",
+  "ferretry": {
+    "id": "worker-access",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./manifest": "./manifest.ts"
+  },
+  "dependencies": {
+    "@ferretry/core-gate": "workspace:*",
+    "@ferretry/kernel": "workspace:*",
+    "@ferretry/plugin-remotes": "workspace:*",
+    "@ferretry/std": "workspace:*",
+    "zod": "4.4.3",
+    "@ferretry/app": "workspace:*",
+    "react": "^19.0.0",
+    "lucide-react": "^0.468.0",
+    "@ferretry/plugin-access": "workspace:*"
+  },
+  "sideEffects": false,
+  "devDependencies": {
+    "@happy-dom/global-registrator": "^20.11.1",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "happy-dom": "20.14.6",
+    "react-dom": "^19.0.0"
+  }
+}

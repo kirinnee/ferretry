@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { REACHES_MAX } from './yes.ts';
 
 /**
  * The link's wire (docs/remotes.md is the prose; this is the table). A worker machine dials OUT to
@@ -13,6 +14,25 @@ export const REMOTES_PROTOCOL = 'ferretry-remotes/1';
 /** What a worker may offer to run. A name not in this list is refused at the hello, never stored. */
 export const REMOTE_CAPABILITIES = ['android', 'ios', 'ipados', 'watchos', 'browser'] as const;
 export type RemoteCapability = (typeof REMOTE_CAPABILITIES)[number];
+
+/**
+ * The offer that lets the daemon send COMMANDS to a worker (contract/command-wire.ts). It stands beside the list above and not in
+ * it: that list is what `GET /v1/remotes` may name on a page. Nothing turns it on but the worker's own start (`--offer terminal`).
+ */
+export const COMMANDS_OFFER = 'terminal';
+export type WorkerOffer = RemoteCapability | typeof COMMANDS_OFFER;
+/** Everything a worker may be started with. */
+export const WORKER_OFFERS = [...REMOTE_CAPABILITIES, COMMANDS_OFFER] as const;
+
+/** What a worker that offers commands says about them. */
+export interface CommandsOffer {
+  /** The user the worker runs as, in the worker's own word: every command runs with that user's rights. */
+  readonly user: string;
+  /** The owner's own line of what this worker reaches; empty until there is one. The worker keeps it, changed only by a signed yes. */
+  readonly reaches: string;
+  /** What it can do with them (`run`). Read loosely: a name this daemon does not know is ignored, never refused. */
+  readonly can: readonly string[];
+}
 
 /** A hello is a name and a short list; anything bigger is not a hello. */
 export const HELLO_MAX_BYTES = 2_048;
@@ -48,7 +68,19 @@ export interface Hello {
   readonly name: string;
   readonly capabilities: readonly RemoteCapability[];
   readonly counts?: Counts;
+  /** Present when the worker was started with `--offer terminal`. */
+  readonly commands?: CommandsOffer;
 }
+
+/** What goes with `terminal` in a hello. Not exported: a page never reads it. */
+const CommandsOfferShape = z.strictObject({
+  user: z.string().trim().min(1).max(WORKER_NAME_MAX).regex(NO_CONTROL_CHARACTERS),
+  reaches: z.union([z.literal(''), z.string().max(REACHES_MAX).regex(NO_CONTROL_CHARACTERS)]),
+  can: z
+    .array(z.string().regex(/^[a-z]{1,16}$/u))
+    .min(1)
+    .max(8),
+});
 
 export type Counts = Readonly<Partial<Record<RemoteCapability, number>>>;
 
@@ -79,7 +111,10 @@ export function parseHello(text: string): HelloParse {
   } catch {
     return refuse('The first message must be a hello in JSON.');
   }
-  const parsed = HelloShape.safeParse(raw);
+  // What goes with commands is read beside the shape: that shape is the one every release before commands reads, unchanged.
+  const { commands: said, ...rest } =
+    typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const parsed = HelloShape.safeParse(said === undefined ? raw : rest);
   if (!parsed.success)
     return refuse(
       `The first message must be a hello: {"t":"hello","protocol":"${REMOTES_PROTOCOL}","name":"…","capabilities":[…]}.`,
@@ -88,12 +123,21 @@ export function parseHello(text: string): HelloParse {
     return refuse(
       'A worker cannot call itself by a device id: its identity is the device id its session proved, never a name it says.',
     );
+  const offersCommands = parsed.data.capabilities.includes(COMMANDS_OFFER);
+  const commands = said === undefined ? undefined : CommandsOfferShape.safeParse(said);
+  if (offersCommands !== (commands !== undefined) || commands?.success === false)
+    return refuse(
+      `A worker that offers ${COMMANDS_OFFER} says which user it runs as and what it can do: {"commands":{"user":"…","reaches":"…","can":["run"]}}.`,
+    );
   const known: RemoteCapability[] = [];
-  for (const offered of parsed.data.capabilities) {
+  const offers = parsed.data.capabilities.filter(name => name !== COMMANDS_OFFER);
+  if (offersCommands && parsed.data.capabilities.length - offers.length > 1)
+    return refuse(`This worker lists ${COMMANDS_OFFER} twice.`);
+  for (const offered of offers) {
     const capability = REMOTE_CAPABILITIES.find(name => name === offered);
     if (capability === undefined)
       return refuse(
-        `This worker offers ${JSON.stringify(offered)}, which Ferretry cannot run. It can run: ${REMOTE_CAPABILITIES.join(', ')}.`,
+        `This worker offers ${JSON.stringify(offered)}, which Ferretry cannot run. It can run: ${WORKER_OFFERS.join(', ')}.`,
       );
     if (known.includes(capability)) return refuse(`This worker lists ${capability} twice.`);
     known.push(capability);
@@ -111,7 +155,12 @@ export function parseHello(text: string): HelloParse {
   }
   return {
     ok: true,
-    hello: { name: parsed.data.name, capabilities: known, ...(Object.keys(counts).length === 0 ? {} : { counts }) },
+    hello: {
+      name: parsed.data.name,
+      capabilities: known,
+      ...(Object.keys(counts).length === 0 ? {} : { counts }),
+      ...(commands?.data === undefined ? {} : { commands: commands.data }),
+    },
     ...(notes.length === 0 ? {} : { notes }),
   };
 }
