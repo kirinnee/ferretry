@@ -7,6 +7,7 @@ import {
   nextTerminalTitle,
   normalizeTerminalSize,
   normalizeTerminalTitle,
+  onTold,
 } from '../../../../daemon/lib/terminal/policy.ts';
 
 describe('terminal policy', () => {
@@ -35,6 +36,18 @@ describe('terminal policy', () => {
     for (const value of ['', '  ', 'x'.repeat(65), 'line\nbreak', 3]) {
       should(() => normalizeTerminalTitle(value)).throw(TerminalPolicyError);
     }
+  });
+
+  it('should end the title of a terminal on another computer with the name of that computer, whatever it is called', () => {
+    // Act + Assert
+    should(onTold('build', undefined)).equal('build');
+    should(onTold('build', 'office-box')).equal('build, on office-box');
+    should(onTold('mine, on office-box', 'office-box')).equal('mine, on office-box');
+    should(onTold(3, 'office-box')).equal(3);
+    should(() => normalizeTerminalTitle(onTold('  ', 'office-box'))).throw(TerminalPolicyError);
+    const long = normalizeTerminalTitle(onTold('x'.repeat(64), 'y'.repeat(64)));
+    should(long).match(/^x+, on y{29}…$/u);
+    should(long.length).equal(64);
   });
 
   it('should select the first unused generated title and use a bounded fallback', () => {

@@ -13778,6 +13778,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/worker-access/terminals",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "terminal",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "terminal",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/worker-access/workers/:worker/press",
       "minimum": "operator",
       "caller": "person",
@@ -14757,6 +14773,21 @@
       "guard": "none",
       "demand": {
         "capability": "voice",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "socket",
+      "key": "GET /v1/worker-access/terminal-line",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "terminal",
+        "axis": "use"
+      },
+      "guard": "none",
+      "demand": {
+        "capability": "terminal",
         "axis": "use"
       }
     },

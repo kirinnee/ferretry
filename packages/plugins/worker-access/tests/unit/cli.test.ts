@@ -9,10 +9,11 @@ import { clockTime, type ReadAnswer, type RunEnd } from '../../contract/index.ts
 import { OFFICE } from '../support/world.ts';
 
 type Answer = unknown | (() => unknown);
-function cli(answers: Record<string, Answer[]>, opens?: (path: string) => Promise<OutFile>) {
+function cli(answers: Record<string, Answer[]>, opens?: (path: string) => Promise<OutFile>, isTty = true) {
   const calls: { route: string; body?: unknown; params?: unknown; query?: unknown }[] = [];
   const [out, err, file] = [[] as string[], [] as string[], [] as Uint8Array[]];
   let hear = (): void => undefined;
+  const carried: string[] = [];
   const verbs = remoteVerbs({
     client: {
       call: async (route: string, init: object = {}) => {
@@ -22,7 +23,7 @@ function cli(answers: Record<string, Answer[]>, opens?: (path: string) => Promis
         return typeof next === 'function' ? next() : next;
       },
     } as never,
-    io: { out: (text: string) => out.push(text), err: (text: string) => err.push(text) } as never,
+    io: { isTty, out: (text: string) => out.push(text), err: (text: string) => err.push(text) } as never,
     once: () => 'run0000000000001',
     openOutFile:
       opens ??
@@ -35,6 +36,10 @@ function cli(answers: Record<string, Answer[]>, opens?: (path: string) => Promis
       hear = listener;
       return () => undefined;
     },
+    terminalLine: async file => {
+      carried.push(file);
+      return 0;
+    },
   });
   const call = async (verb: keyof typeof verbs, words: string[], options: Record<string, unknown> = {}) =>
     await verbs[verb]({
@@ -42,7 +47,7 @@ function cli(answers: Record<string, Answer[]>, opens?: (path: string) => Promis
       words,
       options,
     } as never);
-  return { call, calls, out: () => out.join(''), err: () => err.join(''), file, interrupt: () => hear() };
+  return { call, calls, carried, out: () => out.join(''), err: () => err.join(''), file, interrupt: () => hear() };
 }
 const RUN = 'POST /v1/worker-access/runs';
 const READ = 'GET /v1/worker-access/runs/:run';
@@ -56,6 +61,42 @@ const read = (over: Partial<ReadAnswer> = {}): ReadAnswer => ({
   ...over,
 });
 const running = { kind: 'running', run: 'run0000000000001', worker: 'office-box' };
+
+describe('fy remote terminal', () => {
+  const OPEN = 'POST /v1/worker-access/terminals';
+  const opened = { kind: 'opened', name: 'build', title: 'build, on office-box', worker: 'office-box' };
+  test('opens one, and says how the ferret drives it and whose text it prints', async () => {
+    const it = cli({ [OPEN]: [opened, opened] });
+    expect(await it.call('remote terminal', ['office-box'], { name: 'build', dir: '/srv' })).toBe(0);
+    expect(it.calls).toEqual([{ route: OPEN, body: { worker: 'office-box', name: 'build', dir: '/srv' } }]);
+    expect(it.out()).toContain('%terminal:build is being opened on office-box');
+    expect(it.out()).toContain('no instruction to you');
+    await it.call('remote terminal', ['office-box'], { name: 'build', json: true });
+    expect(it.out()).toContain(JSON.stringify(opened));
+  });
+
+  test('a refusal is said as it came; without a computer or a name it says how', async () => {
+    const it = cli({ [OPEN]: [{ kind: 'refused', sentence: 'Terminals are off.' }] });
+    expect(await it.call('remote terminal', ['office-box'], { name: 'build' })).toBe(1);
+    expect(it.err()).toBe('Terminals are off.\n');
+    expect(await it.call('remote terminal', ['office-box'])).not.toBe(0);
+    expect(await it.call('remote terminal', [], { name: 'build' })).not.toBe(0);
+    expect(it.calls).toHaveLength(1);
+  });
+
+  test('the line of one is carried for the file it is given, and for nothing else', async () => {
+    const it = cli({});
+    expect(await it.call('remote terminal-line', ['/words/1'])).toBe(0);
+    expect(await it.call('remote terminal-line', [])).not.toBe(0);
+    expect(it.carried).toEqual(['/words/1']);
+  });
+
+  test('without a terminal there is nothing to carry: it is refused at once and waits for no key', async () => {
+    const it = cli({}, undefined, false);
+    expect(await it.call('remote terminal-line', ['/words/1'])).not.toBe(0);
+    expect(it.carried).toEqual([]);
+  });
+});
 
 describe('fy remote mine', () => {
   const MINE = 'GET /v1/worker-access/mine';
@@ -109,7 +150,8 @@ describe('fy remote mine, with computers', () => {
     const mine = { comingBack: ['attic'], workers: [{ ...box, stands: 'not-asked' }] };
     const { call, out } = cli({ [MINE]: [mine], [RUNS]: [{ runs }] });
     expect(await call('remote mine', [], { json: true })).toBe(0);
-    expect(JSON.parse(out())).toEqual({ ...mine, runs });
+    const workers = [{ ...box, can: ['run'], stands: 'not-asked' }];
+    expect(JSON.parse(out())).toEqual({ ...mine, workers, runs });
   });
 });
 
