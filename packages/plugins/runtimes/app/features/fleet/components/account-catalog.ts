@@ -10,7 +10,7 @@
  */
 
 import { LoginListSchema, type LoginView } from '@ferretry/plugin-logins/contract';
-import { keptFirst, sameAnswer, useReadTickets } from '@ferretry/app';
+import { useReadTickets } from '@ferretry/app';
 import { type ReadPress, readPress } from '@ferretry/app/ui';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -112,12 +112,8 @@ export function useAccountCatalog(client: LiveRuntimesClient): UseAccountCatalog
   const load = useCallback(
     async (press: ReadPress): Promise<AccountCatalogRead> => {
       const mine = tickets.start({ restart: true });
-      const next = await keptFirst(
-        client,
-        from => readAccountCatalog(from, press),
-        kept => kept.kind === 'ready' && setRead(drawn => (drawn.kind === 'loading' ? kept : drawn)),
-      );
-      if (tickets.land(mine)) setRead(drawn => (sameAnswer(drawn, next) ? drawn : next));
+      const next = await readAccountCatalog(client, press);
+      if (tickets.land(mine)) setRead(next);
       return next;
     },
     [client, tickets],

@@ -98,7 +98,9 @@ export function LessonRow({
   const bodyId = useId();
   const touchAffected = useTouchAffected();
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(proposal.ruleText);
+  // What the person typed; until then the box says the rule as it is now, also when it was changed elsewhere since the press on Edit.
+  const [typed, setTyped] = useState<string>();
+  const draft = typed ?? proposal.ruleText;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [applyStep, setApplyStep] = useState<ApplyStep>({ step: 'idle' });
@@ -196,7 +198,7 @@ export function LessonRow({
               value={editing ? draft : proposal.ruleText}
               readOnly={!editing}
               aria-readonly={!editing}
-              onChange={event => setDraft(event.target.value)}
+              onChange={event => setTyped(event.target.value)}
             />
           </label>
           {editable && (
@@ -335,7 +337,7 @@ export function LessonRow({
               onReject={() => void run({ action: 'reject' })}
               onReopen={() => void run({ action: 'reopen' })}
               onEdit={() => {
-                setDraft(proposal.ruleText);
+                setTyped(undefined);
                 setEditing(true);
               }}
               onSaveEdit={() => void saveEdit()}

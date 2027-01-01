@@ -23,13 +23,21 @@ export interface MovePageProps {
 type Load =
   | { readonly status: 'loading' }
   /** `old`: why the machine could not be asked again; the page then stands on what this device kept. */
-  | { readonly status: 'ready'; readonly summary: FerretSummary; readonly old?: string }
+  | {
+      readonly status: 'ready';
+      readonly summary: FerretSummary;
+      readonly old?: string;
+      /** The ferret runs on something else than the page first said: the form began again with that. */
+      readonly changed?: true;
+    }
   | { readonly status: 'failed'; readonly message: string }
   | { readonly status: 'moved'; readonly summary: FerretSummary; readonly notice: string };
 
 /** Whether a move read off one summary is the move read off the other. */
 const movesTheSame = (now: FerretSummary, drawn: FerretSummary): boolean =>
   now.harness === drawn.harness && now.runtime === drawn.runtime && now.model === drawn.model;
+
+const CHANGED = 'This ferret has changed meanwhile. Look at it once more, then press Move.';
 
 export function MovePage({ client, ferret, slot, onClose }: MovePageProps) {
   const headingId = useId().replace(/:/gu, '');
@@ -59,7 +67,11 @@ export function MovePage({ client, ferret, slot, onClose }: MovePageProps) {
             drawn.status === 'moved' ||
             (drawn.status === 'ready' && drawn.old === undefined && sameAnswer(drawn.summary, summary))
               ? drawn
-              : { status: 'ready', summary },
+              : {
+                  status: 'ready',
+                  summary,
+                  ...(drawn.status === 'ready' && !movesTheSame(drawn.summary, summary) ? { changed: true } : {}),
+                },
           );
       })
       .catch((reason: unknown) => {
@@ -118,6 +130,15 @@ export function MovePage({ client, ferret, slot, onClose }: MovePageProps) {
           </Button>
         </div>
       ) : null}
+      {load.status === 'ready' && load.changed === true ? (
+        <p
+          className="mx-auto my-0 w-[calc(100%-2*var(--pad-panel))] max-w-2xl break-words text-ui leading-base text-warn"
+          data-move-changed=""
+          role="status"
+        >
+          {CHANGED}
+        </p>
+      ) : null}
       {load.status === 'loading' ? (
         <Loading kind="bar" label="Reading the ferret…" />
       ) : load.status === 'failed' ? (
@@ -165,11 +186,13 @@ export function MovePage({ client, ferret, slot, onClose }: MovePageProps) {
         </section>
       ) : (
         <ChangeAccount
+          // The form begins with the login and the model the ferret runs on, so it begins again when those are others.
+          key={JSON.stringify([load.summary.harness, load.summary.runtime, load.summary.model])}
           move={async (target, requestId) => {
             const now = await answered.current;
             // The page may stand on what was read before: a move that rests on something else than what is true now is not sent.
             if (now !== null && !movesTheSame(now, load.summary))
-              throw new Error('This ferret has changed meanwhile. Look at it once more, then press Move.');
+              throw new Error(CHANGED);
             return await moveFerret(client, ferret, target, requestId);
           }}
           onCancel={onClose}
