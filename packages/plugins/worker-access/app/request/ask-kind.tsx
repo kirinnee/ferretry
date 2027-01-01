@@ -34,6 +34,7 @@ export function workerAskKind(
           version: JSON.stringify([ask.worker, ask.connected]),
           title: `${ask.ferretName} wants to run commands on ${calledOf(ask.worker)}`,
           leaveAfterMs: ANSWERED_STAYS_MS,
+          staysForAnswer: true,
           render: hooks => (
             <AskCard
               ask={ask}

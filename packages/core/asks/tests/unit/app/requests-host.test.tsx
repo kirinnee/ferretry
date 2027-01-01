@@ -29,6 +29,7 @@ import {
   must,
   ShellContext,
 } from '@ferretry/app/testing';
+import { Button } from '@ferretry/app/ui';
 import { isPageInUse } from '@ferretry/app/testing/shell';
 import { useState } from 'react';
 import { listKind } from '../../../app/features/requests/kind-reads.ts';
@@ -564,7 +565,7 @@ describe('the Requests modal', () => {
       }
     });
 
-    // Another card waits behind it: with none waiting and no press here the window closes at once, whatever stands in the box.
+    // Another card waits behind it: with none waiting the window closes at once, whatever stands in the box.
     it('gives way on a second open page, where nobody pressed, although the name the card brought itself stands in its box', async () => {
       const world = rig([question('a'), card('b')]);
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
@@ -1417,21 +1418,109 @@ describe('the Requests modal', () => {
       }
     });
 
-    it('the only card, answered here and dropped before its answer, stays, says what came of it, and then leaves by itself', async () => {
-      const world = rig([card('a', { leaveAfterMs: 4_000 })]);
+    /** A card like the real ones: its button works (or stands greyed) until its answer is there, and it has a choice in it. */
+    const answering = (reports = true, greyed = false) => {
+      const say = { refused: (): void => undefined, done: (): void => undefined };
+      const Drawn = ({ onDone, onRefresh }: Parameters<RequestCard['render']>[0]) => {
+        const [sending, setSending] = useState(false);
+        say.refused = () => {
+          setSending(false);
+          if (reports) onRefresh();
+        };
+        say.done = () => onDone();
+        return (
+          <div data-fake-card="a">
+            {/* biome-ignore lint/a11y/useSemanticElements: the choices of a card are buttons with this role */}
+            <button aria-checked={false} data-fake-choice="" role="radio" type="button">
+              1 hour
+            </button>
+            <Button
+              busy={sending && !greyed}
+              data-fake-send=""
+              disabled={sending && greyed}
+              onClick={() => setSending(true)}
+              type="button"
+            >
+              send
+            </Button>
+          </div>
+        );
+      };
+      return {
+        say,
+        patch: { render: props => <Drawn {...props} />, staysForAnswer: true } satisfies Partial<RequestCard>,
+      };
+    };
+
+    it.each([
+      ['refused', true, false],
+      ['refused, another card waits', true, true],
+      ['only a choice was made', undefined, false],
+      ['only a choice was made, another card waits', undefined, true],
+    ] as const)(
+      'answered on another device after a press here that sent nothing (%s): the card goes',
+      async (_, reports, waiting) => {
+        const { say, patch } = answering(reports);
+        const world = rig([card('a', patch), ...(waiting ? [card('b')] : [])]);
+        const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+        try {
+          await settle();
+          await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+          await settle();
+          await click(document.body.querySelector(reports === undefined ? '[data-fake-choice]' : '[data-fake-send]'));
+          if (reports !== undefined) await interact(() => say.refused());
+          await settle();
+          expect(shown()).toBe('a');
+          // At once after it, while the press is still fresh.
+          await interact(() => world.drop('a'));
+          await settle();
+          await interact(() => clock.advance(2_000));
+          await settle();
+          expect([shown(), dialogs()]).toEqual(waiting ? ['b', 1] : [null, 0]);
+        } finally {
+          await mounted.unmount();
+        }
+      },
+    );
+
+    // The password's card among them: no kind but the one that asks for it is kept, whatever was pressed in it.
+    it.each(['refused, and the card does not say so', 'only a choice', 'still on its way'])(
+      'a card of any other kind, answered on another device after a press here (%s): the window closes',
+      async how => {
+        const { say, patch } = answering(false);
+        const { staysForAnswer: _, ...other } = patch;
+        const world = rig([card('a', other)]);
+        const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+        try {
+          await settle();
+          await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+          await settle();
+          await click(document.body.querySelector(how === 'only a choice' ? '[data-fake-choice]' : '[data-fake-send]'));
+          if (how.startsWith('refused')) await interact(() => say.refused());
+          await interact(() => world.drop('a'));
+          await settle();
+          expect(dialogs()).toBe(0);
+        } finally {
+          await mounted.unmount();
+        }
+      },
+    );
+
+    it('answered on another device while the answer from here is on its way, which is then refused: the card goes', async () => {
+      const { say, patch } = answering();
+      const world = rig([card('a', patch)]);
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
       try {
         await settle();
         await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
         await settle();
-        await click(document.body.querySelector('[data-fake-press]'));
+        await click(document.body.querySelector('[data-fake-send]'));
         await interact(() => world.drop('a'));
         await settle();
-        expect([shown(), document.body.querySelector('[data-requests-elsewhere]')]).toEqual(['a', null]);
-        await click(document.body.querySelector('[data-fake-done]'));
-        await settle();
-        await interact(() => clock.advance(3_000));
+        await interact(() => clock.advance(20_000));
         expect(shown()).toBe('a');
+        await interact(() => say.refused());
+        await settle();
         await interact(() => clock.advance(2_000));
         await settle();
         expect(dialogs()).toBe(0);
@@ -1439,6 +1528,36 @@ describe('the Requests modal', () => {
         await mounted.unmount();
       }
     });
+
+    it.each([
+      ['works', false],
+      ['stands greyed', true],
+    ] as const)(
+      'the only card, answered here and dropped before its answer while its button %s, stays, says what came of it, and then leaves by itself',
+      async (_, greyed) => {
+        const { say, patch } = answering(true, greyed);
+        const world = rig([card('a', { ...patch, leaveAfterMs: 4_000 })]);
+        const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+        try {
+          await settle();
+          await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+          await settle();
+          await click(document.body.querySelector('[data-fake-send]'));
+          await interact(() => world.drop('a'));
+          await settle();
+          expect([shown(), document.body.querySelector('[data-requests-elsewhere]')]).toEqual(['a', null]);
+          await interact(() => say.done());
+          await settle();
+          await interact(() => clock.advance(3_000));
+          expect(shown()).toBe('a');
+          await interact(() => clock.advance(2_000));
+          await settle();
+          expect(dialogs()).toBe(0);
+        } finally {
+          await mounted.unmount();
+        }
+      },
+    );
 
     it('closes the window when the card was answered elsewhere and none else waits', async () => {
       const world = rig([card('a')]);

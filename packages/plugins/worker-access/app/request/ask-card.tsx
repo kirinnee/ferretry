@@ -43,14 +43,16 @@ export function AskCard({ ask, onYes, onNo, hooks }: AskCardProps) {
     if (his) hooks.onTaken?.();
     hooks.onDone();
   };
-  const act = async (which: 'yes' | 'no', run: () => Promise<void>): Promise<void> => {
+  /** `run` says whether it went through. What did not is no answer on its way, so the window may let the card go. */
+  const act = async (which: 'yes' | 'no', run: () => Promise<boolean>): Promise<void> => {
     if (sending !== null || taken !== null) return;
     setSending(which);
     setNotice(null);
     try {
-      await run();
+      if (!(await run())) hooks.onRefresh();
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : String(cause));
+      hooks.onRefresh();
     } finally {
       setSending(null);
     }
@@ -60,10 +62,8 @@ export function AskCard({ ask, onYes, onNo, hooks }: AskCardProps) {
       const pressed = await onYes(minutes);
       if (pressed.kind === 'done') over(`Allowed until ${clockTime(pressed.until ?? 0)}.`, true);
       else if (pressed.kind === 'gone') over('This was answered already.', false);
-      else {
-        setNotice(pressed.sentence);
-        if (pressed.kind === 'moved') hooks.onRefresh();
-      }
+      else setNotice(pressed.sentence);
+      return pressed.kind === 'done' || pressed.kind === 'gone';
     });
   const no = () =>
     act('no', async () => {
@@ -71,6 +71,7 @@ export function AskCard({ ask, onYes, onNo, hooks }: AskCardProps) {
       if (answered.kind === 'no') over('You said no.', true);
       else if (answered.kind === 'gone') over('This was answered already.', false);
       else if (answered.kind === 'refused') setNotice(answered.sentence);
+      return answered.kind !== 'refused';
     });
 
   return (
