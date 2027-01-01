@@ -154,7 +154,7 @@ interface Recorded {
   readonly stoppedFor: string[];
   readonly notices: { sessionId: string; title: string; subject: string; key?: string }[];
   /** The owner's item for a login a moved ferret gave no sign of life on: raised (login, wrapper, until) and closed (login). */
-  readonly brokenRaised: { login: string; wrapper: string; untilMs: number }[];
+  readonly brokenRaised: { login: string; wrapper: string; untilMs: number; ferret?: string }[];
   readonly brokenCleared: string[];
   readonly events: { sessionId: string; type: string; data: Readonly<Record<string, unknown>> }[];
   readonly journal: string[];
@@ -290,7 +290,8 @@ function subject(
   const service = new WardenAutoMoveService({
     lead: async request => {
       recorded.leads.push(request);
-      return options.leadOutcome?.(request) ?? 'pending';
+      // A rig that lands a move has no lead unless a row says so: the owner's list is then the one line.
+      return options.leadOutcome?.(request) ?? (options.landsThenFails === undefined ? 'pending' : 'unsent');
     },
     ...(options.mask === undefined ? {} : { mask: options.mask }),
     facts: options.facts ?? (async () => fleetFacts),
@@ -383,7 +384,8 @@ function subject(
           },
         }),
     loginBroken: {
-      raise: async (login, wrapper, untilMs) => void recorded.brokenRaised.push({ login, wrapper, untilMs }),
+      raise: async (login, wrapper, untilMs, ferret) =>
+        void recorded.brokenRaised.push({ login, wrapper, untilMs, ...(ferret === undefined ? {} : { ferret }) }),
       clear: async login => void recorded.brokenCleared.push(login),
     },
     agentOf: async sessionId => {
@@ -6952,6 +6954,90 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
     should(answer).equal('moved');
     should((later.recorded.ledger as AutoMoveMemory).loginFailed?.['claude-b-login']).equal(undefined);
     should(later.recorded.brokenCleared).deepEqual(['claude-b-login']);
+  });
+
+  it('should never propose a login that was struck off, named or not, when the owner is asked where a ferret goes (failover)', async () => {
+    // Arrange: B is struck off by a first ferret; another ferret on A is asked about, and B was the name the verdict gave
+    const struck = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+    await struck.sweep(NOW, config(), ferrets(['s1']));
+    const later = subject({ facts: async () => fleet(), ledger: struck.recorded.ledger });
+    later.recorded.agents.set('s2', 'claude-a-wrapper');
+
+    // Act
+    const answer = await later.service.failover(
+      { sessionId: 's2', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
+      config(),
+      NOW + MINUTE,
+    );
+
+    // Assert: the question is put for the good login, and the turned-down name is no reason to offer B
+    should(answer.agent).equal('claude-c-wrapper');
+  });
+
+  it('should put a moved ferret that HAS A LEAD on no owner list at all (the lead hears it first), and one nobody leads on the list once', async () => {
+    // Arrange: the ferret is led (its letter is sent), and another is not (nobody took it)
+    const led = subject({ facts: async () => fleet(), landsThenFails: brokenB, leadOutcome: () => 'lead' });
+    const alone = subject({ facts: async () => fleet(), landsThenFails: brokenB, leadOutcome: () => 'unsent' });
+
+    // Act
+    await led.sweep(NOW, config(), ferrets(['s1']));
+    await alone.sweep(NOW, config(), ferrets(['s1']));
+
+    // Assert
+    should(led.recorded.notices).have.length(0);
+    should(led.recorded.leads.some(request => request.cause.kind === 'cannot_move')).equal(true);
+    should(alone.recorded.notices).have.length(1);
+    // The login's own item is the owner's line for the login in both
+    should(led.recorded.brokenRaised).have.length(1);
+    should(alone.recorded.brokenRaised).have.length(1);
+  });
+
+  it('should name the ferret in the login item when a move ended at its start', async () => {
+    const r = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+
+    await r.sweep(NOW, config(), ferrets(['s1']));
+
+    should(r.recorded.brokenRaised).have.length(1);
+    should(r.recorded.brokenRaised[0]).containEql({ ferret: 's1' });
+  });
+
+  it('should move a ferret that DIED on the struck-off login on to the good one by itself (goOn), and never back to the login that does not come up', async () => {
+    // Arrange: s1 was moved to B, B's claude ended at its start, B is struck off and s1 stands dead there
+    const r = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+    await r.sweep(NOW, config(), ferrets(['s1']));
+    should(r.recorded.agents.get('s1')).equal('claude-b-wrapper');
+
+    // Act
+    const answer = await r.service.goOn(limited('s1', 'failed', 'claude-b-wrapper'), config(), NOW + MINUTE);
+
+    // Assert
+    should(answer).deepEqual({ kind: 'moved' });
+    should(r.recorded.agents.get('s1')).equal('claude-c-wrapper');
+    should((r.recorded.moves as { agent: string }[]).map(move => move.agent)).deepEqual([
+      'claude-b-wrapper',
+      'claude-c-wrapper',
+    ]);
+  });
+
+  it('should say not struck off, and move nothing, for a ferret that died on a login that is fine', async () => {
+    const r = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+    r.recorded.agents.set('s1', 'claude-c-wrapper');
+
+    const answer = await r.service.goOn(limited('s1', 'failed', 'claude-c-wrapper'), config(), NOW);
+
+    should(answer).deepEqual({ kind: 'not_struck' });
+    should(r.recorded.moves).deepEqual([]);
+  });
+
+  it('should not move a ferret that is no longer on the struck-off login (a person moved it): it is left where they put it', async () => {
+    const r = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+    await r.sweep(NOW, config(), ferrets(['s1']));
+    r.recorded.agents.set('s1', 'claude-c-wrapper');
+
+    const answer = await r.service.goOn(limited('s1', 'failed', 'claude-b-wrapper'), config(), NOW + MINUTE);
+
+    should(answer.kind).equal('held');
+    should(r.recorded.agents.get('s1')).equal('claude-c-wrapper');
   });
 
   it('should tell the owner ONCE, naming the ferret and where it stands, and keep the login out across a restart', async () => {
