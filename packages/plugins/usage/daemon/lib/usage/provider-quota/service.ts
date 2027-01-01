@@ -233,40 +233,46 @@ export class ProviderQuotaService {
     await this.#readUnasked(login => this.#cache.get(login.id)?.keyChanged === true);
   }
 
-  /** A read nobody asked for: never for a login that is switched off. */
+  /** A read nobody asked for. */
   async #readUnasked(wanted: (login: ProviderQuotaLogin) => boolean): Promise<void> {
     const logins = await this.deps.logins().catch(() => []);
     await Promise.allSettled(
-      logins
-        .filter(login => login.disabled !== true && wanted(login))
-        .map(login => this.#due(login, BUSY_USAGE_READ_MS, true)),
+      logins.filter(login => wanted(login)).map(login => this.#due(login, BUSY_USAGE_READ_MS, true)),
     );
   }
 
   /** One login due in Usage's steady-read job; the shared cache and in-flight read still apply. */
   async readLogin(id: string, everyMs = BUSY_USAGE_READ_MS): Promise<boolean> {
-    const found = await this.#watch(id, everyMs, true);
-    return found && this.#cache.get(id)?.failed === false;
+    const [login] = await this.#watch(id, everyMs, true);
+    if (login === undefined) return false;
+    // Not asked is not failed: a login that is switched on again is read at its usual times, with no wait for a failure.
+    return login.disabled === true || this.#cache.get(id)?.failed === false;
   }
 
-  async #watch(id: string | undefined, minimumIntervalMs: number, tolerateJitter = false): Promise<boolean> {
+  /** Reads the logins that are due, and returns the ones it looked at. */
+  async #watch(
+    id: string | undefined,
+    minimumIntervalMs: number,
+    tolerateJitter = false,
+  ): Promise<readonly ProviderQuotaLogin[]> {
     let logins: readonly ProviderQuotaLogin[];
     try {
       logins = await this.deps.logins();
     } catch {
-      return false;
+      return [];
     }
     this.#byAgent = new Map(logins.flatMap(login => [[login.agent, login.id] as const]));
-    await Promise.allSettled(
-      logins
-        .filter(login => id === undefined || login.id === id)
-        .map(async login => await this.#due(login, minimumIntervalMs, tolerateJitter)),
-    );
-    return logins.some(login => id === undefined || login.id === id);
+    const looked = logins.filter(login => id === undefined || login.id === id);
+    await Promise.allSettled(looked.map(async login => await this.#due(login, minimumIntervalMs, tolerateJitter)));
+    return looked;
   }
 
-  /** One shared read per login, using the caller's cadence and allowed timer jitter. */
+  /**
+   * One shared read per login, using the caller's cadence and allowed timer jitter. Every read passes here, so here stands the one rule for a
+   * login that is switched off: its provider is not asked, whoever looks; the last number stays. A cost counted on this computer asks nobody and goes on.
+   */
   async #due(login: ProviderQuotaLogin, minimumIntervalMs: number, tolerateJitter: boolean): Promise<void> {
+    if (login.disabled === true && hasQuotaEndpoint(login.source)) return;
     const pending = this.#pending.get(login.id);
     if (pending !== undefined) return await pending;
     const read = this.#refresh(login, minimumIntervalMs, tolerateJitter).finally(() => this.#pending.delete(login.id));

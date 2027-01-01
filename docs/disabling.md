@@ -55,6 +55,7 @@ the login.
 | `fy recommend`, Pack routing (`launch`, `assign`) | Skipped; a Pack that names it is refused with the code `disabled` ([pack-mode.md](pack-mode.md)).                                                   |
 | The Warden's failover order, auto-resume          | Skip it: the next runtime on the list is used.                                                                                                      |
 | A ferret **already running** on it                | **Keeps running.** Nothing is killed. Move one with `fy ferret move <id> -a <other runtime>`; the switch-off notice says so.                        |
+| Its allowance                                     | No page and no round asks its provider; the last number stays. Only **Check now** and **Test** do ([provider-quotas.md](provider-quotas.md)).       |
 | `until` falls due                                 | The daemon republishes the fleet at that instant and the runtime launches again — no edit, no restart.                                              |
 
 The refusal always names an alternative (another runtime of the same kind that is on), or says that

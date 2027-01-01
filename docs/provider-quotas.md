@@ -38,8 +38,9 @@ When somebody is watching, when a login is new, and on one steady round. Never i
   (`WatchedUsageFeed.unattended`).
 - **A login that was just added or signed in** (`logins.changed` with `added`, and the end of a sign-in): that one login is
   read once, at once, so what is left is known before anybody looks or works. A Claude or Codex sign-in gets its one free
-  usage read then. A secret that changes asks the logins whose last reading failed for want of a good key. A login that is
-  switched off is not asked, and an edit asks nobody.
+  usage read then. A secret that changes asks the logins whose last reading failed for want of a good key. An edit asks nobody.
+- **A login that is switched off is not asked**, whoever looks and whatever round runs: its last number stays. Only a person's own
+  press (**Check now**, or **Test** for a login with a key) still asks it.
 - **A sign-in shared with the person's terminal** (`store: host`): when a person presses **Check now** or finishes a sign-in, and
   when its login file appears (owner decision 2026-12-23: that token for this read, "only for that"). A ferret cannot press
   Check now here, but it can write a file, so files ask at most once in 10 minutes for each tool, whatever they are called.
