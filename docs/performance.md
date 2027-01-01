@@ -228,6 +228,19 @@ The wait before it, for the machine to say what it offers, ends the same way: th
 stands for a least time (`useHeldLoading`) is for the button that was pressed, never for a page: an answer after 350 ms once stood 410 ms
 behind its loader, and what the page itself reads began as late.
 
+## An opening draws the newest part of a chat
+
+A page keeps the rows of a chat it once read, up to 1,000, so a page that stands open all day has ever more of them. Drawing all of them at
+each opening held back the first word: with twenty new messages before each, 1.2 s at the first opening and 4.1 s at the nineteenth, on a
+phone page with a slow processor. So an opening draws the newest 64 rows or fewer (more where folded steps would leave the window empty),
+and the older ones behind them, one piece at a time from a second after the press, never while a person scrolls
+(`packages/plugins/conversation/app/chat/transcript-window.tsx`). Three cases keep their own way: an older part a person scrolls to, or a
+row that is asked for, is drawn at once; a chat that opens further up is drawn whole, since its place is kept in pixels; and of a chat longer
+than sixteen pieces only the part near the reader is ever drawn.
+
+The line a person reads does not move while older pieces take their room above it. Safari does not hold it by itself, so the chat does
+(`hold-line.tsx`).
+
 ## A new message draws itself alone
 
 Every message on the screen of a chat draws itself again when its entry is a new object. A turn of a ferret at work is hundreds of rows long,
