@@ -342,8 +342,15 @@ const partsDrawn = async (): Promise<void> => {
   ] as const) {
     const figure = page.locator(`.dh-doc .part-${part}`).filter({ visible: true }).first();
     await there(figure, part);
-    await figure.evaluate(each => each.scrollIntoView({ block: 'center' }));
-    await figure.locator(sign).first().waitFor({ state: 'attached', timeout: 60_000 });
+    // A chat that is still getting its message goes back to its end, unless a person scrolled it (a wheel says so); a part is drawn only near the screen.
+    for (let tries = 0; tries < 60 && (await figure.locator(sign).count()) === 0; tries += 1) {
+      await figure.evaluate(each => {
+        each.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -1 }));
+        each.scrollIntoView({ block: 'center' });
+      });
+      await page.waitForTimeout(1_000);
+    }
+    expect(await figure.locator(sign).count(), `the ${part} is drawn`).toBeGreaterThan(0);
   }
 };
 const isUnder = (looked: Looked, where: string): void => {
