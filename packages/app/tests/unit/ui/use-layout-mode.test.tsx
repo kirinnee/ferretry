@@ -101,6 +101,48 @@ describe('useLayoutMode', () => {
     expect(listeners.size).toBe(0);
   });
 
+  it('asks the window for its width once, however many components want to know', async () => {
+    installMatchMedia();
+    let reads = 0;
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      get: () => {
+        reads += 1;
+        return 390;
+      },
+    });
+    const seen: LayoutMode[] = [];
+    const first = await mount(<Probe seen={seen} />);
+    const asked = reads;
+    const more = await mount(
+      <>
+        <Probe seen={seen} />
+        <Probe seen={seen} />
+        <Probe seen={seen} />
+      </>,
+    );
+
+    expect(reads).toBe(asked);
+    expect(new Set(seen)).toEqual(new Set<LayoutMode>(['drawer']));
+
+    await more.unmount();
+    await first.unmount();
+    expect(listeners.size).toBe(0);
+  });
+
+  it('reads the width anew once nobody was looking for a while', async () => {
+    installMatchMedia();
+    setWidth(390);
+    const first = await mount(<Probe seen={[]} />);
+    await first.unmount();
+    setWidth(1440);
+    const second = await mount(<Probe seen={[]} />);
+
+    expect(modeOf(second.container)).toBe('full');
+
+    await second.unmount();
+  });
+
   it('stays on the widest regime where matchMedia is unavailable', async () => {
     Reflect.deleteProperty(window as unknown as Record<string, unknown>, 'matchMedia');
     setWidth(390);
