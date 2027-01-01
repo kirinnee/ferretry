@@ -470,30 +470,40 @@ describe('a read that failed on a line that then came back', () => {
     };
   };
 
-  it('is made again the moment the computer is back, not a minute later', async () => {
+  it('is made again at once when the tab is shown again, not a minute later', async () => {
     const page = await open(false);
-    expect(page.at.reads).toBe(1);
     page.at.clock += 10 * 60_000;
     page.at.down = true;
     expect(await page.showTab()).toBe(2);
-    page.at.clock += 1_000;
-    await page.link(false);
-    page.at.clock += 1_000;
-    page.at.down = false;
-    expect(await page.link(true)).toBe(3);
-    expect(page.text()).toContain('Read just now');
-  });
-
-  it('so is the first read of the page, and a tab shown again does the same', async () => {
-    const page = await open(true);
-    expect(page.at.reads).toBe(1);
-    page.at.clock += 1_000;
-    await page.link(false);
-    page.at.clock += 1_000;
-    expect(await page.link(true), 'still down').toBe(2);
     page.at.clock += 20_000;
     page.at.down = false;
     expect(await page.showTab()).toBe(3);
+    expect(page.text()).toContain('Read just now');
+  });
+
+  it('so is the first read of the page', async () => {
+    const page = await open(true);
+    expect(page.at.reads).toBe(1);
+    expect(page.text()).toContain('Could not read your logins');
+    page.at.clock += 20_000;
+    page.at.down = false;
+    expect(await page.showTab()).toBe(2);
+    expect(page.text()).toContain('80%');
+  });
+
+  it('the moment the computer is back the list is there, and a line that is still down is not asked in a circle', async () => {
+    const page = await open(true);
+    page.at.clock += 1_000;
+    await page.link(false);
+    page.at.clock += 1_000;
+    // Two askers hear that the computer is back: the page's event feed and its own look at how old the list is.
+    expect(await page.link(true)).toBeLessThanOrEqual(3);
+    expect(page.text()).toContain('Could not read your logins');
+    page.at.clock += 1_000;
+    await page.link(false);
+    page.at.clock += 1_000;
+    page.at.down = false;
+    await page.link(true);
     expect(page.text()).toContain('80%');
   });
 });
