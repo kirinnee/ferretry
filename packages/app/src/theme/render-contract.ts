@@ -1,13 +1,13 @@
 /**
  * THE RENDERER CONTRACT — the one list a theme and a renderer both know, and nothing else.
  *
- * A theme (a style and a palette) paints the app; a renderer (Durian hypermedia, a Chart.js chart, a Mermaid
- * diagram) draws inside it. Neither may know the other. They meet here: a theme MUST resolve every token below
+ * A theme (a style and a palette) paints the app; a renderer (Durian Markdown) draws
+ * inside it. Neither may know the other. They meet here: a theme MUST resolve every token below
  * to a value, and a renderer MAY read no app token that is not below. `tests/unit/theme-render-contract.test.ts`
  * holds every style × palette × mode to the first half (resolution and contrast); the conversation plugin's
  * `dh-theme.test.ts` holds the hypermedia stylesheets to the second.
  *
- * PURE DATA. The sandbox shells import `fy-render/palette.ts`, which imports this file, so it carries no
+ * PURE DATA: it carries no
  * schema or YAML library and touches no DOM.
  */
 
@@ -27,7 +27,7 @@ export const RENDER_PALETTE_TOKENS = [
   'accent-fg',
   'accent-soft',
   'accent-strong',
-  // Lines (`border-soft` is read by the illustration palette only).
+  // Lines (`border-soft` is lent to an interactive page).
   'border',
   'border-strong',
   'border-soft',

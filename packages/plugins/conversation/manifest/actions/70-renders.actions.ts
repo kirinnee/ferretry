@@ -1,23 +1,21 @@
-/** Pictures a ferret can show in a message: the three render routes, `fy render`, `fy render guide` and `fy render check`. */
-import { route, verb } from '@ferretry/kernel/manifest';
-import { RENDER_SAVED_AUDIT } from '../../contract/index.ts';
-import { FERRET, fragment, READ, SECRETS } from '../kit.ts';
+/** How a message is written: `fy render guide` and `fy render check`, and what `fy render <file>` answers since no picture is saved any more. */
+import { verb } from '@ferretry/kernel/manifest';
+import { fragment } from '../kit.ts';
 
 export default fragment({
-  routes: [
-    route('POST /v1/renders', { ...FERRET, audit: { record: RENDER_SAVED_AUDIT }, ...SECRETS }),
-    route('GET /v1/renders/:id/meta', { ...FERRET, ...READ, ...SECRETS }),
-    // The payload is content-addressed and immutable: cacheable, so no `noStore`.
-    route('GET /v1/renders/:id', { minimum: 'operator', caller: 'any', ...READ, ...SECRETS }),
-  ],
   cli: [
-    verb('render', { summary: 'save a picture a ferret can show in a message', args: [] }),
+    verb('render', {
+      summary: 'how to write a rich message, as `fy render guide`; no picture is saved any more',
+      args: [
+        { name: 'file', help: 'a picture once saved here: the answer says what to write instead', optional: true },
+      ],
+    }),
     verb('render guide', {
-      summary: 'how to write a rich message: the terminal part, the references and the fy-render types',
+      summary: 'how to write a rich message: its parts, the references and the files it shows',
       args: [
         {
           name: 'topic',
-          help: 'terminal, human, chart, graph, sequence, state, references, files, image, video, audio, pdf, map, svg, html, lottie, task, board',
+          help: 'terminal, human, chart, graph, sequence, state, references, files, image, video, audio, pdf, map, interactive',
           optional: true,
         },
       ],

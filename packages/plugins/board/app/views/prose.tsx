@@ -5,17 +5,17 @@
  * only where `TaskReferences` (`task-references.tsx`) proved it.
  */
 
-import { AddressesStay, type ProseTerm, ShownWhole, WorkProse } from '@ferretry/app';
+import { AddressesStay, type ProseTerm, ShownWhole, type WhoseWords, WorkProse } from '@ferretry/app';
 import { everySignSeen } from '@ferretry/std';
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { letterForLetter, pageParts } from '../../contract/index.ts';
-import { marked, NO_PICTURES, PageBody } from './detail/page-body.tsx';
+import { marked, PageBody } from './detail/page-body.tsx';
 
-/** A function that draws a text: what a section takes so a host can draw it another way. */
-export type ProseRenderer = (text: string) => ReactNode;
+/** A function that draws a text: what a section takes so a host can draw it another way. Whoever calls it says whose words they are; `undefined`: nobody knows. */
+export type ProseRenderer = (text: string, by: WhoseWords | undefined) => ReactNode;
 
 /** The text, drawn by the one Work prose view. */
-export const taskProse: ProseRenderer = text => <WorkProse className="fy-seg" text={text} />;
+export const taskProse: ProseRenderer = (text, by) => <WorkProse by={by} className="fy-seg" text={text} />;
 
 /**
  * The task's text drawn WITH ITS GLOSSARY: each use of one of the task's terms in the prose is a term the reader can ask
@@ -24,13 +24,13 @@ export const taskProse: ProseRenderer = text => <WorkProse className="fy-seg" te
  */
 export const termedProse =
   (terms: readonly ProseTerm[]): ProseRenderer =>
-  text => <WorkProse className="fy-seg" terms={terms} text={text} />;
+  (text, by) => <WorkProse by={by} className="fy-seg" terms={terms} text={text} />;
 
 const letters = (text: string): string => text.replace(/\s+/gu, '');
 
-/** The parts of a text that holds a drawing; undefined: it holds none, or the parts are not all of it, and it is drawn and looked at as one. */
+/** The parts of a text that holds a drawing or a picture; undefined: it holds none, or the parts are not all of it, and it is drawn and looked at as one. */
 const pagesOf = (text: string, parts: readonly string[]): readonly string[] | undefined =>
-  parts.some(part => pageParts(part, {}, []).some(({ kind }) => kind === 'drawing')) &&
+  parts.some(part => pageParts(part, {}, undefined).some(({ kind }) => kind !== 'text')) &&
   letters(parts.join('')) === letters(text)
     ? parts
     : undefined;
@@ -66,7 +66,7 @@ function InPages({
       live={NOTHING_LIVE}
       markdown={page}
       onStands={now => setStanding(marked(at, now.whole))}
-      pictures={NO_PICTURES}
+      pictures={undefined}
       terms={terms}
       waits={waits}
     />
@@ -81,7 +81,7 @@ function InPages({
  * It is looked at once it stands there (`ShownWhole`), and `onShown` is told: a yes waits for that. A host that draws the text in `parts` gets them
  * drawn, for a place of its own each (`children`); the look is always for the whole text.
  *
- * A text with a drawing in it (`contract/work/page-parts.ts`) is drawn as a page of a design is (`PageBody`): the drawing, and its source behind a button under
+ * A text with a drawing or a picture in it (`contract/work/page-parts.ts`) is drawn as a page of a design is (`PageBody`): the drawing, and its source behind a button under
  * it. Then each of its parts is looked at, and all of them are the text.
  */
 export function ApprovedProse({
@@ -114,8 +114,15 @@ export function ApprovedProse({
       </AddressesStay>
     );
   const drawn = pieces.map((piece, at) => (
-    // biome-ignore lint/suspicious/noArrayIndexKey: a part is its place in the text
-    <WorkProse className="fy-seg" key={at} terms={terms} text={piece} {...(docKey === undefined ? {} : { docKey })} />
+    <WorkProse
+      by="ferret"
+      className="fy-seg"
+      // biome-ignore lint/suspicious/noArrayIndexKey: a part is its place in the text
+      key={at}
+      terms={terms}
+      text={piece}
+      {...(docKey === undefined ? {} : { docKey })}
+    />
   ));
   return (
     <AddressesStay>
@@ -129,12 +136,14 @@ export function ApprovedProse({
 /** Text in point form: the Work prose view in a box that may shrink and wrap. */
 export function PointForm({
   text,
+  by,
   className = '',
   renderProse = taskProse,
 }: {
   readonly text: string;
+  readonly by: WhoseWords | undefined;
   readonly className?: string;
   readonly renderProse?: ProseRenderer;
 }) {
-  return <div className={`${className} min-w-0 break-words`.trim()}>{renderProse(text)}</div>;
+  return <div className={`${className} min-w-0 break-words`.trim()}>{renderProse(text, by)}</div>;
 }

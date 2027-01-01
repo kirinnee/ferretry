@@ -104,7 +104,6 @@ packages/plugins/conversation/tests/unit/app/hypermedia/durian-main-thread.test.
 packages/plugins/conversation/tests/unit/app/hypermedia/message-class.test.ts
 packages/plugins/conversation/tests/unit/app/hypermedia/old-messages.test.ts
 packages/plugins/conversation/tests/unit/app/hypermedia/parts.test.tsx
-packages/plugins/conversation/tests/unit/app/render/fy-render-opt-in.test.ts
 packages/plugins/git-accounts/tests/unit/gh-shim-security.test.ts
 packages/plugins/git-accounts/tests/unit/run-folder-turns.test.ts
 packages/plugins/layouts/tests/unit/default-side-panels.test.ts

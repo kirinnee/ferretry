@@ -16,7 +16,6 @@ import {
   OUTBOX_STATE,
   QUESTION_STATE,
   QUEUE_STATE,
-  RENDER_META_STATE,
   SENDS_STATE,
 } from '../../../contract/index.ts';
 import { StateAttachmentOriginals } from '../../../daemon/attachments/adapters/originals.ts';
@@ -26,7 +25,6 @@ import { StateAnswerLedger } from '../../../daemon/questions/adapters/state-answ
 import { readAskedQuestion } from '../../../daemon/questions/adapters/state-asked-question.ts';
 import { StateQueueStore } from '../../../daemon/queue/adapters/index.ts';
 import { messageTokenCodec } from '../../../daemon/reader/adapters/message-token-key.ts';
-import { StateRenderRepository } from '../../../daemon/renders/adapters/render-store.ts';
 import { parseSessionId } from '../../../daemon/seams/ferret-id.ts';
 import { KeyedSerialExecutor } from '../../../daemon/seams/keyed-serial-executor.ts';
 import { memoryStatePort } from '../../support/state.ts';
@@ -125,13 +123,6 @@ describe('the files a ferret’s conversation is kept in', () => {
     expect(await originals.attachmentIds('f1')).toEqual([]);
     expect(await originals.readManifest('f1', 'att_1')).toBeUndefined();
     expect(touched).toEqual(['attachments/*.manifest', 'attachments/*.manifest f1~att_1']);
-  });
-
-  test('F-0289 renders are kept in the renders folder, one meta per render', async () => {
-    const { state, touched } = recorded();
-    expect(RENDER_META_STATE.path).toBe('renders/*.json');
-    expect(await new StateRenderRepository(state).listMetas()).toEqual([]);
-    expect(touched).toEqual(['renders/*.json']);
   });
 
   test('F-0297 F-0298 F-0408 the message-token key is one owner-only secret file, minted once', async () => {

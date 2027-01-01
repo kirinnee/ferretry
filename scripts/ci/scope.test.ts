@@ -716,17 +716,10 @@ test.each([
 
 const ONBOARDING_APP = 'packages/plugins/onboarding/app/index.ts';
 const CONNECTIONS_MANIFEST = './packages/plugins/connections/tests/unit/manifest.test.ts';
-const SHELLS_APP = 'packages/plugins/shells/app/index.ts';
-const OPT_IN = './packages/plugins/conversation/tests/unit/app/render/fy-render-opt-in.test.ts';
 
 test('the real workspace: an Onboarding app change keeps the Connections manifest test that reads every onboarding app file', async () => {
   const decision = choose(await realGraph, [ONBOARDING_APP]);
   expect(filterFiles(decision, [CONNECTIONS_MANIFEST])).toEqual([CONNECTIONS_MANIFEST]);
-});
-
-test('the real workspace: a Shells app change keeps the repository-wide executable-render opt-in guard', async () => {
-  const decision = choose(await realGraph, [SHELLS_APP]);
-  expect(filterFiles(decision, [OPT_IN])).toEqual([OPT_IN]);
 });
 
 test.each([

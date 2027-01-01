@@ -12,6 +12,7 @@ import { useAgendaRound } from '../agenda-round.tsx';
 import type { AskChoice } from '../ask-need.tsx';
 import { AskSection } from '../ask-section.tsx';
 import { MergeCardsHere } from '../merge-cards-here.tsx';
+import { ItemFoot } from './item-foot.tsx';
 import './item-acts.css';
 
 /** The tab of the thing an act is about, as the item names it. */
@@ -90,7 +91,7 @@ const yesWords = (act: ItemAct, stands: ActState['stands'], words: string): stri
 export function ActFoot({ act, acts }: { readonly act: ItemAct; readonly acts: ActsOnPage }) {
   const { pressing, ready, stands } = acts.stateOf(act);
   return (
-    <div className="fy-item__foot fy-act" data-act={act.thing} data-act-state={act.state}>
+    <ItemFoot className="fy-act" data-act={act.thing} data-act-state={act.state}>
       <ActLine act={act} acts={acts} />
       {act.state === 'ended' ? (
         <ActEnded act={act} />
@@ -118,7 +119,7 @@ export function ActFoot({ act, acts }: { readonly act: ItemAct; readonly acts: A
           </Button>
         </div>
       )}
-    </div>
+    </ItemFoot>
   );
 }
 

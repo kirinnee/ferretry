@@ -20,13 +20,10 @@ export interface ReadRequest {
   readonly words?: string;
 }
 
-/** The bodies of `fy-render` fences the code slot may draw, as `[key, bodies]` pairs (a `Map` is rebuilt on the page). */
-export type DrawableEntries = readonly (readonly [string, readonly string[]])[];
-
 /** What the worker sends: it is loaded and listening, or the answer to one ask. */
 export type WorkerMessage =
   | { readonly kind: 'ready' }
-  | { readonly kind: 'read'; readonly id: number; readonly doc: Document; readonly drawable: DrawableEntries }
+  | { readonly kind: 'read'; readonly id: number; readonly doc: Document }
   /** The message is to be shown as the text it is (over a cap, or the document made of it is out of proportion). */
   | { readonly kind: 'text'; readonly id: number }
   /** The parse threw. */
@@ -51,5 +48,5 @@ export function isWorkerMessage(value: unknown): value is WorkerMessage {
   if (value.kind === 'ready') return true;
   if (typeof value.id !== 'number') return false;
   if (value.kind === 'text' || value.kind === 'failed') return true;
-  return value.kind === 'read' && isRecord(value.doc) && Array.isArray(value.drawable);
+  return value.kind === 'read' && isRecord(value.doc);
 }

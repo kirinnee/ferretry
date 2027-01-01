@@ -31,7 +31,7 @@ describe('the doc-paths check', () => {
   });
 
   test('names the contract documents it holds to the tree', () => {
-    expect(CONTRACT_DOCS).toEqual(['docs/fy-render.md', 'docs/reference-standard.md']);
+    expect(CONTRACT_DOCS).toEqual(['docs/hypermedia.md', 'docs/reference-standard.md']);
   });
 
   test('is red on a fake path in a code span, naming the document, the line and the path', () => {
@@ -117,14 +117,14 @@ describe('the doc-paths gate, as the pre-commit hook runs it', () => {
   test('exits 0 when both contract documents name only tracked paths, and 1 naming the document, line and path otherwise', () => {
     const green = repo({
       'packages/app/src/real.ts': 'export {};\n',
-      'docs/fy-render.md': 'See `packages/app/src/real.ts`.\n',
+      'docs/hypermedia.md': 'See `packages/app/src/real.ts`.\n',
       'docs/reference-standard.md': 'Nothing named.\n',
     });
     expect(run(green)).toMatchObject({ code: 0 });
 
     const red = repo({
       'packages/app/src/real.ts': 'export {};\n',
-      'docs/fy-render.md': 'See `packages/app/src/real.ts`.\n',
+      'docs/hypermedia.md': 'See `packages/app/src/real.ts`.\n',
       'docs/reference-standard.md': 'Line one.\nGone: `packages/app/src/ghost.ts`.\n',
     });
     const failed = run(red);
@@ -134,7 +134,7 @@ describe('the doc-paths gate, as the pre-commit hook runs it', () => {
   });
 
   test('exits 2, a broken gate and not a clean tree, when a contract document cannot be read', () => {
-    const dir = repo({ 'docs/fy-render.md': 'Nothing named.\n' });
+    const dir = repo({ 'docs/hypermedia.md': 'Nothing named.\n' });
     expect(run(dir).code).toBe(2);
   });
 

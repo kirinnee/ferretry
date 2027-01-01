@@ -95,7 +95,7 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/app/approved-random.test.tsx' &&
     toPkg.name === '@ferretry/plugin-conversation' &&
     to === 'tests' &&
-    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tests/unit/app/hypermedia/fy-render-draw.tsx'),
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tests/unit/app/hypermedia/chat-draw.tsx'),
   // One launch test asks the real rules source, so the pane and the rules a ferret is told cannot read different switches.
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&

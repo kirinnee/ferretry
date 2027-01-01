@@ -1,8 +1,9 @@
 import type { BlockDef } from 'durian-markdown';
 import { citedReferencesFence } from '../../contract/cited-references.ts';
 import { DURIAN_FENCE, durianCloser, durianFences, plainFences } from '../../contract/durian-fences.ts';
+import { ownFences } from '../../contract/interactive.ts';
+import { durianAsIs } from './durian-as-is.ts';
 import { linesOf } from './fence-boundaries.ts';
-import { durianAsIs } from './fy-render-parse.ts';
 
 /**
  * THE PARSER HALF OF THE PARTS HELD AS THE CODE THEY ARE, BEFORE DURIAN READS THEM (the renderer half, and the reasons, are
@@ -172,6 +173,7 @@ export function holdFences(text: string, references = true): string {
   // it is shown exactly as written and is no second block.
   let held = settleContainers(lines);
   const cited = references ? citedReferencesFence(lines) : undefined;
+  if (ownFences(lines)) held = true;
   if (plainFences(lines, (open, word) => word === 'references' && open !== cited)) held = true;
   for (const { open } of durianFences(lines)) {
     const parts = DURIAN_FENCE.exec(lines[open] ?? '');
@@ -193,7 +195,7 @@ export interface HeldFenceData {
 
 /**
  * The parser half, for ONE message (`heldText` is what {@link holdFences} returned, which Durian is given). No `llm` hook,
- * as with `fy-render`: the author's `:::llm` after the fence stays on `block.llm` for the disclosure.
+ * as with the interactive part: the author's `:::llm` after the fence stays on `block.llm` for the disclosure.
  */
 export function heldFenceParseBlocks(heldText: string): readonly BlockDef<HeldFenceData>[] {
   const lines = linesOf(heldText);

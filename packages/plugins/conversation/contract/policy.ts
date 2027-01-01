@@ -22,7 +22,6 @@ export const ATTACHMENT_UNLOCKED_AUDIT = policyRef('audit', 'conversation.attach
 export const ATTACHMENT_RELOCKED_AUDIT = policyRef('audit', 'conversation.attachment-relocked');
 export const COMPACT_AT_CHANGED_AUDIT = policyRef('audit', 'conversation.compact-at-changed');
 export const HYPERMEDIA_CHANGED_AUDIT = policyRef('audit', 'conversation.hypermedia-changed');
-export const RENDER_SAVED_AUDIT = policyRef('audit', 'conversation.render-saved');
 export const DRAFT_EDITED_AUDIT = policyRef('audit', 'conversation.draft-edited');
 export const LINKS_ADOPTED_AUDIT = policyRef('audit', 'conversation.links-adopted');
 export const RELATED_SEARCHED_AUDIT = policyRef('audit', 'conversation.related-searched');
