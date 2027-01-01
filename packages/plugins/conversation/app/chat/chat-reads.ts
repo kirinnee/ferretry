@@ -42,7 +42,8 @@ const readChatSession = async (client: Pick<PluginClient, 'call'>, ferretId: str
     client.call('GET /v1/ferrets/:ferretId', { params: { ferretId } }),
     readChatPrompt(client, ferretId),
   ]);
-  return chatSessionOf(FerretSummarySchema.parse(summary), prompt);
+  const session = chatSessionOf(FerretSummarySchema.parse(summary), prompt);
+  return prompt === undefined ? { ...session, promptUnread: true } : session;
 };
 
 export const chatCompanionApi = (
