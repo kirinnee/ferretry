@@ -16,7 +16,7 @@
 import { readConfigText } from '@ferretry/std/yaml';
 import { check, type ParseOptions, type Problem, setYamlParser, UNTRUSTED_LIMITS } from 'durian-markdown';
 import { citedReferencesFence, REFERENCE_LIST_LIMITS } from '../../contract/cited-references.ts';
-import { PART_LIMITS, plainFences, writtenText } from '../../contract/durian-fences.ts';
+import { plainFences, writtenText } from '../../contract/durian-fences.ts';
 import { ownFences, readInteractive } from '../../contract/interactive.ts';
 import { INTERACTIVE_BLOCK_NAME, INTERACTIVE_WORD } from '../../contract/interactive-name.ts';
 import { MEDIA_PREFIXES } from '../../contract/media-addresses.ts';
@@ -196,7 +196,7 @@ function durianFindings(text: string, as: Checked): Finding[] {
     ...(as === 'file' ? { path: 'page.dh.md' } : {}),
     frontMatter: false,
     mediaPrefixes: MEDIA_PREFIXES,
-    limits: { ...UNTRUSTED_LIMITS, ...PART_LIMITS, ...CHECK_LIMITS, ...(read.cited ? REFERENCE_LIST_LIMITS : {}) },
+    limits: { ...UNTRUSTED_LIMITS, ...CHECK_LIMITS, ...(read.cited ? REFERENCE_LIST_LIMITS : {}) },
     blocks: [{ name: INTERACTIVE_BLOCK_NAME }],
   };
   return check(read.text, options)

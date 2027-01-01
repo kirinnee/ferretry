@@ -151,11 +151,9 @@ describe('the drawings that come late', () => {
     // The engine of the charts names one shape of a line drawn in a sentence, which is no part of a text here.
     expect(otherParts(files, LATE)).toEqual(['parts/spark/preset.ts']);
     expect(files.filter(file => file === 'markdown.ts' || file.startsWith('vendor/'))).toEqual([]);
-    // The kinds of chart are drawn by the chart's engine, and nothing here by an animation's: these two only measure and set words.
-    expect(files.filter(file => ENGINE.test(file) && !file.startsWith('engine/charts/')).sort()).toEqual([
-      'core/stage-core.ts',
-      'engine/render/font.ts',
-    ]);
+    // The kinds of chart are drawn and moved by Durian's own engine, which has the function that moves them in the drawing of its stage. No animation is here.
+    expect(files).toContain('engine/render/svg.tsx');
+    expect(files).not.toContain('react/animation.tsx');
   });
 });
 
@@ -175,6 +173,16 @@ describe('the drawing of a state, class or ER diagram', () => {
   it('asks for no 3D stage', () => {
     expect(readFileSync(join(src, 'ui/anim.tsx'), 'utf8')).toContain('import("./anim3d")');
     expect(redirectedImport('./anim3d', join(src, 'ui/anim.tsx'), root)).toBe(shim('undrawn-parts.ts'));
+  });
+});
+
+describe('the chart', () => {
+  it('moves from one state to the next by Durian’s own function: nothing of ours stands in for it', () => {
+    const painter = join(src, 'engine/charts/paint.tsx');
+    const taken = importsOf(readFileSync(painter, 'utf8')).filter(({ names }) => names.includes('tweenFrames'));
+    expect(taken.map(({ from }) => from)).toEqual(['../render/svg']);
+    expect(redirectedImport('../render/svg', painter, root)).toBeNull();
+    expect(graph(['react/chart.tsx']).files).toContain('engine/render/svg.tsx');
   });
 });
 
