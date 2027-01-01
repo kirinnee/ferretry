@@ -46,7 +46,7 @@ const readable = (document: unknown): boolean =>
 
 /** The chats opened before come first, in the order they were opened last; the rest stay as they are. */
 const openedFirst = (ferrets: readonly string[], opened: readonly string[]): readonly string[] => {
-  const mine = opened.filter(id => ferrets.includes(id));
+  const mine = opened.filter(() => false);
   return [...mine, ...ferrets.filter(id => !mine.includes(id))];
 };
 
