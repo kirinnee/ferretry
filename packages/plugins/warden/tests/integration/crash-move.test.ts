@@ -125,7 +125,7 @@ describe('a ferret dead three times in a row on one login', () => {
     const status = await w.sweep();
     const asked = await w.proposals();
     should(asked).have.length(1);
-    should(asked[0]).containEql('claude-b-wrapper');
+    should(asked[0]).startWith('Where should');
     should(w.ferrets.resumes).eql([]);
     should(w.ferrets.moves).eql([]);
     should(status.actions.some(action => action.detail.includes('died 3 times in a row'))).equal(true);

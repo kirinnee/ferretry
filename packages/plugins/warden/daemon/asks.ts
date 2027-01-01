@@ -329,7 +329,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         // The trigger's own sentence is the FIRST line: the answer reads it back (`moveApprovals`), the points after it are for the owner.
         ...(words.because === undefined
           ? {}
-          : { context: [oneLine(words.because, 2_048), ...(words.details ?? [])].join('\n') }),
+          : { context: [oneLine(words.because, 2_048), '', ...(words.details ?? [])].join('\n') }),
         recommendation: oneLine(words.recommendation, 2_048),
         howToResolve: oneLine(words.howToResolve, 2_048),
         raisedBy: 'daemon',
