@@ -256,10 +256,11 @@ it or words in it are marked, and there is nothing to do in a browser that holds
 
 On a page loaded anew a chat stands at the press with the rows this device keeps, and the newest ones come from the machine. Device Sync
 brings them, but on a connection of its own that is dialled last, so the chat asks for them ahead, over the connection that is there first.
-It asks for its ten newest rows, and once. It asked before for what came after the kept rows, and only when that was too much for the
-newest ones: in a chat with twenty new messages a second way there and back before the words somebody came for. Where the ten reach back to
-the kept rows they are all there is; otherwise they stand behind a gap that the live rows close. A chat with nothing new gets its ten last
-rows again for it: 3 KB in an ordinary chat, and never more than 16 KB for one row (`packages/plugins/conversation/app/chat/conversation-history.ts`).
+It asks once for what came after the kept rows, ten rows at most, and where more came the same answer brings the ten newest instead
+(`newest=true` beside `afterId`). It asked a second time for those before: in a chat with twenty new messages one more way there and back
+before the words somebody came for. The ten newest stand behind a gap that the live rows close. A chat with nothing new gets no row. A machine
+that does not know `newest` answers with the oldest ten, and then the second ask is made as before
+(`packages/plugins/conversation/app/chat/conversation-history.ts`, `newestAfterOf` in `packages/plugins/conversation/daemon/lib/tail/older.ts`).
 
 ## A page that was open before stands at the press
 
