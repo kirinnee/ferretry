@@ -147,6 +147,7 @@ describe('rules on the chosen item', () => {
     const w = await world();
     const root = await w.show();
     await press(root, '[data-rule="R6"] button', 'Approve');
+    should(document.activeElement).equal(root.querySelector('[data-rule="R7"] button'));
     STOOD_STILL.ms = 60_000;
     for (const [selector, name] of [
       ['[data-rule="R7"] button', 'Approve'],

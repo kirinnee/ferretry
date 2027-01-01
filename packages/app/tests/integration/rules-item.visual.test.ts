@@ -76,8 +76,8 @@ describe('rules on one item', () => {
           if (box === null) throw new Error('no Approve to press');
           const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
           await page.mouse.click(...at);
-          await rules.locator('[data-rules-in-force] [data-rule="R7"]').waitFor();
-          // R8 stands under the finger now: a second tap at the same place is no yes to it, and says so.
+          await rules.locator('[data-rules-in-force] [data-rule="R7"]').waitFor({ state: 'attached' });
+          // The page stays where it is, also with the old rules open below: R8 comes up to where R7 stood. A second tap at the same place is no yes to it, and says so.
           const under = await page.evaluate(([x, y]) => {
             const button = document.elementFromPoint(x, y)?.closest('button');
             return [button?.closest('[data-rule]')?.getAttribute('data-rule'), button?.textContent?.trim()];
@@ -85,7 +85,7 @@ describe('rules on one item', () => {
           should(under).deepEqual(['R8', 'Approve']);
           await page.mouse.click(...at);
           const said = rules.locator('[data-press-said]');
-          await said.waitFor();
+          await said.waitFor({ timeout: 3_000 });
           should(await rules.locator('[data-rules-waiting] [data-rule]').count()).equal(2);
           await said.waitFor({ state: 'detached' });
           const old = rules.locator('[data-rules-in-force] [data-rule="R7"]');

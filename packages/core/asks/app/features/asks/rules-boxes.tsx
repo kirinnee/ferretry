@@ -138,12 +138,18 @@ export function RulesBoxes({ client, ferret, item }: RulesBoxesProps) {
   const act = useCallback(
     async (change: RuleChange): Promise<void> => {
       const id = change.action !== 'approve' ? change.id : change.ids.length === 1 ? (change.ids[0] ?? ALL) : ALL;
+      // After a yes the person goes on with the next rule that waits. The approved one may stand far below: to follow it would scroll the page away.
+      const waits = [...(box.current?.querySelectorAll('[data-rules-waiting] [data-rule]') ?? [])].map(each =>
+        each.getAttribute('data-rule'),
+      );
+      const at = change.action === 'approve' ? waits.indexOf(id) : -1;
+      const next = at < 0 ? undefined : (waits[at + 1] ?? waits[at - 1]);
       setBusy(true);
       setRefusal(undefined);
       try {
         take(await changeRule(client, ferret, change));
         setActs(before => before + 1);
-        back.current = { id, to: 'row' };
+        back.current = { id: next ?? id, to: 'row' };
         setRow(undefined);
       } catch (error) {
         back.current = { id, to: change.action === 'replace' ? 'field' : change.action === 'drop' ? 'keep' : 'row' };
