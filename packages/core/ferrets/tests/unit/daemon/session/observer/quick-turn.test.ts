@@ -119,6 +119,18 @@ describe('a turn no look saw at work is told once, at the look after it', () => 
       [16],
     ],
     [
+      'a message typed while it worked, and read after that turn was over: written with the time it was typed',
+      [
+        { at: 0, sees: OLD },
+        { at: 2, sees: [...OLD, asks(1)], pane: BUSY },
+        { at: 4, sees: [...OLD, asks(1), says(3)], pane: BUSY },
+        { at: 6, sees: [...OLD, asks(1), says(3), ends(5)] },
+        { at: 10, sees: [...OLD, asks(1), says(3), ends(5), asks(4.5), says(8), ends(8)] },
+        { at: 12, sees: [...OLD, asks(1), says(3), ends(5), asks(4.5), says(8), ends(8)] },
+      ],
+      [10],
+    ],
+    [
       'one after the other, each in a wait of its own',
       [
         { at: 0, sees: OLD },
