@@ -1,21 +1,27 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import {
   FerretLaunchEnvironmentFiles,
   FerretLaunchRecordFiles,
+  FerretRulesReadFiles,
   LaunchParts,
   type LaunchPartSource,
 } from '../../../../contract/index.ts';
-import { ferretId } from '../../../../contract/testing/index.ts';
+import { ferretId, T0 } from '../../../../contract/testing/index.ts';
 import changedRules from '../../../../daemon/features/changed-rules.feature.ts';
 import instructionsPart from '../../../../daemon/features/instructions-part.feature.ts';
 import type { FerretsContext } from '../../../../daemon/features/types.ts';
 
 const F1 = ferretId('f1');
 const PACK = 'ferretry-pack';
-/** What an earlier release wrote for a ferret it started: sizes alone. Its Pack mode had 1,465 bytes, its Notify rule 378. */
-const EARLIER = readFileSync(new URL('../../../fixtures/upgrade/launch-record.v1.json', import.meta.url), 'utf8');
+/** What an earlier release left of a ferret it started: the sizes of its sections and nothing else. */
+const EARLIER = {
+  at: T0,
+  entries: [
+    { kind: 'instruction' as const, name: PACK, bytes: 1465 },
+    { kind: 'instruction' as const, name: 'notify', bytes: 378 },
+  ],
+};
 const NOTIFY = { plugin: 'asks', id: 'notify', text: 'Notify: '.padEnd(378, '.'), when: { role: 'any' } };
 /** A plugin's rules as they are now: Pack mode where the ferret's own launch had it on. */
 const RULES: LaunchPartSource = {
@@ -26,9 +32,12 @@ const RULES: LaunchPartSource = {
 
 /** The two features over a state folder that holds the record an earlier release wrote, for a ferret launched with Pack mode `pack`. */
 async function world(pack: '0' | '1', notify = NOTIFY) {
-  const folder = new MemoryStateFolder();
-  folder.files.set(`${F1}/launch-record.json`, EARLIER);
-  const state = folder.port([FerretLaunchRecordFiles, FerretLaunchEnvironmentFiles]);
+  const state = new MemoryStateFolder().port([
+    FerretLaunchRecordFiles,
+    FerretLaunchEnvironmentFiles,
+    FerretRulesReadFiles,
+  ]);
+  await state.write(FerretLaunchRecordFiles, EARLIER, F1);
   await state.write(FerretLaunchEnvironmentFiles, { FY_PACK: pack }, F1);
   const context = {
     kernel: { state, snapshot: { current: () => ({ instructions: [notify] }) } },
@@ -56,6 +65,7 @@ async function world(pack: '0' | '1', notify = NOTIFY) {
     state,
     left,
     ask,
+    tell,
     start: async () =>
       await tell(F1, async change => {
         left.push(change);
@@ -64,15 +74,15 @@ async function world(pack: '0' | '1', notify = NOTIFY) {
   };
 }
 
-test('a ferret an earlier release started, whose record (launch-record.v1.json) has only sizes, is told of the new words of Pack mode, once', async () => {
+test('a ferret an earlier release started, which left only sizes, is told of the new words of Pack mode, once', async () => {
   const w = await world('1');
-  const before = await w.state.read(FerretLaunchRecordFiles, F1);
-  expect(before.ok && before.value?.entries).toEqual(JSON.parse(EARLIER).entries);
   await w.start();
   await w.start();
   expect(w.left).toHaveLength(1);
-  const stored = await w.state.read(FerretLaunchRecordFiles, F1);
-  expect(stored.ok && stored.value?.told?.sections.map(section => section.name)).toEqual([PACK]);
+  const stored = await w.state.read(FerretRulesReadFiles, F1);
+  expect(stored.ok && stored.value?.told?.rules.map(rule => rule.name)).toEqual([PACK]);
+  const launched = await w.state.read(FerretLaunchRecordFiles, F1);
+  expect(launched.ok && launched.value, 'what the launch loaded stays as it was').toEqual(EARLIER);
 });
 
 test('one without Pack mode hears nothing of it', async () => {
@@ -87,7 +97,7 @@ test('the command answers for the ferret that asks, and a sentence to anybody el
   await w.start();
   expect(await w.ask()).toContain('Nobody here is a ferret');
   const stored = async () => {
-    const read = await w.state.read(FerretLaunchRecordFiles, F1);
+    const read = await w.state.read(FerretRulesReadFiles, F1);
     return read.ok ? read.value?.told?.read : undefined;
   };
   expect(await stored()).toBe(false);
@@ -95,4 +105,15 @@ test('the command answers for the ferret that asks, and a sentence to anybody el
   expect(words).toContain('Pack: one sentence shorter.');
   expect(words).toContain(notify.text);
   expect(await stored()).toBe(true);
+});
+
+test('a launch while the line is being left has the last word', async () => {
+  const w = await world('1');
+  const again = { at: '2027-01-01T00:00:00.000Z' as never, rules: [] };
+  await w.tell(F1, async () => {
+    await w.state.write(FerretRulesReadFiles, again, F1);
+    return true;
+  });
+  const stored = await w.state.read(FerretRulesReadFiles, F1);
+  expect(stored.ok && stored.value).toEqual(again);
 });

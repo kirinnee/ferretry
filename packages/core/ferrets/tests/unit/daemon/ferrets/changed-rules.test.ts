@@ -1,21 +1,20 @@
 import { describe, expect, test } from 'bun:test';
-import { stepOf } from '@ferretry/kernel/contract';
 import {
   type FerretId,
-  FerretLaunchRecordFiles,
+  FerretRulesReadFiles,
   type LaunchPart,
   type LaunchRecord,
-  LaunchRecordSchema,
+  type RulesRead,
 } from '../../../../contract/index.ts';
 import { ferretId, T0 } from '../../../../contract/testing/index.ts';
-import { ChangedRules } from '../../../../daemon/lib/ferrets/changed-rules.ts';
+import { ChangedRules, rulesReadOf } from '../../../../daemon/lib/ferrets/changed-rules.ts';
 import { launchRecordOf } from '../../../../daemon/lib/ferrets/launch-record.ts';
 
 const F1 = ferretId('f1');
 type Words = Readonly<Record<string, string>>;
 const START: Words = { notify: 'Notify: when blocked.', pack: 'Pack: hand parts out.' };
 
-/** A ferret started on `start`, whose record goes through the stored file's own schema at every write; `now` is what a launch would say today. */
+/** A ferret started on `start`, whose file goes through its own schema at every write; `now` is what a launch would say today. */
 function world(start: Words = START, added: Words = {}) {
   const parts: LaunchPart[] = Object.entries(start).map(([id, rule]) => ({
     kind: 'instruction',
@@ -27,16 +26,20 @@ function world(start: Words = START, added: Words = {}) {
     now: start,
     left: [] as string[],
     keeps: true,
-    stored: launchRecordOf({ at: T0, instructions: [], parts, files: [], prompt: undefined }) as
+    writes: true,
+    launched: launchRecordOf({ at: T0, instructions: [], parts, files: [], prompt: undefined }) as
       | LaunchRecord
       | undefined,
+    stored: rulesReadOf({ at: T0, instructions: [], parts }) as RulesRead | undefined,
   };
   const open = () =>
     new ChangedRules({
-      record: async () => w.stored,
-      update: async (_ferret, change) => {
-        const next = change(w.stored);
-        w.stored = next === undefined ? undefined : LaunchRecordSchema.parse(JSON.parse(JSON.stringify(next)));
+      launched: async () => w.launched,
+      read: async () => w.stored,
+      write: async (_ferret, before, next) => {
+        if (!w.writes) throw new Error('the disk is full');
+        expect(before).toEqual(w.stored);
+        w.stored = FerretRulesReadFiles.schema.parse(JSON.parse(JSON.stringify(next)));
       },
       words: async () => Object.entries(w.now).map(([name, text]) => ({ name, text })),
     });
@@ -114,24 +117,38 @@ describe('a running ferret whose rules were reworded', () => {
     expect(new Set(w.left).size).toBe(3);
   });
 
-  test('a ferret from before fingerprints were kept is told by the size, and read up to date after it', async () => {
+  test('a launch that left no fingerprints, or those of an earlier one, is compared by its sizes, and read up to date after it', async () => {
+    const earlier = rulesReadOf({
+      at: '2020-01-01T00:00:00Z' as never,
+      instructions: [],
+      parts: [{ kind: 'instruction', id: 'notify', text: 'x', rule: 'Notify: of a launch before this one.' }],
+    });
+    for (const file of [undefined, earlier]) {
+      const { w, start, read } = world();
+      w.stored = file;
+      await start();
+      expect(w.left).toEqual([]);
+      w.now = { ...START, pack: 'Pack: words of another length.' };
+      await start();
+      expect(w.left).toHaveLength(1);
+      const words = await read();
+      expect(words).toContain('Pack: words of another length.');
+      expect(words.toLowerCase()).not.toContain('notify');
+      await start();
+      expect(w.left).toHaveLength(1);
+      w.now = { ...START, pack: 'Pack: words of another LENGTH.' };
+      await start();
+      expect(w.left, 'from here on by their fingerprint').toHaveLength(2);
+    }
+  });
+
+  test('the words are printed also when the reading cannot be written down', async () => {
     const { w, start, read } = world();
-    if (w.stored === undefined) throw new Error('setup');
-    const before = {
-      at: w.stored.at,
-      entries: w.stored.entries.map(({ digest: _none, ...entry }) => entry),
-    };
-    const step = stepOf(FerretLaunchRecordFiles);
-    if (step === undefined || !('run' in step)) throw new Error('no step');
-    w.stored = LaunchRecordSchema.parse(step.run(before));
+    w.now = { ...START, pack: 'Pack: new.' };
     await start();
-    expect(w.left).toEqual([]);
-    w.now = { ...START, pack: 'Pack: words of another length.' };
-    await start();
-    expect(w.left).toHaveLength(1);
-    expect(await read()).toContain('Pack: words of another length.');
-    await start();
-    expect(w.left).toHaveLength(1);
+    w.writes = false;
+    expect(await read()).toContain('Pack: new.');
+    expect(w.stored?.told?.read).toBe(false);
   });
 
   test('hears nothing of a rule it was never given, and nothing when only what was added for it is another', async () => {
@@ -156,27 +173,22 @@ describe('a running ferret whose rules were reworded', () => {
     expect(w.left).toHaveLength(1);
   });
 
-  test('a launch in between has the last word: what was being written for the one before it is dropped', async () => {
-    const { w } = world();
-    w.now = { ...START, pack: 'Pack: new.' };
-    const again = { at: '2027-01-01T00:00:00Z' as never, entries: [] };
-    const rules = new ChangedRules({
-      record: async () => w.stored,
-      update: async (_ferret, change) => {
-        w.stored = change(again);
-      },
-      words: async () => Object.entries(w.now).map(([name, text]) => ({ name, text })),
-    });
-    await rules.tell(F1, async () => true);
-    expect(w.stored).toBe(again);
-  });
-
   test('without a record nothing is told and the command says why', async () => {
     const { w, start, read } = world();
-    w.stored = undefined;
+    w.launched = undefined;
     w.now = { notify: 'other', pack: 'other' };
     await start();
     expect(w.left).toEqual([]);
     expect(await read()).toContain('It is not known what this ferret was told');
   });
+});
+
+test('a launch keeps a fingerprint of each of Ferretry’s own rules it gave, and none of a person’s words or of what was added', () => {
+  const board = { plugin: 'board', id: 'board', text: 'Board: the rules.', when: {} };
+  const of = (...parts: LaunchPart[]) => rulesReadOf({ at: T0, instructions: [board as never], parts }).rules;
+  const pack: LaunchPart = { kind: 'instruction', id: 'pack', text: 'Pack.\nRouting: small.', rule: 'Pack.' };
+  const rules = of(pack, { kind: 'instruction', id: 'mine', text: 'My own words.' }, { kind: 'skill', name: 'demo' });
+  expect(rules.map(({ name }) => name)).toEqual(['board', 'pack']);
+  expect(of({ ...pack, text: 'Pack.' })).toEqual(rules);
+  expect(of({ ...pack, rule: 'Pack!' })).not.toEqual(rules);
 });
