@@ -21,7 +21,7 @@ import { InterruptedRowsSchema, type InterruptEpisode } from '../../contract/lad
  * Pure: no IO, no clock, no globals.
  */
 
-import { CardRefSchema } from '@ferretry/plugin-board/contract';
+import { type Asleep, CardRefSchema } from '@ferretry/plugin-board/contract';
 import {
   SessionStatusSchema,
   WARDEN_INVESTIGATOR_MAX_SEQUENCE,
@@ -459,6 +459,8 @@ export interface WardenRuntimeState {
    * card stays orphaned by the same ferret: what stops it telling them again every sweep.
    */
   readonly orphans?: OrphanMemory;
+  /** The times in which no sweep looked, while one of the orphaned cards needs them (`stuck-awake.ts`). */
+  readonly asleep?: readonly Asleep[];
   /**
    * The sub-ferrets the Warden nudged or whose parent it told about an unanswered message
    * (`report-overdue.ts`), keyed by session id, kept while each lives: what stops it repeating either.
@@ -582,6 +584,7 @@ const RuntimeStateSchema = z.object({
       }),
     )
     .optional(),
+  asleep: z.array(z.object({ from: Instant, to: Instant })).optional(),
   overdue: z
     .record(
       z.string(),

@@ -30,9 +30,9 @@ export const takesOf = (history: readonly TaskEvent[]): readonly Take[] =>
 /** What ends the word at once: the task goes to another ferret or lead, moves a stage, is put aside or blocked, or is over. */
 const ENDS: ReadonlySet<TaskEventType> = new Set(['assigned', 'staged', 'triaged', 'blocked', 'superseded', 'dropped']);
 
-/** The last take, while nothing in the story has ended it. */
-export const standingTake = (history: readonly TaskEvent[]): Take | undefined => {
-  const last = history.findLastIndex(isTake);
-  if (last === -1 || history.slice(last + 1).some(event => ENDS.has(event.type))) return undefined;
-  return takeOf(history[last] as TaskEvent);
-};
+/** The takes that nothing in the story has ended, oldest first. */
+export const standingTakes = (history: readonly TaskEvent[]): readonly Take[] =>
+  takesOf(history.slice(history.findLastIndex(event => ENDS.has(event.type)) + 1));
+
+/** The last of them. */
+export const standingTake = (history: readonly TaskEvent[]): Take | undefined => standingTakes(history).at(-1);

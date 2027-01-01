@@ -519,6 +519,27 @@ describe('is somebody on it, over hours', () => {
     }
   });
 
+  it('should keep the day of a lead that has it when its helper says it too, and then rests', async () => {
+    const world = walk(now => ({
+      ferrets: led({
+        nova: now < DAY + 2 * HOUR ? works('F2') : rests(DAY + 2 * HOUR),
+        boss: { status: 'working', lastActivityAt: iso(0) },
+      }),
+      tasks: [
+        saidOf(now, [
+          [HOUR, 'nova'],
+          [DAY + HOUR + 5, 'boss'],
+          [DAY + HOUR + 10, 'nova'],
+        ]),
+      ],
+    }));
+    await world.until(2 * DAY + HOUR);
+    should(names(world.heard)).eql(['boss: F1']);
+    should(world.line('F1')).equal('Boss has it');
+    await world.until(8 * DAY);
+    should(names(world.heard)).eql(['boss: F1', 'top: F1']);
+  });
+
   it('should tell its lead of a task on which a note was written after a ferret said that it has it, when the day since is over', async () => {
     const world = walk(now => ({
       ferrets: led({ nova: works('F2') }),
