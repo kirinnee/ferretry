@@ -53,7 +53,10 @@ describe('isResting: an idle Claude login with its renewal token', () => {
 
   it('a runtime row that has only the word asks it with the harness', () => {
     should(isRestingWord('claude-code', 'refresh_due')).be.true();
+    should(isRestingWord('claude', 'refresh_due')).be.true();
     should(isRestingWord('codex', 'refresh_due')).be.false();
+    // A harness Logins does not know is never given Claude's rule.
+    should(isRestingWord('harness-zeta', 'refresh_due')).be.false();
     should(isRestingWord('claude-code', 'ready')).be.false();
     should(isRestingWord('claude-code', undefined)).be.false();
   });
