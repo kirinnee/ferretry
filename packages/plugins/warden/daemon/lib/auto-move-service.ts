@@ -1722,6 +1722,7 @@ export class WardenAutoMoveService {
     because: string,
     reading?: string,
     why?: AskedWhy,
+    cameFrom?: string,
   ): Promise<Considered> {
     // Asked already for this ferret on this login, by whichever trigger saw it first: one approval, not two.
     if (proposedFrom(memory, subject)) return { memory, moved: false };
@@ -1750,7 +1751,11 @@ export class WardenAutoMoveService {
       ...(reading === undefined ? {} : { reading }),
       ...(why === undefined ? {} : { why }),
     });
-    const logins = seen === undefined ? undefined : this.loginChoices(subject, seen, target, failedNow?.login);
+    const choices = seen === undefined ? undefined : this.loginChoices(subject, seen, target, failedNow?.login);
+    const logins =
+      choices === undefined || cameFrom === undefined
+        ? choices
+        : [...choices, { wrapper: cameFrom, room: 'the login it left', mark: 'put it back', back: true as const }];
     // A reason that can pass by itself (a switch put back on, a number that came) marks the question: it is looked at again and goes away.
     const soft =
       why?.code === 'off' ||
@@ -1772,7 +1777,7 @@ export class WardenAutoMoveService {
     };
     const pending = withSession(memory, subject.id, entry => ({
       ...entry,
-      proposed: this.proposalIntent(proposal, nowMs, because, reading),
+      proposed: this.proposalIntent(proposal, nowMs, because, reading, cameFrom),
     }));
     await this.ports.ledger.write(pending);
     const outcome = await this.ports
@@ -1782,7 +1787,7 @@ export class WardenAutoMoveService {
         readingNow,
         subject.trigger === 'login_ended'
           ? this.lookEnded.get(subject.agent)
-          : Math.max(0, (this.lookAtLimit.get(subject.agent) ?? 1) - 1),
+          : Math.max(0, (this.lookAtLimit.get(cameFrom ?? subject.agent) ?? 1) - 1),
         failedNow !== undefined
           ? `The move to ${failedNow.login} did not work: ${failedNow.reason}`
           : earlier === undefined || earlier.over === true
@@ -1954,12 +1959,14 @@ export class WardenAutoMoveService {
     nowMs: number,
     because: string,
     reading?: string,
+    limitLogin?: string,
   ): NonNullable<AutoMoveSessionMemory['proposed']> {
     const raiseKey = proposalKey(proposal);
     if (raiseKey === undefined) throw new Error('its login names cannot be written into an approval');
     return {
       at: isoFromMs(nowMs),
       from: proposal.from,
+      ...(limitLogin === undefined ? {} : { limitLogin }),
       trigger: proposal.trigger,
       raiseKey,
       because,
@@ -2102,12 +2109,15 @@ export class WardenAutoMoveService {
           { episode: bareEpisode(proposal.episode), near: await this.askedAboutNear(proposal, askId) },
         );
         failure = result.failure;
-        aboutLogin = result.action?.outcome === 'failed';
+        aboutLogin = result.action?.outcome === 'failed' && result.drew !== true;
         const settled =
           (result.moved || result.waiting === true) && (trigger === 'login_ended' || everyone)
             ? withLoginYes(
                 result.memory,
-                loginYesKey(proposal.from, bareEpisode(proposal.episode)),
+                loginYesKey(
+                  sessionMemory(memory, proposal.sessionId).proposed?.limitLogin ?? proposal.from,
+                  bareEpisode(proposal.episode),
+                ),
                 chosen ?? proposal.to,
                 nowMs,
               )
@@ -2140,6 +2150,59 @@ export class WardenAutoMoveService {
     return chosen !== undefined && result !== 'moved' && result !== 'waiting'
       ? { refused: result.refused.replace('press Approve again', 'pick again') }
       : result;
+  }
+
+  /**
+   * A move LANDED and then failed: the ferret stands on `landedOn`. A moment later (the answer being applied has ended) the card with the logins is
+   * drawn from where it stands now: the short reason, the login it landed on is the one it is on (its failure is in the first line), the login it
+   * came from is a pick ("put it back"), and the old card, if there was one, goes after the new one stands. The others of the limit stay tied to the
+   * login the limit was on. With nothing to pick, the owner gets the notice.
+   */
+  private cardFromHere(
+    subject: AutoMoveSubject,
+    landedOn: string,
+    reason: string,
+    because: string,
+    config: WardenConfig,
+    nowMs: number,
+    oldAskId?: string,
+  ): void {
+    const before = this.justFailed.get(subject.id);
+    this.justFailed.set(subject.id, { login: landedOn, reason: clipAtWord(reason, 160), count: (before?.count ?? 0) + 1, atMs: nowMs });
+    this.ports.after?.(FAILED_REDRAW_MS, () => {
+      void this.exclusive(async () => {
+        const current = await this.ports.agentOf(subject.id).catch(() => undefined);
+        if (current === undefined || current === subject.agent) return;
+        const facts = await this.ports.facts();
+        const hereRuntime = facts.runtimes.find(runtime => runtimeNamed(runtime, current));
+        const here: AutoMoveSubject = { ...subject, agent: current };
+        const cameFrom = facts.runtimes.find(runtime => runtimeNamed(runtime, subject.agent));
+        this.cardTargets = config.autoMove.targets;
+        const wanted =
+          (hereRuntime === undefined ? undefined : this.loginRuntimes(here, facts, hereRuntime)[0]) ?? cameFrom;
+        const memory = await this.load();
+        if (wanted === undefined) return;
+        const cleared = withSession(memory, subject.id, entry => {
+          const { proposed: _closed, held: _held, ...rest } = entry;
+          return rest;
+        });
+        this.limiter.begin();
+        const drawn = await this.propose(here, config, wanted, cleared, nowMs + FAILED_REDRAW_MS, because, undefined, undefined, subject.agent);
+        if (drawn.raised !== true) {
+          await this.tell(
+            subject,
+            `Moving ${subject.id} failed`,
+            `Tried to move it from ${subject.agent}, and the move did not take: ${reason}. It stands on ${current} now, and no card could be drawn.`,
+            undefined,
+            { kind: 'failed' },
+          );
+          return;
+        }
+        if (oldAskId !== undefined) await this.ports.withdraw?.(subject.id, subject.agent, oldAskId).catch(() => undefined);
+        if (!sameMemory(drawn.memory, memory))
+          await this.ports.ledger.write(drawn.memory, drawn.action === undefined ? [] : [drawn.action]);
+      }).catch(() => undefined);
+    });
   }
 
   /**
@@ -3136,6 +3199,28 @@ export class WardenAutoMoveService {
           to: target.wrapper,
         });
         return { memory: notNow, moved: false };
+      }
+      // The move LANDED and then failed (the claude ended at its start, its turn could not be typed): the ferret stands on the new login, and a
+      // dead ferret is no place to leave it. The card with the logins is drawn from where it stands now, and nothing moves it meanwhile.
+      const landedOn = nothingMoved(error) ? undefined : await this.ports.agentOf(subject.id).catch(() => undefined);
+      if (landedOn !== undefined && landedOn !== subject.agent) {
+        const reason = failureMessage(error);
+        this.cardFromHere(subject, landedOn, reason, because, config, nowMs, askId);
+        const held = withSession(start, subject.id, entry => ({ ...entry, held: autoMoveHoldKey(subject, 'failed') }));
+        const landed = `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${reason}. It stands on ${landedOn} now; the Warden asks you where it goes.`;
+        return {
+          memory: held,
+          action: { ...base, outcome: 'failed', detail: landed },
+          moved: false,
+          drew: true,
+          failure: {
+            kind: 'cannot_move',
+            from: subject.agent,
+            because,
+            why: { code: 'move_refused', to: target.wrapper, reason },
+            ...resetFacts(subject, config, nowMs),
+          },
+        };
       }
       // The owner approved ONE login, so their move is never taken to another. The Warden's own move tries the next one.
       const rotate = !approved && anotherLoginMayTakeIt(error);
