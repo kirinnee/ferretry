@@ -209,6 +209,8 @@ function subject(
     /** From when jobs may be stopped, as the port says it. Left out: the port does not say (always). */
     readonly stopsFrom?: () => Promise<number | undefined>;
     readonly move?: () => Promise<void> | void;
+    /** The move LANDS (the ferret is on the new login) and then fails, as a claude that ends at its start does. */
+    readonly landsThenFails?: string | (() => string | undefined);
     /** What the Asks port answers a proposal with (default: it is raised). */
     readonly propose?: (
       proposal: MoveProposal,
@@ -344,6 +346,11 @@ function subject(
     move: async (sessionId, request) => {
       asked = request.agent;
       await options.move?.();
+      const lands = typeof options.landsThenFails === 'function' ? options.landsThenFails() : options.landsThenFails;
+      if (lands !== undefined) {
+        recorded.agents.set(sessionId, request.agent);
+        throw new Error(lands);
+      }
       const { from: _from, keep, ...moved } = request;
       recorded.keeps.push(keep);
       recorded.moves.push({ sessionId, ...moved });
@@ -7317,5 +7324,96 @@ describe('WardenAutoMoveService: the card in a dead end, and after a failure', (
     should(logins.at(-1)?.mark).equal('just failed');
     should(logins.find(login => login.mostRoom === true)?.wrapper).equal(first.to);
     should(logins.find(login => login.best === true)?.wrapper).not.equal(first.to);
+  });
+});
+
+describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
+  const logins = (b: number, c: number, allowedB = true) =>
+    facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+      credentials: ['claude-a-login', 'claude-b-login', 'claude-c-login'].map(id =>
+        credential(id, {
+          allowAutoMove: id === 'claude-a-login' || allowedB,
+          ...(id === 'claude-a-login'
+            ? {}
+            : { usage: { fiveHour: { usedPercent: 100 - (id === 'claude-b-login' ? b : c) }, weekly: {} } }),
+        }),
+      ),
+      tools: [tool('claude', true)],
+    });
+  const settle = async (r: { recorded: { afters: (() => void)[] } }): Promise<void> => {
+    for (const action of r.recorded.afters.splice(0)) action();
+    for (let turn = 0; turn < 40; turn += 1) await new Promise<void>(done => setImmediate(done));
+  };
+
+  it('should draw the card from where the ferret stands after a pick that landed and failed, and take the old card away', async () => {
+    // Arrange: A is full, B (best) fails at its start, C is good
+    const r = subject({
+      withdraws: true,
+      holdAfter: true,
+      facts: async () => logins(60, 40, false),
+      landsThenFails: 'its new turn could not be typed into its pane',
+    });
+    await r.sweep();
+    const [first] = r.recorded.proposed;
+    if (first === undefined) throw new Error('nothing was asked');
+    r.recorded.afters.length = 0;
+
+    // Act: the person picks B
+    const answer = await r.service.approve(first, config(), NOW, 'A1', 'claude-b-wrapper');
+    await settle(r);
+
+    // Assert: the press says it did not take; ONE new card stands, from B; the old one went
+    should(answer).have.property('refused');
+    should(r.recorded.agents.get('s1')).equal('claude-b-wrapper');
+    const second = r.recorded.proposed[1];
+    should(second?.from).equal('claude-b-wrapper');
+    should(r.recorded.withdrawn).have.length(1);
+    const card = r.recorded.logins[1] ?? [];
+    should(card.map(login => login.wrapper)).deepEqual(['claude-c-wrapper', 'claude-a-wrapper']);
+    should(card.find(login => login.best === true)?.wrapper).equal('claude-c-wrapper');
+    should(card.find(login => login.back === true)?.wrapper).equal('claude-a-wrapper');
+  });
+
+  it('should move the ferret on from where it stands when the person picks another login on the new card', async () => {
+    const landed = { n: 0 };
+    const r = subject({
+      withdraws: true,
+      holdAfter: true,
+      facts: async () => logins(60, 40, false),
+      // Only the first move lands and fails; the second, from B, goes through.
+      landsThenFails: () => ((landed.n += 1) === 1 ? 'its new turn could not be typed into its pane' : undefined),
+    });
+    await r.sweep();
+    const [first] = r.recorded.proposed;
+    if (first === undefined) throw new Error('nothing was asked');
+    r.recorded.afters.length = 0;
+    // The first pick lands on B and fails there.
+    await r.service.approve(first, config(), NOW, 'A1', 'claude-b-wrapper');
+    await settle(r);
+    const second = r.recorded.proposed[1];
+    if (second === undefined) throw new Error('no card came back');
+
+    const answer = await r.service.approve(second, config(), NOW + MINUTE, 'A2', 'claude-c-wrapper');
+
+    should(answer).equal('moved');
+    should(r.recorded.moves.at(-1)?.agent).equal('claude-c-wrapper');
+    should(r.recorded.agents.get('s1')).equal('claude-c-wrapper');
+  });
+
+  it('should draw the same card when the Warden itself made the move that landed and failed, with no bare notice', async () => {
+    const r = subject({
+      withdraws: true,
+      holdAfter: true,
+      facts: async () => logins(60, 40),
+      landsThenFails: 'the claude of the login ended at its start',
+    });
+
+    await r.sweep();
+    await settle(r);
+
+    should(r.recorded.agents.get('s1')).equal('claude-b-wrapper');
+    should(r.recorded.proposed.at(-1)?.from).equal('claude-b-wrapper');
+    should(r.recorded.notices).deepEqual([]);
   });
 });
