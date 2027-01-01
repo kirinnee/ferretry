@@ -94,6 +94,35 @@ describe('what the daemon does with the credential a shell presents', () => {
     expect(admit(w, fleetUse, { bearer: STRANGER, arrival: local(true) }).outcome).toBe('401 unauthorized');
   });
 
+  test('while the host keys are not read, a bearer on this machine is told to wait, keys that can not be read are said, and nobody is let in', () => {
+    const w = world();
+    const sentence = 'it could not read or write its own key file state/gate/admin-token';
+    const answers = (): string[] => [
+      admit(w, fleetUse, { bearer: ADMIN, arrival: local() }).outcome,
+      admit(w, fleetUse, { bearer: FERRET_TOKEN, arrival: local(true) }).outcome,
+      admit(w, fleetUse, { bearer: ADMIN, arrival: carried() }).outcome,
+      admit(w, fleetUse, { arrival: local() }).outcome,
+    ];
+    w.keysUnread = { kind: 'reading' };
+    expect(answers()).toEqual(['503 daemon_starting', '503 daemon_starting', '401 unauthorized', '401 unauthorized']);
+    w.keysUnread = { kind: 'unreadable', sentence };
+    expect(answers()).toEqual([
+      '503 admission_unavailable',
+      '503 admission_unavailable',
+      '401 unauthorized',
+      '401 unauthorized',
+    ]);
+    const { decision } = admit(w, fleetUse, { bearer: ADMIN, arrival: local() });
+    expect(decision.outcome === 'admitted' ? '' : String(decision.response.body)).toContain(sentence);
+    // a proven device needs none of these keys: its answer does not change
+    w.enrol('phone');
+    expect(admit(w, fleetUse, { device: 'phone', arrival: carried() }).outcome).toBe('admitted');
+    // known again, a wrong key is a wrong key
+    w.keysUnread = undefined;
+    expect(admit(w, fleetUse, { bearer: 'not-the-key', arrival: local() }).outcome).toBe('401 unauthorized');
+    expect(admit(w, fleetUse, { bearer: ADMIN, arrival: local() }).outcome).toBe('admitted');
+  });
+
   test("S58 the session id header keeps a pane's acts the ferret's: the admin token naming a session is refused on a person route", () => {
     const w = world();
     expect(
