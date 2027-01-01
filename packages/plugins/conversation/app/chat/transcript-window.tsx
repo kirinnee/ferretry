@@ -86,7 +86,13 @@ const estimate = (piece: TranscriptSettledPiece): number =>
     0,
   );
 
-/** Near pieces and the open tail stay mounted; distant settled pieces keep their measured height. */
+/** How many of the newest pieces are drawn at an opening, before anybody has scrolled; they fill more than a screen. */
+const NEWEST_PIECES = 2;
+
+/**
+ * Near pieces and the open tail stay mounted; distant settled pieces keep their measured height. However long a chat was kept in the page, an
+ * opening draws its newest pieces alone: a page that stands open all day holds ever more rows, and drawing them all held back the first word.
+ */
 export function TranscriptWindow({
   items,
   runs,
@@ -261,8 +267,7 @@ export function TranscriptWindow({
       beforeMarker = false;
     }
     const mounted =
-      pieces.length <= 16 ||
-      index >= pieces.length - 2 ||
+      index >= pieces.length - NEWEST_PIECES ||
       (index >= range.first && index <= range.last) ||
       held.current.has(piece.id);
     if (mounted) {
