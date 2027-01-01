@@ -343,9 +343,9 @@ export function defineCspSuite(slice: CspSlice): void {
       if (/^(href|src|action|formaction|xlink:href)$/i.test(attr.name) && /^\\s*(javascript|vbscript|data|file|blob):/i.test(attr.value) && !(el.tagName === 'IMG' && /^data:image\\/(png|gif|jpeg|webp|svg\\+xml)[;,]/i.test(attr.value))) found.push(el.tagName + '[' + attr.name + '=' + attr.value.slice(0, 24) + ']');
     }
   }
-  // Durian's own svg (an animation stage, a part's drawing, an icon in a callout or a control); anything else is author markup.
+  // Durian's own svg (an animation stage, a part's drawing, the line of a \`:spark\` made of its numbers, an icon in a callout or a control); anything else is author markup.
   for (const svg of doc.querySelectorAll('svg')) {
-    if (!svg.closest('[data-dh-part]:not([data-dh-part="svg"]), .scn, .callout-icon, .banner-icon, button, .btn, .chart, .tier, .align, .human-chip, .dh-mouse, summary, .dh-spin, .fy-interactive')) found.push('svg in ' + (svg.parentElement ? svg.parentElement.className : '?'));
+    if (!svg.closest('[data-dh-part]:not([data-dh-part="svg"]), .scn, .spark, .callout-icon, .banner-icon, button, .btn, .chart, .tier, .align, .human-chip, .dh-mouse, summary, .dh-spin, .fy-interactive')) found.push('svg in ' + (svg.parentElement ? svg.parentElement.className : '?'));
   }
   return found;
 })()`;
