@@ -963,6 +963,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       }
       hooks.observe(FerretChanged, payload);
       late.ferretChanged?.(payload);
+      // A prompt that appeared, was followed by another or went away under a ferret at rest moves nothing the registry keeps, so
+      // the registry tells no page of it. Told here, once per recorded turn, or a card waits for the page's next slow read.
+      if (payload.change === 'state' && payload.previous === payload.state) {
+        generation += 1;
+        announcements.push({ ferret: payload.ferret, state: payload.state, generation });
+      }
     },
     stopping: ferret => {
       hooks.observe(FerretStopping, { ferret });
