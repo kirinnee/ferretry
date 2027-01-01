@@ -84,7 +84,7 @@ describe('the card', () => {
       'Commands run asdeploy on office-box, with sudo if it may',
       'What they change stays after the time ends.',
       'Only willow and the ferrets it starts. You can read every command later.',
-      'Allow with passkey',
+      'Allow for 4 hours with passkey',
     ])
       expect(text()).toContain(words);
     expect(drawn).toMatchObject({
@@ -107,7 +107,7 @@ describe('the card', () => {
     expect(text()).toContain('deploy on lab-box, with sudo if it mayIt calls itself office-box today.');
     // Another name on either side is another card: its buttons wait again.
     expect(drawn.version).not.toBe(same.card.version);
-    await press('Allow with passkey');
+    await press('Allow for 4 hours with passkey');
     const words = {
       for: 'run',
       worker: OFFICE,
@@ -130,7 +130,7 @@ describe('the card', () => {
       worker: { ...said(ASK.worker), name: 'lab-box' },
     } as const;
     const moved = await card({}, { press });
-    await moved.press('Allow with passkey');
+    await moved.press('Allow for 4 hours with passkey');
     expect(moved.passkeys.asked).toEqual([]);
     expect(moved.text()).toContain('office-box says something else of itself now.');
   });
@@ -138,7 +138,7 @@ describe('the card', () => {
   test('Allow asks for the passkey once, over exactly what is shown, with the time he chose', async () => {
     const { calls, press, passkeys, seen, text } = await card();
     await press('1 hour');
-    await press('Allow with passkey');
+    await press('Allow for 1 hour with passkey');
     expect(passkeys.asked).toHaveLength(1);
     const [, drawn, answered] = calls;
     expect(drawn).toMatchObject({ route: 'POST /v1/worker-access/asks/:ask/press' });
@@ -177,10 +177,10 @@ describe('the card', () => {
     ]);
     expect(drawn.title).toBe('willow wants to use office-box');
     expect(text()).toContain('You can read every command later, but not what is typed in a terminal.');
-    expect(text().indexOf('A yes allows')).toBeLessThan(text().indexOf('Allow with passkey'));
+    expect(text().indexOf('A yes allows')).toBeLessThan(text().indexOf('Allow for 4 hours with passkey'));
     // Another list is another card: its buttons wait again.
     expect(drawn.version).not.toBe(plain.card.version);
-    await press('Allow with passkey');
+    await press('Allow for 4 hours with passkey');
     expect(calls.at(-1)?.body).toMatchObject({ say: 'yes', allows: worker.can });
     expect(passkeys.asked[0]?.challenge).toEqual(
       new Uint8Array(
@@ -215,6 +215,8 @@ describe('the card', () => {
     expect(less.root.querySelector('[data-worker-yes-ends]')?.textContent).toBe(
       'willow has terminals there now. A yes to this ends them at once.',
     );
+    // Before the choice of the time, so nobody has to scroll past it.
+    expect(less.text().indexOf('ends them at once')).toBeLessThan(less.text().indexOf('For how long'));
     const plain = await card();
     expect(less.card.version).not.toBe(plain.card.version);
     // Another ferret's, another computer's, or one that covers no more: nothing ends.
@@ -226,13 +228,13 @@ describe('the card', () => {
 
   test('nothing that leaves the page holds the passkey’s id, and it is remembered only once the worker took the yes', async () => {
     const good = await card();
-    await good.press('Allow with passkey');
+    await good.press('Allow for 4 hours with passkey');
     const id = Buffer.from('the-id').toString('base64url');
     expect(JSON.stringify(good.calls)).not.toContain(id);
     expect(good.passkeys.kept()).toEqual({ id });
     const sentence = 'office-box did not accept that passkey.';
     const bad = await card({}, { answer: { kind: 'refused', sentence, byWorker: true } });
-    await bad.press('Allow with passkey');
+    await bad.press('Allow for 4 hours with passkey');
     expect(JSON.stringify(bad.calls)).not.toContain(id);
     expect(bad.passkeys.kept()).toBeUndefined();
     // The likeliest mistake is the passkey that unlocks: it is said.
@@ -246,10 +248,10 @@ describe('the card', () => {
     const passkeys = fakePasskeys({ kept: { id: 'b25l', key } });
     const no = { kind: 'refused', sentence: 'office-box did not accept that passkey.', byWorker: true } as const;
     const first = await card({}, { answer: no }, passkeys);
-    await first.press('Allow with passkey');
+    await first.press('Allow for 4 hours with passkey');
     expect(first.text()).toContain('Press again and take the one named');
     const second = await card({}, {}, passkeys);
-    await second.press('Allow with passkey');
+    await second.press('Allow for 4 hours with passkey');
     expect(passkeys.asked.map(({ offered }) => offered)).toEqual([true, false]);
     // The one that was taken is offered from now on.
     expect(passkeys.kept()).toEqual({ id: Buffer.from('the-id').toString('base64url'), key });
@@ -259,7 +261,7 @@ describe('the card', () => {
     const passkeys = fakePasskeys({ kept: { id: 'b25l' } });
     const sentence = 'That computer did not answer. Look at it again, then press again.';
     const { press, text } = await card({}, { answer: { kind: 'refused', sentence } }, passkeys);
-    await press('Allow with passkey');
+    await press('Allow for 4 hours with passkey');
     expect(text()).toContain(sentence);
     expect(text()).not.toContain('take the one named');
     expect(passkeys.kept()).toEqual({ id: 'b25l' });
@@ -290,15 +292,24 @@ describe('the card', () => {
         },
       },
     );
-    await press('Allow with passkey');
+    await press('Allow for 4 hours with passkey');
     expect(passkeys.asked).toEqual([]);
     expect(calls).toHaveLength(2);
     expect(seen).toEqual(['refresh']);
     expect(text()).toContain('says something else of itself now');
   });
 
+  test('the button says for how long, before anything is pressed and after another time is chosen; that time is signed', async () => {
+    const { card: drawn, calls, press, root } = await card({ minutes: 1_440 });
+    expect(await footButtons(drawn)).toEqual(['No', 'Allow for 24 hours with passkey']);
+    await press('4 hours');
+    expect(root.querySelector('[data-worker-ask-yes]')?.textContent).toBe('Allow for 4 hours with passkey');
+    await press('Allow for 4 hours with passkey');
+    expect(calls.at(-1)?.body).toMatchObject({ say: 'yes', minutes: 240 });
+  });
+
   test('every answer stands at the foot at once', async () => {
-    expect(await footButtons((await card()).card)).toEqual(['No', 'Allow with passkey']);
+    expect(await footButtons((await card()).card)).toEqual(['No', 'Allow for 4 hours with passkey']);
     expect(await footButtons((await card({ connected: false })).card)).toEqual(['No']);
   });
 
@@ -313,14 +324,14 @@ describe('the card', () => {
 
   test('the prompt closed: a sentence, and it can be pressed again', async () => {
     const { press, text, calls, seen, root, passkeys } = await card({}, {}, fakePasskeys({ fails: 'NotAllowedError' }));
-    await press('Allow with passkey');
+    await press('Allow for 4 hours with passkey');
     expect(calls.map(({ route }) => route)).not.toContain('POST /v1/worker-access/asks/:ask/answer');
     expect(seen).toEqual(['refresh']);
-    expect(text()).toContain('Allow with passkey');
+    expect(text()).toContain('Allow for 4 hours with passkey');
     expect(root.querySelector('[role="alert"]')?.textContent).toBe(
       'The passkey was not used, so nothing is allowed. Try again, or answer on the device that has the passkey named “Ferretry, worker computers”.',
     );
-    await press('Allow with passkey');
+    await press('Allow for 4 hours with passkey');
     expect(passkeys.asked).toHaveLength(2);
   });
 

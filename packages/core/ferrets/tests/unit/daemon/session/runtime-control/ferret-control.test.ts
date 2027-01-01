@@ -165,6 +165,8 @@ interface World {
 const world = (
   options: {
     readonly offers?: boolean;
+    /** The ferret is archived: its harness is known from its record on disk, and asking its seam would bring it back. */
+    readonly archived?: boolean;
     readonly outcome?: 'handled-local' | 'turn-started';
     readonly viewAnswer?: 'present' | 'missing';
     readonly switchOptions?: SwitchOptions;
@@ -216,6 +218,15 @@ const world = (
         throw new ApiError(403, `a ferret acts only on itself and its helpers, and ${ferret} is neither`, 'forbidden');
       return seam;
     },
+    ...(options.archived === true
+      ? {
+          archived: async (ferret, caller) => {
+            if (caller !== undefined && caller !== ferret)
+              throw new ApiError(403, `a ferret acts only on itself and its helpers`, 'forbidden');
+            return { build: switchOf(state.switched, options.switchOptions) };
+          },
+        }
+      : {}),
     runtimeSwitchOf: () => (options.offers === false ? undefined : switchOf(state.switched, options.switchOptions)),
     view: async () => {
       state.views.reads += 1;
@@ -506,6 +517,15 @@ describe('the runtime control over a ferret', () => {
       const catalog = await w.control.models(undefined, 's1');
       should(catalog.harness).equal('codex');
       should(catalog.choices.map(choice => choice.value)).eql(['gpt-6']);
+    });
+
+    it('reads the model list of an archived ferret without asking its seam, which would bring it back; a change asks it', async () => {
+      const w = world({ archived: true });
+      should((await w.control.models(undefined, 's1')).choices.map(choice => choice.value)).eql(['gpt-6']);
+      should(w.seamCallers).eql([]);
+      should(((await refusal(w.control.models(STRANGER, 's1'))) as ApiError).status).equal(403);
+      await w.control.control(undefined, 's1', MODEL, 'request-1');
+      should(w.seamCallers).eql([undefined]);
     });
 
     it('lets a failure that is not a refusal go on as it came, never dressed as one', async () => {

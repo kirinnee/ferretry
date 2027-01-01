@@ -39,8 +39,6 @@ describe('the width', () => {
 
 describe('the line that says what is asked', () => {
   it('has edges of its own where the item has no message box, and stays clear of the screen’s', () => {
-    expect(rule(page, '.fy-dock-asked')).toContain('var(--ask-dock-gutter)');
-    expect(rule(page, '.fy-ask-foot > .fy-dock-asked')).toContain('padding-block-end: max(var(--gap-md),');
     // The same edge as the words and the buttons of the item over it.
     expect(page).toContain('\n.fy-ask-foot {\n  --ask-dock-gutter: var(--ask-inset);');
     expect(page.match(/--ask-inset: /gu)).toHaveLength(2);

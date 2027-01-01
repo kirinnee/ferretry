@@ -46,16 +46,27 @@ import {
   type RuntimePickerTransport,
 } from './types.ts';
 
+/** A harness's own part of the switch, built for one ferret's pane. */
+type RuntimeSwitchBuild = (pane: RuntimeSwitchPane) => HarnessRuntimeSwitch;
+
 /** What Ferrets hands the control: how to reach one ferret, its harness's switch, and the shared session machinery. */
 export interface FerretRuntimeControlDeps {
   /** The ferret an id or a name addresses, or none: asked once the held records are loaded, never before. */
   readonly resolve: (reference: string) => Promise<FerretId | undefined>;
   /** The harness seam of one ferret, `mayTouch` applied for a `caller` (a 403 `forbidden` otherwise); none for an unknown ferret. */
   readonly seam: (ferret: FerretId, caller: FerretId | undefined) => Promise<FerretHarness | undefined>;
+  /**
+   * For a READ of an ARCHIVED ferret, with the same right as `seam`: its harness's own part of the switch, by its record on disk.
+   * Asking `seam` counts as a write and would bring the ferret back. None for a ferret that is not archived, or that is gone.
+   */
+  readonly archived?: (
+    ferret: FerretId,
+    caller: FerretId | undefined,
+  ) => Promise<{ readonly build: RuntimeSwitchBuild | undefined } | undefined>;
   /** The current runner handle; absent for a stopped or missing ferret. Read only under its lifecycle lock. */
   readonly currentHandleOf: (ferret: FerretId) => string | undefined;
   /** The ferret's harness's own part of the switch, built for its pane; none when that harness offers none. */
-  readonly runtimeSwitchOf: (ferret: FerretId) => ((pane: RuntimeSwitchPane) => HarnessRuntimeSwitch) | undefined;
+  readonly runtimeSwitchOf: (ferret: FerretId) => RuntimeSwitchBuild | undefined;
   /** The ferret as every other surface reads it. */
   readonly view: (id: SessionId) => Promise<FerretView | undefined>;
   readonly journal: (id: SessionId, event: string, data: Readonly<Record<string, unknown>>) => Promise<void>;
@@ -112,7 +123,10 @@ function isUnconfirmed(failure: unknown): boolean {
  * ONE ferret's pane as a harness's runtime switch reaches it: the harness seam's own form and delivery acts, and nothing
  * more. Reads are the seam's capture (masked); a missing `form` is the runner being off.
  */
-export function ferretRuntimePane(seam: FerretHarness, stop: () => Promise<void>): RuntimeSwitchPane {
+export function ferretRuntimePane(
+  seam: Pick<FerretHarness, 'form' | 'deliver'>,
+  stop: () => Promise<void>,
+): RuntimeSwitchPane {
   const form = seam.form;
   const unavailable = (): never => {
     throw new SessionRuntimeError('refused', "the runner that owns this ferret's terminal is off");
@@ -229,6 +243,11 @@ function pickerTransportOf(pane: RuntimeSwitchPane): RuntimePickerTransport {
   });
 }
 
+/** What stands for the pane of an archived ferret: it has none, so nothing is read from it or typed into it. */
+const NO_PANE: Pick<FerretHarness, 'form' | 'deliver'> = {
+  deliver: async () => ({ ok: false, error: { refused: 'no_pane' } }),
+};
+
 /** What the service reads of a ferret to address its pane: its account's executable and the folder it works in. */
 const launchTargetOf = (ferret: FerretId, view: FerretView) => ({
   tmuxSession: ferret,
@@ -247,8 +266,9 @@ interface RuntimeControlService {
 export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runtimeControl']> {
   constructor(private readonly deps: FerretRuntimeControlDeps) {}
 
+  /** A read: an open page asks it by itself, so it must not bring an archived ferret back (docs/session-archive.md). */
   async models(caller: FerretId | undefined, target: string): Promise<RuntimeModelCatalog> {
-    const { ferret, service } = await this.#open(caller, target);
+    const { ferret, service } = (await this.#openArchived(caller, target)) ?? (await this.#open(caller, target));
     return await this.#refused(async () => await service.models(ferret));
   }
 
@@ -315,6 +335,20 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
     }
   }
 
+  /**
+   * The service for a READ of an archived ferret, over a pane nothing can be typed into: it has none. `undefined` for a ferret
+   * that is not archived; `#open` answers for it.
+   */
+  async #openArchived(
+    caller: FerretId | undefined,
+    reference: string,
+  ): Promise<{ readonly ferret: FerretId; readonly service: RuntimeControlService } | undefined> {
+    const ferret = await this.deps.resolve(reference);
+    const archived = ferret === undefined ? undefined : await this.deps.archived?.(ferret, caller);
+    if (ferret === undefined || archived === undefined) return undefined;
+    return { ferret, service: this.#serviceOf(ferret, caller, archived.build, NO_PANE) };
+  }
+
   /** The service for one ferret, or the refusal that says why there is none. */
   async #open(
     caller: FerretId | undefined,
@@ -325,7 +359,16 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
     // THE AUTHORIZATION: a ferret caller that may not touch this ferret is refused here, before anything is read.
     const seam = await this.deps.seam(ferret, caller);
     if (seam === undefined) throw new RuntimeControlError('not_found', `no session ${reference}`);
-    const build = this.deps.runtimeSwitchOf(ferret);
+    return { ferret, service: this.#serviceOf(ferret, caller, this.deps.runtimeSwitchOf(ferret), seam) };
+  }
+
+  /** The control a harness's own part gives over this pane, or the direct one of a harness that has none. */
+  #serviceOf(
+    ferret: FerretId,
+    caller: FerretId | undefined,
+    build: RuntimeSwitchBuild | undefined,
+    seam: Pick<FerretHarness, 'form' | 'deliver'>,
+  ): RuntimeControlService {
     if (build === undefined) {
       // A harness with no pane switch (an ACP agent, or any other that is driven without one): its model is told to the live
       // agent where it can be, and the ferret is restarted with it where it cannot.
@@ -335,12 +378,11 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
           'unsupported',
           "this ferret's harness cannot have its model, effort or fast mode changed while it runs",
         );
-      return { ferret, service: this.#direct(ferret, caller, recordChoice, restartOn) };
+      return this.#direct(ferret, caller, recordChoice, restartOn);
     }
     const pane = ferretRuntimePane(seam, async () => await this.deps.stopHeld(ferret));
     const harness = build(pane);
-    const paneService = new SessionRuntimeControlService(this.#ports(ferret, pane, harness));
-    return { ferret, service: paneService };
+    return new SessionRuntimeControlService(this.#ports(ferret, pane, harness));
   }
 
   /** The direct control of one ferret, in the shape the pane service has, so every caller above reads one thing. */

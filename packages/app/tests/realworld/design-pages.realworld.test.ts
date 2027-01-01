@@ -857,19 +857,10 @@ test('an item shows what its task has to read: one item asks for the yes to the 
       page.viewportSize()?.height ?? 0,
     );
     await pictures('spec-foot');
-    // At the end of a long spec one line over the answers leads back to the note that scrolled away, and is gone where the note stands.
-    const lead = page.locator('[data-note-line]');
-    const card = page.locator('[data-note-before-yes]');
-    const red = card.getByText('the hoses are red');
+    // Nothing but the answers stands between a long spec and the message box: no line that leads to a note or to another tab.
     await page.getByText('Bed 40 gets its own hose.').evaluate(each => each.scrollIntoView({ block: 'end' }));
-    await lead.and(page.locator('[data-note-line=""]')).waitFor();
-    const [over, yes] = [await lead.boundingBox(), await approve.boundingBox()];
-    expect((over?.y ?? 9_999) + (over?.height ?? 0), `the line stands over Approve at ${width}`).toBeLessThanOrEqual(
-      yes?.y ?? 0,
-    );
-    expect(over?.height ?? 99, 'one line, never more').toBeLessThanOrEqual(48);
-    expect(await lead.evaluate(each => each.scrollWidth <= each.clientWidth), `the whole line at ${width}`).toBe(true);
-    await pictures('note-line');
+    expect((await page.locator('.fy-ask-reply').innerText()).split('Before you say yes')).toHaveLength(1);
+    await pictures('spec-end');
     const close = page.locator('[data-ask-close]');
     expect(
       await close.evaluate(each => {
@@ -878,28 +869,6 @@ test('an item shows what its task has to read: one item asks for the yes to the 
       }),
       `the X is free over a long spec at ${width}`,
     ).toBe(true);
-    await lead.click();
-    await page.locator('[data-note-line="in-sight"]').waitFor({ state: 'attached' });
-    expect(await lead.isVisible()).toBe(false);
-    expect(await card.evaluate(each => each === document.activeElement)).toBe(true);
-    // The page glides there: measured once it stands, two looks of a tenth of a second at one place.
-    await card.evaluate(async each => {
-      for (let at = Number.NaN, looks = 0; looks < 100; looks += 1) {
-        const now = each.getBoundingClientRect().top;
-        if (now === at) return;
-        at = now;
-        await new Promise(done => setTimeout(done, 100));
-      }
-    });
-    const [note, still] = [await red.boundingBox(), await approve.boundingBox()];
-    expect(note?.y ?? 0, `the note is in sight at ${width}`).toBeGreaterThan(0);
-    expect((note?.y ?? 9_999) + (note?.height ?? 0)).toBeLessThanOrEqual(still?.y ?? 0);
-    expect(still?.y, 'no button moved').toBe(yes?.y);
-    const [top, whole] = [await page.locator('.fy-ask-head').boundingBox(), await card.boundingBox()];
-    expect(whole?.y ?? 0, `the whole card stands under the head at ${width}`).toBeGreaterThanOrEqual(
-      (top?.y ?? 9_999) + (top?.height ?? 0) - 1,
-    );
-    await pictures('note-back');
     for (const [name, words] of [
       ['From discovery', 'What it changes: Every bed gets its own hose.'],
       ['From discovery', 'before sunrise the least is lost'],

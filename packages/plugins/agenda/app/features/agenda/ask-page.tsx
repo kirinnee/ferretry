@@ -155,6 +155,7 @@ import { bottomAct } from './item/item-acts.tsx';
 import {
   type AnsweredHere,
   answeredHere,
+  footOfTab,
   itemRequestsOf,
   NOTHING_HERE,
   pressedHere,
@@ -166,7 +167,6 @@ import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
 import { AlsoHere } from './also-here.tsx';
 import { AnswersBelow } from './answers-below.tsx';
-import { NoteBeforeYes, NoteLine, noteOf } from './before-yes.tsx';
 import { DockAct, DockAnswers } from './dock-answers.tsx';
 import { type AskChoice, AskNeed } from './ask-need.tsx';
 import {
@@ -183,7 +183,7 @@ import { askedOf, currentRound, doneCount, itemDraftKey, itemPageOf, tasksOfItem
 import { ItemBelow } from './item/item-below.tsx';
 import { NoticeWays } from './item/notice-ways.tsx';
 import { ItemOverview } from './item/item-overview.tsx';
-import { NOW_TAB, type PlanTabAt, TODO_TAB } from './item/item-parts.tsx';
+import { NOW_TAB, TODO_TAB } from './item/item-parts.tsx';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { MergeCardsHere } from './merge-cards-here.tsx';
@@ -744,11 +744,11 @@ export function AskPage({
     setPressedOn(before => answeredHere(before, request, only));
   /** The last Request is over: Got it comes to the place where its buttons were, and takes no press of the same double tap. */
   const gotItLive = useLiveAfter(requests.waits ? undefined : id, STOOD_STILL.ms);
-  /** Where the document a yes is for stands in the row of tabs. */
-  const [planTab, setPlanTab] = useState<PlanTabAt>();
-  /** The card over a spec that holds the note to read before the yes, and whether it is in sight. */
-  const noteCard = useRef<HTMLDivElement | null>(null);
-  const [noteSeen, setNoteSeen] = useState(false);
+  /** The open tab holds something with buttons of its own. While that waits nothing else of the item stands at the foot: no two rows over each other. */
+  const ownFoot = footOfTab(round.kind === 'ready' ? round.round : undefined, itemTab, acts, requests);
+  const overLive = useLiveAfter(ownFoot === 'over' ? `${id}:${itemTab}` : undefined, STOOD_STILL.ms);
+  /** What the item still waits for comes back where those buttons were a moment ago, and takes no press of the same double tap. */
+  const footLive = ownFoot !== 'over' || overLive;
   const [answersBelow, setAnswersBelow] = useState<number>();
   /** The keys an open round keeps its half-filled answers under. */
   const roundKeys = (held: AgendaRound): readonly string[] => [
@@ -1931,39 +1931,14 @@ export function AskPage({
         }
       </div>
     );
-  const answersTab = steps === undefined ? NOW_TAB : TODO_TAB;
-  const answersAway = !asWords && itemTab !== answersTab && (choices.length > 0 || itemAnswers);
-  /** Another tab stands open: what is asked there and on no card is not in sight, so one short line says it at the buttons and the message box. */
-  const askedElsewhere =
-    open &&
-    readyRound !== undefined &&
-    asksSomething &&
-    !asksNothingNow &&
-    itemTab !== '' &&
-    itemTab !== NOW_TAB &&
-    (needAt === 'now' || answersAway)
-      ? (once.need ?? title)
-      : undefined;
-  const askedLine =
-    askedElsewhere === undefined ? null : (
-      <div className="fy-dock-asked" data-dock-asked="">
-        <WorkProse docKey={`agenda:${id}:asked`} text={askedElsewhere} {...whose} />
-        {/* One press leads to answers that stand neither on the message box nor in this tab; else to the whole of the question. */}
-        <button
-          className="fy-ask-need__below"
-          data-dock-asked-way=""
-          onClick={() => goTo(answersAway ? answersTab : NOW_TAB)}
-          type="button"
-        >
-          {answersAway ? 'Answer' : 'Now'} →
-        </button>
-      </div>
-    );
   /** What another ferret brought, over the answers: at the message box where they stand there, else right before them in the item. */
   const alsoHere =
     !open || readyRound === undefined ? null : <AlsoHere onOpen={tab => goTo(tab, true)} round={readyRound} />;
   const alsoAtFoot = inDock || act !== undefined || requestFoot !== null;
-  const belowLine = answersBelow === undefined || askedLine !== null ? null : <AnswersBelow below={answersBelow} />;
+  const belowLine =
+    answersBelow === undefined || (itemTab !== '' && itemTab !== NOW_TAB) ? null : (
+      <AnswersBelow below={answersBelow} />
+    );
   /** He came back to an item he answered: where the answer is, and the one way on. */
   const stayedLine =
     stayed === null ? null : (
@@ -1978,21 +1953,20 @@ export function AskPage({
         </Button>
       </div>
     );
-  /** What the Board says to look at before a yes. */
-  const yesNote = planOn === undefined ? undefined : noteOf(readyRound?.agenda.whereWeAre);
   /** THE BOTTOM OF THE PAGE, the same with a message box and without: what a press did or still needs, why the yes is off, and the answers. */
   const bottom = !inDock ? null : (
     <>
       <div className="fy-dock-note">{note}</div>
-      {planTab?.open === true && yesNote !== undefined ? <NoteLine card={noteCard} inSight={noteSeen} /> : null}
-      <DockAnswers
-        key={answersKey}
-        choices={choices}
-        disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
-        onSoon={() => setHint('Too soon, not sent. Press again.')}
-        pressed={phase.kind === 'sending' ? pressed : null}
-        still={allowsHere ? `${id}:${shown?.version}` : undefined}
-      />
+      {ownFoot === 'waits' ? null : (
+        <DockAnswers
+          key={answersKey}
+          choices={choices}
+          disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound)) || !footLive}
+          onSoon={() => setHint('Too soon, not sent. Press again.')}
+          pressed={phase.kind === 'sending' ? pressed : null}
+          still={allowsHere ? `${id}:${shown?.version}` : undefined}
+        />
+      )}
     </>
   );
   /** Why the yes is off, wherever it stands: the text it is about could not be read. A device that may not answer has none to wait for. */
@@ -2221,15 +2195,6 @@ export function AskPage({
                     go={goTab?.item === id ? goTab : undefined}
                     ferret={subject.from}
                     onOpen={setItemTab}
-                    // What to look at before the yes stands over that text too, not on "Now" alone.
-                    overPlan={
-                      planOn === undefined || !open || yesNote === undefined ? undefined : (
-                        <NoteBeforeYes card={noteCard} onSight={setNoteSeen}>
-                          <WorkProse docKey={`agenda:${id}:note`} text={yesNote} {...whose} />
-                        </NoteBeforeYes>
-                      )
-                    }
-                    onPlanTab={setPlanTab}
                     acts={acts}
                     onRequestAnswered={requestAnswered}
                     onRequestPressed={requestPressed}
@@ -2359,9 +2324,8 @@ export function AskPage({
           <PageStripPlace />
           {stayedLine}
           {belowLine}
-          {askedLine}
           {alsoAtFoot ? alsoHere : null}
-          {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
+          {act === undefined || ownFoot === 'waits' ? null : <DockAct act={act} busy={acts.busy || !footLive} />}
           {requestFoot}
           {textUnread}
           {bottom}
@@ -2373,9 +2337,8 @@ export function AskPage({
           <PageStripPlace />
           {stayedLine}
           {belowLine}
-          {askedLine}
           {alsoAtFoot ? alsoHere : null}
-          {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
+          {act === undefined || ownFoot === 'waits' ? null : <DockAct act={act} busy={acts.busy || !footLive} />}
           {requestFoot}
           {textUnread}
           {bottom}
