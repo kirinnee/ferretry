@@ -266,6 +266,8 @@ export interface Wave {
 }
 
 export interface Considered {
+  /** A question was raised in this very call (the answer of the raise, not what the ledger says of its intent). */
+  readonly raised?: true;
   readonly failure?: LeadCause;
   /** The current refusal remains readable even when its Activity row was already recorded. */
   readonly refused?: string;
