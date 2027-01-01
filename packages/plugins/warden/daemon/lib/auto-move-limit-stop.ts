@@ -229,6 +229,20 @@ export async function settleEndedStops(
   }
 }
 
+/**
+ * The ferret has been moved on by the Warden itself: its open stop (the episode the ledger still holds) is over NOW, not at the next
+ * sweep, which may be minutes away. A settle that fails changes nothing: the next sweep finds the episode ended and settles again. Total.
+ */
+export async function settleLimitStopOf(
+  port: LimitStopPort | undefined,
+  memory: AutoMoveMemory,
+  sessionId: string,
+): Promise<void> {
+  const key = memory.sessions[sessionId]?.failedMoves?.key;
+  if (port === undefined || key === undefined) return;
+  await port.settle(limitStopKey(sessionId, key), 'its limit is over: it was moved on').catch(() => undefined);
+}
+
 /** The episodes this sweep ended: a ferret whose limit episode was in the ledger before the sweep and is not the same one after it. */
 function endedLimitStops(
   before: AutoMoveMemory,

@@ -1152,6 +1152,23 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
     should(door1.settled[0]?.why).containEql('its limit is over');
   });
 
+  it('should settle the stop in the very sweep that moves the ferret on, not at the next one', async () => {
+    const door1 = door();
+    const open = { room: false };
+    const r = rig({ facts: async () => (open.room ? markedPair : nowhere), stops: door1.port });
+    await r.run([named(NOW + 2 * HOUR)]);
+    should(door1.reports).have.length(1);
+    should(door1.settled).have.length(0);
+
+    // Act: a login has room, and the sweep moves the ferret on to it
+    open.room = true;
+    await r.run([named(NOW + 2 * HOUR)], config(), NOW + 4 * MINUTE);
+
+    should(r.agents.get('s1')).equal('claude-b-wrapper');
+    should(door1.settled.map(each => each.key)).eql([door1.reports[0]?.key]);
+    should(door1.settled[0]?.why).containEql('its limit is over');
+  });
+
   it('should call a spend limit a spend limit, not a usage limit', async () => {
     const spend = door();
     const r = rig({ facts: async () => nowhere, stops: spend.port });
