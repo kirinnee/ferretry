@@ -27,6 +27,8 @@ import {
   scrollIsByReader,
   scrollVerdict,
   TRANSCRIPT_SCROLL_KEYS,
+  TRANSCRIPT_UP_KEYS,
+  turnsUp,
 } from './transcript-follow.ts';
 import { TOUCH_SELECTION_RELEASE_SETTLE_MS } from '@ferretry/app/ui';
 
@@ -104,6 +106,8 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
   const gap = useRef(0);
   /** performance.now() of the last discrete input on the viewport. */
   const intentAt = useRef(Number.NEGATIVE_INFINITY);
+  /** Whether that input says itself that it leads up. */
+  const turnedUp = useRef(false);
   /** A pointer held on the viewport, latched for the whole gesture (a scrollbar drag, a finger). */
   const pointerHeld = useRef(false);
   const repinTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -231,9 +235,12 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     const element = viewportRef.current;
     const view = globalThis.window;
     if (element === null || view === undefined) return;
-    const mark = (): void => {
+    const mark = (up = false): void => {
       intentAt.current = performance.now();
+      turnedUp.current = up;
     };
+    const wheel = (event: WheelEvent): void => mark(turnsUp(event, element));
+    const drag = (): void => mark();
     const down = (event: Event): void => {
       if (!(event.target instanceof Node) || !element.contains(event.target)) return;
       pointerHeld.current = true;
@@ -258,7 +265,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable === true) return;
       // Enter on something in the chat is a press like a finger's: where it leads, the reader went.
       const isPress = event.key === 'Enter' && target !== null && element.contains(target);
-      if (isPress || TRANSCRIPT_SCROLL_KEYS.has(event.key)) mark();
+      if (isPress || TRANSCRIPT_SCROLL_KEYS.has(event.key)) mark(TRANSCRIPT_UP_KEYS.has(event.key));
     };
     // A screen reader and a voice press by a click alone, with no finger and no key before it: where it leads, the reader went too.
     const click = (event: Event): void => {
@@ -267,18 +274,19 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     const passive = { passive: true } as const;
     const capture = { passive: true, capture: true } as const;
     const presses = ['touchstart', 'pointerdown'] as const;
-    const moves = ['wheel', 'touchmove'] as const;
     const releases = ['pointerup', 'pointercancel', 'touchend', 'touchcancel', 'blur'] as const;
     // A descendant's capture handler can commit layout before the event reaches this viewport.
     // Latch at the window first, so that commit cannot pin under the reader's finger.
     for (const type of presses) view.addEventListener(type, down, capture);
-    for (const type of moves) element.addEventListener(type, mark, passive);
+    element.addEventListener('wheel', wheel, passive);
+    element.addEventListener('touchmove', drag, passive);
     for (const type of releases) view.addEventListener(type, up, passive);
     view.addEventListener('click', click, capture);
     view.addEventListener('keydown', key, passive);
     return () => {
       for (const type of presses) view.removeEventListener(type, down, true);
-      for (const type of moves) element.removeEventListener(type, mark);
+      element.removeEventListener('wheel', wheel);
+      element.removeEventListener('touchmove', drag);
       for (const type of releases) view.removeEventListener(type, up);
       view.removeEventListener('click', click, true);
       view.removeEventListener('keydown', key);
@@ -335,6 +343,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       {
         following: following.current,
         byReader: scrollIsByReader(pointerHeld.current, intentAt.current, performance.now()),
+        turnedUp: turnedUp.current,
       },
     );
     if (verdict === 'detach') {
