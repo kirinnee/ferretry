@@ -177,6 +177,10 @@ full path-by-path check is [cross-daemon.md](cross-daemon.md).
   your phone, and a tap on A's notification only opens A's pages.
 - **Write files outside B's setup folder through Clone.** Odd paths are refused before anything is
   planned.
+- **Open a worker computer.** A worker that takes commands checks your passkey itself, over its id, the name it calls itself, what it reaches, the ferret and the
+  time. A hacked machine can use a yes you gave **while it lasts** (it says which ferret is asking), and can not make one, make one longer, or use it
+  on another computer ([how](remotes.md#commands-on-a-worker)). **End** goes through that machine too, and so does the word that a yes was not
+  taken. If the machine is hacked, end it at the worker: `fyw yes-from --remove`, or stop `fyw`.
 - **Run code in the app** with the data it sends. The app blocks inline scripts, shows text as text,
   and runs drawings and HTML previews in locked-down frames. On Chrome and Edge, Trusted Types also make
   the browser refuse any markup the app's own highlighter didn't write. No path was found.
@@ -290,6 +294,9 @@ see [the credential-link threat model](secrets.md#a-harness-sign-in-file-in-a-fe
 
 Said plainly, because "zero trust" sounds like more than it is:
 
+- **What an agent does on a worker computer after your yes.** It can do there all that the user it runs as may do, until the time is over, and
+  what it changed stays. Commands and the worker run as the same user today, so one that means harm can read the worker's key or start
+  something the end does not find. Give the worker a user of its own, and put your passkey's line there with `sudo`.
 - **The rolling 5.0 preview is unsigned.** Its update, by `fy update` or one press in the app, trusts GitHub over TLS and the checksums there; a release
   demands a signature and never takes a preview ([updating](updating.md#one-press-on-the-preview)).
 - **A test build asks no passkey (try instances and the owner's 5.0 preview).** Compiled in, never switched on: a release build can

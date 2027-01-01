@@ -84,6 +84,16 @@ const close = async (id: AskId, reason: 'withdrawn' | 'superseded') =>
   await rig.service().close('shop', id, { reason }, { requestId: crypto.randomUUID() });
 const state = async (id: AskId) => (await rig.service().show(id))?.state;
 
+test('a yes that says what came of it answers the round, like the plain one', async () => {
+  rig
+    .service()
+    .view('shop')
+    .registerSource({ apply: async () => ({ did: 'Started: Wren' }) });
+  const id = await plan();
+  expect(await (await press(id))()).toBe('taken');
+  expect(await state(id)).toBe('answered');
+});
+
 test('the raiser takes it: it counts, the question stays closed, and it hears what was pressed and written', async () => {
   const late: ApplyingAnswer[] = [];
   listen(async answer => {

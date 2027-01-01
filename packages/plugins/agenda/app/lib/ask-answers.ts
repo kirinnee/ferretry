@@ -44,6 +44,12 @@ import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-
 /** How an answer ended for the screen that gave it; `undone`: the owner took it back before it was sent. */
 export type AnswerOutcome = 'sent' | 'maybe' | 'undone';
 
+/** What came of an answer, in the machine's one line for who gave it ("Started: Wren"), when it has one. */
+const didOf = (answer: unknown): string | undefined => {
+  const did = typeof answer === 'object' && answer !== null && 'did' in answer ? answer.did : undefined;
+  return typeof did === 'string' && did !== '' ? did : undefined;
+};
+
 /** The Undo of an answer that waits a few seconds on this device. */
 interface AnswerUndo {
   /** Takes it back: the item, its words and its picks are where they were. Rejects, in words, when it is too late. */
@@ -401,6 +407,8 @@ export class AgendaAnswers {
     body: AnswerBody,
     /** Through the machine's own owner route: the owner's act on an item the ferret's own route may not touch (an agenda object's Undo). */
     viaMachine = false,
+    /** Told the machine's line on what came of it, when it has one. */
+    onDid?: (line: string) => void,
   ): Promise<AnswerOutcome> {
     // A secret prompt takes no words here: refused before it is hidden, sent or stored (the outbox keeps every body it is given).
     if (ask.type === 'input' && carriesWords(body))
@@ -418,6 +426,8 @@ export class AgendaAnswers {
       const answer = await sent.settled;
       this.store.confirm(daemon, ask.id);
       this.answered(daemon);
+      const did = didOf(answer);
+      if (did !== undefined) onDid?.(did);
       return answer === MAY_HAVE_APPLIED || answer === SETTLED_ELSEWHERE ? 'maybe' : 'sent';
     } catch (failure) {
       this.store.confirm(daemon, ask.id);

@@ -30,6 +30,8 @@ const ROWS: Readonly<
   limit: ['logins', 'logins.limit:work', 'notice', undefined],
   signedOut: ['git-accounts', 'git-accounts.signed-out:g1:17', 'notice', 'own'],
   mcp: ['mcp', 'mcp.sign-in:linear', 'task', 'own'],
+  workerAsk: ['worker-access', 'worker-access.ask:0a1b', 'task', 'own'],
+  workerCopied: ['board', 'worker-access.ask:0a1c', 'task', undefined],
   command: ['conversation', 'conversation.prompt:p:permission:aa:bb', 'task', 'own'],
   question: ['conversation', 'conversation.prompt:p:prompt:aa:bb', 'task', undefined],
   dialog: ['warden', 'f.mx-1.warden-dialog:abc', 'notice', 'own'],
