@@ -1,0 +1,45 @@
+import type { MachineAgendaPort } from './machine-notices.ts';
+import { dayTimeOf, OWNER_ZONE } from './time.ts';
+
+/** The ref of the one machine item of a login whose new program ended at its start: by the LOGIN, never by a ferret (it may be stopped). */
+export const loginBrokenRef = (login: string): string => `warden:login-broken:${login}`;
+
+/**
+ * A login a moved ferret gave no sign of life on, as ONE machine item per login. It hangs on no ferret: the ferret that found it may be
+ * stopped or gone, and the list of ferrets that wait for a login never shows a stopped one. It closes when a move there works, or
+ * when the hour the Warden leaves the login alone is over.
+ */
+export class LoginBrokenNotices {
+  constructor(
+    private readonly machine: MachineAgendaPort,
+    private readonly nowIso: () => string,
+    /** The zone the owner's devices reported; Pacific when none did. */
+    private readonly zone: () => string | undefined = () => undefined,
+  ) {}
+
+  /** `wrapper` is the login's name as the owner knows it; `untilMs` is when the Warden looks at it again. */
+  async raise(login: string, wrapper: string, untilMs: number): Promise<void> {
+    const title = `${wrapper} did not start`;
+    // One member, the login at this strike: without a member Asks counts nothing as news and raises NOTHING. A later strike of the same
+    // login (after its hour) is a new episode, so it is news again even when the owner closed the earlier one.
+    await this.machine.raiseOrUpdate(
+      loginBrokenRef(login),
+      {
+        title,
+        subject: title,
+        why: `A ferret the Warden moved to ${wrapper} gave no sign of life at its start.`,
+        context: `The Warden leaves ${wrapper} alone until ${dayTimeOf(untilMs, this.zone() ?? OWNER_ZONE)}; ferrets that hit a limit go to other logins meanwhile. The ferret that was moved there does not work.`,
+        howToResolve: `Nothing to answer. Check ${wrapper} or sign in to it again. You can still move a ferret there yourself.`,
+        waitingSince: this.nowIso(),
+        premise: 'The owner let the Warden move ferrets that hit a limit to another login.',
+        notice: true,
+        kind: 'info',
+      },
+      [`${login}#${untilMs}`],
+    );
+  }
+
+  async clear(login: string, why: string): Promise<void> {
+    await this.machine.resolve(loginBrokenRef(login), why);
+  }
+}

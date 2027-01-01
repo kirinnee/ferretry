@@ -74,7 +74,11 @@ export interface ResumeTarget {
 
 /** A resume the daemon declined to perform. Distinct from a resume that was attempted and failed. */
 export class ResumeRefused extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** PROVED: the new program ended at its start (its pane is gone, or holds only a dead program). A slow or busy one never says this. */
+    readonly endedAtStart = false,
+  ) {
     super(message);
     this.name = 'ResumeRefused';
   }

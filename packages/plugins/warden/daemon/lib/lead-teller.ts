@@ -336,13 +336,21 @@ export async function sendToLead(
 }
 
 /**
+ * A move that LANDED on a login and failed after it: the ferret stands on the NEW login by definition, so reading "it is no longer on the
+ * login it left" as "over" would drop this report every time. It is a plain notice, typed once and never asked whether it is over.
+ */
+const movedAndStandsThere = (cause: LeadCause): boolean =>
+  cause.kind === 'cannot_move' && cause.why.code === 'move_refused' && cause.why.landed !== undefined;
+
+/**
  * Whether a cause is tracked until it is resolved (reconciliation reads a ferret that is no longer dead, or a login that moved, as
  * resolved). A silent ferret is a plain notice: it is still running, so that reading would drop it before it was typed.
  */
 const unresolvedCause = (cause: LeadCause): boolean =>
   cause.kind === 'died'
     ? cause.outcome.status === 'left'
-    : cause.kind !== 'unanswered' &&
+    : !movedAndStandsThere(cause) &&
+      cause.kind !== 'unanswered' &&
       cause.kind !== 'finished' &&
       cause.kind !== 'moved' &&
       cause.kind !== 'stop_unfinished' &&
@@ -586,7 +594,9 @@ export class WardenLeadTeller {
               request.cause.kind === 'ci_wait' ||
               request.cause.kind === 'spend_cap'
             ? {}
-            : { from: await this.ports.mask(request.cause.from) }),
+            : movedAndStandsThere(request.cause)
+              ? {}
+              : { from: await this.ports.mask(request.cause.from) }),
       };
     } catch {
       return this.unsent(request, 'redaction');
