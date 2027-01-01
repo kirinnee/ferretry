@@ -147,12 +147,15 @@ export function TranscriptWindow({
   const [oldest, setOldest] = useState<string | null | undefined>(undefined);
   if (oldest === undefined && pieces.length > 0) setOldest(whole ? null : openingFrom(pieces, globalThis.innerHeight));
   const scrolledAt = useRef(Number.NEGATIVE_INFINITY);
+  const stagedNow = useRef(stagedBefore);
+  stagedNow.current = stagedBefore;
   const olderBegan = useRef(false);
   useEffect(() => {
     if (oldest === undefined || oldest === null) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const step = () => {
-      if (performance.now() - scrolledAt.current < SCROLL_REST_MS) {
+      // Not while a page from the machine is on its way in either: one thing at a time takes room above the reader.
+      if (stagedNow.current !== null || performance.now() - scrolledAt.current < SCROLL_REST_MS) {
         timer = setTimeout(step, SCROLL_REST_MS);
         return;
       }
@@ -373,7 +376,12 @@ export function TranscriptWindow({
         ref={anchor}
       />
       {output}
-      <HoldLine drawn={drawn.join('\n')} readsFurtherUp={readsFurtherUp} scrollTo={scrollTo} />
+      <HoldLine
+        drawn={drawn.join('\n')}
+        readsFurtherUp={readsFurtherUp}
+        rows={`${stagedBefore ?? ''}\n${pieces.map(piece => piece.id).join('\n')}`}
+        scrollTo={scrollTo}
+      />
     </>
   );
 }
