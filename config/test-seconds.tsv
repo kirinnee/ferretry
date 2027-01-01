@@ -6779,6 +6779,7 @@ int	0.5	packages/core/gate/tests/integration/daemon/held-whole-save.test.ts
 int	0.0	packages/core/gate/tests/integration/daemon/host-link-bus.test.ts
 int	0.0	packages/core/gate/tests/integration/daemon/host-link.test.ts
 int	0.0	packages/core/gate/tests/integration/daemon/hosts-state.test.ts
+int	0.9	packages/core/gate/tests/integration/daemon/keys-before-listen.test.ts
 int	0.0	packages/core/gate/tests/integration/daemon/owner-flow-act-claims.test.ts
 int	0.0	packages/core/gate/tests/integration/daemon/owner-reveal-budget.test.ts
 int	0.1	packages/core/gate/tests/integration/daemon/public-door-inventory.test.ts

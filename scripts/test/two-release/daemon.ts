@@ -80,22 +80,13 @@ const runRecord = async (home: string): Promise<{ host: string; port: number }> 
     'the run record',
   );
 
-/** Reads the admin token Gate minted, waiting for it. */
+/** Reads the admin token Gate minted. Gate has read or written both its tokens before the daemon listens, so it is accepted at once. */
 async function adminTokenOf(home: string): Promise<string> {
-  const token = await until(
+  return await until(
     async () => (await readFile(join(home, 'state', 'gate', 'admin-token'), 'utf8')).trim() || undefined,
     15_000,
     'the admin token',
   );
-  // Gate writes the admin token, then the warden token, and only then accepts either (every bearer is refused until
-  // its load ends). A reader that took the admin file the moment it appeared was refused as anonymous.
-  await until(
-    async () => (await readFile(join(home, 'state', 'gate', 'warden-token'), 'utf8')).trim() || undefined,
-    15_000,
-    'the warden token',
-  );
-  await sleep(100);
-  return token;
 }
 
 /** Polls `read` until it answers, for at most `ms`. */

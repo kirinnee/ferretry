@@ -61,6 +61,32 @@ describe('the daemon tokens in the built daemon', () => {
     });
     expect(decision.outcome).toBe('admitted');
   });
+
+  test('the daemon waits for the tokens before it listens, and nobody is let in before they are read', async () => {
+    const built = boot({ slowReads: true, secrets: seeded });
+    const admit = () =>
+      built.half.provides.admission.admit({
+        table: 'route',
+        descriptor: descriptor(),
+        request: call('GET', '/v1/test', { bearer: ADMIN }),
+        params: new Map(),
+      }).outcome;
+    let ready = false;
+    const waiting = built.half.beforeListen().then(() => {
+      ready = true;
+    });
+    await built.settle();
+    built.release(); // the admin token is read, the warden's is not
+    await built.settle();
+    expect(ready).toBe(false);
+    expect(admit()).toBe('refused');
+
+    built.release();
+    await waiting;
+
+    expect(admit()).toBe('admitted');
+    expect(built.reads.filter(path => path === AdminTokenFile.path)).toHaveLength(1);
+  });
 });
 
 describe('config writes in the built daemon', () => {
