@@ -93,11 +93,14 @@ describe('planAsk (pure)', () => {
     should(planAsk([], NOW).signature).equal('');
   });
 
-  it('the words name nobody on the title', () => {
+  it('the title names the sign-in, or the one that ends first and how many more', () => {
     const at = 'Wed, Dec 23, 3:05 PM PST';
-    should(askWords([agent('a', MIN)], at).title).equal('A sign-in needs you soon');
-    should(askWords([agent('a', MIN), tool('aws', MIN)], at).title).equal('2 sign-ins need you soon');
-    should(askWords([agent('claude-work', MIN)], at).title).not.containEql('claude-work');
+    should(askWords([agent('claude-work', MIN)], at).title).equal("claude-work's sign-in ends soon");
+    should(askWords([agent('a', 2 * MIN), tool('aws', MIN)], at).title).equal('aws · work and 1 more sign-in end soon');
+    const three = [agent('a', MIN), agent('b', 2 * MIN), tool('aws', 3 * MIN)];
+    should(askWords(three, at).title).equal('a and 2 more sign-ins end soon');
+    // A long name is cut, the words after it never are.
+    should(askWords([agent('one-very-long-name-that-goes-on-and-on', MIN)], at).title).endWith("…'s sign-in ends soon");
     should(askWords([agent('a', MIN)], at).premise).equal(
       'Sign in again before Wed, Dec 23, 3:05 PM PST so ferrets keep working.',
     );
@@ -317,7 +320,7 @@ describe('AskAhead: one Request, silent first, one buzz', () => {
     should(request?.request.problemKey).equal(ASK_AHEAD_PROBLEM);
     should(request?.request.default).equal('park');
     should(request?.request.expiresAt).equal(new Date(NOW + 31 * MIN).toISOString());
-    should(request?.title).equal('A sign-in needs you soon');
+    should(request?.title).equal("name-a's sign-in ends soon");
     should(request?.premise).equal('Sign in again before Mon, Dec 21, 12:31 PM PST so ferrets keep working.');
     should(request?.round.action.type).equal('got-it');
     should(f.pushes).eql([]);
@@ -362,7 +365,7 @@ describe('AskAhead: one Request, silent first, one buzz', () => {
     f.logins.push(expiring('b', 20 * MIN));
     await f.pass();
     should(f.raised).have.length(1);
-    should(f.raised[0]?.title).equal('2 sign-ins need you soon');
+    should(f.raised[0]?.title).equal('aws · work and 1 more sign-in end soon');
     should((f.raised[0]?.context ?? '').indexOf('name-b')).be.below((f.raised[0]?.context ?? '').indexOf('aws · work'));
     should(f.pushes).eql(['A2']);
     // A third comes due: the reminder for the replacement must point at that live Request.
@@ -370,7 +373,7 @@ describe('AskAhead: one Request, silent first, one buzz', () => {
     await f.pass();
     should(f.ended).eql([{ ref: 'A2', reason: 'cleared' }]);
     should(f.raised).have.length(2);
-    should(f.raised[1]?.title).equal('3 sign-ins need you soon');
+    should(f.raised[1]?.title).equal('aws · work and 2 more sign-ins end soon');
     should(f.pushes).eql(['A2', 'A3']);
     should(f.delivered).eql(['A2', 'A3']);
     await f.pass();

@@ -381,6 +381,31 @@ const endedOnALimit = (reply: string): boolean => reply.length < 400 && ENDED_ON
 const terse = (opener: string, reply: string): boolean =>
   !opener.includes('?') && opener.trim().split(/\s+/u).length <= 2 && reply.length < 160;
 
+/** A reply that only says "I have your order": none of these tells what came of anything. */
+const RECEIPT =
+  /^(?:(?:ok(?:ay)?|got it|understood|noted|will do|(?:i am |i['’]m )?(?:on it|working on it|standing by)|starting(?: now)?|(?:done reading|i have read it))\b[\s.,!…]*)+$/iu;
+/** "Ready." is a receipt only of a turn that did nothing: after work it may be the result. */
+const READY = /^(?:ok(?:ay)?[\s.,!]+)?ready[\s.!…]*$/iu;
+/** Words that may make a question of a sentence with no question mark ("say if it is done"). One of them, and the reply may be an answer. */
+const MAY_ASK =
+  /\b(?:what|which|who|whom|whose|when|where|why|how|if|whether|is it|is there|are (?:you|we|they|there)|do (?:you|we|they)|did|does|have you|has|can|could|would|should|will you|tell|say|know|ask|check|confirm|answer|reply|report|status|progress|opinion|think)\b/iu;
+/** The one word the owner wants to hear, where their message ends on it with no condition before it: "… answer with one word, Ready." */
+const ONE_WORD =
+  /(?:^|[.!?;:\n])(?:(?!\b(?:if|whether|when|once|after|as soon as|until|unless)\b)[^.!?;:\n]){0,200}\b(?:answer|reply)(?: me)?(?: only| just)? with (?:only |just )?(?:one|a single|the) word[\s:,]+["“'‘]?(\p{L}+)["”'’]?[\s.!]*$/iu;
+
+/**
+ * Whether the reply only takes what the owner said, so there is nothing of it to keep: it is the very word they told the ferret to say, or it is
+ * nothing but words of receipt and their message can not have been a question. In doubt it is no, and the check asks as for every other reply.
+ */
+const onlyReceives = (owners: string, turn: Pick<FinishedTurn, 'reply' | 'worked'>): boolean => {
+  const said = turn.reply.trim();
+  if (owners.includes('?') || said.length > 80) return false;
+  const word = ONE_WORD.exec(owners.trim())?.[1];
+  if (word !== undefined && !turn.worked && said.replaceAll(/[^\p{L}]/gu, '').toLowerCase() === word.toLowerCase())
+    return true;
+  return !MAY_ASK.test(owners) && (RECEIPT.test(said) || (!turn.worked && READY.test(said)));
+};
+
 /**
  * Words that ask nothing and order nothing: "Wait for work, please", "stand by", "hold on". The check is for a question of the owner's
  * that has no item, so a message that only tells the ferret to wait gets none, whatever the ferret answers.
@@ -414,7 +439,7 @@ export const askedSomething = (words: string): boolean => {
 /** The words for an answer that stands only in the chat. */
 /** The sentence about a topic stands only while topics are on: with the plugin off nobody holds one to send a ferret to. */
 export const answerNudgeMessage = (binary: string, topics = true): string =>
-  `${AGENDA_NUDGE_MARK} Your answer to the owner stands only in this chat, which may never be read. Only what stands on the agenda is guaranteed to reach them. Put it there now: \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to (one they answered goes on sleeping), or \`${binary} agenda add --file f\`. ${topics ? 'A decision or an order of theirs goes on its topic. ' : ''}If your reply holds no answer, result or question, or only names items that are open already, do nothing.`;
+  `${AGENDA_NUDGE_MARK} Your answer to the owner stands only in this chat, which may never be read. Only what stands on the agenda is guaranteed to reach them. Put it there now: \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to (one they answered goes on sleeping), or \`${binary} agenda add --file f\`. ${topics ? 'A decision of theirs goes on its topic. ' : ''}Never write their own order back to them as an item. If your reply holds no answer, result or question, only takes an order, or only names items that are open already, do nothing.`;
 
 /** The words for a turn that did its work and ended with no word and nothing on the agenda: the owner learns nothing of it. */
 export const silentNudgeMessage = (binary: string): string =>
@@ -731,10 +756,10 @@ export class AgendaTurnNudge {
     const named = pointer?.kind === 'turn' && sends.some(send => !send.agenda && send.turn === pointer.turn);
     const documents = pointer?.kind === 'turn' && !named ? ((await this.ports.turnDocuments?.(ferret)) ?? []) : [];
     const typedOn = this.ports.typedOn;
+    const words = turnWords(finished.opener, sends, documents);
     const byOwner =
       openedByOwner(finished.opener, sends, subject.mode, documents) ||
-      (typedOn !== undefined &&
-        (await answeredWithTypedWords(turnWords(finished.opener, sends, documents), item => typedOn(ferret, item))));
+      (typedOn !== undefined && (await answeredWithTypedWords(words, item => typedOn(ferret, item))));
     const nudge = attentionNudge(
       finished,
       subject,
@@ -742,7 +767,7 @@ export class AgendaTurnNudge {
       own.newest,
       byOwner,
       this.ports.topicsLive?.() ?? true,
-      askedSomething(turnWords(finished.opener, sends, documents)),
+      askedSomething(words) && !onlyReceives(words, finished),
     );
     if (nudge === undefined) return false;
     const sendId = agendaNudgeSendId(ferret, finished.reply, own.count);
