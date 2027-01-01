@@ -173,7 +173,7 @@ describe('the card', () => {
     const { calls, card: drawn, press, passkeys, root, text } = await card({ worker });
     expect([...root.querySelectorAll('[data-worker-yes-allows]')].map(each => each.textContent)).toEqual([
       'Commands.',
-      'Live terminals. You see them under Terminals and can type in them or end them.',
+      'Live terminals. You see them under Terminals and can type in them or end them. What is started there with sudo can go on after the yes is over.',
     ]);
     expect(drawn.title).toBe('willow wants to use office-box');
     expect(text()).toContain('You can read every command later, but not what is typed in a terminal.');

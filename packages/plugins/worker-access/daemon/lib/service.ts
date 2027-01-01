@@ -64,6 +64,10 @@ const notTaken = ({ kind, sentence }: { readonly kind: 'denied' | 'away' | 'lost
 const line = wordsSeen;
 
 const TITLE_MAX = 50;
+const oneMore = (grant: Grant, what: YesAllows): Grant =>
+  what === 'run'
+    ? { ...grant, commands: grant.commands + 1 }
+    : { ...grant, others: { ...grant.others, [what]: (grant.others[what] ?? 0) + 1 } };
 /** The title of the question: shorter words when the name does not fit whole, and only then a cut name, never a cut sign. */
 const titleOf = (ferret: string, { name, sign, can }: WorkerCard): string => {
   const said = (does: string, computer: string): string => `${ferret} ${does} ${calledOf({ name: computer, sign })}`;
@@ -219,7 +223,7 @@ export class WorkerAccess {
     };
     if (holdsPlace([...request.argv, request.dir ?? '']))
       return await not('No stored secret goes to a worker computer, so ${secret:…} is not filled in there.');
-    const names = await this.#secretsIn([...request.argv, request.dir ?? '']);
+    const names = await this.secretsIn([...request.argv, request.dir ?? '']);
     if (names === undefined) return await not('The stored secrets could not be read, so nothing was sent.');
     if (names.length > 0)
       return await not(
@@ -227,7 +231,7 @@ export class WorkerAccess {
       );
     try {
       await this.log.add(worker.id, {
-        format: 1,
+        format: 2,
         line: 'sent',
         run: run.id,
         at: run.at,
@@ -256,17 +260,10 @@ export class WorkerAccess {
     run.runs(sent, end => {
       this.runs.over(run);
       void this.log
-        .add(worker.id, { format: 1, line: 'over', run: run.id, at: this.ports.nowMs(), end })
+        .add(worker.id, { format: 2, line: 'over', run: run.id, at: this.ports.nowMs(), end })
         .catch(error => this.ports.warn(`the end of a command could not be written down: ${String(error)}`));
     });
-    void this.#inTurn(async () => {
-      await this.#save({
-        ...this.#ledger,
-        grants: this.#ledger.grants.map(each =>
-          this.#key(each) === this.#key(grant) ? { ...each, commands: each.commands + 1 } : each,
-        ),
-      });
-    });
+    this.counted(grant, 'run');
     return { kind: 'running', run: run.id, worker: name };
   }
 
@@ -280,6 +277,16 @@ export class WorkerAccess {
     if ('sentence' in worker) return worker;
     const grant = this.#grantFor(ferret, worker.id, what);
     return grant === undefined ? refused(this.#noGrant(ferret, worker, what)) : { worker, grant };
+  }
+
+  /** One more was sent under it: the line at its end in the security log says how many. */
+  counted(grant: Pick<Grant, 'ferret' | 'worker'>, what: YesAllows): void {
+    void this.#inTurn(async () => {
+      await this.#save({
+        ...this.#ledger,
+        grants: this.#ledger.grants.map(each => (this.#key(each) === this.#key(grant) ? oneMore(each, what) : each)),
+      });
+    });
   }
 
   /** The last look, with nothing between it and the sending. */
@@ -538,7 +545,13 @@ export class WorkerAccess {
       ...(actor === undefined ? {} : { actor }),
       subject: grant.workerName,
       outcome: 'succeeded',
-      detail: { ferret: grant.ferret, worker: grant.worker, commands: grant.commands, reason: ENDED[by] },
+      detail: {
+        ferret: grant.ferret,
+        worker: grant.worker,
+        commands: grant.commands,
+        ...(grant.others.terminal === undefined ? {} : { terminals: grant.others.terminal }),
+        reason: ENDED[by],
+      },
     });
     if (by !== 'time' && by !== 'ferret')
       await this.#tell(
@@ -700,7 +713,7 @@ export class WorkerAccess {
   }
 
   /** The names of the stored secrets that stand in these words; `undefined` when that can not be said. */
-  async #secretsIn(words: readonly string[]): Promise<readonly string[] | undefined> {
+  async secretsIn(words: readonly string[]): Promise<readonly string[] | undefined> {
     try {
       return await this.ports.redaction(
         async scope => await scope.secretNamesIn?.(new TextEncoder().encode(words.join('\n'))),

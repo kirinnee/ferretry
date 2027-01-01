@@ -4,6 +4,7 @@ import type {
   RemoteCommandEnd,
   RemoteCommandEvents,
   RemoteCommandSpec,
+  RemoteTerminalSpec,
   YesAllows,
 } from '@ferretry/plugin-remotes/contract';
 import { type CommandLine, EMPTY_LEDGER, type Ledger } from '../../contract/index.ts';
@@ -66,6 +67,15 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
     end: (end: RemoteCommandEnd) => void;
     stopped: number;
   }[] = [];
+  const opened: {
+    worker: string;
+    spec: RemoteTerminalSpec;
+    say: RemoteCommandEvents['output'];
+    end: (end: RemoteCommandEnd) => void;
+    typed: string[];
+    sizes: string[];
+    stopped: number;
+  }[] = [];
   const over: string[] = [];
   const told: { ferret: string; text: string }[] = [];
   const raised: (AskWords & { id: string })[] = [];
@@ -123,6 +133,39 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
             one.stopped += 1;
             end({ kind: 'ended', code: null, signal: 'SIGTERM', dropped: 0 });
           },
+          ended,
+        };
+      },
+      terminal: (to, spec, events, allowed) => {
+        state.beforeSend();
+        if (!allowed())
+          return {
+            stop: () => undefined,
+            write: () => undefined,
+            resize: () => undefined,
+            ended: Promise.resolve({ kind: 'refused', sentence: 'Not any more.' }),
+          };
+        let end = (_end: RemoteCommandEnd): void => undefined;
+        const ended = new Promise<RemoteCommandEnd>(done => {
+          end = done;
+        });
+        const one = {
+          worker: to,
+          spec,
+          say: events.output,
+          end,
+          typed: [] as string[],
+          sizes: [] as string[],
+          stopped: 0,
+        };
+        opened.push(one);
+        return {
+          stop: () => {
+            one.stopped += 1;
+            end({ kind: 'ended', code: null, signal: 'SIGHUP', dropped: 0 });
+          },
+          write: bytes => void one.typed.push(new TextDecoder().decode(bytes)),
+          resize: (cols, rows) => void one.sizes.push(`${cols}x${rows}`),
           ended,
         };
       },
@@ -257,10 +300,13 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
     linked,
     names,
     newLines,
+    opened,
     over,
     parents,
     pass,
     phone,
+    ports,
+    log,
     raised,
     run,
     security,

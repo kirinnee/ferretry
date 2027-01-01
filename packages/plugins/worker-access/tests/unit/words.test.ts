@@ -94,10 +94,11 @@ describe('the doors', () => {
       'POST /v1/worker-access/runs': ['any', false],
       'GET /v1/worker-access/runs/:run': ['any', false],
       'POST /v1/worker-access/runs/:run/stop': ['any', false],
+      'POST /v1/worker-access/terminals': ['any', false],
     });
   });
 
   test('no ferret reads what other ferrets ran', () => {
-    expect(manifest.privacy).toEqual({ private: ['ledger.json', 'commands'] });
+    expect(manifest.privacy).toEqual({ private: ['ledger.json', 'commands', 'pane-words'] });
   });
 });

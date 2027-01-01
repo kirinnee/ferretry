@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { COMMAND_OUTPUT_MAX_BYTES, type CommandWorkerFrame, MAX_COMMANDS } from '../../../contract/command-wire.ts';
+import {
+  COMMAND_OUTPUT_MAX_BYTES,
+  CommandHostFrameSchema,
+  type CommandWorkerFrame,
+  MAX_COMMANDS,
+} from '../../../contract/command-wire.ts';
 import { commandWorker, PRESS, runFrame, settle, yesFrame } from '../../support/command-worker.ts';
 
 const HOUR = 60 * 60_000;
@@ -63,9 +68,7 @@ describe('the worker’s end of the commands', () => {
     const second = again();
     second.tell(runFrame({ ch: 7 }));
     await settle();
-    expect(second.heard).toEqual([
-      { t: 'refused', ch: 7, sentence: 'This command was sent before. It is never run twice.' },
-    ]);
+    expect(second.heard).toEqual([{ t: 'refused', ch: 7, sentence: 'This was sent before. It is never run twice.' }]);
     expect(started).toHaveLength(1);
   });
 
@@ -107,6 +110,90 @@ describe('the worker’s end of the commands', () => {
     expect(byList.link.heard.at(-1)).toEqual({ t: 'over', ferret: 'f3' });
   });
 
+  describe('a live terminal', () => {
+    const openFrame = (over: object = {}) =>
+      ({ t: 'open', ch: 1, id: 'term000000000001', ferret: 'f1', cols: 100, rows: 30, ...over }) as const;
+    const both = async () => {
+      const world = commandWorker();
+      const link = world.link();
+      link.tell(yesFrame('f1', 60, ['run', 'terminal']));
+      await settle();
+      return { ...world, link };
+    };
+
+    test('not under a yes for commands alone, and no program can be named', async () => {
+      const world = await allowed();
+      world.link.tell(openFrame());
+      await settle();
+      expect(world.terminals).toEqual([]);
+      expect(world.link.heard.at(-1)).toMatchObject({
+        t: 'refused',
+        sentence: expect.stringContaining('does not cover terminals'),
+      });
+      expect(CommandHostFrameSchema.safeParse(openFrame({ argv: ['sh'] })).success).toBe(false);
+      expect(CommandHostFrameSchema.safeParse(openFrame({ env: { A: 'b' } })).success).toBe(false);
+      for (const size of [{ cols: 0 }, { rows: 1_001 }, { cols: 1.5 }])
+        expect(CommandHostFrameSchema.safeParse(openFrame(size)).success).toBe(false);
+    });
+
+    test('keys and sizes reach it, what it prints has no bound, and its end is told', async () => {
+      const world = await both();
+      world.link.tell(openFrame({ dir: '/srv' }));
+      await settle();
+      const [one] = world.terminals;
+      expect(one?.spec).toEqual({ cols: 100, rows: 30, dir: '/srv', mark: 'own.f1.1.term000000000001' });
+      world.link.tell({ t: 'in', ch: 1, b64: Buffer.from('ls\r').toString('base64') });
+      world.link.tell({ t: 'size', ch: 1, cols: 120, rows: 40 });
+      // On its way to one that is not there: no fault.
+      world.link.tell({ t: 'in', ch: 9, b64: '' });
+      await settle();
+      expect([one?.typed, one?.sizes]).toEqual([['ls\r'], ['120x40']]);
+      one?.say(1, new Uint8Array(COMMAND_OUTPUT_MAX_BYTES + 5));
+      await settle();
+      one?.exit({ code: 0 });
+      await settle();
+      expect(world.link.heard.at(-1)).toEqual({ t: 'ended', ch: 1, code: 0, dropped: 0 });
+      expect(world.server.running).toEqual({ run: 0, terminal: 0 });
+    });
+
+    test.each(['stop', 'over', 'a narrower yes', 'the link'] as const)('%s ends it and hangs up', async how => {
+      const world = await both();
+      world.link.tell(openFrame());
+      await settle();
+      if (how === 'stop') world.link.tell({ t: 'stop', ch: 1 });
+      else if (how === 'over') world.link.tell({ t: 'over', ferret: 'f1' });
+      else if (how === 'the link') world.link.stop();
+      else world.link.tell(yesFrame('f1', 60, ['run']));
+      await settle();
+      expect(world.terminals[0]?.hungUp).toBe(true);
+      expect(world.ended.map(({ prefix }) => prefix)).toContain('own.f1.1.term000000000001');
+      expect(world.server.running.terminal).toBe(0);
+    });
+
+    test('the yes ends while it is being opened: its group is ended by itself, and nothing is typed into it', async () => {
+      const world = await both();
+      world.state.between = () => world.server.over('f1');
+      world.link.tell(openFrame());
+      world.link.tell({ t: 'in', ch: 1, b64: Buffer.from('ls\r').toString('base64') });
+      await settle();
+      const [one] = world.terminals;
+      expect(one?.hungUp).toBe(true);
+      expect(world.ended.at(-1)).toEqual({ prefix: 'own.f1.1.term000000000001', groups: world.state.held });
+      expect(world.server.running.terminal).toBe(0);
+      expect(world.link.heard.at(-1)).toMatchObject({ t: 'ended', ch: 1 });
+    });
+
+    test('a ninth is refused, and commands are counted apart', async () => {
+      const world = await both();
+      for (let each = 1; each <= 9; each += 1) world.link.tell(openFrame({ ch: each, id: `term00000000000${each}` }));
+      world.link.tell(runFrame({ ch: 20 }));
+      await settle();
+      expect(world.terminals).toHaveLength(8);
+      expect(world.link.heard).toContainEqual(expect.objectContaining({ t: 'refused', ch: 9 }));
+      expect(world.link.heard).toContainEqual({ t: 'started', ch: 20 });
+    });
+  });
+
   test('the end of the link ends what runs and leaves the grant for the next one', async () => {
     const world = await allowed();
     world.link.tell(runFrame());
@@ -114,7 +201,7 @@ describe('the worker’s end of the commands', () => {
     world.link.stop();
     await settle();
     expect(world.ended.map(({ prefix }) => prefix)).toContain('own.f1.1.');
-    expect(world.server.running).toBe(0);
+    expect(world.server.running.run).toBe(0);
     expect(world.server.grantOf('f1')).toBeDefined();
   });
 
@@ -315,6 +402,6 @@ describe('the worker’s end of the commands', () => {
     await settle();
     link.raw.write(new TextEncoder().encode('{"t":"open"}\n'.repeat(40)));
     await settle();
-    expect(server.running).toBe(0);
+    expect(server.running.run).toBe(0);
   });
 });

@@ -1,0 +1,2 @@
+{"format":1,"line":"sent","run":"run0000000000001","at":1797670800000,"ferret":"mwillow1-0000000a","ferretName":"willow","grant":"mwillow1-0000000a","command":["df","-h"],"dir":"/srv"}
+{"format":1,"line":"over","run":"run0000000000001","at":1797670801000,"end":{"kind":"ended","code":0,"dropped":0}}
