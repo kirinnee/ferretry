@@ -263,7 +263,9 @@ person comes back to. A reload forgets what was opened. A ferret that works by i
 browser asks to save data gets nothing ahead (`packages/plugins/conversation/app/chat/ready-chats.ts`).
 
 Each new row of a followed chat is a message on the way to the page, and the relay counts messages. So the six are followed only while the page
-is seen: what came stays and is shown at once, and when somebody looks again the same chats are followed again and bring what is new.
+is seen: what came stays and is shown at once, and when somebody looks again the same chats are followed again and bring what is new. They are
+asked for one after the other there too, each when the one before has its news: a person who takes up the phone and presses at once waits behind
+one other chat at most, and the rest wait for the one that was pressed, also when it is one that is never kept ready.
 
 ## A design that was read before stands at the press
 
