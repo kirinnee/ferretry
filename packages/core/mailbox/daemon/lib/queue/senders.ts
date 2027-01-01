@@ -15,6 +15,8 @@ export interface SenderFlags {
   readonly notice?: true | undefined;
   /** The terminals plugin is speaking (also a `notice`): its chip reads Terminals. */
   readonly terminals?: true | undefined;
+  /** Git accounts is speaking (also a `notice`): its chip reads Git accounts. */
+  readonly gitAccounts?: true | undefined;
   /** The session monitor is waking a ferret whose declared wait ended. */
   readonly monitor?: true | undefined;
   /** Who the request says it is: a part of Ferretry sending in the owner's name (`{ kind: 'owner', feature }`) is a person's send that says so. */
@@ -24,8 +26,8 @@ export interface SenderFlags {
 }
 
 /**
- * THE NINE WAYS A MESSAGE GETS INTO THE QUEUE, one {@link QueueingSends} per producer, so each is told apart by its sender
- * chip (Ferretry · Warden, Agenda, Loops, Board, Delivery, Terminals, Monitor) and a message to a ferret the owner is chatting with keeps the direct
+ * THE TEN WAYS A MESSAGE GETS INTO THE QUEUE, one {@link QueueingSends} per producer, so each is told apart by its sender
+ * chip (Ferretry · Warden, Agenda, Loops, Board, Delivery, Terminals, Git accounts, Monitor) and a message to a ferret the owner is chatting with keeps the direct
  * path it always took. The Warden, Agenda, the loops runner, the daemon's notices and the monitor's wake are the daemon's own; an owner's
  * message is a person's.
  */
@@ -37,6 +39,7 @@ export class Senders {
   private readonly board: QueueingSends;
   private readonly notice: QueueingSends;
   private readonly terminals: QueueingSends;
+  private readonly gitAccounts: QueueingSends;
   private readonly monitor: QueueingSends;
   /**
    * An agent's credential that names no ferret (the Warden's or Agenda's token over the route, which carries no flag): it is
@@ -55,6 +58,7 @@ export class Senders {
     this.board = new QueueingSends(ports, 'daemon', 'Board');
     this.notice = new QueueingSends(ports, 'daemon', 'Delivery');
     this.terminals = new QueueingSends(ports, 'daemon', 'Terminals');
+    this.gitAccounts = new QueueingSends(ports, 'daemon', 'Git accounts');
     this.monitor = new QueueingSends(ports, 'daemon', 'Monitor');
     this.unnamed = new QueueingSends(ports, 'daemon');
   }
@@ -67,6 +71,7 @@ export class Senders {
     if (flags.board === true) return this.board;
     if (flags.monitor === true) return this.monitor;
     if (flags.terminals === true) return this.terminals;
+    if (flags.gitAccounts === true) return this.gitAccounts;
     if (flags.notice === true) return this.notice;
     if (flags.unnamedAgent) return this.unnamed;
     const feature = flags.by?.kind === 'owner' ? flags.by.feature : undefined;

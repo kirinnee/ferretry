@@ -3,16 +3,18 @@ import type { LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contra
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
-import { decideAccountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
+import { CHECKOUT_UNREAD, type CheckoutLook, decideAccountForFolder } from '../../lib/account-for-folder.ts';
 import { GUARDED_TRANSPORTS } from '../../lib/closed-pushes.ts';
+import { gitParameter } from '../../lib/git-settings-text.ts';
 import { repositoriesBelow } from '../../lib/repositories-below.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
-import { type AccountKit, gitEnvironment, noIdentityEnvironment } from './environment.ts';
+import { type AccountKit, accountSettings, gitEnvironment, noIdentityEnvironment } from './environment.ts';
+import type { FerretGit, FerretSettings } from './ferret-settings.ts';
 
 const GIT_ACCOUNTS_PLUGIN = 'git-accounts';
 
 export interface AccountLaunchDeps {
-  readonly commonDirectory: CommonDirectory;
+  readonly commonDirectory: CheckoutLook;
   /** The owner's home folder: a project there or above is the home project, whose scan ranks last (the ownership table). */
   readonly home?: () => Promise<string>;
   /** The registered projects; empty when Projects is not there (a ferret then gets nothing). */
@@ -31,15 +33,138 @@ export interface AccountLaunchDeps {
    * socket a ferret is ever given. Absent, a ferret is given none. Throws when it cannot be served.
    */
   signingAgent?(account: GitAccountId, project: string, realSocket: string): Promise<string>;
+  /** The program Git signs with for a signing-only socket: it names that socket itself, so no environment has to. */
+  signingProgram?(socket: string): Promise<string>;
+  /** The ferret's own settings file. Absent, or when it cannot be written, a start hands everything over in the environment. */
+  settings?: Pick<FerretSettings, 'start'>;
 }
 
 const KEY_UNAVAILABLE =
   "The Git key for this project is unavailable: Ferretry could not start it. `git push` over ssh here is given no identity at all (not this machine's own), so it will fail, and commits here are not signed as the GitHub account linked to this project. Do not push; tell the person to open the Git accounts page and try again.";
 
+/** What the ownership rule and the keys say for one folder, now: the ONE answer a start and a ferret that runs are both given. */
+export interface FolderGit {
+  /** What the ferret's settings file says. */
+  readonly git: FerretGit;
+  /** The same as a start hands it over without such a file, and the sentence the ferret reads. */
+  readonly parts: readonly LaunchPart[];
+  /** The signing-only socket of an account, for the environment of a start. */
+  readonly agent?: string | undefined;
+  readonly conflict?: readonly string[];
+  /** The account stands and its key cannot be served right now: a ferret that runs keeps what it has. */
+  readonly late?: true;
+  /** Git could not be asked what the folder is, so this is the answer for a folder in no repository: a ferret that has a file keeps it. */
+  readonly unread?: true;
+}
+
+/** No account: the person's own Git. */
+const NOTHING: FolderGit = { git: { kind: 'none' }, parts: [] };
+
 /**
  * Only a folder inside a project (or one of its work trees) that is linked to an account that exists is given anything:
  * elsewhere the launch is exactly what it was. The project has its OWN key on that account (P7). A key that cannot be started does not refuse the
  * start (this is an addition): the ferret starts with a one-sentence instruction that its account key is unavailable.
+ */
+export async function folderGit(deps: AccountLaunchDeps, folder: string): Promise<FolderGit> {
+  const projects = await deps.projects();
+  if (projects.length === 0) return NOTHING;
+  const common = await deps.commonDirectory(folder);
+  const answer = await decidedGit(deps, folder, projects, common === CHECKOUT_UNREAD ? undefined : common);
+  return common === CHECKOUT_UNREAD ? { ...answer, unread: true } : answer;
+}
+
+async function decidedGit(
+  deps: AccountLaunchDeps,
+  folder: string,
+  projects: readonly ProjectInfo[],
+  common: string | undefined,
+): Promise<FolderGit> {
+  const accounts = await deps.accounts();
+  const found = await decideAccountForFolder(
+    folder,
+    projects,
+    id => accounts.some(account => account.id === id),
+    async () => common,
+    await deps.home?.(),
+  );
+  const noIdentityNow = { kind: 'no-identity' } as const;
+  if (found !== undefined && 'conflict' in found) return { git: noIdentityNow, parts: [], conflict: found.conflict };
+  if (found !== undefined && 'unlisted' in found) return { git: noIdentityNow, parts: unlisted() };
+  if (found !== undefined && ('several' in found || 'linkedBelow' in found)) {
+    const [why, below] =
+      'several' in found ? (['several', found.below] as const) : (['linked-below', found.linkedBelow] as const);
+    const named = repositoriesBelow(below, accounts);
+    const file = await deps.closedPushes?.();
+    return file === undefined
+      ? { git: noIdentityNow, parts: noIdentity(why, named) }
+      : { git: { kind: 'closed', file }, parts: closed(why, named, file) };
+  }
+  // No account (a known owner with none, or a folder no project names): the owner's own Git setup, owner Q7.
+  if (found === undefined) return NOTHING;
+  const account = accounts.find(each => each.id === found?.account);
+  if (account === undefined) return { git: noIdentityNow, parts: unavailable() };
+  const without = (gpg?: GpgKit): FolderGit => ({
+    git: { kind: 'no-identity', who: accountSettings(account, undefined, gpg), ...(gpg === undefined ? {} : { gpg }) },
+    parts: unavailable(account, gpg),
+    late: true,
+  });
+  // The two capabilities are asked separately: a project key that cannot be served must not take the account's GPG signer
+  // with it, and a GPG signer that cannot be served must not hand out a project key to sign with.
+  let gpg: GpgKit | undefined;
+  try {
+    gpg = await deps.gpg?.(account.id);
+  } catch {
+    return without();
+  }
+  let kit: AccountKit;
+  try {
+    kit = await deps.kit(account.id, found?.project ?? '');
+  } catch {
+    return without(gpg);
+  }
+  const helper = kit.auth && deps.sshHelper !== undefined ? await deps.sshHelper() : undefined;
+  if (kit.auth && deps.sshHelper !== undefined && helper === undefined)
+    throw new LaunchRefusal('Git SSH helper unavailable');
+  // The ferret is never handed the project's own agent (it can authenticate): a project with a signing key gets a socket that
+  // answers signature requests only, and one without gets no agent socket at all. Only the managed helper uses the real socket, and it runs as the ferret's own user (declared GAP, see `daemon/adapters/signing-agent.ts`).
+  let agent: string | undefined;
+  let program: string | undefined;
+  if (kit.signing && deps.signingAgent !== undefined) {
+    try {
+      agent = await deps.signingAgent(account.id, found.project, kit.socket);
+      program = await deps.signingProgram?.(agent);
+    } catch {
+      return without(gpg);
+    }
+  }
+  const ferretKit: AccountKit = { ...kit, socket: agent ?? 'none', signing: kit.signing && agent !== undefined };
+  const project = projects.find(each => each.id === found.project);
+  // The nickname a remote is written with comes from every repository the project holds: the ones its folder scan found and
+  // the ones attached from elsewhere (their nickname is recorded when they are added).
+  const aliases = [...(project?.repos ?? []), ...(project?.extraRepos ?? [])].flatMap(repo =>
+    repo.via === undefined ? [] : [{ name: repo.via, ...(repo.viaPort === undefined ? {} : { port: repo.viaPort }) }],
+  );
+  return {
+    git: {
+      kind: 'account',
+      ssh: kit.auth,
+      settings: [
+        ...accountSettings(account, ferretKit, gpg, helper, aliases),
+        ...(ferretKit.signing && program !== undefined ? [['gpg.ssh.program', program] as const] : []),
+      ],
+    },
+    parts: [
+      {
+        kind: 'pane-env',
+        plugin: GIT_ACCOUNTS_PLUGIN,
+        env: gitEnvironment(account, ferretKit, gpg, helper, aliases, { socket: agent }),
+      },
+    ],
+    agent,
+  };
+}
+
+/**
  * A source that cannot answer at all (a failed `projects()` or `accounts()` read) refuses the launch: it fails closed, on purpose,
  * because the source is `required` and a launch that could not be checked must not start on the machine's own Git identity.
  */
@@ -48,76 +173,28 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
     // A checkout that two projects claim refuses the launch with both names: an optional source's refusal is dropped.
     required: true,
     async parts(spec): Promise<readonly LaunchPart[]> {
-      const projects = await deps.projects();
-      if (projects.length === 0) return [];
-      const accounts = await deps.accounts();
-      const found = await decideAccountForFolder(
-        spec.folder,
-        projects,
-        id => accounts.some(account => account.id === id),
-        deps.commonDirectory,
-        await deps.home?.(),
-      );
+      const { git, parts, agent, conflict, unread } = await folderGit(deps, spec.folder);
       // A checkout that several configured projects still claim is never started on the machine's own Git identity.
-      if (found !== undefined && 'conflict' in found) throw new LaunchRefusal(claimedBy(found.conflict));
-      if (found !== undefined && 'unlisted' in found) return unlisted();
-      if (found !== undefined && ('several' in found || 'linkedBelow' in found)) {
-        const [why, below] =
-          'several' in found ? (['several', found.below] as const) : (['linked-below', found.linkedBelow] as const);
-        const named = repositoriesBelow(below, accounts);
-        const settings = await deps.closedPushes?.();
-        return settings === undefined ? noIdentity(why, named) : closed(why, named, settings);
-      }
-      // No account (a known owner with none, or a folder no project names): the owner's own Git setup, owner Q7.
-      if (found === undefined) return [];
-      const account = accounts.find(each => each.id === found?.account);
-      if (account === undefined) return unavailable();
-      // The two capabilities are asked separately: a project key that cannot be served must not take the account's GPG signer
-      // with it, and a GPG signer that cannot be served must not hand out a project key to sign with.
-      let gpg: GpgKit | undefined;
-      try {
-        gpg = await deps.gpg?.(account.id);
-      } catch {
-        return unavailable(account);
-      }
-      let kit: AccountKit;
-      try {
-        kit = await deps.kit(account.id, found?.project ?? '');
-      } catch {
-        return unavailable(account, gpg);
-      }
-      const helper = kit.auth && deps.sshHelper !== undefined ? await deps.sshHelper() : undefined;
-      if (kit.auth && deps.sshHelper !== undefined && helper === undefined)
-        throw new LaunchRefusal('Git SSH helper unavailable');
-      // The ferret is never handed the project's own agent (it can authenticate): a project with a signing key gets a socket that
-      // answers signature requests only, and one without gets no agent socket at all. Only the managed helper uses the real socket, and it runs as the ferret's own user (declared GAP, see `signing-agent.ts`).
-      let agent: string | undefined;
-      if (kit.signing && deps.signingAgent !== undefined) {
-        try {
-          agent = await deps.signingAgent(account.id, found.project, kit.socket);
-        } catch {
-          return unavailable(account, gpg);
-        }
-      }
-      const ferretKit: AccountKit = { ...kit, socket: agent ?? 'none', signing: kit.signing && agent !== undefined };
-      const project = projects.find(each => each.id === found.project);
-      // The nickname a remote is written with comes from every repository the project holds: the ones its folder scan found and
-      // the ones attached from elsewhere (their nickname is recorded when they are added).
-      const aliases = [...(project?.repos ?? []), ...(project?.extraRepos ?? [])].flatMap(repo =>
-        repo.via === undefined
-          ? []
-          : [{ name: repo.via, ...(repo.viaPort === undefined ? {} : { port: repo.viaPort }) }],
-      );
+      if (conflict !== undefined) throw new LaunchRefusal(claimedBy(conflict));
+      const started = await deps.settings?.start(spec.ferret, git, unread);
+      if (started === undefined) return parts;
       return [
+        ...parts.filter(part => part.kind !== 'pane-env'),
+        ...(started.accountGone
+          ? [{ kind: 'instruction', id: 'git-accounts-account-gone', text: ACCOUNT_GONE } as const]
+          : []),
         {
           kind: 'pane-env',
           plugin: GIT_ACCOUNTS_PLUGIN,
-          env: gitEnvironment(account, ferretKit, gpg, helper, aliases, { socket: agent }),
+          env: { ...started.env, ...(agent === undefined ? {} : { SSH_AUTH_SOCK: agent }) },
         },
       ];
     },
   };
 }
+
+const ACCOUNT_GONE =
+  "This ferret worked with a Git account of Ferretry, and this folder has none any more. Git is given no identity here (not this machine's own): `git push` over ssh is refused, commits keep the last name and are not signed. It works again at once when the person links an account to the project: tell them.";
 
 /** The sentence a launch is refused with when two configured projects claim one checkout and the ownership rule cannot choose. */
 const claimedBy = (names: readonly string[]): string => {
@@ -168,7 +245,10 @@ function closed(why: WhyNoAccount, repositories: string, settings: string): read
       kind: 'pane-env',
       plugin: GIT_ACCOUNTS_PLUGIN,
       env: {
-        GIT_CONFIG_PARAMETERS: `${GUARDED_TRANSPORTS.map(name => `'protocol.${name}.allow'='never' `).join('')}'include.path'='${settings.replaceAll("'", "'\\''")}'`,
+        GIT_CONFIG_PARAMETERS: [
+          ...GUARDED_TRANSPORTS.map(name => gitParameter(`protocol.${name}.allow`, 'never')),
+          gitParameter('include.path', settings),
+        ].join(' '),
       },
     },
   ];

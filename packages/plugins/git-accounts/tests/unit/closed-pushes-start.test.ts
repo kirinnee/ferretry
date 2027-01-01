@@ -9,7 +9,7 @@ import { ghHost } from './gh-host.ts';
 
 type Source = { readonly id: string; readonly item: { parts(spec: object): Promise<readonly LaunchPart[]> } };
 
-test('a folder above a linked repository: the start names the settings file in the kernel’s own folder', async () => {
+test('a folder above a linked repository: the start names the ferret’s own settings file in the kernel’s own folder', async () => {
   let sources: readonly Source[] = [];
   const plugin = gitAccountsDaemon({ commonDirectory: async () => undefined });
   const wrapped = {
@@ -40,13 +40,13 @@ test('a folder above a linked repository: the start names the settings file in t
     spawn: () => ({ exitCode: 1, signal: null, stdout: '', stderr: '' }),
   });
   try {
-    const parts = await sources.find(each => each.id === 'git-accounts')?.item.parts({ folder: '/code' });
+    const parts = await sources.find(each => each.id === 'git-accounts')?.item.parts({ ferret: 'f1', folder: '/code' });
     const env =
       parts?.flatMap(part => (part.kind === 'pane-env' ? [part.env] : []))[0]?.['GIT_CONFIG_PARAMETERS'] ?? '';
-    const file = /'include\.path'='([^']+)'$/u.exec(env)?.[1] ?? '';
+    const file = /'include\.path=([^']+)'$/u.exec(env)?.[1] ?? '';
     // The path is handed out only once the kernel's own folder has taken the file: that folder refuses every name it does not know.
-    expect(file).toEndWith('/agent-homes/gh/closed-pushes.gitconfig');
-    expect(env).toStartWith("'protocol.ssh.allow'='never' ");
+    expect(file).toEndWith('/agent-homes/gh/ferret-f1.gitconfig');
+    expect(env).toStartWith("'protocol.ssh.allow=never' ");
   } finally {
     await host.stop();
   }

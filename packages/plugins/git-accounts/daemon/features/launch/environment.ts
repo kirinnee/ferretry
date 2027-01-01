@@ -7,6 +7,7 @@
  */
 import type { GitAccount } from '../../../contract/index.ts';
 import { forgeFor } from '../../forges/index.ts';
+import { type GitSetting, gitParameter } from '../../lib/git-settings-text.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 
 /** What an account's agent and files are called, from the key service. Paths only. */
@@ -33,7 +34,7 @@ export interface SshNickname {
 
 const SAFE = /^[A-Za-z0-9_./@:+,=-]+$/u;
 /** A path as one shell word: bare when it is plain, else single-quoted (git runs `core.sshCommand` through a shell). */
-const word = (text: string): string => (SAFE.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
+export const word = (text: string): string => (SAFE.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
 const clean = (text: string): string => text.replace(/[\p{Cc}]/gu, ' ').trim();
 
 /**
@@ -76,19 +77,24 @@ const SIGNING_SWITCHES: readonly string[] = ['commit.gpgsign', 'tag.gpgsign', 't
  * separate capability that is served or refused on its own.
  */
 
-export function noIdentityEnvironment(account?: GitAccount, gpg?: GpgKit): Readonly<Record<string, string>> {
+export function noIdentityEnvironment(
+  account?: GitAccount,
+  gpg?: GpgKit,
+  who: readonly GitSetting[] = [],
+): Readonly<Record<string, string>> {
   const forge = forgeFor(account?.provider ?? 'github');
   // The identity words (and the GPG signer, when it is served) are still given: only the ssh identity and a signing key that is not
   // the project's are taken away.
   const base = account === undefined ? {} : gitEnvironment(account, undefined, gpg);
-  const settings: [string, string][] = [
+  const settings: GitSetting[] = [
+    ...who,
     ['core.sshCommand', NO_IDENTITY_SSH],
     [`url.${forge.insteadOf.ssh}.insteadOf`, forge.insteadOf.https],
   ];
   const env: Record<string, string> = { ...base, GIT_SSH_COMMAND: NO_IDENTITY_SSH };
   if (gpg === undefined) {
     for (const key of SIGNING_SWITCHES) settings.push([key, 'false']);
-    env['GIT_CONFIG_PARAMETERS'] = SIGNING_SWITCHES.map(key => `'${key}'='false'`).join(' ');
+    env['GIT_CONFIG_PARAMETERS'] = SIGNING_SWITCHES.map(key => gitParameter(key, 'false')).join(' ');
   }
   const first = Number(base['GIT_CONFIG_COUNT'] ?? '0');
   env['GIT_CONFIG_COUNT'] = String(first + settings.length);
@@ -103,18 +109,13 @@ export function noIdentityEnvironment(account?: GitAccount, gpg?: GpgKit): Reado
  * OpenPGP signer with its public-only `GNUPGHOME`. An account signs with one of them: a GPG kit means `gpg.format`
  * `openpgp`, the signing shim named by absolute path, and the key by fingerprint. Paths and a fingerprint only.
  */
-export function gitEnvironment(
+export function accountSettings(
   account: GitAccount,
   kit: AccountKit | undefined,
   gpg?: GpgKit,
   sshHelper?: string,
   aliases: readonly SshNickname[] = [],
-  /**
-   * The agent socket the FERRET is given as `SSH_AUTH_SOCK`: a signing-only one (`daemon/adapters/signing-agent.ts`), or
-   * `{ socket: undefined }` for none at all. Left out, the kit's own socket is named (only a test does that).
-   */
-  agent?: { readonly socket: string | undefined },
-): Readonly<Record<string, string>> {
+): readonly GitSetting[] {
   const forge = forgeFor(account.provider);
   const settings: [string, string][] = [
     ['user.name', clean(account.name ?? '') || account.login],
@@ -155,6 +156,23 @@ export function gitEnvironment(
     }
     settings.push(...rewrites.values());
   }
+  return settings;
+}
+
+/** The same as a start hands it over where the ferret has no settings file of its own (`ferret-settings.ts`), and for a copy. */
+export function gitEnvironment(
+  account: GitAccount,
+  kit: AccountKit | undefined,
+  gpg?: GpgKit,
+  sshHelper?: string,
+  aliases: readonly SshNickname[] = [],
+  /**
+   * The agent socket the FERRET is given as `SSH_AUTH_SOCK`: a signing-only one (`daemon/adapters/signing-agent.ts`), or
+   * `{ socket: undefined }` for none at all. Left out, the kit's own socket is named (only a test does that).
+   */
+  agent?: { readonly socket: string | undefined },
+): Readonly<Record<string, string>> {
+  const settings = accountSettings(account, kit, gpg, sshHelper, aliases);
   const env: Record<string, string> = { GIT_CONFIG_COUNT: String(settings.length) };
   if (kit?.auth && sshHelper !== undefined) env['GIT_SSH_COMMAND'] = word(sshHelper);
   const agentSocket = agent === undefined ? kit?.socket : agent.socket;
@@ -165,4 +183,30 @@ export function gitEnvironment(
     env[`GIT_CONFIG_VALUE_${String(index)}`] = value;
   });
   return env;
+}
+
+/**
+ * No identity, for a ferret that has a settings file: ssh is the managed helper, which asks the daemon at each push and refuses in a
+ * sentence; https stays turned into ssh, or the person's own stored sign-in would push. Git signs nothing by itself, and `git commit -S` meets
+ * a program that refuses: it would take the person's key. `who` is the name and address the commits carry: the last account's. Left out, the
+ * person's own stand. Never an empty name: Git then tells its reader to change the PERSON'S settings.
+ */
+export function noIdentitySettings(
+  tools: { readonly sshHelper: string; readonly refuseToSign: string },
+  who: readonly GitSetting[] = [],
+  gpg?: GpgKit,
+): readonly GitSetting[] {
+  const { insteadOf } = forgeFor('github');
+  return [
+    ...who,
+    ['core.sshCommand', word(tools.sshHelper)],
+    ['ssh.variant', 'ssh'],
+    [`url.${insteadOf.ssh}.insteadOf`, insteadOf.https],
+    ...(gpg === undefined
+      ? [
+          ...SIGNING_SWITCHES.map((key): GitSetting => [key, 'false']),
+          ...['gpg.program', 'gpg.ssh.program', 'gpg.x509.program'].map((key): GitSetting => [key, tools.refuseToSign]),
+        ]
+      : []),
+  ];
 }

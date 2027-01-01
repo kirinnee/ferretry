@@ -73,7 +73,8 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
                 caller.kind === 'agenda' ||
                 caller.kind === 'loops' ||
                 caller.kind === 'board' ||
-                caller.kind === 'terminals'
+                caller.kind === 'terminals' ||
+                caller.kind === 'git-accounts'
               ? 'daemon'
               : 'agent',
         fate: busy ? 'queued' : 'delivered',
@@ -89,7 +90,8 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
                   caller.kind === 'agenda' ||
                   caller.kind === 'loops' ||
                   caller.kind === 'board' ||
-                  caller.kind === 'terminals'
+                  caller.kind === 'terminals' ||
+                  caller.kind === 'git-accounts'
                 ? 'daemon'
                 : 'agent',
           text: request.message,

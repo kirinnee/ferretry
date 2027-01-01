@@ -9,7 +9,12 @@ import type {
 } from '../../../contract/ssh.ts';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { PokeRequest } from '@ferretry/plugin-pulls/contract';
-import { decideAccountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
+import {
+  CHECKOUT_UNREAD,
+  type CheckoutLook,
+  type CommonDirectory,
+  decideAccountForFolder,
+} from '../../lib/account-for-folder.ts';
 import { repositoriesBelow } from '../../lib/repositories-below.ts';
 import type { MergeVerdict, PushTarget } from '../merge-consent/resolver.ts';
 import type { AccountKit } from '../launch/environment.ts';
@@ -19,6 +24,8 @@ import { type GitSshInvocation, gitSshInvocation, notToTheAccount, projectWriteR
 
 export interface GitSshCheckDeps {
   readonly commonDirectory: CommonDirectory;
+  /** The same look, which also says that Git gave no answer; absent, `commonDirectory` is asked. */
+  readonly checkout?: CheckoutLook;
   /** The owner's home folder (a project there or above is the home project: the ownership table ranks its scan last). */
   readonly home?: () => Promise<string>;
   readonly accounts: Pick<GitAccountsApi, 'list'>;
@@ -74,13 +81,19 @@ export class GitSshCheck {
     if (folder === undefined) return { refused: 'Refused: the SSH check needs this ferret’s own project.' };
     const accounts = await this.deps.accounts.list();
     const projects = await this.deps.projects();
+    const common = await (this.deps.checkout ?? this.deps.commonDirectory)(folder);
     const decided = await decideAccountForFolder(
       folder,
       projects,
       id => accounts.some(account => account.id === id),
-      this.deps.commonDirectory,
+      async () => (common === CHECKOUT_UNREAD ? undefined : common),
       await this.deps.home?.(),
     );
+    // Nobody can say that this folder has no account: the next push asks again.
+    if (common === CHECKOUT_UNREAD && (decided === undefined || !('account' in decided)))
+      return {
+        refused: 'Refused: Ferretry could not read this folder just now, so nothing was sent. Try again in a moment.',
+      };
     // The project's repositories changed since this ferret started: they now have two accounts, and nobody guesses.
     if (decided !== undefined && 'several' in decided)
       return {
@@ -91,7 +104,8 @@ export class GitSshCheck {
     const project = projects.find(each => each.id === found?.project);
     if (account === undefined || project === undefined)
       return {
-        refused: 'Refused: this ferret’s project has no connected Git account. Restart it after project setup.',
+        refused:
+          'Refused: this ferret’s project has no Git account in Ferretry now, so nothing was sent. Tell the person: when they link an account to the project, push again, no restart is needed.',
       };
     return { account, project, accounts };
   }
