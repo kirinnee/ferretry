@@ -3676,10 +3676,6 @@ unit	0.1	packages/plugins/conversation/tests/unit/reader/wire-budget.test.ts
 unit	0.0	packages/plugins/conversation/tests/unit/references/agents-menu.test.ts
 unit	0.0	packages/plugins/conversation/tests/unit/references/catalog-governed.test.ts
 unit	0.0	packages/plugins/conversation/tests/unit/references/files-menu.test.ts
-unit	0.0	packages/plugins/conversation/tests/unit/renders/digest.test.ts
-unit	0.0	packages/plugins/conversation/tests/unit/renders/render-save.test.ts
-unit	0.0	packages/plugins/conversation/tests/unit/renders/routes.test.ts
-unit	0.1	packages/plugins/conversation/tests/unit/renders/service.test.ts
 unit	0.0	packages/plugins/conversation/tests/unit/safari/verdict.test.ts
 unit	0.1	packages/plugins/conversation/tests/unit/search/large-masking.test.ts
 unit	0.0	packages/plugins/conversation/tests/unit/search/render.test.ts

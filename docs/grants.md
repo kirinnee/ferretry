@@ -501,7 +501,7 @@ and could otherwise have rewritten notes it is not allowed to see. It is `use`, 
 behaviour, and `configure` would put the passkey step-up on the app's ordinary pin button. Admission is unchanged for a
 ferret's own credential and for the owner over loopback. The owner's sidebar pin (`…/pin`, `…/unpin`, below) asks `fleet.use` too.
 This list is what that change touched and no more: it says nothing about any other route that names a ferret (the
-asks and agenda reads, `/v1/gc`, the skills inventory, `/v1/projects`, `/v1/renders`), which are
+asks and agenda reads, `/v1/gc`, the skills inventory, `/v1/projects`), which are
 neither opened nor closed by it.
 **Declared GAP — what an agent reads of ANOTHER ferret is 4.x's and is not fenced here.** A ferret calling these routes
 gets the full record, archive, pin board, journal, transcript, question and result of an unrelated ferret, as 4.x gave it: `fy ps -a`, `fy status <id>`,
@@ -642,19 +642,6 @@ returns its whole identity record (folder, login, transcript location, attributi
 archived ferret back. So a device narrowed off fleet use could read through it what every ferret read refuses. Both routes
 now ask the same `fleet.use` as those reads, and a test pins it
 (`packages/core/gate/tests/unit/daemon/ferret-pin-writes-fleet-use.test.ts`).
-
-<a id="saved-pictures"></a>
-
-**Saved pictures are content a ferret put into a conversation.** `GET /v1/renders/:id` and
-`GET /v1/renders/:id/meta` ([renders.md](renders.md)) are `operator` with **no capability**, like the
-transcript image route: a picture is shown in a conversation, a task or an agenda, all of which a device that may
-read them already reads, so a second gate would be a second copy of the first. `POST /v1/renders` is also
-`operator` with no capability, and is narrower than its credential: the handler admits only a ferret's own session
-credential or the host's admin token **over a loopback carrier** (`arrivedOnHost`) and refuses everyone else —
-a paired device, a browser on the host, a relayed session (never loopback, whatever address it appears to carry)
-and the warden — with `403 render_save_host_only` before the body is read. Nothing in the app saves a picture, so
-there is no remote write to govern. Tests pin this choice (`tests/unit/runtime/mounts/renders.test.ts`), so making
-renders governed is a reviewed decision.
 
 **A known widening, stated rather than hidden:** today an `image` block's `src: media:<file>` is read under
 `filesystem` _use_. A saved picture is read at `operator`. A device whose `filesystem` use is denied will therefore

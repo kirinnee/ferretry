@@ -3,15 +3,7 @@ import type { Result } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { MailboxApi, MailboxCaller, MailboxRefusal } from '@ferretry/core-mailbox/contract';
 import type { AnswerRequest, Question } from './wire-question.ts';
-import type {
-  AttachmentDownload,
-  AttachmentUploadRequest,
-  AttachmentView,
-  RenderBody,
-  RenderMeta,
-  RenderSaveRequest,
-  RenderSaveResponse,
-} from './wire-media.ts';
+import type { AttachmentDownload, AttachmentUploadRequest, AttachmentView } from './wire-media.ts';
 import type { DraftEdit, DraftEditResult, DraftSlot, DraftSnapshot } from './wire-draft.ts';
 import type { KeepRequest, KeepResult, LinkListing, LinkPreview, LinkQuery } from './wire-link.ts';
 import type {
@@ -37,7 +29,7 @@ export type ConversationCaller = MailboxCaller;
 
 /**
  * What other plugins and the app read and ask of Conversation (§2.3): messages, the queue, turns, questions,
- * attachments, renders, drafts, search and links. Warden, Usage and Lessons need only `currentTurn`. The send, the
+ * attachments, drafts, search and links. Warden, Usage and Lessons need only `currentTurn`. The send, the
  * queue, the send ledger and the composer draft are the Mailbox's ({@link MailboxApi}), carried here unchanged.
  */
 export interface ConversationApi extends MailboxApi {
@@ -122,14 +114,6 @@ export interface ConversationApi extends MailboxApi {
     password: string,
   ): Promise<Result<AttachmentView, ConversationRefusal>>;
   relockAttachment(ferret: FerretId, id: string): Promise<Result<AttachmentView, ConversationRefusal>>;
-
-  // renders
-  saveRender(
-    ferret: FerretId | undefined,
-    request: RenderSaveRequest,
-  ): Promise<Result<RenderSaveResponse, ConversationRefusal>>;
-  renderMeta(id: string): Promise<RenderMeta | undefined>;
-  render(id: string): Promise<RenderBody | undefined>;
 
   // drafts
   draft(ferret: FerretId, slot?: DraftSlot): Promise<DraftSnapshot>;

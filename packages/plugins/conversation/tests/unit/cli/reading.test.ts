@@ -202,6 +202,16 @@ describe('the reading verbs', () => {
     expect(await run(verbs.render, [])).toBe(0);
   });
 
+  test('render with a file saves nothing and says in one line what to write', async () => {
+    const { verbs, out, err } = harness();
+    expect(await run(verbs.render, ['plan.svg'])).toBe(2);
+    expect(out).toEqual([]);
+    expect(err).toHaveLength(1);
+    expect(err[0]).toMatch(
+      /^no picture is saved any more: write a chart.*!\[what it shows\]\(media:name\.png\); see fy render guide\n$/u,
+    );
+  });
+
   test('render guide answers every topic it lists, and `llm` answers with the human section', async () => {
     const { verbs, out } = harness();
     for (const topic of RENDER_GUIDE_TOPICS) {

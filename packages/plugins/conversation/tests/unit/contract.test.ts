@@ -12,8 +12,6 @@ import {
   DraftClientFrameSchema,
   DraftEditSchema,
   KeepRequestSchema,
-  RenderIdSchema,
-  RenderSaveRequestSchema,
   TranscriptImageDownloadSchema,
   WorkSearchQuerySchema,
 } from '../../contract/index.ts';
@@ -65,11 +63,6 @@ describe('conversation wire schemas', () => {
     expect(AttachmentViewSchema.safeParse(view).success).toBe(true);
     const withText = { ...view, textExtraction: { method: 'pdfjs', characters: 1, truncated: false } };
     expect(AttachmentViewSchema.safeParse(withText).success).toBe(false);
-  });
-  test('a render id is base32 without i, l, o or u; a save names a kind', () => {
-    expect(RenderIdSchema.safeParse('abc123').success).toBe(true);
-    expect(RenderIdSchema.safeParse('abcdeu').success).toBe(false);
-    expect(RenderSaveRequestSchema.safeParse({ kind: 'png', alt: '', payload: '' }).success).toBe(false);
   });
   test('a draft edit and a presence frame parse; an unknown frame kind does not', () => {
     const edit = { generation: 'g', epoch: 0, base: 0, text: [3, 'ab', -1] };
