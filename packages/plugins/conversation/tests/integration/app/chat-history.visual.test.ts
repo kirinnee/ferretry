@@ -132,6 +132,16 @@ describe('scrolling a long chat back to its first message', () => {
       expect(await status(tab)).toBe('loading');
       await framesSettled(tab);
       const before = await markTopRow(tab);
+      const near = async () => await tab.evaluate(() => {
+        const edge = (document.querySelector('.fy-transcript') as HTMLElement).getBoundingClientRect().top;
+        const rows = [...document.querySelectorAll<HTMLElement>('.fy-transcript-content [data-transcript-kind]')].filter(r => r.getBoundingClientRect().height > 0);
+        const at = rows.findIndex(r => r === (window as unknown as { __row: HTMLElement }).__row);
+        return { rows: rows.length, unread: document.querySelectorAll('[data-fy-hm-pending]').length, near: rows.slice(Math.max(0, at - 2), at + 3).map(r => { const b = r.getBoundingClientRect(); return [Math.round(b.top - edge), Math.round(b.height), r.querySelector('[data-fy-hm-pending]') !== null ? 'UNREAD' : 'read'].join(':'); }) };
+      });
+      const a = await near();
+      await tab.waitForTimeout(400);
+      const b = await near();
+      console.log('HISTNEAR', JSON.stringify(a), JSON.stringify(b), 'moved before the page was let go', (await markedRowTop(tab)) - before);
       await tab.evaluate(() => window.__releaseOlder());
       await pageShown(tab);
       await framesSettled(tab);
