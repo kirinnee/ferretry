@@ -525,6 +525,18 @@ describe('the door of a ferret’s agenda: the close alone', () => {
     expect(told.at(-1)?.text).toEndWith(COUNTS(mine));
   });
 
+  test('the plain command on its own board: a lead above reads why a close is refused, and nothing is closed', async () => {
+    const [silent, asked] = [await item(await topic()), await item(await topic('ferret-b'), choice(), 'ferret-b')];
+    const noWhy = await act(agentIn('lead-up'), { action: 'dismiss', id: silent }, 'lead-up');
+    expect(noWhy.status).toBe(400);
+    expect(String(noWhy.body)).toContain('say why');
+    await write("UPDATE asks SET raised_by = 'daemon' WHERE id = ?", num(asked));
+    const program = await act(agentIn('lead-up'), { action: 'dismiss', id: asked, note: 'x' }, 'lead-up');
+    expect(program.status).toBe(400);
+    expect(String(program.body)).toContain('only the owner closes it');
+    for (const id of [silent, asked]) expect(await stateOf(id)).toBe('open');
+  });
+
   test('a ferret of another board, a helper and a wrong board learn nothing; the owner’s press is as it always was', async () => {
     const mine = await item(await topic());
     const stranger = await act(agentIn('ferret-c'), { action: 'dismiss', id: mine, note: 'x' });

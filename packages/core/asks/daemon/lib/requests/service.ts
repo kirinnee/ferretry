@@ -74,7 +74,7 @@ import {
 
 export interface RequestsServiceDeps {
   readonly store: AsksStorePort;
-  readonly topics: Pick<TopicsService, 'createAgenda' | 'topicsOff'>;
+  readonly topics: Pick<TopicsService, 'createAgenda'>;
   /** The asks service's own queue (one act at a time per ask) and its `close`: the exactly-once path a Request ends by. */
   readonly asks: Pick<AsksService, 'exclusive' | 'settleOverdue'>;
   readonly lineage: AskLineage;

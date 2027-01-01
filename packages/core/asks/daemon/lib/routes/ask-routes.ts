@@ -782,7 +782,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       if (other?.from_ferret != null && !onBoard(other, ferret))
         return await closeForLead(call, other.from_ferret, ferret, request.id, request.note, by).catch(
           (error: unknown) => {
-            // Only "you are not above it" reads as absent: the sentence of the owner's words, a Request or a question goes through to a lead that may read it.
+            // Only "you are not above it" reads as absent: a lead above reads why it is refused (no note, a Request, a question of the program).
             if (error instanceof AskForbiddenError && error.cause === NOT_ABOVE) return notThere();
             throw error;
           },
