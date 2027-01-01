@@ -159,3 +159,22 @@ describe('a lead above closes the item of its helper', () => {
     expect((await daemon.call('GET', `/v1/agendas/${asked}`)).text).toContain('ask for the winter price');
   });
 });
+
+it('the owner puts an item off until its time and brings it back; its ferret may do neither', async () => {
+  const mine = itemIn(
+    await ran('fx-sage', 'agenda', 'add', '--file', await file('lamp.yaml', note('Lamp over the door'))),
+  );
+  const sleeps = () =>
+    stored<{ until: string | null }>(`SELECT snoozed_until AS until FROM asks WHERE id = ${mine.slice(1)}`)[0]?.until;
+  const before = Date.now();
+  const said = await ran('owner', 'agenda', 'snooze', mine, '--for', '4h', '--session', 'fx-sage');
+  expect(said).toContain('snoozed until');
+  const until = Date.parse(sleeps() ?? '');
+  expect(until).toBeGreaterThanOrEqual(before + 4 * 3_600_000 - 60_000);
+  expect(until).toBeLessThanOrEqual(Date.now() + 4 * 3_600_000 + 60_000);
+  await refused('fx-sage', 'agenda', 'unsnooze', mine);
+  await ran('owner', 'agenda', 'unsnooze', mine, '--session', 'fx-sage');
+  expect(sleeps()).toBeNull();
+  await refused('fx-sage', 'agenda', 'snooze', mine, '--for', '4h');
+  expect(stateOf(mine)).toBe('open');
+});
