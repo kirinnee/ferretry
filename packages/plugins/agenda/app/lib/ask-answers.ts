@@ -37,7 +37,7 @@ import { dismissNotCounted, type NotCounted, tellNotCounted } from '../shell.ts'
 import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
 import { closedItems } from './closed-items.ts';
-import { MovingCards, pickedMove } from './moving-cards.ts';
+import { MovingItems, pickedMove } from './moving-items.ts';
 import type { DaemonId } from './machine.ts';
 import { type RoundAsRead, toldOfAnswer, toldOfItemAct, toldOfMore } from './told-reply.ts';
 import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
@@ -91,8 +91,8 @@ export class AgendaAnswers {
   readonly outbox: AgendaOutbox;
   /** The same answers as their ferrets' chats draw them, from the press on. */
   readonly replies: DeviceReplies;
-  /** The moves he picked, which stay in their list until the machine has made them. */
-  readonly moving: MovingCards;
+  /** The moves the owner picked, which stay in their list until the machine has made them. */
+  readonly moving: MovingItems;
   /** The rows hidden by a posted answer: what goes back into the lists when the machine says no. */
   readonly #rows = new Map<string, AskRow>();
   /** The items whose last answer was taken back: their words are drafts again. */
@@ -130,7 +130,7 @@ export class AgendaAnswers {
       },
     });
     const { now, setTimer, clearTimer } = options;
-    this.moving = new MovingCards(this.outbox, setTimer);
+    this.moving = new MovingItems(this.outbox, setTimer);
     this.replies = new DeviceReplies(
       this.outbox,
       {
@@ -521,7 +521,8 @@ const rowOf = ({
   raiser,
   at,
 }: AskRow): AskRow => ({
-  ...{ id, ref, type, state, title, urgency, waiting, about, raisedBy, at },
+  // Picked from Later too, it waits for no time any more: it stands with what is being done now.
+  ...{ id, ref, type, state, title, urgency, waiting: waiting === 'snoozed' ? 'owner' : waiting, about, raisedBy, at },
   ...(from === undefined ? {} : { from }),
   ...(raiser === undefined ? {} : { raiser }),
 });

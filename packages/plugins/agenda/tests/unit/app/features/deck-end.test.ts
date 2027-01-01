@@ -114,6 +114,7 @@ describe('what is open outside the deck', () => {
       { ...none, updates: 2 },
       { ...none, needs: 1 },
       { ...none, cut: true },
+      { ...none, moves: 1 },
     ])
       expect(counts({ rows: [], elsewhere }).allDone, JSON.stringify(elsewhere)).toBe(false);
     expect(counts({ rows: [], elsewhere: none }).allDone).toBe(true);
@@ -139,6 +140,10 @@ describe('what is open outside the deck', () => {
     expect(elsewhereLine({ ...none, cut: true })).toBe('There may be more in the list.');
     expect(elsewhereLine({ ...none, updates: 1, cut: true })).toBe(
       'Still open: 1 update. There may be more in the list.',
+    );
+    expect(elsewhereLine({ ...none, moves: 1 })).toBe('1 move is still being made.');
+    expect(elsewhereLine({ ...none, needs: 1, moves: 2 })).toBe(
+      'Still open: 1 item that needs you. 2 moves are still being made.',
     );
   });
 });
