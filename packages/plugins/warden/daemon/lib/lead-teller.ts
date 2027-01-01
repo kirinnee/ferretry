@@ -108,6 +108,8 @@ interface LeadPayload {
   readonly status?: string;
   /** A "login ended" report: the login (runtime) the ferret is parked on. Signing it in again, or the ferret stopping, settles the report. */
   readonly awaitsLogin?: string;
+  /** A move that landed and was not handed its turn: a ferret that STANDS STOPPED when it is to be told of it is not told (whoever stopped it knows). */
+  readonly awaitsTurn?: true;
   readonly diedAt?: string;
   readonly still?: LeadStill;
   /** It is about a ferret that hangs (or that the Warden stopped for it): the owner's notice may buzz ({@link buzzesNow}). */
@@ -152,6 +154,7 @@ export function parseLeadToldMemory(raw: unknown): LeadToldMemory {
       typeof p.unresolved === 'boolean' &&
       (p.from === undefined || typeof p.from === 'string') &&
       (p.awaitsLogin === undefined || typeof p.awaitsLogin === 'string') &&
+      (p.awaitsTurn === undefined || p.awaitsTurn === true) &&
       (p.leadOnly === undefined || p.leadOnly === true) &&
       (p.still === undefined || isStill(p.still))
         ? (p as unknown as LeadPayload)
@@ -336,13 +339,21 @@ export async function sendToLead(
 }
 
 /**
+ * A move that LANDED on a login and failed after it: the ferret stands on the NEW login by definition, so reading "it is no longer on the
+ * login it left" as "over" would drop this report every time. It is a plain notice, typed once and never asked whether it is over.
+ */
+const movedAndStandsThere = (cause: LeadCause): boolean =>
+  cause.kind === 'cannot_move' && cause.why.code === 'move_refused' && cause.why.landed !== undefined;
+
+/**
  * Whether a cause is tracked until it is resolved (reconciliation reads a ferret that is no longer dead, or a login that moved, as
  * resolved). A silent ferret is a plain notice: it is still running, so that reading would drop it before it was typed.
  */
 const unresolvedCause = (cause: LeadCause): boolean =>
   cause.kind === 'died'
     ? cause.outcome.status === 'left'
-    : cause.kind !== 'unanswered' &&
+    : !movedAndStandsThere(cause) &&
+      cause.kind !== 'unanswered' &&
       cause.kind !== 'finished' &&
       cause.kind !== 'moved' &&
       cause.kind !== 'stop_unfinished' &&
@@ -571,6 +582,11 @@ export class WardenLeadTeller {
         anomalyKind: `lead_${request.cause.kind}`,
         unresolved: unresolvedCause(request.cause),
         status: byId.get(request.sessionId)?.state.status,
+        ...(request.cause.kind === 'cannot_move' &&
+        request.cause.why.code === 'move_refused' &&
+        request.cause.why.landed === 'unfed'
+          ? { awaitsTurn: true as const }
+          : {}),
         ...(request.cause.kind === 'cannot_move' && request.cause.why.code === 'parked'
           ? { awaitsLogin: await this.ports.mask(request.cause.from) }
           : {}),
@@ -586,7 +602,9 @@ export class WardenLeadTeller {
               request.cause.kind === 'ci_wait' ||
               request.cause.kind === 'spend_cap'
             ? {}
-            : { from: await this.ports.mask(request.cause.from) }),
+            : movedAndStandsThere(request.cause)
+              ? {}
+              : { from: await this.ports.mask(request.cause.from) }),
       };
     } catch {
       return this.unsent(request, 'redaction');
@@ -698,7 +716,11 @@ export class WardenLeadTeller {
                   (['rate_limited', 'budget_exceeded', 'login_ended'].includes(payload.status ?? '') &&
                     child.state.status !== payload.status));
           if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
-          if (payload.unresolved && resolved) {
+          // A person stopped it after the move (or it ended): it is not told that it "was not handed its turn", and nobody is asked to set it
+          // going again: whoever stopped it knows.
+          const stoppedBeforeTurn =
+            payload.awaitsTurn === true && child !== undefined && isTerminalStatus(child.state.status);
+          if ((payload.unresolved && resolved) || stoppedBeforeTurn) {
             const { pending: _pending, ...settled } = record;
             memory = { ...memory, [key]: { ...settled, payload: { ...payload, unresolved: false } } };
             await this.ports.memory.write(memory);

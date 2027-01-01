@@ -27,7 +27,7 @@ import {
   type RuntimeStartSource,
 } from '../../../../contract/index.ts';
 import type { RuntimeModelCatalog } from '../../../../contract/view/runtime-control.ts';
-import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
+import { FakeHarness, FakeRunner, FakeRunnerFailure } from '../../../../contract/testing/index.ts';
 import { INTERRUPTED_LAUNCH_JOB } from '../../../../daemon/modules/interrupted-launches.ts';
 import { ferretId } from '../../../../contract/testing/index.ts';
 import { loginTimeline } from '../../../../daemon/lib/ferrets/launch-evidence.ts';
@@ -959,5 +959,91 @@ describe('a move that must keep the model and the effort (MoveOptions.keep), ove
     const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } }, warden);
     const moved = await via(ctx, { model: SONNET }, { model: SONNET });
     expect(moved?.ok).toBe(true);
+  });
+});
+
+describe('a move whose new program does not take its turn: only an END at its start has its own code', () => {
+  const codeOf = async (
+    arrange: (runner: FakeRunner) => void,
+  ): Promise<{ status: number; code: string; error: string }> => {
+    const { h, runner, id } = await boot();
+    arrange(runner);
+    // The typing tries again after 2 s on the kernel clock (a busy pane): the clock is moved on while the move is under way.
+    let over = false;
+    const pending = move(h, id, {}).finally(() => {
+      over = true;
+    });
+    while (!over) {
+      await h.clock.advance(2_000);
+      await Bun.sleep(2);
+    }
+    const answer = await pending;
+    const body = answer.json<{ code: string; error: string }>();
+    await h.stop();
+    return { status: answer.status, code: body.code, error: body.error };
+  };
+  /** The new pane takes no turn: the runner says `why` at every try, and the program ends before the last one (or not). */
+  const refusing = (why: 'busy' | 'exited', ending: boolean) => (runner: FakeRunner) => {
+    runner.deliver = async handle => {
+      if (ending) await runner.stop(handle);
+      throw new FakeRunnerFailure({ kind: 'not_ready', why });
+    };
+  };
+
+  test('a program that ended after 3 s (the runner said busy at the last try) and one the runner called exited: the code is ended_at_start', async () => {
+    const late = await codeOf(refusing('busy', true));
+    const gone = await codeOf(refusing('exited', true));
+
+    expect(late.code).toBe('session_move_ended_at_start');
+    expect(gone.code).toBe('session_move_ended_at_start');
+  });
+
+  test('a program that lives and is only slow (busy at every try) keeps the ordinary code: nothing says it ended', async () => {
+    const slow = await codeOf(refusing('busy', false));
+
+    expect(slow.code).not.toBe('session_move_ended_at_start');
+    expect(slow.error).toContain('could not be typed into its pane');
+  });
+
+  test('the runner\'s word "exited" over a pane that LIVES (a shell still on its way to claude) is no end: nothing says so but the pane itself', async () => {
+    const shell = await codeOf(refusing('exited', false));
+
+    expect(shell.code).not.toBe('session_move_ended_at_start');
+  });
+
+  test('a runner that cannot tell whether the pane is there proves nothing: not known is not ended', async () => {
+    const unknown = await codeOf(runner => {
+      runner.canTell = false;
+      refusing('busy', true)(runner);
+    });
+
+    expect(unknown.code).not.toBe('session_move_ended_at_start');
+  });
+});
+
+describe("an older end at a plain resume is nobody's to read: a later move that fails before its pane is let go keeps its own code", () => {
+  test('the program ended once at a plain resume, then it was resumed well; a move that cannot open a pane answers an ordinary code', async () => {
+    const { h, runner, id } = await boot({ warden: true });
+    const port = h.provided(FerretsPort, 'warden');
+    const good = runner.deliver.bind(runner);
+    await port.stop(ferretId(id), 'now');
+    runner.deliver = async handle => {
+      await runner.stop(handle);
+      throw new FakeRunnerFailure({ kind: 'not_ready', why: 'exited' });
+    };
+    await port.resume(ferretId(id), 'go on', { origin: PERSON_ORIGIN });
+    runner.deliver = good;
+    await port.stop(ferretId(id), 'now');
+    await port.resume(ferretId(id), 'go on', { origin: PERSON_ORIGIN });
+    await h.settle();
+    atPrompt(h, id);
+    const refuse = async () => err('failed' as never);
+    runner.start = refuse as never;
+    runner.resume = refuse as never;
+
+    const answer = await move(h, id, {});
+
+    expect(answer.json<{ code: string }>().code).not.toBe('session_move_ended_at_start');
+    await h.stop();
   });
 });
