@@ -1,5 +1,5 @@
 /**
- * WHAT WOULD HOLD THE PAGE WAITS FOR A PRESS (`app/hypermedia/heavy.ts`): a chart or an animation past what its text draws by itself is a line that
+ * WHAT WOULD HOLD THE PAGE WAITS FOR A PRESS (`contract/heavy-drawings.ts`): a chart or an animation past what its text draws by itself is a line that
  * says how big it is, and a press draws it. It is never code, and nothing else of the text waits for it.
  */
 import { describe, expect, it } from 'bun:test';
@@ -7,7 +7,7 @@ import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount, settleUntil } from '@ferretry/app/testing';
 import type { Block } from 'durian-markdown';
 import type { ReactNode } from 'react';
-import { heavyOf } from '../../../../app/hypermedia/heavy.ts';
+import { heavyOf } from '../../../../contract/heavy-drawings.ts';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { mustRead } from './must-read.ts';
 import { drawAtOnce } from './near-screen.ts';
@@ -51,7 +51,10 @@ const inside = (blocks: readonly Block[]): readonly Block[] =>
 const read = (...parts: readonly string[]): readonly unknown[] =>
   inside(mustRead(parts.join('\n\n'), 'p-').doc.blocks)
     .filter(block => block.type === 'chart' || block.type === 'animation')
-    .map(block => heavyOf(block) ?? 'drawn');
+    .map(block => {
+      const heavy = heavyOf(block);
+      return heavy === undefined ? 'drawn' : { holds: heavy.holds, steps: heavy.steps };
+    });
 
 describe('what is drawn by itself', () => {
   it('a chart of 600 values, and not one of more; a round one of 250', () => {
