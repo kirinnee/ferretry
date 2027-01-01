@@ -77,7 +77,8 @@ async function world(registryState: 'working' | 'idle' | 'stopped' = 'idle') {
     registry,
     id,
     service,
-    announced: () => announced.map(({ previous, state, change }) => [previous, state, change]),
+    announced: (): (string | undefined)[][] =>
+      announced.map(({ previous, state, change }) => [previous, state, change]),
     saves: () => saves,
     looks: () => fleet.runner.looked.length,
     writes: (added: readonly HarnessTailRecord[]) => {
@@ -107,7 +108,8 @@ describe('a turn that began and ended between two looks', () => {
     await still.ticks(QUIET);
     expect(w.announced()).toEqual([]);
 
-    w.writes(turn(QUIET * 2 + 1));
+    // Written since the last look, before the next one: a transcript is never ahead of the clock.
+    w.writes(turn(QUIET * 2 - 3));
     await w.ticks(QUIET);
     await still.ticks(QUIET);
 
@@ -115,16 +117,16 @@ describe('a turn that began and ended between two looks', () => {
     expect(w.saves()).toBe(1);
     expect(w.registry.get(w.id)?.state).toBe('idle');
     // The rest that begins now is a new one: whoever reads since when the ferret rests reads the time of this end.
-    expect(Date.parse(w.registry.get(w.id)?.stateAt ?? '')).toBeGreaterThan(Date.parse(at(QUIET * 2 + 2)));
+    expect(Date.parse(w.registry.get(w.id)?.stateAt ?? '')).toBeGreaterThan(Date.parse(at(QUIET * 2 - 2)));
     expect(w.looks()).toBe(still.looks());
   });
 
   test('each such turn is announced by itself', async () => {
     const w = await world();
     await w.ticks(2);
-    w.writes(turn(5));
+    w.writes(turn(2.5));
     await w.ticks(QUIET);
-    w.writes(turn(QUIET * 2 + 6));
+    w.writes(turn(QUIET * 2 + 1));
     await w.ticks(QUIET);
     expect(w.announced()).toEqual([BEGAN, ENDED, BEGAN, ENDED]);
   });

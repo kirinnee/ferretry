@@ -52,8 +52,8 @@ interface Look {
 }
 
 /** The looks one after another over one document, each change recorded as the host records it: the seconds at which a passed turn was told. */
-function toldAt(looks: readonly Look[], start: Partial<TurnFacts> = {}): number[] {
-  let facts: TurnFacts = { status: 'running', turn: 1, turnState: 'your-turn', ...start };
+function toldAt(looks: readonly Look[]): number[] {
+  let facts: TurnFacts = { status: 'running', turn: 1, turnState: 'your-turn' };
   let seen: TurnObservation | undefined;
   const told: number[] = [];
   for (const { at, sees, pane = PROMPT, launched } of looks) {
@@ -267,11 +267,18 @@ describe('and never a second time, nor for what is no news', () => {
     ).toEqual([10]);
   });
 
-  test('a ferret recorded at work has its end told by the change, whatever the look before said', () => {
-    const looks = [
-      { at: 0, sees: OLD },
-      { at: 10, sees: [...OLD, ...turn(3)] },
-    ];
-    expect(toldAt(looks, { turnState: 'working' })).toEqual([]);
+  test('a ferret RECORDED at work has its end told by the change, though the look before saw it at its prompt', () => {
+    const facts = (turnState: 'working' | 'your-turn'): TurnFacts => ({ status: 'running', turn: 1, turnState });
+    const look = (at: number, transcript: readonly TranscriptEvent[]) => ({
+      transcript,
+      pane: PROMPT,
+      nowMs: T + at * 1_000,
+    });
+    const before = stepTurn(facts('your-turn'), undefined, look(0, OLD)).observation;
+    const quick = look(10, [...OLD, ...turn(3)]);
+    const recorded = stepTurn(facts('working'), before, quick);
+    expect([recorded.passed, recorded.change?.to]).toEqual([undefined, 'your-turn']);
+    expect(stepTurn(facts('your-turn'), recorded.observation, quick).passed).toBeUndefined();
+    expect(stepTurn(facts('your-turn'), before, quick).passed).toBe(true);
   });
 });
