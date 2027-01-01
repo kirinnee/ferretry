@@ -101,7 +101,7 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    characters and one plain paragraph of up to 240, and is **never cut**, never stands in another and has nothing to answer in it. **The ferret picks them** (context, where we are, what I need from you, premise, risk,
    decided before, still open …); the colour goes by the name. One that picks none gets the good ones that are filled: Context, Where we are, What I need from you. **A person's own words never stand
    on a box**: they are its `more`, which a press on **More** shows. A box that only says the title or another box again is left out. Then **a row of tabs**: **Now**, always first and always open first, **To do** (the
-   steps of a to-do), the documents of the task, the ferret's own tabs, the topic's pages. **Now** (`item/now-part.tsx`) says, each under its bold name: **Latest update** (`now` without what a box says already), what is
+   steps of a to-do), the document a yes is for, the ferret's own tabs, the topic's pages, the other documents of the task: what is heard of late stands behind what stands already, so no tab moves under a finger. **Now** (`item/now-part.tsx`) says, each under its bold name: **Latest update** (`now` without what a box says already), what is
    needed when no box holds it, **What each answer does** (its detail, my pick and why), and **After your answer**, left out when nothing follows. On another tab one short line over the message box says what is asked when no
    box does. **What is shown from elsewhere says so**: the tab
    of a topic's page or of a task's document has that thing's mark, and "Open topic", or the icon "Open task", on its first line opens the original beside the chat (a page of its own on a phone), and
