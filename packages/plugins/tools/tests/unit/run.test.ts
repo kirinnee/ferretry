@@ -83,6 +83,7 @@ function probe(
       },
       forget: flake => void forgotten.push(flake.ref),
     },
+    commandName: ferret => `its/${ferret}`,
     environment: async env => {
       asked.push({ ...env });
       return over.unknown === undefined
@@ -226,7 +227,7 @@ describe('a renewal command is bound to the selected Registry revision', () => {
 });
 
 describe('the shared run: one install, argv only, the kernel opens the values', () => {
-  test('a run asks the Vault for the install’s pointers only, starts the built program with the arguments and the handle, and masks what comes back', async () => {
+  test('a run asks the Vault for the install’s pointers and the run’s own name only, starts the built program with the arguments and the handle, and masks what comes back', async () => {
     const world = probe({
       spawn: async () => ({ exitCode: 0, signal: null, stdout: `out ${FAKE}`, stderr: `err ${FAKE}` }),
     });
@@ -239,7 +240,7 @@ describe('the shared run: one install, argv only, the kernel opens the values', 
       stderr: 'err [redacted]',
       truncated: false,
     });
-    expect(world.asked).toEqual([{ AWS_PROFILE: '${secret:AWS_WORK_PROFILE}' }]);
+    expect(world.asked).toEqual([{ AWS_PROFILE: '${secret:AWS_WORK_PROFILE}', FY_TERMINAL: 'its/f1' }]);
     expect(world.located).toEqual(['aws']);
     expect(world.spawned).toHaveLength(1);
     expect(world.spawned[0]).toMatchObject({ program: '/nix/store/abc-aws/bin/aws', args: ['s3', 'ls'] });
@@ -248,6 +249,12 @@ describe('the shared run: one install, argv only, the kernel opens the values', 
     expect(world.permitted).toEqual(['/nix/store/abc-aws/bin/aws']);
     expect(world.released).toEqual(['/nix/store/abc-aws/bin/aws']);
     expect(world.logs).toEqual(['Tools: ferret f1 ran aws · work (exit 0)']);
+  });
+
+  test('a run of a person’s says nothing of whose it is', async () => {
+    const world = probe();
+    await runToolCommand(world.deps, command());
+    expect(world.asked).toEqual([{ AWS_PROFILE: '${secret:AWS_WORK_PROFILE}' }]);
   });
 
   test('a quiet run, or one with no ferret, names no ferret; a folder and a time are passed on and the time is held to its bounds', async () => {

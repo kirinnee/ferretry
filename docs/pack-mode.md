@@ -456,7 +456,8 @@ start, and the daemon looks up **whose hand the terminal is in at that moment**:
   holds one, so the ferret asks from its own shell. It is the same for a person who types there.
 - **A person's**, because they opened it, or took it over and did not give it back: their own start, as from any shell.
 - **A job** is in the hand of whoever started it ([jobs.md](jobs.md)), for as long as it is kept: nobody can take one over.
-- **A command Ferretry runs for a ferret** (`fy secret use`) has such a name too, and is that ferret's.
+- **A command Ferretry runs for a ferret** (`fy secret use`, `fy tool run`, and for the lead a round's `Built check` and a
+  watch's check you said yes to) has such a name too, and is that ferret's.
 - **A terminal that is gone** is in its last known hand: the last 200 are remembered until the program starts again, and what a ferret opened is
   written down. Where nobody knows it any more, nothing starts and the answer says where to start it. That also meets a `tmux` of a person's
   own that was begun in such a terminal and outlived it.
