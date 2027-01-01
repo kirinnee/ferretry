@@ -4,11 +4,10 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { flushKept } from '../../../../app/hooks/use-kept.ts';
 import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
-import type { ReactNode } from 'react';
 import { AgendaRoundRest, roundWords } from '../../../../app/features/agenda/agenda-round.tsx';
 import {
   ItemAsk,
@@ -19,7 +18,7 @@ import {
 import { ItemOverview } from '../../../../app/features/agenda/item/item-overview.tsx';
 import { saidOnce } from '../../../../app/lib/ask-view.ts';
 import { itemTop } from '../../../../app/lib/item-cards.ts';
-import { isAgendaItemWorkSlotProps } from '../../../../contract/index.ts';
+import { type AgendaItemWorkSlotProps, isAgendaItemWorkSlotProps } from '../../../../contract/index.ts';
 import type { AgendaRound } from '../../../../app/lib/agenda-round.ts';
 import { DaemonResponseError } from '../../../../app/lib/agenda-call.ts';
 import { itemPageOf, type Tick } from '../../../../app/lib/item-page.ts';
@@ -145,6 +144,31 @@ const Rest = ({ round }: { readonly round: AgendaRound }) => (
     />
   </>
 );
+/** A shell in which the Board draws `agenda.item-work`. */
+const boardShell = (panel: unknown): never =>
+  ({
+    runtime: {
+      surfaces: [],
+      appHook: (): unknown => undefined,
+      subscribe: () => () => undefined,
+      version: () => 0,
+      titleOf: (plugin: string) => plugin,
+      blockedLine: () => undefined,
+      pluginOff: () => false,
+      waiting: () => false,
+      connection: () => ({ kind: 'connected' }),
+      reach: () => ({}),
+      place: () => null,
+      half: () => ({ kind: 'ready', panels: { 'item-work': panel } }),
+    },
+    views: { screens: new Map() },
+    routes: { href: () => undefined },
+    plan: {
+      named: () => undefined,
+      panels: (slot: string) => (slot === 'agenda.item-work' ? [{ plugin: 'board', id: 'item-work', order: 1 }] : []),
+    },
+  }) as never;
+
 const draw = async (
   read: AgendaRound,
   over: Partial<BothProps> = {},
@@ -589,28 +613,7 @@ describe('tabs', () => {
         </div>
       );
     };
-    const shell = {
-      runtime: {
-        surfaces: [],
-        appHook: (): unknown => undefined,
-        subscribe: () => () => undefined,
-        version: () => 0,
-        titleOf: (plugin: string) => plugin,
-        blockedLine: () => undefined,
-        pluginOff: () => false,
-        waiting: () => false,
-        connection: () => ({ kind: 'connected' }),
-        reach: () => ({}),
-        place: () => null,
-        half: () => ({ kind: 'ready', panels: { 'item-work': panel } }),
-      },
-      views: { screens: new Map() },
-      routes: { href: () => undefined },
-      plan: {
-        named: () => undefined,
-        panels: (slot: string) => (slot === 'agenda.item-work' ? [{ plugin: 'board', id: 'item-work', order: 1 }] : []),
-      },
-    } as never;
+    const shell = boardShell(panel);
     const read = withTabs([
       { id: 'one', fromWork: 'spec', task: 'F12' },
       { id: 'two', fromWork: 'spec', task: 'F13' },
@@ -647,6 +650,38 @@ describe('tabs', () => {
     await click(root, '[data-item-tab="spec"]');
     expect(root.textContent).toContain('See the spec of');
     expect(root.textContent).toContain('F12');
+  });
+
+  it('the documents of its task never come before a page of its topic that is still on its way: no tab that stands is moved', async () => {
+    // The Board answers at once, the topic later.
+    const panel = ({ onDocuments }: AgendaItemWorkSlotProps): null => {
+      useEffect(() => onDocuments?.([{ kind: 'discovery', name: 'Discovery' }]), [onDocuments]);
+      return null;
+    };
+    const item = (over: Partial<ItemPartsProps>) => (
+      <ShellContext.Provider value={boardShell(panel)}>
+        <RouterProvider>
+          <ItemParts
+            daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            read={withTabs([{ id: 'own', title: 'Own notes', body: 'Fern notes.' }])}
+            renderTopicTab={() => null}
+            task="F12"
+            topicTabTitle={() => 'Costs'}
+            {...over}
+          >
+            <p>What is asked</p>
+          </ItemParts>
+        </RouterProvider>
+      </ShellContext.Provider>
+    );
+    mounted = await mount(item({ topicComing: true }));
+    await spin();
+    const root = mounted.container;
+    const names = () => [...root.querySelectorAll('[role="tab"]')].map(each => each.textContent);
+    expect(names()).toEqual(['Now', 'Own notes']);
+    await mounted.render(item({ topicComing: false, topicPages: ['costs'] }));
+    await spin();
+    expect(names()).toEqual(['Now', 'Own notes', 'Costs', 'Discovery']);
   });
 
   it('over a document of a task ONE bar holds "Open task" and "Full screen" as icons, right before the document; full screen says Back in words', async () => {
