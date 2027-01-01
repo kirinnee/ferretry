@@ -31,6 +31,8 @@ async function rig(
     github?: GithubReader;
     /** Whose runtime has walls: everybody's, or these ferrets'. */
     walled?: boolean | readonly string[];
+    /** The one ferret whose walls can not be read at a start. */
+    unreadable?: string;
     /** The ferrets that no other ferret started; by default none. */
     leads?: readonly string[];
     /** `[above, below]` pairs: the first started the second, however far down. */
@@ -60,10 +62,12 @@ async function rig(
     },
     abort: task => void aborted.push(task),
     started: () => undefined,
-    walled: async ferret =>
-      (typeof options.walled === 'object' ? options.walled.includes(ferret) : options.walled === true)
+    walled: async ferret => {
+      if (ferret === options.unreadable) return 'unknown' as const;
+      return (typeof options.walled === 'object' ? options.walled.includes(ferret) : options.walled === true)
         ? ('walls' as const)
-        : ('open' as const),
+        : ('open' as const);
+    },
     changed: task => void changed.push(task),
     taskEnd: r.taskEnd,
   });
@@ -781,8 +785,7 @@ describe('a watch that wakes a ferret below its starter runs behind the walls of
   });
 
   test('at the start a starter that can not be read waits for the yes, and so does a check while the one it wakes can not be read', async () => {
-    const r = await rig({ above });
-    r.setWalls('unknown', 'fy-other');
+    const r = await rig({ above, unreadable: 'fy-other' });
     await r.service.start(OTHER, 'q1', 'F1', { spec: within() });
     expect(await standing(r, 'F1')).toEqual({ approved: false, by: null });
     const woken = await rig({ above });
