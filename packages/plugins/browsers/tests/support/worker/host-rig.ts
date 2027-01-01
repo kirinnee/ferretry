@@ -40,7 +40,7 @@ export function fakeChild(onSignal: (signal: string, child: ReturnType<typeof fa
       },
       write: (text: string) => void child.written.push(text),
       exited,
-      kill: (signal: 'SIGTERM' | 'SIGKILL') => {
+      kill: (signal: 'SIGINT' | 'SIGTERM' | 'SIGKILL') => {
         child.signals.push(signal);
         onSignal(signal, child);
       },
