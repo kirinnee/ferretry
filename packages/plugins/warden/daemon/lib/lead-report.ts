@@ -659,7 +659,8 @@ export const tellsOfStop = (cause: LeadCause): boolean =>
 
 const HANGS_HOW = {
   frozen: 'does not answer',
-  command: 'is stuck in a command',
+  // True for a command it waits for and for one it left in the background beside a thought that hangs: nobody can tell the two apart from outside.
+  command: 'has written nothing for a long while, and a command it started is still running',
   thinking: 'has been thinking for a long while and writes nothing',
 } as const;
 

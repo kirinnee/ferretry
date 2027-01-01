@@ -28,7 +28,7 @@ const SCREENS = {
 type Kind = keyof typeof SCREENS;
 const SAYS: Readonly<Record<Kind, string>> = {
   frozen: 'does not answer',
-  command: 'is stuck in a command',
+  command: 'has written nothing for a long while, and a command it started is still running',
   thinking: 'has been thinking for a long while',
 };
 
@@ -47,8 +47,10 @@ const looker = (w: World) => {
   };
 };
 const letterCame = async (w: World, looks: ReturnType<typeof looker>, kind: Kind): Promise<void> => {
-  for (let at = 0; at < 90 && (await w.typedTo('boss')).length === 0; at += 5) await looks(kind, 5);
+  let at = 0;
+  for (; at < 90 && (await w.typedTo('boss')).length === 0; at += 5) await looks(kind, 5);
   should(await w.typedTo('boss')).have.length(1);
+  should(at).be.within(15, 25);
   should(await w.everItems()).eql([]);
 };
 
@@ -125,6 +127,34 @@ describe('a ferret that hangs, in whatever way', () => {
     should(await w.typedTo('boss')).have.length(2);
     should(await w.items()).have.length(putAway ? 1 : 2);
     should(await w.buzzes()).equal(alerts);
+  });
+
+  it('should tell of a silent command under a running clock as a command, and never of one that prints', async () => {
+    const under = (second: number, says: string) => {
+      const pane = `${says}\n✢ Running… (${clock(second)} · ↓ 1.2k tokens · esc to interrupt)`;
+      return { ...SCREENS.command(), pane, paneHash: pane };
+    };
+    const run = async (says: (second: number) => string) => {
+      const w = world({ chats: true, config: quiet, refuseWords: true });
+      for (let second = 0; second < 50 * 60; second += 30) {
+        w.panes.samples.f1 = under(second, says(second));
+        await w.pass(30);
+        if ((second + 30) % 300 === 0) await w.sweep();
+      }
+      return await w.typedTo('boss');
+    };
+    // A build without a word, and as well a thought that hangs while a server it started runs in the background: told, once.
+    const told = await run(() => 'building');
+    should(told).have.length(1);
+    const silent = told.join('\n');
+    should(silent).containEql(SAYS.command);
+    should(silent).not.containEql(SAYS.thinking);
+    const printed = await run(
+      second => `compiled file ${'abcdefghij'[(second / 30) % 10] ?? ''} of the ${String(second)} parts`,
+    );
+    const prints = printed.join('\n');
+    should(prints).not.containEql(SAYS.command);
+    should(prints).not.containEql(SAYS.thinking);
   });
 
   it.each(['command', 'thinking'] as const)(

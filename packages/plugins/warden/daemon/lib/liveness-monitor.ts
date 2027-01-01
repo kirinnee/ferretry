@@ -41,6 +41,7 @@ import {
   reflexStep,
   workCountersMoved,
 } from './liveness.ts';
+import type { LongVerdict } from './long-process.ts';
 import type { StuckVerdict } from './stuck-judge.ts';
 import { waitingOnOwner } from './sus.ts';
 import { drivenMayRun } from './interactive-gate.ts';
@@ -99,8 +100,13 @@ export interface WardenLivenessPorts {
    * network returns. Absent, or nothing: silence is measured as before.
    */
   silenceFloor?(): Promise<number | undefined>;
-  /** The long-process look (`long-process-service.ts`): true while a running command looks like real work. Absent: no look. */
-  longProcess?(target: LivenessTarget, sample: LivenessSample, nowMs: number, declared: boolean): Promise<boolean>;
+  /** The long-process look (`long-process-service.ts`): what the judge says of the running command now. Absent: no look. */
+  longProcess?(
+    target: LivenessTarget & { readonly commandSinceMs?: number },
+    sample: LivenessSample,
+    nowMs: number,
+    declared: boolean,
+  ): Promise<LongVerdict>;
 }
 
 /** What the monitor shows the model step about a quiet ferret. */
@@ -543,8 +549,18 @@ export class WardenLivenessMonitor {
           });
         }
       }
-      const longReal =
-        (await this.ports.longProcess?.(target, sample, nowMs, declaredLongWork(target, nowMs))) === true;
+      // A younger command that only passes by is none of the judge's business: it hears of the look as of one that named no command.
+      const { subprocessKey, subprocessAlive: _alive, subprocessName: _name, treeCpuMs: _cpu, ...screenOnly } = sample;
+      const passing = subprocessKey !== undefined && subprocessKey !== looked.ledger.subprocessKey;
+      const commandSinceMs = instantMs(looked.ledger.subprocessSince);
+      const command = await this.ports.longProcess?.(
+        { ...target, ...(commandSinceMs === undefined ? {} : { commandSinceMs }) },
+        passing ? screenOnly : sample,
+        nowMs,
+        declaredLongWork(target, nowMs),
+      );
+      const longReal = command === 'working';
+      const held = command === 'waiting';
       const suspended =
         late ||
         !timely ||
@@ -552,14 +568,22 @@ export class WardenLivenessMonitor {
         waitingOnOwner(target.turnState, false) ||
         declaredLongWork(target, nowMs) ||
         grace ||
-        longReal;
+        longReal ||
+        held;
       const normal =
         !suspended && !clockJumped && (sample.paneHash !== undefined || sample.transcriptHash !== undefined);
       this.paces.set(target.id, foldPace(this.paces.get(target.id), anchored.ledger, target.turn, normal));
       // A command the look reads as real work is movement: the old quiet flag (sus_subprocess) must not call it stuck.
-      const working = longReal
-        ? { ...anchored, ledger: { ...anchored.ledger, lastMeaningfulPaneAt: new Date(nowMs).toISOString() } }
-        : anchored;
+      // While it waits for its next look the flag is only held back: the screen's own clock runs on. Said anew at every look, never carried over.
+      const { commandHeld: _before, ...seen } = anchored.ledger;
+      const working = {
+        ...anchored,
+        ledger: {
+          ...seen,
+          ...(longReal ? { lastMeaningfulPaneAt: new Date(nowMs).toISOString() } : {}),
+          ...(held ? { commandHeld: true as const } : {}),
+        },
+      };
       const step = reflexStep(working, nowMs, this.settings(target), {
         nudgeAllowed: mayNudge,
         suspended,
