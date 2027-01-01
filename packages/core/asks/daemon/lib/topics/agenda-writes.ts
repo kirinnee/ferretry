@@ -63,7 +63,7 @@ import {
   replacedOf,
 } from './write-parts.ts';
 import { endOf, followedTopic } from './joining.ts';
-import { createTopic, nearOpen, replaceTopic } from './topic-writes.ts';
+import { createTopic, replaceTopic } from './topic-writes.ts';
 import { ontoItsTwin, refusedAsAsked } from './twin.ts';
 import { asksTheOwner, lastAnswered, turnAfter, waitsForThem } from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';

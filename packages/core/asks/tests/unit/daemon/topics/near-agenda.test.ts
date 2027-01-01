@@ -263,6 +263,26 @@ describe('one yes never stands for two questions', () => {
     expect((await post(who, { item: question(NEXT) })).id).not.toBe(first.id);
   });
 
+  test.each(['need', 'basis', 'around'])(
+    'an item of before that says more in its `%s` is another question',
+    async part => {
+      const who = asker();
+      const first = await post(who, { item: question() });
+      const done = await rig.store().commit({
+        request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+        statements: [
+          {
+            sql: 'UPDATE ask_objects SET body_json = json_set(body_json, ?, ?) WHERE ask_id = ?',
+            params: [`$.page.${part}`, 'Only the blue one.', Number(first.id.slice(1))],
+          },
+        ],
+        changes: [],
+      });
+      expect(done.ok).toBe(true);
+      expect((await post(who, { item: question() })).id).not.toBe(first.id);
+    },
+  );
+
   test('the same again in more haste goes onto the first, and the ferret is told that it stays as urgent as it was', async () => {
     const who = asker();
     const first = await post(who, { item: question({ urgency: 2 }) });
