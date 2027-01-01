@@ -6,7 +6,7 @@
  *   FY_REALWORLD_KEPT_ONLY=<text>   only the presses whose name holds the text       FY_REALWORLD_KEPT_ROADS=direct,relay   FY_REALWORLD_KEPT_WIDTHS=390,1280
  *   FY_REALWORLD_KEPT_JUDGE=1       red when a page seen before takes longer than its limit; left out, the walk only measures
  *   FY_REALWORLD_KEPT_HEAVY=<list>  nearer to a machine in daily use, any of: crowd (10,000 ferrets that ended, 9,000 of them archived; FY_REALWORLD_KEPT_CROWD=<n> for another number), writers (25 that write all the time), long
- *                                   (4000 messages with drawings), plain (one sentence a message), drawn (every third with a drawing or a card), narrow (300 kbit/s), phone (a CPU four times slower), desk (an ordinary window with a mouse, not a phone), hold (every answer 3 s late)
+ *                                   (4000 messages with drawings), plain (one sentence a message), drawn (every third with a drawing or a card), work (one turn of hours: 3000 steps, each a sentence and a command), narrow (300 kbit/s), phone (a CPU four times slower), desk (an ordinary window with a mouse, not a phone), hold (every answer 3 s late)
  *   FY_REALWORLD_KEPT_PROFILE=<text> a CPU profile and what React drew, of every press whose name holds the text (with FY_REALWORLD_NAMES=1 it can be read)
  *   FY_REALWORLD_KEPT_OUT=<folder>  where `kept.jsonl` (with every request of a press) and the pictures go
  */
@@ -20,6 +20,7 @@ import { CLEAN, type LinkProfile } from '../../../../../scripts/test/shaper/inde
 import { pageSettled } from '../../support/browser/index.ts';
 import { chatUrl, talkOf } from '../bad-network/chat.ts';
 import { screenText, scrubbed } from '../bad-network/phone.ts';
+import { pageFacts } from './page-facts.ts';
 import { LEAD_FERRET } from '../bad-network/seed.ts';
 import { TALK_FERRET } from '../bad-network/talk.ts';
 import { startWorld, type World } from '../bad-network/world.ts';
@@ -55,7 +56,7 @@ interface Row extends Timing {
 }
 const rows: Row[] = [];
 const line = (row: Row): string =>
-  `KEPT ${row.name} | first ${row.firstMs ?? '-'} | filled ${row.filledMs ?? '-'} | wanted ${row.wantedMs ?? '-'} | loader ${row.loaderMs} | shift ${row.shift} | asks ${row.asks} | ${Math.round(row.bytes / 1024)} KB`;
+  `KEPT ${row.name} | first ${row.firstMs ?? '-'} | filled ${row.filledMs ?? '-'} | wanted ${row.wantedMs ?? '-'} | loader ${row.loaderMs} | shift ${row.shift} | asks ${row.asks} | ${Math.round(row.bytes / 1024)} KB${row.drawn === '' ? '' : ` | drawings ${row.drawn}`}`;
 
 /** A long conversation: a thousand messages, every tenth with a table, a list and code. */
 const messages = (count: number): readonly string[] =>
@@ -98,6 +99,15 @@ const plainMessages = (count: number): readonly string[] =>
 /** What the chat is made of. */
 const someMessages = HEAVY.has('plain') ? plainMessages : HEAVY.has('drawn') || HEAVY.has('long') ? drawnMessages : messages;
 const talkOfLength = (): readonly string[] => someMessages(HEAVY.has('long') ? 4000 : 1000);
+/** One turn of sixteen hours or so: a sentence and a command every twenty seconds. */
+const WORK_STEPS = 3000;
+const sentenceOf = (step: number): string => `I look at bed ${String(step)} now, and then whether its water runs before sunrise.`;
+/** The drawing of a chart part. */
+const CHART = '[class*="chart"] svg';
+/** How many new messages (or steps of work) lie in the chat at each of those openings; 0 opens it as it was left. */
+const NEWS = Number(process.env.FY_REALWORLD_KEPT_NEWS ?? 20);
+/** `<file>,<t or j>`: the openings begin when both versions stand ready on the same machine. */
+const GATE = process.env.FY_REALWORLD_KEPT_GATE ?? '';
 /** How often a chat with 20 new messages is opened again, for a comparison of two versions. */
 const TIMES = Number(process.env.FY_REALWORLD_KEPT_TIMES ?? 0);
 
@@ -227,9 +237,14 @@ for (const road of ROADS)
     let writing: ReturnType<typeof setInterval> | undefined;
 
     const watchMs = HEAVY.size > 0 ? 15_000 : road === 'relay' ? 9000 : 4000;
-    const measure = async (name: string, width: number, given: Omit<Press, 'watchMs'>, limitMs?: number): Promise<void> => {
+    const measure = async (
+      name: string,
+      width: number,
+      given: Omit<Press, 'watchMs'>,
+      limitMs?: number,
+    ): Promise<Row | undefined> => {
       const full = `${road}-${width}-${name}`;
-      if (!full.includes(ONLY)) return;
+      if (!full.includes(ONLY)) return undefined;
       world.resetCounters();
       const pressed = Date.now();
       try {
@@ -258,9 +273,11 @@ for (const road of ROADS)
           `${JSON.stringify({ ...row, routes: asked.map(each => [each.route, each.startedAt - pressed, each.endedAt - pressed, each.bytes, each.status]) })}\n`,
         );
         console.log(line(row));
+        return row;
       } catch (error) {
         console.log(`KEPT ${full} | FAILED ${String(error).split('\n')[0]}`);
         await page.screenshot({ path: join(OUT, `${full}-failed.png`) }).catch(() => undefined);
+        return undefined;
       }
     };
     const step = async (path: string, wait = 3500): Promise<void> => {
@@ -287,7 +304,11 @@ for (const road of ROADS)
       base = `/d/${encodeURIComponent(world.daemonId)}`;
       task = await plantDesign(world);
       marker = `LAST-${road}`;
-      talkOf(world).transcript.append([...talkOfLength(), `${marker} the ferret is waiting for you`]);
+      if (HEAVY.has('work')) {
+        talkOf(world).transcript.appendOwner(['Please look after every bed of the garden, one after the other.']);
+        talkOf(world).transcript.appendWork(WORK_STEPS, 20_000, sentenceOf);
+        talkOf(world).transcript.append([`${marker} the ferret is waiting for you`]);
+      } else talkOf(world).transcript.append([...talkOfLength(), `${marker} the ferret is waiting for you`]);
       for (let wait = 0; ; wait += 1) {
         const tail = await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}/conversation-rows`);
         if (tail.text.includes(marker)) break;
@@ -349,12 +370,37 @@ for (const road of ROADS)
         await sleep(road === 'relay' ? 8000 : 4000);
         await measure('chat with news', width, { go: chat, region: words.region, want: fresh }, 300);
 
+        if (GATE !== '') {
+          // Two versions are compared side by side: the first one that is ready waits for the other.
+          const [gate = '', me = ''] = GATE.split(',');
+          await Bun.write(`${gate}.${me}-${width}`, 'ready');
+          const both = ['t', 'j'].map(each => `${gate}.${each}-${width}`);
+          for (let wait = 0; ; wait += 1) {
+            if ((await Promise.all(both.map(async each => await Bun.file(each).exists()))).every(Boolean)) break;
+            if (wait > 1500) throw new Error('the other version never came: nothing is compared');
+            await sleep(1000);
+          }
+          console.log(`KEPT-GATE both ready at ${new Date().toISOString()}`);
+        }
+        const facts = TIMES === 0 ? undefined : await pageFacts(page);
+        let last = fresh;
         for (let time = 1; time <= TIMES; time += 1) {
           await step(lead);
-          const last = `NEW-${road}-${width}-${time}`;
-          talkOf(world).transcript.append([...someMessages(20), `${last} there is more to read`]);
-          await sleep(4000);
-          await measure(`news time ${time}`, width, { go: chat, region: words.region, want: last }, 300);
+          if (NEWS > 0) {
+            last = `NEW-${road}-${width}-${time}`;
+            if (HEAVY.has('work')) talkOf(world).transcript.appendWork(NEWS, 1000, sentenceOf);
+            else talkOf(world).transcript.append(someMessages(NEWS));
+            talkOf(world).transcript.append([`${last} there is more to read`]);
+            await sleep(4000);
+          }
+          const held = await facts?.held();
+          await facts?.begin();
+          const given = { go: chat, region: words.region, want: last, drawings: CHART, settleMs: 1500 };
+          const row = await measure(`chat news time ${time}`, width, given, 300);
+          const rows = await page.locator(`${words.region} .fy-message`).count();
+          const pieces = await page.locator(`${words.region} [data-transcript-piece]`).count();
+          const way = row === undefined ? '-' : await facts?.way(row.pressedAt, row.wantedMs);
+          console.log(`KEPT-WAY ${road}-${width} ${time} | first words ${row?.firstMs ?? '-'} | last words ${row?.wantedMs ?? '-'} | ${way} | messages ${rows} pieces ${pieces} | before it: ${held}`);
         }
         if (TIMES === 0 && (`${road}-${width}-chat`.includes(ONLY) || ONLY.includes('chat'))) {
           // Somebody who reads further up stays at their line while twenty more come in below.

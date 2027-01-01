@@ -228,6 +228,35 @@ export class TalkTranscript {
     return written;
   }
 
+  /**
+   * Appends `steps` steps of one long turn, as the harness writes them: one sentence, a command, and what the command said, three records a
+   * step. The steps before now lie `apartMs` from each other, the last one ends now.
+   */
+  appendWork(steps: number, apartMs: number, sentence: (step: number) => string): void {
+    const began = Date.now() - steps * apartMs;
+    for (let from = 0; from < steps; from += 200) {
+      const lines: string[] = [];
+      for (let step = from; step < Math.min(from + 200, steps); step += 1) {
+        this.#serial += 1;
+        const name = `bn-${began.toString(36)}-${String(this.#serial)}`;
+        const use = `toolu_${name.replaceAll('-', '')}`;
+        const record = (type: 'assistant' | 'user', part: string, message: object): void => {
+          const uuid = `${name}-${part}`;
+          const timestamp = new Date(began + step * apartMs).toISOString();
+          lines.push(JSON.stringify({ type, sessionId: this.session(), uuid, parentUuid: this.#last, timestamp, message }));
+          this.#last = uuid;
+        };
+        const said = (content: object): object => ({ id: `msg-${name}`, role: 'assistant', stop_reason: 'tool_use', content: [content] });
+        record('assistant', 'a', said({ type: 'text', text: sentence(step) }));
+        const input = { command: `rg -n "bed ${String(step)}" garden | head -20`, description: 'Look for the bed' };
+        record('assistant', 'b', said({ type: 'tool_use', id: use, name: 'Bash', input }));
+        const content = Array.from({ length: 12 }, (_, line) => `garden/bed-${String(step)}.md:${String(line)}: watered before sunrise`).join('\n');
+        record('user', 'c', { role: 'user', content: [{ type: 'tool_result', tool_use_id: use, content }] });
+      }
+      appendFileSync(this.file(), `${lines.join('\n')}\n`);
+    }
+  }
+
   /** Appends `texts` as the OWNER's messages (one `user` record each), in the same chain as the replies. */
   appendOwner(texts: readonly string[]): number {
     let written = 0;
