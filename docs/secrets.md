@@ -765,7 +765,8 @@ admin token. In order:
 - **The temporary folder of a dsh ferret.** dsh's sandbox lets a command write its work folder and the temporary folder. On Linux it reads the last as `/tmp`,
   whatever `TMPDIR` says, and a dsh ferret's `TMPDIR` is `tmp` in its own private dsh home. So the same patch file opens that one folder, by its true path: a
   folder of this ferret alone, made by Ferretry before every start (`0700`; a link at its name refuses the start). The dsh home around it stays closed to the
-  ferret's commands, for the patch file itself lies there, and so does another ferret's folder. The network and dsh's other rules are as dsh has them. dsh keeps
+  ferret's commands, for the patch file itself lies there, and so does another ferret's folder. dsh's own file tools may write it as well, and dsh names its path to the model.
+  The network and dsh's other rules are as dsh has them. dsh keeps
   long outputs of a command there too, as it does on macOS, so a ferret's own commands can change those.
 - **Codex copies its shell environment into a file.** At every start Codex writes `shell_snapshots/<id>.sh` into the ferret's own
   Codex home (`state/codex/agent-homes/<ferret>/`, mode 664), one `declare -x NAME=…` line per variable. A login's own KEY
