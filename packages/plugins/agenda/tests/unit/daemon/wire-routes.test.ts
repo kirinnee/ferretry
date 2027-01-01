@@ -135,6 +135,24 @@ test('R-0044 roll-up round-trips full items in sessions and never splits a ferre
   expect(AgendaOpenPageSchema.parse({ sessions: [] })).toEqual({ sessions: [] });
 });
 
+test('a ferret with many open asks: every one is in the roll-up, in groups a reader of any age takes, and no page splits the ferret', async () => {
+  const store = new StubAsksV2Store();
+  for (let at = 1; at <= 61; at += 1) await raiseAsk(store, 'busy', `b${at}`);
+  await raiseAsk(store, 'quiet', 'q1');
+  const rollup = new AgendaRollup(store.view('agenda'));
+  const page = AgendaOpenPageSchema.parse(await rollup.page({ limit: 30 }));
+  expect(page.sessions.map(group => [group.sessionId, group.items.length])).toEqual([
+    ['busy', 20],
+    ['busy', 20],
+    ['busy', 20],
+    ['busy', 1],
+  ]);
+  expect(new Set(page.sessions.flatMap(group => group.items.map(item => item.id))).size).toBe(61);
+  expect(page.next).toBe('busy');
+  const after = AgendaOpenPageSchema.parse(await rollup.page({ limit: 30, after: page.next }));
+  expect(after.sessions.map(group => [group.sessionId, group.items.length])).toEqual([['quiet', 1]]);
+});
+
 test('R-0044 a ferret with no open ask is not in the roll-up', async () => {
   const store = new StubAsksV2Store();
   const ref = await raiseAsk(store, 'quiet', 'q1');
