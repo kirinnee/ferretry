@@ -259,7 +259,7 @@ describe('a ferret launch carries its login’s environment', () => {
         {
           kind: 'pane-env',
           plugin: 'git-accounts',
-          env: { GIT_SSH_COMMAND: 'ssh -F none -o IdentityAgent=none', GIT_CONFIG_COUNT: '0' },
+          env: { GIT_SSH_COMMAND: 'ssh -F none -o IdentityAgent=none' },
         },
       ],
     });
@@ -267,7 +267,6 @@ describe('a ferret launch carries its login’s environment', () => {
     await f.service.start({ folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' }, PERSON_ORIGIN);
 
     expect(f.asked[0]?.GIT_SSH_COMMAND).toBe('ssh -F none -o IdentityAgent=none');
-    expect(f.asked[0]?.GIT_CONFIG_COUNT).toBe('0');
     // What the part does not name is still the login's.
     expect(f.asked[0]?.GIT_SSH).toBe('/login/ssh');
     expect(f.asked[0]?.FOO).toBe('login');
@@ -294,6 +293,39 @@ describe('a ferret launch carries its login’s environment', () => {
     expect(f.asked[0]?.GIT_CONFIG_PARAMETERS).toBe(
       `'commit.gpgsign'='true' 'tag.gpgsign'='true' 'http.proxy'='http://login.example.test' 'commit.gpgsign'='false' 'tag.gpgsign'='false'`,
     );
+  });
+
+  test.each([
+    [
+      'two of its own: ours are numbered on, and all of its own stay',
+      { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'http.proxy', GIT_CONFIG_VALUE_0: 'http://login.example.test' },
+      {
+        GIT_CONFIG_COUNT: '3',
+        GIT_CONFIG_KEY_0: 'http.proxy',
+        GIT_CONFIG_KEY_2: 'include.path',
+        GIT_CONFIG_VALUE_2: '/gh/f1',
+      },
+    ],
+    ['none', {}, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'include.path', GIT_CONFIG_VALUE_0: '/gh/f1' }],
+    [
+      'a count that is no number (Git would stop at every command): ours alone',
+      { GIT_CONFIG_COUNT: 'many' },
+      { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'include.path', GIT_CONFIG_VALUE_0: '/gh/f1' },
+    ],
+  ])('a login with numbered Git settings, %s', async (_what, login, joined) => {
+    const f = fixture({
+      loginEnv: env(login),
+      parts: [
+        {
+          kind: 'pane-env',
+          plugin: 'git-accounts',
+          env: { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'include.path', GIT_CONFIG_VALUE_0: '/gh/f1' },
+        },
+      ],
+    });
+    await f.service.start({ folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' }, PERSON_ORIGIN);
+    expect(f.asked[0]).toMatchObject(joined);
+    expect(f.asked[0]?.GIT_CONFIG_KEY_3).toBeUndefined();
   });
 
   test('a pane-env GIT_CONFIG_PARAMETERS with no login value is just the part’s', async () => {

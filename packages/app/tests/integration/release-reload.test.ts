@@ -12,7 +12,8 @@
  *   - the site answers the list slower than the deadline, a check due → the installed release within the deadline, and
  *     the check still lands behind it, so the next reload is N+1;
  *   - the same slow site, a check answered just now → the installed release at once, no wait at all;
- *   - N+1 signed by a key the worker does not trust → N stays, the refusal is reported, nothing is weakened.
+ *   - N+1 signed by a key the worker does not trust, the site's worker unchanged → N stays at every reload, the refusal is reported,
+ *     nothing is weakened. A deploy that brings a worker of its own is another case: docs/pwa-release-signing.md, "What this does and does not protect against".
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -22,6 +23,7 @@ import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { releaseKey, sharedChromium, signedRelease, waitFor } from '../support/browser/index.ts';
 import { RELEASE_CHECK_DEADLINE_MS } from '../../src/release/keeper.ts';
 
+const WORKER = 'sw.verified.js';
 const page = (name: string): string =>
   `<!doctype html><meta charset="utf-8"><title>${name}</title><p id="release">${name}</p>`;
 
@@ -45,6 +47,8 @@ interface Site {
   readonly origin: () => string;
   /** Publishes one release over the site: the page says which release it is. */
   readonly publish: (name: string, sequence: number, key?: Awaited<ReturnType<typeof releaseKey>>) => Promise<void>;
+  /** The same with a stranger's key, and the worker script the site served before: only the list and its files are the stranger's. */
+  readonly publishByStranger: (name: string, sequence: number) => Promise<void>;
   readonly stop: () => Promise<void>;
 }
 const openSite = (): Site => {
@@ -66,17 +70,24 @@ const openSite = (): Site => {
       });
     },
   });
+  const publish: Site['publish'] = async (name, sequence, key = trusted) => {
+    files = await signedRelease({
+      directory: workDirectory,
+      name: `${name}-${next()}`,
+      files: new Map<string, string | Uint8Array>([['index.html', page(name)]]),
+      identity: { commit: `a${String(sequence).padStart(6, '0')}`, sequence },
+      key,
+    });
+  };
   return {
     knobs,
     origin: () => `http://127.0.0.1:${server.port}`,
-    publish: async (name, sequence, key = trusted) => {
-      files = await signedRelease({
-        directory: workDirectory,
-        name: `${name}-${next()}`,
-        files: new Map<string, string | Uint8Array>([['index.html', page(name)]]),
-        identity: { commit: `a${String(sequence).padStart(6, '0')}`, sequence },
-        key,
-      });
+    publish,
+    publishByStranger: async (name, sequence) => {
+      const worker = files.get(WORKER);
+      if (worker === undefined) throw new Error('the site serves no worker yet');
+      await publish(name, sequence, stranger);
+      files.set(WORKER, worker);
     },
     stop: async () => await server.stop(true),
   };
@@ -153,6 +164,24 @@ const outcome = async (tab: Page): Promise<unknown> =>
         navigator.serviceWorker.controller?.postMessage({ type: 'fy-release-status' }, [channel.port2]);
       }),
   );
+
+const REFUSED = { status: 'refused', refusal: 'unknown-key', hadRelease: true };
+
+/** Two more reloads, each with a check of its own: the installed release every time, and the refusal. */
+const reloadsStayRefused = async (tab: Page): Promise<void> => {
+  for (const reload of ['second', 'third']) {
+    await tab.reload();
+    expect([reload, await shown(tab)]).toEqual([reload, 'release-1']);
+    expect([reload, await outcomeOfCheck(tab)]).toEqual([reload, REFUSED]);
+  }
+};
+
+/** Asks the browser to look for a new worker now, and says whether it found one. */
+const lookForWorker = async (tab: Page): Promise<{ installing: boolean; waiting: boolean }> =>
+  await tab.evaluate(async () => {
+    const registration = await (await navigator.serviceWorker.ready).update();
+    return { installing: registration.installing !== null, waiting: registration.waiting !== null };
+  });
 
 describe('a reload after a newer signed release was published', () => {
   test.concurrent('one reload shows the new release, not two', async () => {
@@ -237,19 +266,46 @@ describe('a reload after a newer signed release was published', () => {
     }
   }, 90_000);
 
-  test.concurrent('a release signed by a key the worker does not trust is never shown, and the refusal is said', async () => {
+  test.concurrent('a release signed by a key the worker does not trust is refused at once and never shown, not after the browser looked for a worker either', async () => {
     const site = openSite();
     await site.publish('release-1', 1);
     const { context, tab } = await install(site);
     try {
       await makeCheckDue(tab);
-      await site.publish('release-evil', 2, stranger);
+      await site.publishByStranger('release-evil', 2);
       await tab.reload();
       expect(await shown(tab)).toBe('release-1');
-      expect(await outcome(tab)).toEqual({ status: 'refused', refusal: 'unknown-key', hadRelease: true });
+      expect(await outcome(tab)).toEqual(REFUSED);
+      // The browser looks for a new worker on its own schedule; here it is asked to, and finds the one it has.
+      expect(await lookForWorker(tab)).toEqual({ installing: false, waiting: false });
+      await reloadsStayRefused(tab);
     } finally {
       await context.close();
       await site.stop();
     }
   }, 60_000);
+
+  test.concurrent('the same release, its list slower than the deadline, is refused behind the reload and never shown', async () => {
+    const site = openSite();
+    await site.publish('release-1', 1);
+    const { context, tab } = await install(site);
+    try {
+      await makeCheckDue(tab);
+      await site.publishByStranger('release-evil', 2);
+      site.knobs.listDelayMs = RELEASE_CHECK_DEADLINE_MS + 2_000;
+      await tab.reload();
+      expect(await shown(tab)).toBe('release-1');
+      // Nothing was refused before, so this is the late check's own answer.
+      await waitFor(
+        async () => ((await outcome(tab)) as { status?: string } | null)?.status === 'refused',
+        'the late check to refuse',
+        { within: 30_000 },
+      );
+      site.knobs.listDelayMs = 0;
+      await reloadsStayRefused(tab);
+    } finally {
+      await context.close();
+      await site.stop();
+    }
+  }, 90_000);
 });

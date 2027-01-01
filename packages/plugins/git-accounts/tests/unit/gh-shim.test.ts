@@ -474,7 +474,7 @@ describe('the daemon half', () => {
       expect(writes).toBe(1);
       release.resolve();
       for (const parts of await Promise.all(launches)) expect(parts?.[0]).toHaveProperty('pathPrepend');
-      expect(writes).toBe(2); // one shared repair publishes both gh and git-ssh
+      expect(writes).toBe(3); // one shared repair publishes gh, git-ssh and the program that refuses to sign
     } finally {
       release.resolve();
       await host.stop();

@@ -6,17 +6,16 @@
 import { TOLD_SQL } from '../../find/plans.ts';
 import { likenessTo, oneLine } from '../near.ts';
 import { idText } from '../store/rows.ts';
+import { MAX_OPEN_PER_FERRET } from '../store/statements.ts';
 import type { TopicsContext } from './context.ts';
 import { numberOf } from './service-parts.ts';
 
 /** The most it names. */
 export const OWN_NAMED = 5;
-/** The most it reads. */
-const OWN_READ = 50;
 const LINE_PART = 60;
 
 /** One the owner put off waits for them too. */
-export const OWN_OPEN_SQL = `SELECT a.id, a.title, a.why FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.raiser = ? AND a.state = 'open' AND a.id <> ? AND a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND a.waiting IS NOT 'ferret' AND NOT ${TOLD_SQL} ORDER BY a.id DESC LIMIT ${String(OWN_READ)}`;
+export const OWN_OPEN_SQL = `SELECT a.id, a.title, a.why FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.raiser = ? AND a.state = 'open' AND a.id <> ? AND a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND a.waiting IS NOT 'ferret' AND NOT ${TOLD_SQL} ORDER BY a.id DESC LIMIT ${String(MAX_OPEN_PER_FERRET)}`;
 
 const cut = (words: string): string => {
   const line = oneLine(words);

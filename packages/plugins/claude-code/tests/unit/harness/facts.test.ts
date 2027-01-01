@@ -14,6 +14,7 @@ describe('Claude Code’s facts', () => {
       transcriptFormat: 'claude',
       catalogHalf: 'claude',
       historyPool: 'claude',
+      sandboxKeepsNumberedGitSettingsOnly: true,
     });
   });
 

@@ -805,7 +805,10 @@ failing (`packages/protocol/src/lib/daemon-restart.ts`):
   mounts its routes, and until then answers every route `503` with code `daemon_starting` ("the daemon
   is starting (<boot step>); ask again shortly"). It ran nothing, so `fy` and the MCP tools alike read
   that answer as a refusal and keep waiting (`daemonStartingOf`); only a caller that does not wait sees
-  the sentence.
+  the sentence. A call with a key gets the same answer while the daemon has not read its own key files (it
+  waits for them at most 5 seconds before it listens). Key files it can **not** read, or not within a
+  minute, are nothing to wait for: `503` with code `admission_unavailable` and, for a caller on the same
+  machine, a sentence that names the file. Nobody is let in by either.
 - **A timeout, a cancellation and any other HTTP answer are never waited on.** The daemon answered, or
   the caller left.
 
