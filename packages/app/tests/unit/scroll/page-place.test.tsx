@@ -7,7 +7,7 @@ import { PageScrollRegion } from '../../../src/scroll/page-scroll-region.tsx';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { interact, type Mounted, mount, must } from '../../support/dom.ts';
 import { holdPageTime } from '../../support/page-time.ts';
-import { bootApp, entryOf, manifestOf, settle } from '../shell/frame-fixtures.tsx';
+import { bootApp, entryOf, manifestOf, pass, settle } from '../shell/frame-fixtures.tsx';
 
 /** What the tab's own storage does for a reload. */
 const storage = () => {
@@ -478,8 +478,9 @@ describe('Settings, which open a page at its top', () => {
     expect(document.querySelector('.fy-settings')).toBeNull();
     tallBox();
     await interact(() => moves(300));
-    await settle();
+    await pass(300);
     expect(box().scrollTop).toBe(300);
+    expect(scroll.page(String(window.history.state?.fyEntry))).toEqual({ around: 300 });
     await interact(() => app.pair('d1'));
     await settle();
     expect(link('Tab one').tabIndex).toBe(0);
