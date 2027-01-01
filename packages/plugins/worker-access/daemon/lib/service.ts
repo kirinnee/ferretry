@@ -392,8 +392,8 @@ export class WorkerAccess {
     return await this.#inTurn(async () => {
       const grant = this.#grantOf(ferret, worker);
       if (grant === undefined) return false;
-      // Another one than the one ended above is a yes that came in between: it goes too.
-      if (grant.until !== now?.until) this.#endThere(grant, 'owner');
+      // Once more, for what came in between: a yes, a command, or a link that was away when the word above was sent.
+      this.#endThere(grant, 'owner');
       await this.#takeOff(grant, 'owner', actor);
       return true;
     });

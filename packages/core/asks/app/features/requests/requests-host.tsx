@@ -330,7 +330,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     // The open window's card left the list (and not because a PAGE began to draw it): the daemon dropped it, so its answer is on
     // its way. Nothing else opens by itself from now on, and when another card would take its place and nobody chose that (no
     // tap, no Next), the window keeps this one, as last read, until its answer comes or the owner closes it. With no other card it is kept
-    // where an answer was pressed HERE: what came of it is said on the card.
+    // only while an answer pressed HERE is truly on its way (its button works or stands greyed): what came of it is said on the card.
     const kept = now.kept;
     if (
       now.currentKey !== undefined &&
@@ -342,7 +342,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       !list.some(card => card.key === now.currentKey) &&
       (kept.ask === undefined || !now.onScreen.has(kept.ask))
     ) {
-      if (key === undefined ? now.pressedKey === now.currentKey : key !== now.currentKey) {
+      const sending =
+        now.pressedKey === now.currentKey && now.pressedButton?.matches(':disabled, [aria-busy="true"]') === true;
+      if (key === undefined ? sending : key !== now.currentKey) {
         now.leftKey = now.currentKey;
         return;
       }
@@ -991,8 +993,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
                   live={cardLive}
                   stillMs={POPUP.liveAfterMs}
                   onPress={button => {
-                    // Only a real button can be an answer on its way: a Details summary, a link, a tick box or a menu is not.
-                    if (button.tagName !== 'BUTTON') return;
+                    // Only a real button can be an answer on its way: a Details summary, a link, a tick box, a choice or a menu is not.
+                    if (button.tagName !== 'BUTTON' || button.getAttribute('role') === 'radio') return;
                     if (button.hasAttribute('aria-expanded') || button.hasAttribute('aria-haspopup')) return;
                     live.current.pressedKey = card.key;
                     live.current.pressedAt = performance.now();
