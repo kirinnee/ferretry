@@ -75,20 +75,20 @@ export function useRouteScrollMemory(
         entry: () => keyRef.current,
         putting: () => putting.current,
       });
-    const queued = new Set<Element>();
+    const queued = new Map<Element, string>();
     let frame: number | null = null;
     const flush = (): void => {
       frame = null;
-      for (const element of queued) {
+      for (const [element, key] of queued) {
         const path = elementPath(region, element);
-        if (path !== null) memory.rememberPage(keyRef.current, path, element.scrollTop);
+        if (path !== null) memory.rememberPage(key, path, element.scrollTop);
       }
       queued.clear();
     };
     const onScroll = (event: Event): void => {
       const target = event.target;
       if (!(target instanceof Element) || target.closest(SCROLL_MEMORY_IGNORED) !== null) return;
-      queued.add(target);
+      queued.set(target, keyRef.current);
       frame ??= requestAnimationFrame(flush);
     };
     region.addEventListener('scroll', onScroll, { capture: true, passive: true });
@@ -97,6 +97,7 @@ export function useRouteScrollMemory(
       place.current = null;
       region.removeEventListener('scroll', onScroll, { capture: true });
       if (frame !== null) cancelAnimationFrame(frame);
+      flush();
     };
   }, [memory, regionRef]);
 
