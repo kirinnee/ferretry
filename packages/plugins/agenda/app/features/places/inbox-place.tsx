@@ -16,7 +16,7 @@ import { ferretOf } from '../../lib/ask-answer.ts';
 import { manyFlags } from '../../lib/group-asks.ts';
 import { inPlace, isMoveQuestion, movingWords } from '../../lib/moving-items.ts';
 import { refusedFirst } from '../../lib/refused-first.ts';
-import { ferretLabel } from '../../lib/ferret-names.ts';
+import { calledBy, ferretLabel } from '../../lib/ferret-names.ts';
 import { CLOSED_QUERY, countLabel, doneOf, type InboxFilter, inboxRows, olderNotices } from '../../lib/places.ts';
 import type { RequestsFeed } from './requests-feed.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
@@ -113,6 +113,11 @@ export function InboxPlace({
   // A move the owner picked stays in its place until the computer has answered. One that was made goes at once when the same ferret is asked about again.
   const { moving } = runtime.answers;
   const allMoving = useSyncExternalStore(moving.subscribe, moving.snapshot, moving.snapshot);
+  /** What the list of ferrets calls it; none while that is not read, for an id is no name to the owner. */
+  const nameOf = (row: AskRow): string | undefined => {
+    const ferret = ferretOf(row);
+    return ferret === undefined ? undefined : calledBy(open.names, ferret);
+  };
   const moves =
     filter === 'needs'
       ? allMoving.filter(
@@ -223,7 +228,7 @@ export function InboxPlace({
             <MovingRow
               key={row.id}
               row={row}
-              words={movingWords(move, ferretLabel(open.names, ferretOf(row)), !open.list.held && !open.list.failed)}
+              words={movingWords(move, nameOf(row), !open.list.held && !open.list.failed)}
             />
           );
         })}
