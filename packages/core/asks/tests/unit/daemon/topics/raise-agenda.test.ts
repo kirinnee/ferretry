@@ -105,7 +105,7 @@ test('a raise that lost a race to its own copy answers the agenda the copy made;
     tried += 1;
     await real(...args);
     // The copy committed first: this insert is refused as the full-board guard refuses a taken key.
-    throw new AskRefusedError('already has the most open asks it may (20)', 'full');
+    throw new AskRefusedError('already has the most open asks it may (200)', 'full');
   };
   try {
     const raced = await topics.raiseAgenda('board', agenda(made.id), key);

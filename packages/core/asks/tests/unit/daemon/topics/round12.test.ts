@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
+import { MAX_OPEN_PER_FERRET } from '../../../../daemon/lib/store/statements.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { write } from '../../../support/daemon/find-rig.ts';
@@ -253,13 +254,14 @@ test('two marks written in one millisecond differ', async () => {
 
 // ─── the cap of open asks per ferret never applies to a topic ────────────────────────────────────────────────────────────────
 
-test('a ferret with 20 open asks can still create a topic', async () => {
+test('a ferret that holds the most open asks can still create a topic', async () => {
   const raise = async (title: string, requestId: string) =>
     await rig.service().raise('asks', { kind: 'yesno', title, why: 'w', raisedBy: 'agent', from: 'f-cap' } as never, {
       requestId,
       by: 'f-cap',
     });
-  for (let n = 0; n < 20; n += 1) await raise(`Ask ${n}`, `r12-cap-${n}`);
+  for (let n = 0; n < MAX_OPEN_PER_FERRET; n += 1) await raise(`Ask ${n}`, `r12-cap-${n}`);
+  await expect(raise('One more', 'r12-cap-more')).rejects.toThrow('most open asks');
   const made = await topics.createTopic(
     'asks',
     { topic: { title: 'Cap topic', premise: 'p', context: '', tabs: [] }, urgency: 1 },
