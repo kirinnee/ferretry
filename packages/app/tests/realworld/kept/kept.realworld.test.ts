@@ -106,6 +106,12 @@ const sentenceOf = (step: number): string => `I look at bed ${String(step)} now,
 const CHART = '[class*="chart"] svg';
 /** How many new messages (or steps of work) lie in the chat at each of those openings; 0 opens it as it was left. */
 const NEWS = Number(process.env.FY_REALWORLD_KEPT_NEWS ?? 20);
+/** How often a person turns up right after the opening, while the older rows are still being put in above them; 0 leaves it out. */
+const EARLY = Number(process.env.FY_REALWORLD_KEPT_EARLY ?? 0);
+/** `off`: the browser does not hold the line a person reads, as Safari does not; then only the program holds it. */
+const ANCHOR = process.env.FY_REALWORLD_KEPT_ANCHOR ?? '';
+/** `<file>,<t or j>`: the openings begin when both versions stand ready on the same machine. */
+const GATE = process.env.FY_REALWORLD_KEPT_GATE ?? '';
 /** How often a chat with 20 new messages is opened again, for a comparison of two versions. */
 const TIMES = Number(process.env.FY_REALWORLD_KEPT_TIMES ?? 0);
 
@@ -368,6 +374,18 @@ for (const road of ROADS)
         await sleep(road === 'relay' ? 8000 : 4000);
         await measure('chat with news', width, { go: chat, region: words.region, want: fresh }, 300);
 
+        if (GATE !== '') {
+          // Two versions are compared side by side: the first one that is ready waits for the other.
+          const [gate = '', me = ''] = GATE.split(',');
+          await Bun.write(`${gate}.${me}-${width}`, 'ready');
+          const both = ['t', 'j'].map(each => `${gate}.${each}-${width}`);
+          for (let wait = 0; ; wait += 1) {
+            if ((await Promise.all(both.map(async each => await Bun.file(each).exists()))).every(Boolean)) break;
+            if (wait > 1500) throw new Error('the other version never came: nothing is compared');
+            await sleep(1000);
+          }
+          console.log(`KEPT-GATE both ready at ${new Date().toISOString()}`);
+        }
         const facts = TIMES === 0 ? undefined : await pageFacts(page);
         let last = fresh;
         for (let time = 1; time <= TIMES; time += 1) {
@@ -388,7 +406,94 @@ for (const road of ROADS)
           const way = row === undefined ? '-' : await facts?.way(row.pressedAt, row.wantedMs);
           console.log(`KEPT-WAY ${road}-${width} ${time} | first words ${row?.firstMs ?? '-'} | last words ${row?.wantedMs ?? '-'} | ${way} | messages ${rows} pieces ${pieces} | before it: ${held}`);
         }
-        if (TIMES === 0 && (`${road}-${width}-chat`.includes(ONLY) || ONLY.includes('chat'))) {
+        if (EARLY > 0) {
+          const wrong: string[] = [];
+          talkOf(world).transcript.append(messages(200));
+          await step(chat);
+          await sleep(8000);
+          if (ANCHOR === 'off') await page.addStyleTag({ content: '.fy-transcript { overflow-anchor: none !important; }' });
+          for (let round = 1; round <= EARLY; round += 1) {
+            await step(lead);
+            await sleep(1500);
+            await page.evaluate(() => {
+              const seen = { lines: [] as string[], blank: 0, frames: 0, drawn: [] as number[] };
+              (globalThis as unknown as { keptEarly: typeof seen }).keptEarly = seen;
+              const look = (): void => {
+                const box = document.querySelector<HTMLElement>('.fy-transcript');
+                if (box !== null) {
+                  const edge = box.getBoundingClientRect();
+                  seen.frames += 1;
+                  const drawn = document.querySelectorAll('.fy-transcript [data-transcript-kind]').length;
+                  if (seen.drawn.at(-1) !== drawn) seen.drawn.push(drawn);
+                  for (const space of document.querySelectorAll<HTMLElement>('.fy-transcript-space')) {
+                    const at = space.getBoundingClientRect();
+                    if (at.bottom > edge.top + 1 && at.top < edge.bottom) seen.blank += 1;
+                  }
+                  const row = document.querySelector('[data-kept-early]');
+                  const line = row === null ? undefined : Math.round(row.getBoundingClientRect().top);
+                  if (line !== undefined && seen.lines.at(-1) !== String(line)) seen.lines.push(String(line));
+                }
+                requestAnimationFrame(look);
+              };
+              look();
+            });
+            await step(chat);
+            await page.locator('.fy-transcript [data-transcript-kind]').last().waitFor();
+            await page.locator('.fy-transcript').hover();
+            for (let turn = 0; turn < 4; turn += 1) {
+              await page.mouse.wheel(0, -400);
+              await sleep(60);
+            }
+            await sleep(250);
+            const drawnThen = await page.evaluate(() => {
+              const box = document.querySelector('.fy-transcript')?.getBoundingClientRect();
+              [...document.querySelectorAll('[data-transcript-kind]')]
+                .find(each => each.getBoundingClientRect().top >= (box?.top ?? 0) + 20)
+                ?.setAttribute('data-kept-early', '');
+              return document.querySelectorAll('.fy-transcript [data-transcript-kind]').length;
+            });
+            await sleep(6000);
+            const seen = await page.evaluate(() => {
+              const { keptEarly } = globalThis as unknown as {
+                keptEarly: { lines: string[]; blank: number; frames: number; drawn: number[] };
+              };
+              const row = document.querySelector('[data-kept-early]');
+              const box = document.querySelector<HTMLElement>('.fy-transcript');
+              return {
+                ...keptEarly,
+                words: row?.textContent?.slice(0, 60) ?? '',
+                line: row?.getBoundingClientRect().top ?? Number.NaN,
+                below: (box?.scrollHeight ?? 0) - (box?.scrollTop ?? 0) - (box?.clientHeight ?? 0),
+              };
+            });
+            // Left at that line and opened again: the same words stand at the same height.
+            await step(lead);
+            await sleep(1000);
+            await step(chat);
+            await sleep(3000);
+            const again = await page.evaluate(
+              words =>
+                [...document.querySelectorAll('[data-transcript-kind]')]
+                  .find(each => (each.textContent ?? '').startsWith(words))
+                  ?.getBoundingClientRect().top ?? null,
+              seen.words,
+            );
+            console.log(
+              `KEPT-EARLY ${road}-${width} ${round} | drawn then ${drawnThen} | drawn ${seen.drawn.join(',')} | the line stood at ${seen.lines.join(',')} | blank frames ${seen.blank} of ${seen.frames} | below ${seen.below} | opened again ${again}`,
+            );
+            if (!(seen.below > 300)) wrong.push(`${round}: the wheel did not leave the end`);
+            if (drawnThen >= (seen.drawn.at(-1) ?? 0)) wrong.push(`${round}: nothing was put in behind: says nothing`);
+            const lines = seen.lines.map(Number);
+            if (Math.max(...lines) - Math.min(...lines) > 2) wrong.push(`${round}: the line went`);
+            if (seen.blank > 0) wrong.push(`${round}: a blank stretch was on screen`);
+            if (again === null || Math.abs(again - seen.line) > 2) wrong.push(`${round}: opened again at another line`);
+            const jump = page.locator('.fy-jump-latest');
+            if ((await jump.count()) > 0) await jump.click();
+            await sleep(1000);
+          }
+          expect(wrong).toEqual([]);
+        }
+        if (TIMES === 0 && EARLY === 0 && (`${road}-${width}-chat`.includes(ONLY) || ONLY.includes('chat'))) {
           // Somebody who reads further up stays at their line while twenty more come in below.
           const moved: string[] = [];
           // The last round turns the wheel once and hardly at all: a shorter way than the line that goes.
