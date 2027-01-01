@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil, WithSlotPanels } from '@ferretry/app/testing';
 import { MESSAGE_BOX_SLOT, type MessageBoxSlotProps } from '@ferretry/core-ferrets/contract';
-import type { ReactElement, ReactNode } from 'react';
+import { type ReactElement, type ReactNode, useEffect, useRef } from 'react';
 import {
   RuntimeCatalogSchema,
   RuntimeLabelSchema,
@@ -540,12 +540,16 @@ describe('the First ferret step', () => {
 describe('the First ferret step and the message box slot', () => {
   const holder: { props?: MessageBoxSlotProps } = {};
   const box = (): MessageBoxSlotProps => must(holder.props, 'the box was drawn');
+  /** Like the chat's box: it tells its files once it stands. */
   const stub = (props: Record<string, unknown>): ReactNode => {
-    holder.props = props as unknown as MessageBoxSlotProps;
+    const given = props as unknown as MessageBoxSlotProps;
+    holder.props = given;
+    const told = useRef(given.onFiles);
+    useEffect(() => told.current?.([]), []);
     return <section data-stub-box="" />;
   };
-  const withBox = (node: ReactElement): ReactElement => (
-    <WithSlotPanels slots={{ [MESSAGE_BOX_SLOT]: [{ plugin: 'conversation', id: 'message-box', view: stub }] }}>
+  const withBox = (node: ReactElement, view: (props: Record<string, unknown>) => ReactNode = stub): ReactElement => (
+    <WithSlotPanels slots={{ [MESSAGE_BOX_SLOT]: [{ plugin: 'conversation', id: 'message-box', view }] }}>
       {node}
     </WithSlotPanels>
   );
@@ -572,6 +576,21 @@ describe('the First ferret step and the message box slot', () => {
     const body = calls.find(call => call.route === START)?.body as { initialAttachments?: unknown };
     expect(body.initialAttachments).toEqual([{ filename: 'a.txt', mime: 'text/plain', base64: 'YWJj' }]);
     expect(recorder.calls).toContain('next');
+  });
+
+  it('a press while the box is still on its way is kept, and goes through the box once it stands', async () => {
+    // Its code is not here yet: the slot is there and the box draws nothing.
+    const { recorder } = await open({}, [], node =>
+      withBox(node, props => {
+        holder.props = props as unknown as MessageBoxSlotProps;
+        return null;
+      }),
+    );
+    await start(recorder);
+    // What a box that comes now sees first is no press; the press follows when it says that it stands.
+    expect(box().sendFromHost).toBe(0);
+    await interact(() => box().onFiles?.([]));
+    expect(box().sendFromHost).toBe(1);
   });
 
   it('a refused start rejects (the box keeps words and files), the page says it beside the footer Start, and the repeat is the same request', async () => {

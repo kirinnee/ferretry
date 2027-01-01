@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { forgetPageLines, installManualClock, interact, pageSays } from '@ferretry/app/testing';
 import { FerretLessonsPanel, type FerretLessonsPanelProps } from '../../../app/src/ferret-lessons-panel.tsx';
+import { lessonsSurfaces } from '../../../app/src/surfaces.tsx';
 import { byText, click, textOf, waitFor, waitForText } from '../../support/app/dom-helpers.ts';
 import { type Mounted, mount, must } from '../../support/app/dom.ts';
-import { AT, directory, type FakeLessonsDaemon, fakeLessonsDaemon } from '../../support/app/lessons.ts';
+import { AT, type FakeLessonsDaemon, fakeLessonsDaemon } from '../../support/app/lessons.ts';
 
 let mounted: Mounted | undefined;
 afterEach(async () => {
@@ -16,7 +17,6 @@ const panel = (daemon: FakeLessonsDaemon, props: Partial<FerretLessonsPanelProps
   <FerretLessonsPanel
     connection={daemon.connection}
     ferretId="ferret-hadi"
-    ferrets={directory}
     // A running scan is re-read every 2s in production; at that pace the next read raced every wait below.
     scanPollMs={5}
     {...props}
@@ -45,6 +45,21 @@ describe('Lessons in a ferret’s toolbar', () => {
     const wrapper = must(mounted.container.querySelector('[data-ferret-lessons]'), 'the lessons rows');
     expect(wrapper.className).toContain('flex-col');
     expect(wrapper.className).not.toContain('flex-row');
+  });
+
+  it('reads the directory of ferrets only for the scan dialog: it is the longest answer of the options and nothing else shows it', async () => {
+    const daemon = fakeLessonsDaemon();
+    const asked = () => daemon.calls.filter(call => call.route === 'GET /v1/lessons/directory').length;
+    const { FerretLessons } = lessonsSurfaces(daemon.connection);
+    mounted = await mount(<FerretLessons subject="ferret-hadi" />);
+    const root = mounted.container;
+    await waitFor(() => !passiveSwitch(root).disabled, 'the switch to enable');
+    expect(asked()).toBe(0);
+    expect(daemon.calls.filter(call => call.route === 'GET /v1/lessons/ferrets').map(call => call.query)).toEqual([
+      { ferret: 'ferret-hadi' },
+    ]);
+    await openScan(root);
+    await waitFor(() => asked() === 1, 'the directory for the dialog');
   });
 
   it('switches passive lessons, saying what the daemon did, and reports a refusal beside it', async () => {
@@ -142,7 +157,7 @@ describe('Lessons in a ferret’s toolbar', () => {
   it('a View in Lessons with no screen to go to just closes', async () => {
     const daemon = fakeLessonsDaemon();
     daemon.state.scan = { runId: 'r', state: 'running', total: 2, done: 0, startedAt: AT, added: 0, merged: 0 };
-    mounted = await mount(panel(daemon, { ferrets: null }));
+    mounted = await mount(panel(daemon));
     const root = mounted.container;
     await click(byText(root, 'button', 'Scan this ferret for lessons'));
     await waitForText(root, 'Reading ferret 1 of 2…');
