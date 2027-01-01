@@ -111,6 +111,25 @@ describe('one hang over a longer time', () => {
   });
 
   it.each([
+    ['prints', (at: number) => `line ${String(at)}`],
+    ['is silent', () => ''],
+  ] as const)('should not be told as a long thought once it goes on with a command that %s', async (_how, prints) => {
+    const w = world({ chats: true, config: quiet, machine: LOAD });
+    await freezes(w);
+    await watch(w, 40);
+    const before = (await w.typedTo('boss')).length;
+    w.modelWrote('f1', new Date(w.clock.nowMs()).toISOString());
+    for (let look = 1; look <= 20; look += 1) {
+      const pane = `${prints(look)}\n✢ Running… (${String(40 + look)}s · ↓ 1.2k tokens · esc to interrupt)`;
+      w.panes.samples.f1 = { pane, paneHash: pane, subprocessAlive: true, subprocessKey: 'pid:2' };
+      await w.pass(30);
+      if (look % 2 === 0) await w.sweep();
+    }
+    should((await w.typedTo('boss')).slice(before)).eql([]);
+    should(await w.items()).eql([]);
+  });
+
+  it.each([
     ['the screen stands still', () => 'waiting'],
     [
       'the clock of the harness runs',
