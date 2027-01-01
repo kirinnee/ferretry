@@ -495,12 +495,14 @@ describe('rendezvous: sessions', () => {
     should(ADMITTED_SESSIONS_PER_RENDEZVOUS).equal(40);
     should(MAX_SESSIONS_PER_RENDEZVOUS).equal(8);
     let state = withDaemon().daemon === null ? initialRendezvousState(daemonId) : withDaemon();
+    // Spread out, because one minute lets in only CONNECTION_RATE_LIMIT of them.
+    const arrival = (index: number) => 2_000 + index * 2_100;
     for (let index = 0; index < 40; index += 1) {
       const step = reduceRendezvous(state, {
         kind: 'client-arrived',
         socketId: `client-${index}`,
         sessionId: sessionId(index + 1),
-        at: 2_000 + index,
+        at: arrival(index),
       });
       should(closures(step.effects)).deepEqual([]);
       const ready = messagesTo(step.effects, `client-${index}`)[0];
@@ -512,7 +514,7 @@ describe('rendezvous: sessions', () => {
       kind: 'client-arrived',
       socketId: 'one-too-many',
       sessionId: sessionId(200),
-      at: 2_100,
+      at: arrival(40),
     });
     should(closures(overflowing.effects)[0]?.reason).match(/session limit/u);
   });
