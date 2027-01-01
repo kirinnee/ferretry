@@ -45,6 +45,29 @@ describe('the Rules tab', () => {
             small: [...document.querySelectorAll<HTMLElement>('[data-rule-acts] button')].filter(
               button => button.getBoundingClientRect().height < 44,
             ).length,
+            approved: cards.some(card =>
+              card.querySelector('[data-rule-about]')?.textContent?.includes('Approved by you'),
+            ),
+            overlaps: cards.flatMap(card =>
+              [...card.querySelectorAll('[data-rule-about] > *')].flatMap(label =>
+                [...card.querySelectorAll('[data-rule-acts] button')]
+                  .filter(button => {
+                    const a = label.getBoundingClientRect();
+                    const b = button.getBoundingClientRect();
+                    return (
+                      a.width > 0 &&
+                      a.height > 0 &&
+                      b.width > 0 &&
+                      b.height > 0 &&
+                      a.left < b.right &&
+                      b.left < a.right &&
+                      a.top < b.bottom &&
+                      b.top < a.bottom
+                    );
+                  })
+                  .map(button => `${card.getAttribute('data-rule')}: ${label.textContent} / ${button.textContent}`),
+              ),
+            ),
           };
         });
         expect(read, `${where}: the tab`).toEqual({
@@ -54,6 +77,8 @@ describe('the Rules tab', () => {
           rolls: true,
           sheet: false,
           small: 0,
+          approved: true,
+          overlaps: [],
         });
         await run.shot(page, `rules-tab-${where}`);
         const lines = await page.evaluate(() =>

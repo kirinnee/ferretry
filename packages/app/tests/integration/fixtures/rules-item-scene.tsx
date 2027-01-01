@@ -32,7 +32,7 @@ const item = {
   raiser: 'zoe',
   at,
   version: 1,
-  why: 'Review the rules below. Each decision is shared with the Rules tab.',
+  why: 'Review these rules.',
 };
 const action = { type: 'got-it' };
 const agenda = {

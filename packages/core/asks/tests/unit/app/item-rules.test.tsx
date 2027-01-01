@@ -88,8 +88,12 @@ describe('rules on the chosen item', () => {
     should(fold?.querySelector('summary')?.textContent).containEql('5 already in force');
     should(root.querySelectorAll('[data-rules-waiting] [data-rule]')).have.length(3);
     // The page of an item has a Got it of its own, and the tab has none: only there the boxes say what it does not do.
-    const sentence = 'Only Approve is a yes: after Got it they still wait.';
+    const sentence = 'The “Got it” button does not approve rules.';
     should(root.querySelector('[data-rules-waiting]')?.textContent).containEql(sentence);
+    const explanation = [...root.querySelectorAll('[data-rules-waiting] p')].find(
+      line => line.textContent === sentence,
+    );
+    should(explanation?.classList.contains('text-fg')).equal(true);
     const tab = await mount(<RulesPanel client={w.client} ferret="lead" />);
     mounted.push(tab);
     await settle();

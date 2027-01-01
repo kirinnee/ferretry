@@ -1048,7 +1048,7 @@ const ruleRow = (index: number) => ({
         : `Made-up rule number ${String(index + 1)}: keep the notes of this part short.`,
   at: ago(300 - index),
   writtenBy: index === 0 ? 'owner' : 'ferret',
-  source: index < 12 ? 'owner-message' : 'ferret-note',
+  source: index < 11 ? 'owner-message' : 'ferret-note',
   ...(index < 12 ? { approvedAt: ago(300 - index) } : index === 12 ? { replaces: 'R3' } : {}),
 });
 const ruleRows = (count: number) => Array.from({ length: count }, (_, index) => ruleRow(index));

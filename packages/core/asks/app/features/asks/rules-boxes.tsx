@@ -196,10 +196,10 @@ export function RulesBoxes({ client, ferret, item }: RulesBoxesProps) {
           )}
           {old === undefined || editing ? null : (
             <p className="m-0 min-w-0 break-words text-cell leading-base text-muted" data-rule-instead="">
-              Instead of {old.id}: {shownWords(old.words)}
+              If you approve, this replaces {old.id}: {shownWords(old.words)}
             </p>
           )}
-          <div className={`flex min-w-0 justify-between gap-2 ${waits ? 'flex-col' : 'items-center'}`}>
+          <div className={`flex min-w-0 justify-between gap-2 ${waits ? 'flex-col' : 'flex-wrap items-center'}`}>
             <p className="m-0 flex min-w-0 flex-wrap gap-x-4 text-cell leading-base text-muted" data-rule-about="">
               <span className="whitespace-nowrap">
                 {rule.id} · {waits ? 'Waits for your yes' : whoWrote(rule)}
@@ -367,8 +367,10 @@ export function RulesBoxes({ client, ferret, item }: RulesBoxesProps) {
             <h3 className="m-0 text-title font-semibold leading-tight text-fg">New, waits for your yes</h3>
             <p className="m-0 text-cell leading-base text-muted">
               The ferret wrote these down itself. You have not confirmed them.
-              {item === undefined ? null : ' Only Approve is a yes: after Got it they still wait.'}
             </p>
+            {item === undefined ? null : (
+              <p className="m-0 text-cell leading-base text-fg">The “Got it” button does not approve rules.</p>
+            )}
           </div>
           {waiting.length === 1 ? null : (
             <Button

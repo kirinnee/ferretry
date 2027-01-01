@@ -265,7 +265,7 @@ describe('Rules you gave', () => {
       })).client,
     );
     const instead = (id: string) => root.querySelector(`[data-rule="${id}"] [data-rule-instead]`)?.textContent;
-    expect(instead('R3')).toBe('Instead of R1: Stop asking me before small fixes.');
+    expect(instead('R3')).toBe('If you approve, this replaces R1: Stop asking me before small fixes.');
     expect(instead('R4'), 'the old rule is gone already').toBeUndefined();
   });
 

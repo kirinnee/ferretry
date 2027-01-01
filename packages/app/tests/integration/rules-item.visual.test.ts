@@ -17,6 +17,31 @@ describe('rules on one item', () => {
           await run.goto('/d/ws/agenda/zoe/A1');
           await page.waitForSelector('[data-slot="agenda.item-notes"] [data-ferret-rules]');
           const rules = page.locator('[data-slot="agenda.item-notes"] [data-ferret-rules]');
+          const overlaps = () =>
+            rules.evaluate(root =>
+              [...root.querySelectorAll('[data-rule]')].flatMap(box => {
+                const about = [...box.querySelectorAll('[data-rule-about] > *')];
+                const acts = [...box.querySelectorAll('[data-rule-acts] button')];
+                return about.flatMap(label =>
+                  acts
+                    .filter(button => {
+                      const a = label.getBoundingClientRect();
+                      const b = button.getBoundingClientRect();
+                      return (
+                        a.width > 0 &&
+                        a.height > 0 &&
+                        b.width > 0 &&
+                        b.height > 0 &&
+                        a.left < b.right &&
+                        b.left < a.right &&
+                        a.top < b.bottom &&
+                        b.top < a.bottom
+                      );
+                    })
+                    .map(button => `${box.getAttribute('data-rule')}: ${label.textContent} / ${button.textContent}`),
+                );
+              }),
+            );
           await settled(page, { within: 15_000 });
           should(await rules.locator('[data-rules-waiting] [data-rule]').count()).equal(3);
           should(await rules.locator('details[open]').count()).equal(0);
@@ -35,6 +60,8 @@ describe('rules on one item', () => {
           await run.shot(page, `rules-item-${String(width)}-waiting`);
           await rules.locator('summary').click();
           should(await rules.locator('[data-rules-in-force] h3').count()).equal(0);
+          should(await overlaps()).deepEqual([]);
+          await settled(page, { within: 15_000 });
           await run.shot(page, `rules-item-${String(width)}-old-open`);
           const row = rules.locator('[data-rule="R7"]');
           await row.getByRole('button', { name: 'Approve', exact: true }).click();
@@ -43,7 +70,9 @@ describe('rules on one item', () => {
           should(await old.getByRole('button', { name: 'Approve', exact: true }).count()).equal(0);
           should(await old.getByRole('button', { name: 'Change', exact: true }).count()).equal(1);
           should(await old.getByRole('button', { name: 'Remove', exact: true }).count()).equal(1);
+          should(await overlaps()).deepEqual([]);
           await old.scrollIntoViewIfNeeded();
+          await settled(page, { within: 15_000 });
           await run.shot(page, `rules-item-${String(width)}-approved`);
           // As long as a rule may be: the box grows with the words, to a limit, and Save stays whole on the screen.
           await old.getByRole('button', { name: 'Change', exact: true }).click();
@@ -53,6 +82,14 @@ describe('rules on one item', () => {
           const long = await field.evaluate(box => box.clientHeight);
           should(long).be.above(short + 100);
           should(long).be.belowOrEqual(Math.ceil(844 * 0.4));
+          await settled(page, { within: 15_000 });
+          should(await old.getByRole('button', { name: 'Save', exact: true }).isEnabled()).equal(true);
+          const saveStyle = await old.getByRole('button', { name: 'Save', exact: true }).evaluate(button => ({
+            opacity: getComputedStyle(button).opacity,
+            disabled: button.hasAttribute('disabled'),
+            animations: button.getAnimations().filter(animation => animation.playState === 'running').length,
+          }));
+          should(saveStyle).deepEqual({ opacity: '1', disabled: false, animations: 0 });
           const whole = await old.locator('form button').evaluateAll(buttons =>
             buttons.map(button => {
               const box = button.getBoundingClientRect();
