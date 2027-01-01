@@ -1,4 +1,4 @@
-import { NOTICE_BUZZ_URGENCY } from '@ferretry/core-asks/contract/v2';
+import { ASK_STATES, NOTICE_BUZZ_URGENCY } from '@ferretry/core-asks/contract/v2';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
@@ -122,12 +122,23 @@ export function world(
   const conversation = fakeConversation();
   likeMailbox(conversation, ferrets);
   /** Whether the owner holds the lead's screen, or has words of theirs in its box. */
-  const atLead = { held: false, words: false, busy: false };
+  const atLead: { held: boolean; words: boolean; busy: boolean | 'unproven' } = {
+    held: false,
+    words: false,
+    busy: false,
+  };
   if (options.chats !== undefined) {
     const send = conversation.send.bind(conversation);
     conversation.send = async (ferret, caller, request) =>
-      ferret === ferretId('boss') && atLead.busy
-        ? { ok: true, value: { ferret, disposition: 'queued', fate: 'accepted', waitReason: 'busy' } }
+      ferret === ferretId('boss') && atLead.busy !== false
+        ? {
+            ok: true,
+            // Typed into the running turn, and no proof of it yet: Mailbox answers from its ledger, which names no reason to wait.
+            value:
+              atLead.busy === 'unproven'
+                ? { ferret, disposition: 'queued', fate: 'unaccounted' }
+                : { ferret, disposition: 'queued', fate: 'accepted', waitReason: 'busy' },
+          }
         : ferret === ferretId('boss') && (atLead.words || options.chats === 'deaf')
           ? {
               ok: false,
@@ -339,6 +350,8 @@ export function world(
       ).filter(key => key.includes('warden-lead-report.unanswered')),
     /** Everything open on the owner's agenda, by title. */
     items: async () => (await findAll(asks, { state: ['open'] })).map(ask => ask.title),
+    /** Everything that ever was on it, closed or not. */
+    everItems: async () => (await findAll(asks, { state: [...ASK_STATES] })).map(ask => ask.title),
     /** How many of them buzzed the phone. */
     buzzes: async () =>
       (await findAll(asks, { state: ['open'] })).filter(ask => ask.urgency >= NOTICE_BUZZ_URGENCY).length,

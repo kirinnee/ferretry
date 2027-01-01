@@ -10,6 +10,8 @@
  * episode and structured refusal, the move attempt). Attempts and masked reports are persisted before delivery.
  * Resolved receipts expire after a day; unresolved reports survive until reconciled, independently of action dedupe. A lead that was told and
  * has FINISHED since no longer reads it, so the cause is told again — to the next lead, else the owner — once more.
+ * A HANG IS ONE CAUSE whatever its key: the sweep and the stuck ladder both find it, and the ladder goes on after it was told. While the
+ * ferret's mark stands (`hangs-told.ts`) the next step sends nothing; it only becomes the words of whoever has not got them yet.
  * A notice a lead did not read in 30 minutes, and one it could not be given, goes to the NEXT LEAD ABOVE it, and so on up; the owner's
  * quiet notice comes only when no lead is left, and is remembered as tried: a refusal that repeats is not retried every sweep.
  *
@@ -247,6 +249,12 @@ export interface LeadOwnerNotice {
 }
 
 export interface WardenLeadTellerPorts {
+  /** The ferrets whose hang was told already, and where the words of its latest step go. Absent: each cause by its own key alone. */
+  readonly hangs?: {
+    told(ferret: string): Promise<boolean>;
+    mark(ferret: string): Promise<void>;
+    latest(notice: LeadOwnerNotice, message: string): Promise<void>;
+  };
   /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
   offlineNow?(): Promise<boolean>;
   /** The fleet as it is now, to find the lead. */
@@ -570,6 +578,18 @@ export class WardenLeadTeller {
     } catch {
       return this.unsent(request, 'redaction');
     }
+    // A loop is no hang: the ferret works, and its two reports stay as they are.
+    const hang = request.cause.kind === 'unanswered' && request.cause.loop !== true;
+    if (hang && (await this.ports.hangs?.told(request.sessionId).catch(() => false)) === true) {
+      // "The Warden did nothing to it" is never newer than what was told.
+      if (request.cause.kind === 'unanswered' && request.cause.untouched !== true)
+        try {
+          await this.latestStep(memory, payload);
+        } catch {
+          return this.unsent(request, 'remember');
+        }
+      return 'already';
+    }
     // The action path records only. Recipient I/O runs exclusively in the separate bounded drain.
     if (request.supersedesOwnerItem !== undefined) {
       for (const [oldKey, old] of Object.entries(memory)) {
@@ -584,10 +604,30 @@ export class WardenLeadTeller {
         ...memory,
         [key]: { at: isoFromMs(nowMs), to: 'unsent', pending: true, payload },
       });
+      // After the report stands: a mark without one would keep the hang from everybody.
+      if (hang) await this.ports.hangs?.mark(request.sessionId).catch(() => undefined);
       return 'pending';
     } catch {
       return this.unsent(request, 'remember');
     }
+  }
+
+  /** The words of a hang's latest step, in place of those nobody has yet: the report that still waits here, and what the leads' posts hold. */
+  private async latestStep(memory: LeadToldMemory, payload: LeadPayload): Promise<void> {
+    const waiting = Object.entries(memory).filter(
+      ([, record]) =>
+        record.pending === true &&
+        record.payload?.sessionId === payload.sessionId &&
+        record.payload.anomalyKind === payload.anomalyKind &&
+        record.payload.buzzes === true,
+    );
+    if (waiting.length > 0)
+      await this.ports.memory.write({
+        ...memory,
+        ...Object.fromEntries(waiting.map(([key, record]) => [key, { ...record, payload }])),
+      });
+    const { sessionId, sourceRef, subject, why, message } = payload;
+    await this.ports.hangs?.latest({ sessionId, sourceRef, subject, why }, message);
   }
 
   /**

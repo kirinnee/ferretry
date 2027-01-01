@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { TOLD, world } from '../support/ladder-world.ts';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { CALM, LOAD, TOLD, world } from '../support/ladder-world.ts';
 
 /**
  * A ferret that hangs is ONE case, through the real subsystem: one letter to its lead, the next one above when nothing was done about it,
@@ -107,6 +108,71 @@ describe('one ferret that hangs is one case', () => {
     should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
     should(await w.items()).eql([]);
   });
+
+  it('should be nothing for anybody else while the lead’s turn runs and the letter in it has no proof yet', async () => {
+    const w = world({ chats: true, config: quiet });
+    const turn = (turnState: 'working' | 'your-turn'): void =>
+      w.ferrets.setPrompt(ferretId('boss'), { turnState, turnStateAt: new Date(w.clock.nowMs()).toISOString() });
+    turn('working');
+    w.atLead.busy = 'unproven';
+    await watch(w, 65);
+    should(await w.items()).eql([]);
+    turn('your-turn');
+    w.atLead.busy = false;
+    await watch(w, 5);
+    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
+    should(await w.items()).eql([]);
+
+    // The turn ends and there is still no proof: the lead is passed over ten minutes later.
+    const lost = world({ chats: true, config: quiet });
+    lost.ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
+    lost.atLead.busy = 'unproven';
+    await watch(lost, 40);
+    should(await lost.items()).eql([]);
+    const turnStateAt = new Date(lost.clock.nowMs()).toISOString();
+    lost.ferrets.setPrompt(ferretId('boss'), { turnState: 'your-turn', turnStateAt });
+    await watch(lost, 15);
+    should(await lost.items()).have.length(1);
+  });
+
+  describe.each([false, true])(
+    'when the machine is full as it is found and the Escape comes later (restart: %p)',
+    restart => {
+      const heldThenPressed = async (w: ReturnType<typeof world>): Promise<void> => {
+        await freezes(w);
+        await watch(w, 30);
+        should(w.pressed).eql([]);
+        if (restart) w.restart();
+        w.machine.hold = CALM;
+        await watch(w, 30);
+        should(w.pressed).eql(['f1']);
+      };
+
+      it('should be ONE letter to the lead and ONE item at the end, and a new letter for a new hang', async () => {
+        const w = world({ chats: true, config: quiet, machine: LOAD, refuseWords: true });
+        await heldThenPressed(w);
+        const first = await w.typedTo('boss');
+        should(first).have.length(1);
+        should(first[0]).containEql('The Warden did nothing to it');
+        should(await w.everItems()).have.length(1);
+
+        w.modelWrote('f1', new Date(w.clock.nowMs()).toISOString());
+        w.panes.samples.f1 = { paneHash: 'works', subprocessAlive: true, subprocessKey: 'pid:2' };
+        await watch(w, 10);
+        should(await w.items()).eql([]);
+        await freezes(w);
+        await watch(w, 50);
+        should(await w.typedTo('boss')).have.length(2);
+      });
+
+      it('should be ONE item where nobody leads', async () => {
+        const w = world({ lead: false, config: quiet, machine: LOAD, refuseWords: true });
+        await heldThenPressed(w);
+        should(await w.items()).have.length(1);
+        should(await w.buzzes()).equal(1);
+      });
+    },
+  );
 
   it('should follow no further a ferret its lead sent something to', async () => {
     const w = world({ chats: true, config: quiet });

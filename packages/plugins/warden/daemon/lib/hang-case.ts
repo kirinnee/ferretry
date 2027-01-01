@@ -30,6 +30,18 @@ export function ladderHasCase(state: Pick<WardenRuntimeState, 'recoveryEpisodes'
   return acted !== undefined && nowMs - acted < LADDER_BUSY_MS;
 }
 
+/**
+ * Whether the case of a ferret that hangs still stands, whoever told of it: the ladder keeps a row of it (also while the Warden itself
+ * stopped it), or it runs and the last sweep saw no sign of life.
+ */
+export const hangStands = (
+  state: Pick<WardenRuntimeState, 'recoveryEpisodes' | 'lastAnomalies'>,
+  ferret: string,
+  runs: boolean,
+): boolean =>
+  state.recoveryEpisodes?.[ferret] !== undefined ||
+  (runs && (state.lastAnomalies ?? []).some(flag => flag.sessionId === ferret && saysItHangs(flag)));
+
 const REPORT = 'warden-lead-report.unanswered.';
 const OF_A_STOP = `${REPORT}stopped.`;
 /** The key of the owner's notice of one such ferret. It says whether the Warden's own stop (or restart) of it is the news. */

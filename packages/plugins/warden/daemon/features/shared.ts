@@ -30,7 +30,8 @@ import type { builtInDialogRules } from '../dialog-rules-source.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
 import type { LoadWait } from '../lib/load-wait.ts';
 import { ownerHoldReason, type WardenOwnerHoldKind } from '../lib/owner-hold.ts';
-import { refTellsOfStop, stillHangs } from '../lib/hang-case.ts';
+import { hangStands, refTellsOfStop, stillHangs } from '../lib/hang-case.ts';
+import type { HangsTold } from '../lib/hangs-told.ts';
 import { parseWardenRuntimeState } from '../lib/state.ts';
 import type { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import type { AutoMoveFailures } from '../lib/auto-move-failures.ts';
@@ -130,6 +131,8 @@ export interface WardenBindings {
   leadTeller: WardenLeadTeller;
   /** The words for leads the owner chats with, kept until each lead has them (`022-chat-leads.feature.ts`). */
   chatLeads: ChatLeads;
+  /** The ferrets whose hang was told already (`020-lead-teller.feature.ts`): the Warden's next step is no second letter. */
+  hangsTold: HangsTold;
   revive: WardenReviveService;
   spawner: WardenSpawner;
   agents: WardenAgentInventory;
@@ -174,22 +177,31 @@ export interface WardenBindings {
   driven: DrivenAssist;
 }
 
-/**
- * Whether what a notice (`sourceRef`) told of a ferret that hangs still holds, from the Warden's memory and the ferret itself. Throws when
- * either cannot be read: a ferret that is not found is gone only once every record was read (just after a start they are not).
- */
+type StateReader = { read(): Promise<unknown> };
+type Roster = Pick<WardenHost['ferrets'], 'get' | 'rosterComplete'>;
+
+/** Whether a ferret runs. Throws while it cannot be known: one not found is gone only once every record was read (just after a start they are not). */
+const runsNow = async (ferrets: Roster, ferret: string): Promise<boolean> => {
+  const found = await ferrets.get(ferret as FerretId);
+  if (found === undefined && (await ferrets.rosterComplete?.()) !== true)
+    throw new Error('not every ferret was read yet');
+  return found !== undefined && found.state !== 'stopped';
+};
+
+/** Whether what a notice (`sourceRef`) told of a ferret that hangs still holds, from the Warden's memory and the ferret itself. Throws when either cannot be read. */
 export const hangsNow =
-  (state: { read(): Promise<unknown> }, ferrets: Pick<WardenHost['ferrets'], 'get' | 'rosterComplete'>) =>
+  (state: StateReader, ferrets: Roster) =>
   async (ferret: string, sourceRef: string): Promise<boolean> => {
-    const found = await ferrets.get(ferret as FerretId);
-    if (found === undefined && (await ferrets.rosterComplete?.()) !== true)
-      throw new Error('not every ferret was read yet');
-    return stillHangs(
-      parseWardenRuntimeState(await state.read()),
-      ferret,
-      found !== undefined && found.state !== 'stopped',
-      refTellsOfStop(sourceRef),
-    );
+    const runs = await runsNow(ferrets, ferret);
+    return stillHangs(parseWardenRuntimeState(await state.read()), ferret, runs, refTellsOfStop(sourceRef));
+  };
+
+/** Whether the case of a ferret that hangs still stands, whoever told of it. Throws as {@link hangsNow} does. */
+export const hangStandsNow =
+  (state: StateReader, ferrets: Roster) =>
+  async (ferret: string): Promise<boolean> => {
+    const runs = await runsNow(ferrets, ferret);
+    return hangStands(parseWardenRuntimeState(await state.read()), ferret, runs);
   };
 
 /** Whether a lead sent its ferret something since an instant, from the ferret's own sends. */

@@ -3,7 +3,7 @@ import { milliseconds } from '@ferretry/std';
 import { ferretInTitle, NOTICE_LINE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { StateMachineMembers, StateWardenStateStore } from '../adapters/index.ts';
-import { ChatLeads, chatLeadMessage } from '../lib/chat-leads.ts';
+import { ChatLeads, chatLeadMessage, wordFate } from '../lib/chat-leads.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { clipAtWord } from '../lib/protocol.ts';
 import { hangsNow, leadSent } from './shared.ts';
@@ -11,13 +11,6 @@ import type { WardenFeature } from './types.ts';
 
 /** How often the words that wait are looked at. A look with nothing waiting is one read of the state. */
 const LOOK_MS = 10_000;
-
-/** Why a message waits in Mailbox's own queue because of the owner: a question or a dialog open to them, their words, their typing. */
-const HIS_WAITS: ReadonlySet<string> = new Set(['question', 'dialog', 'draft', 'typing']);
-
-/** The lead is in the middle of a turn, so it gets the message when that ends: it waits in Mailbox, or in the harness's own queue (no reason). */
-const WORK_WAITS: ReadonlySet<string> = new Set(['busy', 'compacting', '']);
-const ON_ITS_WAY: ReadonlySet<string> = new Set(['accepted', 'queued']);
 
 /** What the Warden tells a lead the owner chats with: one ordinary message for all that came within a minute (`lib/chat-leads.ts`). */
 export default {
@@ -48,12 +41,7 @@ export default {
           { kind: 'warden' },
           { message, sendId, label: 'action' },
         );
-        if (sent.ok && sent.value.fate === 'delivered') return 'took';
-        if (sent.ok) {
-          const why = sent.value.waitReason ?? '';
-          if (HIS_WAITS.has(why)) return 'his-kept';
-          return WORK_WAITS.has(why) && ON_ITS_WAY.has(sent.value.fate ?? '') ? 'busy' : 'no';
-        }
+        if (sent.ok) return wordFate(sent.value.fate, sent.value.waitReason);
         if (sent.error.code === 'composer_occupied') return 'his';
         const asks = await ferrets.prompt?.(lead as FerretId).catch(() => undefined);
         return asks?.turnState === 'needs-input' ? 'his' : 'no';
@@ -86,6 +74,7 @@ export default {
         const chatLeadsTick = (): void => {
           if (stopped()) return;
           void chatLeads.look().catch(error => kernel.log.warn('warden.chat_leads_unread', { error: String(error) }));
+          void late.hangsTold.look().catch(error => kernel.log.warn('warden.hangs_unread', { error: String(error) }));
         };
         return { stopTick: kernel.clock.every(milliseconds(LOOK_MS), chatLeadsTick) };
       },

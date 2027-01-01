@@ -9,6 +9,7 @@ import {
   type ChatLeadPorts,
   type WardenSessionView,
   chatLeadMessage,
+  wordFate,
 } from '../../daemon/lib/index.ts';
 import { session } from './sweep-harness.ts';
 
@@ -433,6 +434,47 @@ describe('to the parent, then to the parent', () => {
     await minutes(w, 60);
     should(new Set(w.sent.map(each => each.id)).size).equal(1);
     should([w.logged, w.owner]).eql([['warden.chat_lead_told'], []]);
+  });
+
+  it('should hold a message without proof as the lead’s own while its turn runs, whatever its fate; only one taken back is lost', () => {
+    const fates = ['accepted', 'queued', 'delivered', 'unaccounted', 'timed_out', 'cancelled'] as const;
+    should(fates.map(fate => wordFate(fate, undefined))).eql(['busy', 'busy', 'took', 'kept', 'kept', 'no']);
+    should(['busy', 'compacting', 'launching', 'unreadable', 'stopped'].map(why => wordFate('accepted', why))).eql([
+      'busy',
+      'busy',
+      'kept',
+      'kept',
+      'kept',
+    ]);
+    for (const why of ['question', 'dialog', 'draft', 'typing']) should(wordFate('accepted', why)).equal('his-kept');
+  });
+
+  it('should pass nobody over in the middle of a turn for a message without proof, and ten minutes after the first turn', async () => {
+    const goesUpAt = async (work: number, rest: number, answer: ChatLeadAnswer = 'kept'): Promise<number> => {
+      const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss' });
+      const [chat, boss] = w.fleet as [WardenSessionView, WardenSessionView];
+      const turn = (turnState: 'working' | 'your-turn'): void => {
+        const turnStateAt = new Date(w.now).toISOString();
+        w.fleet = [{ ...chat, state: { ...chat.state, turnState, turnStateAt } }, boss];
+      };
+      w.answer = answer;
+      await w.leads.take({ lead: 'chat', message: 'alpha stopped' });
+      for (let minute = 0; minute < 150; minute += 1) {
+        if (w.passive.length > 0) return minute;
+        if (minute % (work + rest) === 0) turn('working');
+        if (minute % (work + rest) === work) turn('your-turn');
+        await minutes(w, 1);
+      }
+      return Number.POSITIVE_INFINITY;
+    };
+    // At rest all the while: ten minutes from the try, as before. One long turn: ten minutes after its end, never in it.
+    should(await goesUpAt(0, 200)).equal(11);
+    should(await goesUpAt(40, 200)).equal(50);
+    // Many short turns: counted from the end of the first, and over at rest.
+    should(await goesUpAt(3, 2)).equal(14);
+    // A turn without an end: two hours are the most. Refused or taken back: no turn can bring it any more.
+    should(await goesUpAt(200, 1)).equal(121);
+    should(await goesUpAt(200, 1, 'no')).equal(11);
   });
 
   it('should count an act of the lead from the first try, before it was known that it has the word', async () => {

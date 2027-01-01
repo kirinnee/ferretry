@@ -1,16 +1,18 @@
 import { NOTICE_LINE_LENGTH, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { StateLeadTold, StateWardenStateStore } from '../adapters/index.ts';
+import { StateLeadTold, StateMachineMembers, StateWardenStateStore } from '../adapters/index.ts';
 import { stillFailingOnBase } from '../ci-waits.ts';
 import { wardenEscalationSourceRef } from '../lib/escalation.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { clipAtWord } from '../lib/protocol.ts';
+import { HangsTold } from '../lib/hangs-told.ts';
 import { loginSignedIn } from '../lib/login-signed-in.ts';
 import { WardenLeadTeller, isFerretLeadStill } from '../lib/lead-teller.ts';
 import { startsOnItsOwn } from '../lib/start-check.ts';
 import { parseWardenRuntimeState } from '../lib/state.ts';
 import { OfflineRefusedError } from '../lib/offline-guard.ts';
-import { type WardenContext, scalars } from './shared.ts';
+import { isoFromMs } from '../lib/time.ts';
+import { type WardenContext, hangStandsNow, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
 function register({
@@ -39,7 +41,17 @@ function register({
     Object.keys(parseWardenRuntimeState(await state.read()).notified ?? {}).includes(
       `${ferret}|${wardenEscalationSourceRef('agent_frozen')}`,
     );
+  const hangsTold = new HangsTold({
+    memory: new StateMachineMembers(kernel.state, 'hangs-told'),
+    stands: hangStandsNow(state, ferrets),
+    nowIso: () => isoFromMs(nowMs()),
+  });
   const leadTeller = new WardenLeadTeller({
+    hangs: {
+      told: async ferret => await hangsTold.told(ferret),
+      mark: async ferret => await hangsTold.mark(ferret),
+      latest: async (notice, message) => await late.chatLeads.latest(notice, message),
+    },
     offlineNow: async () => (await late.outage?.offlineNow()) ?? false,
     fleet: fleetNow,
     nudge: async (lead, message, sendId, leadOnly, hang) => {
@@ -113,7 +125,7 @@ function register({
     nowMs,
   });
 
-  return { bindings: { leadMemory, leadTeller } };
+  return { bindings: { leadMemory, leadTeller, hangsTold } };
 }
 
 export default {

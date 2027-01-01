@@ -1,0 +1,233 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import {
+  ChatLeads,
+  HangsTold,
+  WardenLeadTeller,
+  hangStands,
+  parseLeadToldMemory,
+  type LeadOwnerNotice,
+  type LeadRequest,
+  type WardenAnomaly,
+} from '../../daemon/lib/index.ts';
+import { at, session } from './sweep-harness.ts';
+
+/** One hang is one letter, whoever found it and whatever the Warden does to the ferret afterwards. */
+
+const marks = () => {
+  let stored: Readonly<Record<string, readonly string[]>> = {};
+  const stands = new Map<string, boolean | 'unread'>();
+  const ports = {
+    memory: {
+      read: async () => stored,
+      write: async (told: typeof stored) => {
+        stored = told;
+      },
+    },
+    stands: async (ferret: string) => {
+      const known = stands.get(ferret) ?? true;
+      if (known === 'unread') throw new Error('not read');
+      return known;
+    },
+    nowIso: () => '2026-12-18T18:00:00.000Z',
+  };
+  return { told: new HangsTold(ports), again: () => new HangsTold(ports), stands, stored: () => stored };
+};
+
+describe('the mark of a hang that was told', () => {
+  it('should stand until the hang is over, also over a restart and while that cannot be read', async () => {
+    const m = marks();
+    should(await m.told.told('kid')).be.false();
+    await Promise.all([m.told.mark('kid'), m.told.mark('other'), m.told.mark('kid')]);
+    await m.told.look();
+    should(await m.again().told('kid')).be.true();
+    m.stands.set('kid', 'unread');
+    await m.told.look();
+    should(await m.told.told('kid')).be.true();
+    m.stands.set('kid', false);
+    await m.told.look();
+    should([await m.told.told('kid'), await m.told.told('other')]).eql([false, true]);
+  });
+
+  it('should stand for a row of the ladder, also of a ferret the Warden stopped, and for a flag of one that runs', () => {
+    const row = { recoveryEpisodes: { kid: { at: at(-9), launch: 'L', phase: 'pressed' as const, episode: at(-9) } } };
+    const seen = (kind: WardenAnomaly['kind']) => ({
+      lastAnomalies: [{ sessionId: 'kid', kind, status: 'running', detail: 'd' } as WardenAnomaly],
+    });
+    should(hangStands({}, 'kid', true)).be.false();
+    should([hangStands(row, 'kid', true), hangStands(row, 'kid', false), hangStands(row, 'other', true)]).eql([
+      true,
+      true,
+      false,
+    ]);
+    should([hangStands(seen('agent_frozen'), 'kid', true), hangStands(seen('agent_frozen'), 'kid', false)]).eql([
+      true,
+      false,
+    ]);
+    should(hangStands(seen('unattended_question'), 'kid', true)).be.false();
+  });
+});
+
+describe('the teller and a hang that was told', () => {
+  const rig = () => {
+    const m = marks();
+    let stored: unknown;
+    let writeFails = false;
+    const given: string[] = [];
+    const latest: { notice: LeadOwnerNotice; message: string }[] = [];
+    const base = session({ id: 'kid', status: 'running' as never, mode: 'auto' });
+    const fleet = [
+      session({ id: 'boss', status: 'running' as never, mode: 'auto' }),
+      { ...base, config: { ...base.config, parent: 'boss' } },
+    ];
+    const teller = new WardenLeadTeller({
+      hangs: {
+        told: async ferret => await m.told.told(ferret),
+        mark: async ferret => await m.told.mark(ferret),
+        latest: async (notice, message) => void latest.push({ notice, message }),
+      },
+      mask: async text => text,
+      fleet: async () => fleet,
+      nudge: async (_lead, message) => void given.push(message),
+      noteOwner: async () => 'created',
+      memory: {
+        read: async () => stored,
+        write: async memory => {
+          if (writeFails) throw new Error('disk full');
+          stored = memory;
+        },
+      },
+      journal: { record: () => undefined },
+      nowMs: () => Date.parse('2026-12-18T18:00:00.000Z'),
+    });
+    const tell = async (causeKey: string, cause: object): Promise<string> =>
+      await teller.tell({
+        sessionId: 'kid',
+        causeKey,
+        cause: { kind: 'unanswered', stopped: false, ...cause },
+      } as LeadRequest);
+    return {
+      m,
+      teller,
+      tell,
+      given,
+      latest,
+      breaks: () => {
+        writeFails = true;
+      },
+      stored: () => parseLeadToldMemory(stored),
+    };
+  };
+
+  it('should send one letter for the sweep’s find, the Escape and a restart it may not do, and a new one for a new hang', async () => {
+    const r = rig();
+    should(await r.tell('frozen:1', { untouched: true })).equal('pending');
+    await r.teller.reconcile();
+    should(await r.tell('unanswered:1:words', { wordsUndelivered: true })).equal('already');
+    should(await r.tell('unanswered:1:restart-refused', { restart: 'refused' })).equal('already');
+    should(await r.tell('frozen:2', { untouched: true })).equal('already');
+    await r.teller.reconcile();
+    should(r.given).have.length(1);
+    should(Object.keys(r.stored())).have.length(1);
+    // The next step goes to the leads' posts; "did nothing to it" is never newer than that.
+    should(r.latest.map(each => each.message.includes('pressed Escape'))).eql([true, false]);
+    should(r.latest).have.length(2);
+
+    r.m.stands.set('kid', false);
+    await r.m.told.look();
+    should(await r.tell('frozen:3', { untouched: true })).equal('pending');
+    await r.teller.reconcile();
+    should(r.given).have.length(2);
+  });
+
+  it('should send the words of the latest step when the letter still waits', async () => {
+    const r = rig();
+    await r.tell('frozen:1', { untouched: true });
+    await r.tell('unanswered:1:words', { wordsUndelivered: true });
+    await r.teller.reconcile();
+    should(r.given).have.length(1);
+    should(r.given[0]).containEql('The Warden pressed Escape');
+  });
+
+  it('should be asked again when the latest step could not be kept, and leave a loop its own reports', async () => {
+    const r = rig();
+    await r.tell('frozen:1', { untouched: true });
+    should(await r.tell('nudge:1', { loop: true, nudgeUnproven: true })).equal('pending');
+    r.breaks();
+    should(await r.tell('unanswered:1:words', { wordsUndelivered: true })).equal('unsent');
+  });
+});
+
+describe('the words of the latest step at the leads', () => {
+  const MIN = 60_000;
+  const rig = () => {
+    let stored: Readonly<Record<string, readonly string[]>> = {};
+    const view = (id: string, parent?: string) => {
+      const base = session({ id, status: 'running' as never, mode: 'interactive' });
+      return { ...base, config: { ...base.config, ...(parent === undefined ? {} : { parent }) } };
+    };
+    const w = { now: 1_000_000, sent: [] as string[], hung: [] as string[], takes: true };
+    const leads = new ChatLeads({
+      offline: async () => false,
+      wardenOn: async () => true,
+      fleet: async () => [view('top'), view('chat', 'top'), view('kid', 'chat'), view('other', 'chat')],
+      rosterWhole: async () => true,
+      held: () => false,
+      send: async (lead, message) => {
+        w.sent.push(`${lead}: ${message}`);
+        return w.takes ? 'took' : 'no';
+      },
+      passive: async () => undefined,
+      owner: async () => true,
+      ownerHang: async notice => (w.hung.push(notice.subject), true),
+      stillHangs: async () => true,
+      leadSent: async () => false,
+      mask: async text => text,
+      memory: {
+        read: async () => stored,
+        write: async posts => {
+          stored = posts;
+        },
+      },
+      log: () => undefined,
+      token: () => 'token',
+      nowMs: () => w.now,
+    });
+    const minutes = async (count: number): Promise<void> => {
+      for (let each = 0; each < count; each += 1) {
+        w.now += MIN;
+        await leads.look();
+      }
+    };
+    return Object.assign(w, { leads, minutes });
+  };
+  const hang = (subject: string) => ({ sessionId: 'kid', sourceRef: 'r', subject, why: 'w' });
+
+  it('should be read by the next lead and the owner, and never be typed to the lead that has the first', async () => {
+    const w = rig();
+    await w.leads.take({ lead: 'chat', message: 'kid: nothing done', id: 'a', hang: hang('first') });
+    await w.leads.take({ lead: 'chat', message: 'other waits', id: 'b' });
+    await w.minutes(1);
+    await w.leads.latest(hang('second'), 'kid: Escape pressed');
+    await w.minutes(30);
+    should(w.sent.filter(each => each.startsWith('chat: '))).have.length(1);
+    should(w.sent.filter(each => each.startsWith('top: '))).eql(['top: kid: Escape pressed']);
+    should(w.hung).eql(['second']);
+  });
+
+  it('should take the place of the first before it was typed, and change no message Mailbox may know', async () => {
+    const early = rig();
+    await early.leads.take({ lead: 'chat', message: 'kid: nothing done', hang: hang('first') });
+    await early.leads.latest(hang('second'), 'kid: Escape pressed');
+    await early.minutes(1);
+    should(early.sent).eql(['chat: kid: Escape pressed']);
+
+    const tried = rig();
+    tried.takes = false;
+    await tried.leads.take({ lead: 'chat', message: 'kid: nothing done', hang: hang('first') });
+    await tried.minutes(1);
+    await tried.leads.latest(hang('second'), 'kid: Escape pressed');
+    await tried.minutes(13);
+    should([...new Set(tried.sent)]).eql(['chat: kid: nothing done', 'top: kid: Escape pressed']);
+  });
+});
