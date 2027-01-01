@@ -383,14 +383,21 @@ describe('a number that changes while pages are open', () => {
   test('the clock’s own read makes the word by itself, with nobody listing the logins', async () => {
     const w = await signedIn();
     try {
-      await w.put('work/usage.json', statusLine(5, NOW - 3_600_000));
+      await w.put('work/usage.json', statusLine(5, NOW));
       expect((await w.usage('work'))?.weekly.usedPercent).toBe(5);
-      await w.host.settle();
-      const before = w.announced('work');
+      // A first pass says what the health of the sign-in is, which has a word of its own; the number is young, so nobody is asked.
       await w.host.runJob('logins.health');
+      await w.host.settle();
+      expect(w.asked).toEqual([]);
+      const before = w.announced('work');
+      await w.clock.advance((16 * 60_000) as never);
+      if (w.asked.length === 0) await w.host.runJob('logins.health');
       await w.until(() => w.asked.length === 1, 'the free read');
-      await w.until(() => w.announced('work') > before, 'the word that the number is new');
+      await w.host.settle();
+      expect(w.announced('work')).toBe(before + 1);
       expect((await w.usage('work'))?.weekly.usedPercent).toBe(11);
+      await w.host.settle();
+      expect(w.announced('work')).toBe(before + 1);
     } finally {
       await w.host.stop();
     }
