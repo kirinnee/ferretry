@@ -212,6 +212,18 @@ export interface SessionMoveSubsystem {
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
   /** The model and effort a move must not change (`MoveOptions.keep`); `undefined` when they are not known. No route serves it. */
   keep(sessionId: string): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
+  /**
+   * The sentence a move onto `agent` would be refused with before its safety check, or `undefined`: decided by the move's own code, from
+   * reads alone. It says nothing of what runs in the pane. No route serves it.
+   */
+  refusal(
+    sessionId: string,
+    request: {
+      readonly agent: string;
+      readonly model: string;
+      readonly keep: { readonly model: string; readonly effort?: string };
+    },
+  ): Promise<string | undefined>;
   /** Stops exactly those jobs, read afresh, once `stillMay` says yes right before the first signal. */
   stopJobs(sessionId: string, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
 }

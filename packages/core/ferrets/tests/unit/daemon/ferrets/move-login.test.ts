@@ -591,6 +591,47 @@ describe('every refusal leaves both documents byte-identical and the pane untouc
       await h.stop();
     });
 
+    test('the Warden asks beforehand and hears the very sentence the move is refused with: nothing is touched by the question', async () => {
+      const runner = new FakeRunner();
+      const ctx = await boot({ runner, warden: true, start: { model: SONNET } });
+      const port = ctx.h.provided(FerretsPort, 'warden');
+      const keep = { model: SONNET };
+      const moved = async () =>
+        await port.move?.(ferretId(ctx.id), TWO, { origin: PERSON_ORIGIN, movedBy: 'warden', model: SONNET, keep });
+      const before = documents(ctx.h, ctx.id);
+      const untouched = async () => {
+        expect(documents(ctx.h, ctx.id)).toEqual(before);
+        expect(await runner.alive(ctx.handle as never)).toBe(true);
+        expect(runner.starts).toBe(0);
+      };
+
+      ctx.harness.resumeRefusal = async () => SUBAGENT;
+      const asked = await port.moveRefusal?.(ferretId(ctx.id), TWO, keep);
+      await untouched();
+      expect(asked).toBe(`${SUBAGENT}. Nothing was changed.`);
+      expect(await moved()).toMatchObject({ ok: false, error: { code: 'unresumable', reason: asked } });
+
+      // Every other refusal from reads alone is known beforehand too: a model the move would not keep, a runtime that is not there.
+      expect(await port.moveRefusal?.(ferretId(ctx.id), TWO, { model: OPUS })).toContain('would not keep the model');
+      expect(await port.moveRefusal?.(ferretId(ctx.id), 'claude-gone', keep)).toContain('no runtime named claude-gone');
+      await untouched();
+
+      // Nothing stands against it: no sentence, and the move goes.
+      ctx.harness.resumeRefusal = async () => undefined;
+      expect(await port.moveRefusal?.(ferretId(ctx.id), TWO, keep)).toBeUndefined();
+      await untouched();
+      expect((await moved())?.ok).toBe(true);
+      await ctx.h.stop();
+    });
+
+    test('a question that cannot be decided is no answer: it rejects, as the move itself would fail', async () => {
+      const ctx = await boot({ warden: true });
+      await expect(
+        ctx.h.provided(FerretsPort, 'warden').moveRefusal!(ferretId('nobody'), TWO, { model: OPUS }),
+      ).rejects.toThrow(/no session nobody/u);
+      await ctx.h.stop();
+    });
+
     test('a fresh conversation is never judged, and a harness with no such question moves as before', async () => {
       const { h, harness, id } = await boot({});
       let asks = 0;

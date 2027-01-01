@@ -1244,6 +1244,11 @@ export class FakeFerrets implements FerretsApi {
     if (this.unreadableJobs !== undefined) throw this.unreadableJobs;
     return this.#jobs.get(ferret) ?? [];
   }
+  /** TEST ONLY: why every move would be refused before its safety check; the move itself is refused by {@link refusal}. */
+  refusedBefore: string | undefined;
+  async moveRefusal(): Promise<string | undefined> {
+    return this.refusedBefore;
+  }
   /** TEST ONLY: jobs that a stop does not end, by pid. */
   readonly unstoppable = new Set<number>();
   async stopBackgroundJobs(ferret: FerretId, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs> {
