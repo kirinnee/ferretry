@@ -77,6 +77,8 @@ export interface ChatSession {
   readonly context?: FerretContext | undefined;
   /** Present while the ferret stands stopped because it could not start; `why` is the machine's own sentence, when it kept one. */
   readonly notStarted?: { readonly why?: string } | undefined;
+  /** Present while what the ferret is stopped on could not be read: nothing is claimed about it, and it is asked again soon. */
+  readonly promptUnread?: true;
   /** A ferret started it, so its first message is not the reader's. */
   readonly helper?: true;
   /**

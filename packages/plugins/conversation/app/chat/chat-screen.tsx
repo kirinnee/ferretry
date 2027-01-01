@@ -164,6 +164,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const [questionTick, setQuestionTick] = useState(0);
   /** Whether the last question read FAILED: the summary's status cannot say it changed, so a refresh retries it. */
   const questionFailed = useRef(false);
+  /** Whether a question stands on the page: the chat does not rest while it does, for it may be answered elsewhere. */
+  const questionShown = useRef(false);
   const history = useMemo<TranscriptHistoryControl>(
     () => ({
       // Older messages of a deleted ferret can not be loaded: nothing is offered, and no failure is said that no try can cure.
@@ -205,6 +207,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
         // Working and idle are one status here, so a failed question read is retried on the next read of the ferret.
         if (questionFailed.current) setQuestionTick(tick => tick + 1);
       },
+      questionShown: () => questionShown.current,
       onError: setError,
       onNoSuchFerret: () => setNoFerret(true),
       onDeleted: () => setDeleted(true),
@@ -232,9 +235,11 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     () => refreshControl.current?.nudge(),
     setDraft,
     ms => {
+      refreshControl.current?.heard();
       heard.current = ms;
       if (endedAt !== undefined && ms - endedAt >= DRAFT_LINGER_MS) setLingered(endedAt);
     },
+    () => refreshControl.current?.lost(),
   );
 
   /**
@@ -272,6 +277,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
    */
   const status = view?.state.status;
   const [question, setQuestion] = useState<PendingQuestion | null | undefined>(undefined);
+  questionShown.current = question !== undefined && question !== null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the status and the tick are re-read triggers, by design.
   useEffect(() => {
     if (status === undefined) return;
@@ -282,7 +288,10 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
         if (current) setQuestion(asked === null ? null : pendingQuestionOf(asked));
       })
       .catch(() => {
-        if (current) questionFailed.current = true;
+        if (!current) return;
+        questionFailed.current = true;
+        // It is tried again with the next read of the ferret, so that read may not rest.
+        refreshControl.current?.stir();
       });
     return () => {
       current = false;
