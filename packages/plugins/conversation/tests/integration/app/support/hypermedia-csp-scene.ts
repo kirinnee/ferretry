@@ -860,6 +860,11 @@ export function defineCspSuite(slice: CspSlice): void {
             const from = (await page.evaluate(LINE)) as number;
             expect(from).toBeLessThan(-1_000);
             const finger = await page.context().newCDPSession(page);
+            /** Where the line stands once it has stood still for twelve drawn frames: what a late drawing moves, moves it in one of the next frames. */
+            const standsStill = async (): Promise<number> =>
+              (await page.evaluate(
+                `new Promise(done => { let was = NaN, still = 0, left = 600; const look = () => { const at = ${LINE}; still = at === was ? still + 1 : 0; was = at; left -= 1; if (still >= 12 || left === 0) done(at); else requestAnimationFrame(look); }; look(); })`,
+              )) as number;
             /** How far the line is from where the finger took it. */
             const scrolled = async (goal: number): Promise<number> => {
               const yDistance = goal - ((await page.evaluate(LINE)) as number);
@@ -867,8 +872,7 @@ export function defineCspSuite(slice: CspSlice): void {
               const drawn = `document.querySelector('.dh-doc .chart svg') !== null && ${goal === SHORT_OF_IT ? NEAR_DRAWN : DRAWN}`;
               const words = goal === SHORT_OF_IT ? 'drawn ahead, out of sight' : 'nothing is left to draw';
               expect(await until(page, drawn, 10_000), words).toBe(true);
-              await page.waitForTimeout(500);
-              const line = (await page.evaluate(LINE)) as number;
+              const line = await standsStill();
               return Math.abs(line - goal) <= 4 ? 0 : line - goal;
             };
             // In two goes: near the chart first, where it is drawn out of sight. In one go the page had a tenth of a second to draw it, and the row judged how busy the computer was.
