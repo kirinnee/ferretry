@@ -38,7 +38,7 @@ export function identityIn(text: string): readonly GitSetting[] {
  * One setting as a word of `GIT_CONFIG_PARAMETERS`, key and value in ONE pair of quotes. Git before 2.31 stops at EVERY command on the newer
  * spelling with two pairs; every Git reads this one, also behind words in the newer spelling. No key of ours holds an equals sign.
  */
-export const gitParameter = (key: string, value: string): string => `'${`${key}=${value}`.replaceAll("'", "'\\''")}'`;
+const gitParameter = (key: string, value: string): string => `'${`${key}=${value}`.replaceAll("'", "'\\''")}'`;
 
 /** Settings as `GIT_CONFIG_COUNT` and its numbered pairs, which a Git before 2.31 does not know. */
 const numberedSettings = (settings: readonly GitSetting[]): Record<string, string> =>
