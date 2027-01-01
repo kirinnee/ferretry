@@ -243,7 +243,9 @@ export function defineCspSuite(slice: CspSlice): void {
   const COLLECT = `(() => {
   const s = (window.__h4 = { csp: [], errors: [] });
   document.addEventListener('securitypolicyviolation', e => s.csp.push(e.effectiveDirective + ' ' + (e.blockedURI || '') + ' ' + (e.sourceFile || '').split('/').pop() + ':' + e.lineNumber + ':' + e.columnNumber + ' ' + (e.sample || '').slice(0, 80)));
-  window.addEventListener('error', e => s.errors.push(String(e.message).slice(0, 200)));
+  // A browser's notice that a box was measured again in the next frame: no fault, and nothing threw.
+  const notice = 'ResizeObserver loop completed with undelivered notifications.';
+  window.addEventListener('error', e => e.message === notice || s.errors.push(String(e.message).slice(0, 200)));
   window.addEventListener('unhandledrejection', e => s.errors.push('rejection ' + String(e.reason).slice(0, 200)));
 })();`;
 
