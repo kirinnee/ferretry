@@ -59,7 +59,10 @@ class AdditiveFerrets extends FakeFerrets {
   };
 }
 
-function subject(leadHeld = false) {
+function subject(
+  leadHeld = false,
+  chatLead?: (word: { lead: string; message: string; leadOnly?: true | undefined }) => Promise<boolean>,
+) {
   const ferrets = new AdditiveFerrets();
   const { asks, store } = wardenAsks();
   const conversation = fakeConversation();
@@ -74,6 +77,7 @@ function subject(leadHeld = false) {
     acted: (ferret, action, outcome) => acted.push(`${ferret} ${action} ${outcome}`),
     noticeUndelivered: (ferret, reason) => undelivered.push(`${ferret}: ${reason}`),
     leadHeld: () => leadHeld,
+    ...(chatLead === undefined ? {} : { chatLead }),
   });
   return { ferrets, asks, store, acted, undelivered, conversation, ...made };
 }
@@ -729,6 +733,28 @@ describe('D2 #19 every word the Warden types is Conversation’s warden caller, 
         held ? [] : [{ ferret: 'f1', caller: { kind: 'warden', delivery: 'live-lead' }, label: 'action' }],
       );
     }
+  });
+
+  it('keeps a word for a lead the owner chats with, also while its screen is held, and sends every other one', async () => {
+    const kept: string[] = [];
+    const { conversation, remedies } = subject(true, async ({ lead, message, leadOnly }) => {
+      if (lead !== 'chat') return false;
+      kept.push(leadOnly === true ? `${message}, for leads only` : message);
+      return true;
+    });
+    const seen = callers(conversation);
+    await remedies.nudge('chat', 'one', 'live-lead');
+    await remedies.nudge('chat', 'two', 'lead');
+    await remedies.nudge('chat', 'stuck work', 'lead-only');
+    should(kept).eql(['one', 'two', 'stuck work, for leads only']);
+    should(seen).eql([]);
+    // To a lead that works alone a plain word is ordinary; what is about the ferret itself never waits here.
+    await remedies.nudge('f1', 'three', 'lead');
+    await remedies.nudge('chat', 'four');
+    should(seen.map(({ ferret, caller }) => [ferret, caller])).eql([
+      ['f1', { kind: 'warden' }],
+      ['chat', { kind: 'warden' }],
+    ]);
   });
 
   it('D2 #19 the notice of a revive of a running ferret is sent as the warden caller', async () => {

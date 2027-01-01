@@ -2,19 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { readWaitList, StateWaitList } from '../adapters/wait-list.ts';
+import { keptNothing } from '../lib/kept-nothing.ts';
 import { sendToLead } from '../lib/lead-teller.ts';
 import { OfflineRefusedError } from '../lib/offline-guard.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { WardenWaitList } from '../lib/wait-list-service.ts';
 import { scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
-
-/**
- * The answers that PROVE Mailbox kept nothing under the id: each is thrown by a send act before any record is made.
- * `send_refused` is deliberately absent: Mailbox also answers it for an exception it did not classify, including one
- * raised after the passive receipt was appended (disk sync or close), so it proves nothing and the send stays pending.
- */
-const KEPT_NOTHING = new Set(['composer_occupied', 'session_launching', 'not_found', 'invalid']);
 
 /** People cases 1, 3 and 5: passive Mailbox receipts only (one message per ferret waited on); never a remedy or an owner notice. */
 export default {
@@ -44,6 +38,8 @@ export default {
               nudge: async () => {
                 const held = stopping() || (await boundedHold(ladderHeld(lead))) !== undefined;
                 if ((await late.outage?.offlineNow().catch(() => false)) === true) throw new OfflineRefusedError();
+                // A lead the owner chats with: its words wait in `chat-leads.ts`, also while its screen is held.
+                if (!stopping() && (await late.chatLeads.take({ lead, message, id: sendId, leadOnly: true }))) return;
                 if (held) {
                   // Warden's own refusal, before Mailbox is asked: nothing was sent.
                   refused = true;
@@ -54,7 +50,7 @@ export default {
                   { kind: 'warden', delivery: 'live-lead' },
                   { message, sendId, label: 'action' },
                 );
-                refused = !sent.ok && KEPT_NOTHING.has(sent.error.code);
+                refused = !sent.ok && keptNothing(sent.error.code);
                 if (!sent.ok || sent.value.fate !== 'delivered') throw new Error('wait notice has no passive receipt');
               },
             },
