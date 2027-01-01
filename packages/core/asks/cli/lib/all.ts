@@ -1,4 +1,5 @@
-import { agendaState, type AgendaItem, AgendaListSnapshotSchema } from '@ferretry/core-asks/contract';
+import { agendaState, type AgendaItem } from '@ferretry/core-asks/contract';
+import { AgendaListReadSchema } from '@ferretry/core-asks/contract/list-read';
 import type { FerretQuestions } from '../../contract/v2/questions.ts';
 import { topicReference } from '../../contract/snapshot/ask-reference.ts';
 import { clipText } from '../../contract/v2/text.ts';
@@ -483,7 +484,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   // 1. the topic list (every page: the route has no "mine" filter) and the old-kind board, side by side.
   const board = client
     .call('GET /v1/ferrets/:ferretId/agenda', { params: { ferretId: ferret }, signal })
-    .then(answer => AgendaListSnapshotSchema.parse(answer))
+    .then(answer => AgendaListReadSchema.parse(answer))
     .catch(() => undefined);
   // The ferret's own items and topics are ONE read of a core route. A late answer is the old "topics could not be read in time"; a failed one
   // is the old failure of the topic list, and the hook prints today's sentence.
