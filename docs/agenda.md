@@ -571,7 +571,7 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
   1. **"Where we are now" — the main tab**, always first and open by default; its name is fixed and it is never
      renamed, moved or removed. It holds, in this order: the ferret's **answer to the owner's question**
      (`questionAnswer`), **decided so far** (`decided`), **still open** (`stillOpen`), then **`whereWeAre`** — full
-     Markdown (an `fy-render` block stays code on the agenda), as long and as rich as it needs to be (200,000), no longer a short status. In an item's
+     Markdown with every part a chat draws, as long and as rich as it needs to be (200,000), no longer a short status. In an item's
      file it is `now`.
   2. **"The full picture"** (a review's **"Reasoning"**) — `body`: the report, explainer or plan.
      It is unchanged: the gate's How to test, a notice's task and older apps all keep reading `body`. A notice draws
@@ -598,18 +598,9 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
   - **The conversation is only the log.** The ferret answers there briefly and points at the tabs; it never retypes
     a tab into the conversation.
   - **Explainer mode by default, in hypermedia — the parts the agenda draws.** The agenda draws an ask's words with the one
-    Work prose view (`WorkProse`, [hypermedia.md](hypermedia.md#work-text)). The agenda reads a tab as Durian
-    hypermedia with **no `fy-render` door** (the surface table in
-    [fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)): a `fy-render` block written in a tab stays
-    a code fence, so a chart, a picture, an interactive `html` page, a `task` or a `board` block does **not** draw
-    there — it draws only in a chat message. A ` ```mermaid ` part has no door to draw through either and shows its
-    source as code. What draws in a tab is Markdown and, once the agenda reads with Durian hypermedia on that machine,
-    Durian's own parts that need no door (a `terminal`, tabs, an accordion) and a proved `&F12` reference; until then it
-    is the shell's plain Markdown. A reader who needs an illustration gets it in the conversation, and the tab points at
-    it. **Plain Markdown draws no fold** — raw HTML in prose stays inert — and a fold written in `fy-render` `html` is
-    code in a tab, so use Durian's accordion part where Durian reads the tab.
-    **GAP:** a fold written as a plain Markdown block (for example a fenced or directive fold block) is not built; it would
-    take a remark plugin that turns that block into a `<details>` the agenda segment renders, with its own tests.
+    Work prose view (`WorkProse`, [hypermedia.md](hypermedia.md#work-text)). A tab draws every
+    part a chat message draws: a chart, a picture, a graph, an interactive part, tabs, an accordion, a file of the ferret that
+    wrote it, and a proved `&F12` reference. Raw HTML in prose stays the text it is; a fold is the accordion part.
   - `fy agenda guide` shows a good item; the Agenda-mode prompt says the rule in short.
 - **`detail`** is the context explained from zero, for a reader new to the topic; the app draws it
   folded away.
@@ -1704,7 +1695,7 @@ and a part the item does not carry is not drawn:
 | 3   | Detailed context                    | `detail`, explained from zero — **folded**                                                                                                                                                                                                                                                                                                                                                    |
 | 4   | Links                               | the links no sentence holds: name, address and meaning, always **open**                                                                                                                                                                                                                                                                                                                       |
 | 5   | What I need from you                | the ask ([below](#what-i-need-from-you)), why the recommendation, the steps, the impact, then **every task ask with its own buttons** (test steps and Done / Not good, or OK to build); **marked out** (a heavier accent frame and a tint, the heading in the accent) while the item needs the owner                                                                                          |
-| 6   | The live document (tabs)            | **Where we are now** first and open (the answer to the owner's question, decided so far, still open, then `whereWeAre`), **The full picture** (`body`; a review's Reasoning), then the ferret's own tabs — each drawn open and whole, Markdown (an `fy-render` block stays code there)                                                                                                        |
+| 6   | The live document (tabs)            | **Where we are now** first and open (the answer to the owner's question, decided so far, still open, then `whereWeAre`), **The full picture** (`body`; a review's Reasoning), then the ferret's own tabs — each drawn open and whole, Markdown with every part a chat draws                                                                                                                   |
 | 7   | Conversation                        | the owner's and the ferret's words about the item, oldest first, each whole: the log, at the bottom — **folded**                                                                                                                                                                                                                                                                              |
 | 8   | Activity                            | the grey lines — each stage entered, each edit with what it changed, where it rests or sleeps now — **folded**                                                                                                                                                                                                                                                                                |
 

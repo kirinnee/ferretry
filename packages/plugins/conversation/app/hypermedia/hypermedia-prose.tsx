@@ -2,7 +2,7 @@ import type { ProseProps, ProseTerm } from '@ferretry/app';
 import { DocumentView, type InlineDef } from 'durian-markdown/react/strict';
 import { memo, useCallback, useId, useMemo, useRef, useSyncExternalStore } from 'react';
 import { MEDIA_PREFIXES } from '../../contract/media-addresses.ts';
-import { DrawableFyRenderBodies } from './fy-render-host.tsx';
+import { MayRun } from './interactive-part.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
 import { readLook, serverLook, subscribeToLook, variantOf } from './look.ts';
 import { PENDING_READING_ATTRIBUTE, PLAIN_TEXT_NOTE, PlainFallback, TOO_LARGE_NOTE } from './plain-fallback.tsx';
@@ -33,7 +33,7 @@ import { withIdPrefix } from './with-id-prefix.ts';
  *  - ONE ID PER MESSAGE. Heading ids carry a prefix made for this message, so two messages with the same heading never
  *    share a DOM id (and a `#anchor` link in a message reaches its own heading).
  *  - A PART DRAWN ONLY IF WE NAME IT. Only the parts in `HYPERMEDIA_PARTS` (`parts.tsx`) have a component here, each
- *    under our policy (a mermaid diagram goes to our sandbox renderer, a `codewalk` is held as the code it is), so a part we have not reviewed
+ *    under our policy (an `interactive` part runs in a frame of its own, a `codewalk` is held as the code it is), so a part we have not reviewed
  *    shows its content and runs nothing.
  *  - A FILE OF THE FERRET'S (`media:` or `@path`, in a picture or a part) is read by the surface's own reader and by nothing else (`use-media.ts`);
  *    a picture of the outside web is never asked for.
@@ -91,10 +91,12 @@ export interface HypermediaProseProps {
   readonly typed?: string;
   /** A ferret's own words: `%merge:owner/repo#7` alone in a paragraph is a card (`with-merge-cards.ts`). Not while the text is still arriving. */
   readonly mergeCards?: boolean;
+  /** Whose words they are (see `ProseProps`): whether an interactive part in them runs. */
+  readonly by?: ProseProps['by'];
 }
 
-/** The document alone, with no plugin asked and no voice line cut out of it: what a stranger's text is drawn by (`provided-prose.tsx`). */
-export const HypermediaDocument = memo(function HypermediaDocument({
+/** The document alone, with no plugin asked and no voice line cut out of it: what a stranger's text is drawn by. */
+const HypermediaDocument = memo(function HypermediaDocument({
   text,
   className,
   arriving = false,
@@ -104,6 +106,7 @@ export const HypermediaDocument = memo(function HypermediaDocument({
   strangers,
   typed,
   mergeCards = false,
+  by,
 }: HypermediaProseProps) {
   const { mode, shape, header } = useSyncExternalStore(subscribeToLook, readLook, serverLook);
   // The message is read in the Durian worker, never on this thread (`durian-reader.ts`): its plain text is drawn until the
@@ -114,10 +117,7 @@ export const HypermediaDocument = memo(function HypermediaDocument({
   // own in place (`useId` is unique per mounted message and stable across its re-renders; keep only what an id may hold).
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
   const read = useMemo(
-    () =>
-      reading.kind === 'rich'
-        ? { drawable: reading.read.drawable, doc: withIdPrefix(reading.read.doc, reading.prefix, idPrefix) }
-        : null,
+    () => (reading.kind === 'rich' ? { doc: withIdPrefix(reading.read.doc, reading.prefix, idPrefix) } : null),
     [reading, idPrefix],
   );
   // Before any plugin changes a word: no plugin's text makes a card. A token still being written would name another pull request.
@@ -161,7 +161,15 @@ export const HypermediaDocument = memo(function HypermediaDocument({
         {...(reading.kind === 'pending' ? { [PENDING_READING_ATTRIBUTE]: '' } : {})}
       >
         {rich !== null ? (
-          <DrawableFyRenderBodies value={rich.drawable}>
+          <MayRun
+            value={
+              strangers !== undefined || typed !== undefined || by === 'person'
+                ? 'never'
+                : by === 'ferret'
+                  ? 'at once'
+                  : 'on a press'
+            }
+          >
             <DocumentView
               blocks={HYPERMEDIA_COMPONENT_BLOCKS}
               components={HYPERMEDIA_PARTS}
@@ -175,7 +183,7 @@ export const HypermediaDocument = memo(function HypermediaDocument({
               urlPolicy={fileKey === undefined ? hypermediaUrlPolicy : fileUrlPolicy}
               variant={variantOf(shape)}
             />
-          </DrawableFyRenderBodies>
+          </MayRun>
         ) : strangers !== undefined ? (
           strangers.standIn
         ) : (
@@ -197,8 +205,14 @@ export const HypermediaDocument = memo(function HypermediaDocument({
 
 /**
  * A MESSAGE, WITH ITS SPOKEN LINES DRAWN AS SPEAKER LINES (`voice-pieces.tsx`): one document, as above, unless the message
- * holds a `<voice>` line.
+ * holds a `<voice>` line. A stranger's `<voice>`, and one a person typed, is the text it is: nothing is cut out of it as a spoken line, and no plugin is
+ * handed it. Asked here, before the wrapper, so that whose words they are reaches the document on every road: it decides whether a part may run.
  */
 export const HypermediaProse = memo(function HypermediaProse(props: HypermediaProseProps) {
-  return <VoicePieces {...props} Document={HypermediaDocument} />;
+  const { plugins: _plugins, ...own } = props;
+  return own.strangers === undefined && own.typed === undefined && own.by !== 'person' ? (
+    <VoicePieces {...props} Document={HypermediaDocument} />
+  ) : (
+    <HypermediaDocument {...own} />
+  );
 });

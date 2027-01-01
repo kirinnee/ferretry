@@ -423,13 +423,12 @@ describe('a file of a pull request is drawn like its comments', () => {
     '<script>window.__ran = 1</script>',
     '```',
   ].join('\n');
-  /** A chat around the page, with doors of its own. */
+  /** A chat around the page, with what it proves. */
   const doors: ReferenceSurface = {
     agentReferenceResolver: () => ({ daemonId: 'd1', sessionId: 's1', name: 'lead' }),
     taskReferenceResolver: () => true,
     onTaskOpen: () => undefined,
     onNavigate: () => undefined,
-    fences: { draw: () => <iframe title="drawn" /> },
   };
   const read = (root: Element): void => {
     const said = root.textContent ?? '';

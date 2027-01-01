@@ -1,29 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { childLanes, embedTaskOf, embedSpecOf, groupEmbedLanes } from '../../../app/lib/embed-lanes.ts';
+import { childLanes, embedTaskOf, groupEmbedLanes } from '../../../app/lib/embed-lanes.ts';
 import { NO_BOARD_FILTERS } from '../../../app/lib/board-model.ts';
 import { boardModelOf, boardTask, OTHER_PROJECT } from './board-support.ts';
-
-describe('embedSpecOf: what a block named', () => {
-  it('reads a card, a list and a parent', () => {
-    expect(embedSpecOf({ kind: 'card', id: 'F1' })).toEqual({ kind: 'card', id: 'F1' });
-    expect(embedSpecOf({ kind: 'cards', ids: ['F1', 'F2'] })).toEqual({ kind: 'cards', ids: ['F1', 'F2'] });
-    expect(embedSpecOf({ kind: 'children', parent: 'F7' })).toEqual({ kind: 'children', parent: 'F7' });
-  });
-
-  it('draws nothing for a value it cannot name', () => {
-    for (const value of [
-      null,
-      undefined,
-      'F1',
-      7,
-      {},
-      { kind: 'card' },
-      { kind: 'cards', ids: [1] },
-      { kind: 'children' },
-    ])
-      expect(embedSpecOf(value)).toBeNull();
-  });
-});
 
 describe('groupEmbedLanes: the lanes of a mini board', () => {
   it('puts cards under their Work lane in board order, per project', () => {

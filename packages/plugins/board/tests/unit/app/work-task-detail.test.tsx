@@ -28,6 +28,7 @@ import { type ReactElement, type ReactNode, useState } from 'react';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
+import { HistorySection } from '../../../app/views/detail/board-detail-sections.tsx';
 import { ApprovedProse } from '../../../app/views/prose.tsx';
 import { boardTask, fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
 
@@ -45,10 +46,12 @@ const gate = { held: false };
 /** A prose view: the source as it was handed, its terms, and a word per use of a term that it owns as a React node, as Durian's are. */
 function StandInProse({
   text,
+  by,
   className,
   terms,
 }: {
   text: string;
+  by?: string;
   className?: string;
   terms?: readonly { term: string }[];
 }) {
@@ -59,6 +62,7 @@ function StandInProse({
   return (
     <section
       className={className}
+      data-by={by}
       data-mark="durian"
       data-source={text}
       data-terms={terms === undefined ? 'none' : names.join(',')}
@@ -102,7 +106,9 @@ const shell = (child: ReactNode, daemon: string, provided: boolean): ReactElemen
   };
   return (
     <ShellContext.Provider value={{ runtime, plan: { panels: () => [], named: () => undefined } } as never}>
-      <WithViewPlace place={{ daemon, machine: 'Durian' } as never}>{child}</WithViewPlace>
+      <WithViewPlace place={{ daemon, machine: 'Durian', authorityOf: () => ({ kind: 'open' }) } as never}>
+        {child}
+      </WithViewPlace>
     </ShellContext.Provider>
   );
 };
@@ -422,5 +428,55 @@ describe('the words that explain a task’s texts come from the place that keeps
     const seen = termsIn(root);
     expect(seen).toContain('Lane');
     expect(seen).not.toContain('Lane,cache');
+  });
+});
+
+describe('whose words a task’s page draws', () => {
+  const at = '2026-08-01T09:00:00.000Z';
+  const [person, ferret, program] = [
+    { kind: 'owner' },
+    { kind: 'ferret', name: 'vela', ferret: 'mvuc7tsf-0c3d50df' },
+    { kind: 'daemon' },
+  ];
+  const by = (root: Element, text: string): string | null | undefined =>
+    root.querySelector(`[data-source="${text}"]`)?.getAttribute('data-by');
+
+  it('are the person’s in the history where the person clarified it or gave a reason, and the ferret’s where the ferret did', async () => {
+    freshStorage();
+    const history = [
+      { seq: 1, at, actor: person, type: 'clarified', text: 'a clarification' },
+      { seq: 2, at, actor: person, type: 'dropped', reason: 'a reason' },
+      { seq: 3, at, actor: ferret, type: 'note', text: 'a note' },
+      { seq: 4, at, actor: program, type: 'note', text: 'a line of the program' },
+    ];
+    const task = { ...boardTask('F1'), history } as ReturnType<typeof boardTask>;
+    view = await mount(shell(<HistorySection names={id => id} now={Date.parse(at)} task={task} />, 'garden', true));
+    await flush();
+    const root = view.container;
+    expect(by(root, 'a clarification')).toBe('person');
+    expect(by(root, 'a reason')).toBe('person');
+    expect(by(root, 'a note')).toBe('ferret');
+    // Nobody knows whose those are: an interactive part in them waits for a press.
+    expect(by(root, 'a line of the program')).toBeNull();
+  });
+
+  it('are whoever’s last dropped it, over the whole page', async () => {
+    const dropped = { reason: 'not this year', at };
+    const drop = (seq: number, actor: object) => ({ seq, at, actor, type: 'dropped', reason: 'not this year' });
+    for (const [history, whose] of [
+      [[drop(1, ferret), drop(2, person)], 'person'],
+      [[drop(2, ferret), drop(1, person)], 'ferret'],
+      [[], null],
+    ] as const) {
+      freshStorage();
+      const root = await detail(
+        { ...boardTask('F1'), dropped, history } as unknown as ReturnType<typeof boardTask>,
+        'garden',
+        true,
+      );
+      expect(by(must(root.querySelector('[data-state="dropped"]'), 'the line'), 'not this year')).toBe(whose);
+      await view?.unmount();
+      view = null;
+    }
   });
 });

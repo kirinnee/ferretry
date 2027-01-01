@@ -721,6 +721,7 @@ function AssistantProse({ text, arriving }: { readonly text: string; readonly ar
   return (
     <HypermediaProse
       arriving={arriving}
+      by="ferret"
       mergeCards
       plugins="ferret-message"
       {...(arriving || words === undefined ? {} : { terms: words })}

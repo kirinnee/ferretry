@@ -17,7 +17,7 @@ const edge: ImportEdge = {
   from: `${board.dir}/tests/unit/app/approved-random.test.tsx`,
   fromPkg: board,
   fromArea: 'tests',
-  specifier: '../../../../conversation/tests/unit/app/hypermedia/fy-render-draw.tsx',
+  specifier: '../../../../conversation/tests/unit/app/hypermedia/chat-draw.tsx',
   toPkg: conversation,
   toArea: 'tests',
   kind: 'import',

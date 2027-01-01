@@ -818,15 +818,9 @@ fy task patch F12 --file f12.yaml    # one atomic edit; --file - reads stdin; JS
 
 ## How a task reads
 
-Every text a ferret writes on a task — `summary`, `status`, `premise`, `context`, `brief` and `howToTest` — is Markdown,
-drawn by the Board's own small renderer (`taskProse` in `packages/plugins/board/app/views/prose.tsx`): paragraphs, bullet
-and numbered lists, inline `code`, bold, `[text](url)` links and a `&F12` task link. It has **no code-fence reading at
-all** — the lines of a fenced block are read as ordinary lines (a paragraph, joined with spaces, or a list where a
-line starts like a list item), and only an inline `` `span` `` is code — so an `fy-render` fence written in a task is
-never an illustration and never a code block either; it reads as flattened text. The chat's richer reading belongs to Conversation
-([fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)). The reference grammar's proof-before-link gate
-([reference-standard.md](reference-standard.md)) is not run here either: this renderer links every well-formed
-`&B`, `&F`, `&I` or `&C` id to its Board path without asking the daemon.
+Every text a ferret writes on a task — `summary`, `status`, `premise`, `context`, `brief` and `howToTest` — is Durian Markdown,
+drawn by the one Work prose view (`taskProse` in `packages/plugins/board/app/views/prose.tsx`) with every part a chat draws
+([hypermedia.md](hypermedia.md)). A reference is a link only where the board proved it ([reference-standard.md](reference-standard.md)).
 
 **Where it opens.** A press on a task (a row of the Tasks panel, a `&F12` in a chat, a topic, the Board) opens it as a tab of its own beside the
 chat. On a phone, or with no chat on screen, it is its own page (`/d/<daemon>/task/<id>`) with Back, and Back brings the Board at the place it was.

@@ -1,13 +1,12 @@
 /**
  * THE APP'S LOOK, HANDED TO A PAGE THAT CANNOT SEE THE APP.
  *
- * An interactive `html` block runs in an opaque frame (`fy-render-html-frame.tsx`): no custom
+ * An `interactive` part runs in an opaque frame (`running/interactive-frame.tsx` of Conversation): no custom
  * property of the app's document reaches it, so a page written with `var(--fg)` used to draw in the
  * browser's defaults and look bolted on. This module is the one owner of what crosses instead:
  *
- *   - {@link FY_RENDER_HTML_TOKENS}: the app tokens a page may use, by their app names, so the same
- *     `var(--accent)` works in a static fragment (which inherits them) and in a live page (which is
- *     sent them). The parent reads each from the column's computed style and posts the values; the
+ *   - {@link FY_RENDER_HTML_TOKENS}: the app tokens a page may use, by their app names, so a page
+ *     writes `var(--accent)` as the app does. The parent reads each from the column's computed style and posts the values; the
  *     shell admits each with {@link admitFyRenderHtmlToken} and sets it on its root.
  *   - {@link FY_RENDER_HTML_KIT_CSS}: element defaults and a small component set (`.fy-btn`,
  *     `.fy-range`, `.fy-toggle`, `.fy-bars`, …) written ONLY in those tokens, inlined into the shell
@@ -25,7 +24,7 @@
  * refuses anything that could name a resource (`url(`, `image-set(`, …), a CSS escape that could
  * spell one, or a character that could close a declaration — and the shell's policy refuses remote
  * images and fonts regardless. Web fonts the app loads are NOT available inside (`font-src data:`),
- * so a theme's font stack falls back to the reader's installed fonts there; see `docs/fy-render.md`.
+ * so a theme's font stack falls back to the reader's installed fonts there; see `docs/hypermedia.md`.
  */
 
 /** Every app token a page may read, by its app name (without the `--`). */
@@ -153,7 +152,7 @@ export const FY_RENDER_HTML_KIT_CLASSES = [
   'fy-range',
   'fy-toggle',
   'fy-field',
-  'fy-card',
+  'fy-plate',
   'fy-row',
   'fy-stack',
   'fy-grid',
@@ -228,7 +227,7 @@ const COMPONENT_CSS = `
 .fy-toggle>input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .fy-field{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr) auto;align-items:center;gap:4px 10px;font-size:var(--text-sm,13px);color:var(--fg-soft,inherit)}
 .fy-field>output{min-width:3ch;text-align:right;color:var(--fg,inherit);font-variant-numeric:tabular-nums}
-.fy-card{padding:12px;border:var(--border-width,1px) solid var(--border-soft,var(--border));border-radius:var(--radius-md,9px);background:transparent}
+.fy-plate{padding:12px;border:var(--border-width,1px) solid var(--border-soft,var(--border));border-radius:var(--radius-md,9px);background:transparent}
 .fy-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gap-sm,8px)}
 .fy-stack{display:flex;flex-direction:column;gap:var(--gap-sm,8px)}
 .fy-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:var(--gap-sm,8px)}

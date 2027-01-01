@@ -293,36 +293,6 @@ describe('the app half the shell builds', () => {
     expect(gone.textContent).toContain('&F404');
   });
 
-  it('S-0298 feature board: a card or board block of a chat draws the real card and its lane, named by the ferret', async () => {
-    const children = await draw<RendererProps>(
-      half?.renderers['reference:&board'],
-      { value: { kind: 'children', parent: 'F1' } },
-      node => node.querySelector('[data-task="F2"]') !== null,
-      'the children of F1 as a mini board',
-    );
-    expect(children.textContent).toContain('Draw the lanes');
-    expect(children.textContent).toContain('Doing');
-    expect(children.querySelector('[data-task="F3"]')).toBeNull();
-    await view?.unmount();
-
-    const one = await draw<RendererProps>(
-      half?.renderers['reference:&board'],
-      { value: { kind: 'card', id: 'F1' } },
-      node => node.querySelector('[data-embed-card="F1"] a') !== null,
-      'the card F1 with its link',
-    );
-    expect(one.textContent).toContain('Fix the scroller');
-    await view?.unmount();
-
-    const nothing = await draw<RendererProps>(
-      half?.renderers['reference:&board'],
-      { value: 'not a block' },
-      node => node.isConnected,
-      'a value that names nothing',
-    );
-    expect(nothing.innerHTML).toBe('');
-  });
-
   it('S-0298 feature board: a &F7 reference links only a card the machine lists, whether or not its read answers', async () => {
     // The machine lists F1 and F7 but refuses to read F7 in full; it has never heard of F404.
     const listing: PluginClient = {

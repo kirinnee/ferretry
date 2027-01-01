@@ -70,7 +70,7 @@ function Source({
       {shown ? (
         <div className="fy-page-source__text" id={id}>
           <ShownWhole onShown={onStands} plain={everySignSeen(plain)} written={written}>
-            <WorkProse className="fy-seg" docKey={docKey} fileKey={`page:${docKey}`} text={written} />
+            <WorkProse by="ferret" className="fy-seg" docKey={docKey} fileKey={`page:${docKey}`} text={written} />
           </ShownWhole>
         </div>
       ) : null}
@@ -267,6 +267,7 @@ export function PageBody({
       return (
         <ShownWhole key={key} live={live} onShown={onPart} plain={everySignSeen(part.plain)} written={part.written}>
           <WorkProse
+            by="ferret"
             className="fy-seg"
             docKey={key}
             fileKey={`page:${key}`}
@@ -277,7 +278,7 @@ export function PageBody({
       );
     return (
       <div className="fy-page-drawing" key={key} {...{ [DRAWING_PLACE_ATTRIBUTE]: '' }}>
-        <WorkProse className="fy-seg" docKey={key} fileKey={`page:${key}`} text={part.block} />
+        <WorkProse by="ferret" className="fy-seg" docKey={key} fileKey={`page:${key}`} text={part.block} />
         <Source docKey={`${key}:source`} lines={part.lines} plain={part.plain} written={part.source} />
       </div>
     );

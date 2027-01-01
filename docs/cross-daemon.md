@@ -23,18 +23,15 @@ summary is [security.md](security.md).
 
 - **2a. Daemon data → script: no path found.** CSP `script-src 'self'` with two fixed hashes (plus
   `'wasm-unsafe-eval'`, which lets WebAssembly compile for on-device dictation and enables no `eval` —
-  [voice.md](voice.md)), markdown without raw HTML, highlighter-only `innerHTML`, sandboxed `fy-render` frames. The
-  in-page `fy-render` renderers (`map`, `chart`) take author DATA only, through a closed reader, and their
-  bundled libraries hold no markup, eval or network sink — `chart` adds no CSP source, `_headers` line or
-  Trusted Types policy ([fy-render.md § Charts](fy-render.md#charts)).
+  [voice.md](voice.md)), markdown without raw HTML, highlighter-only `innerHTML`, sandboxed frames for what an
+  author’s own code draws ([hypermedia.md](hypermedia.md#the-interactive-part)). The parts drawn in the page (a chart, a map, a
+  graph) take author DATA only, through a closed reader, and set no markup from a string.
 - **2b. Trusted Types — closed (Chromium).** `public/_headers` now says
-  `require-trusted-types-for 'script'; trusted-types fy-highlight fy-worker fy-fragment`. Chromium refuses a
-  plain string at every script sink, and only three policies may exist (`src/lib/trusted-types.ts`):
-  `fy-highlight` accepts only highlight.js's own `<span class="…">` markup, `fy-worker` accepts only
-  the app's own signed worker URL and its own hashed speech worker (`/assets/parakeet-worker-<hash>.js`),
-  and `fy-fragment` is DOMPurify's parsing policy for an `fy-render` html fragment and nothing else — its
-  output is sanitized DOM appended into a closed shadow root, never a string at a live sink
-  ([fy-render.md](fy-render.md)). The harness gallery runs under the same directives and fails on any
+  `require-trusted-types-for 'script'; trusted-types fy-highlight fy-worker`. Chromium refuses a
+  plain string at every script sink, and only two policies may exist (`src/lib/trusted-types.ts`):
+  `fy-highlight` accepts only highlight.js's own `<span class="…">` markup, and `fy-worker` accepts only
+  the app's own signed worker URL and its own hashed speech worker (`/assets/parakeet-worker-<hash>.js`).
+  The harness gallery runs under the same directives and fails on any
   violation; `tests/integration/release-worker.test.ts` proves the installed page enforces them.
   Safari and Firefox ignore the directive, and the same checks run on plain strings there.
 - **2c. If script DID run, it reaches every machine — open by design.** The app's origin is shared by

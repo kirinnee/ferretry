@@ -5,17 +5,17 @@
  * only where `TaskReferences` (`task-references.tsx`) proved it.
  */
 
-import { AddressesStay, type ProseTerm, ShownWhole, WorkProse } from '@ferretry/app';
+import { AddressesStay, type ProseTerm, ShownWhole, type WhoseWords, WorkProse } from '@ferretry/app';
 import { everySignSeen } from '@ferretry/std';
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { letterForLetter, pageParts } from '../../contract/index.ts';
 import { marked, NO_PICTURES, PageBody } from './detail/page-body.tsx';
 
-/** A function that draws a text: what a section takes so a host can draw it another way. */
-export type ProseRenderer = (text: string) => ReactNode;
+/** A function that draws a text: what a section takes so a host can draw it another way. Whoever calls it says whose words they are; `undefined`: nobody knows. */
+export type ProseRenderer = (text: string, by: WhoseWords | undefined) => ReactNode;
 
 /** The text, drawn by the one Work prose view. */
-export const taskProse: ProseRenderer = text => <WorkProse className="fy-seg" text={text} />;
+export const taskProse: ProseRenderer = (text, by) => <WorkProse by={by} className="fy-seg" text={text} />;
 
 /**
  * The task's text drawn WITH ITS GLOSSARY: each use of one of the task's terms in the prose is a term the reader can ask
@@ -24,7 +24,7 @@ export const taskProse: ProseRenderer = text => <WorkProse className="fy-seg" te
  */
 export const termedProse =
   (terms: readonly ProseTerm[]): ProseRenderer =>
-  text => <WorkProse className="fy-seg" terms={terms} text={text} />;
+  (text, by) => <WorkProse by={by} className="fy-seg" terms={terms} text={text} />;
 
 const letters = (text: string): string => text.replace(/\s+/gu, '');
 
@@ -114,8 +114,15 @@ export function ApprovedProse({
       </AddressesStay>
     );
   const drawn = pieces.map((piece, at) => (
-    // biome-ignore lint/suspicious/noArrayIndexKey: a part is its place in the text
-    <WorkProse className="fy-seg" key={at} terms={terms} text={piece} {...(docKey === undefined ? {} : { docKey })} />
+    <WorkProse
+      by="ferret"
+      className="fy-seg"
+      // biome-ignore lint/suspicious/noArrayIndexKey: a part is its place in the text
+      key={at}
+      terms={terms}
+      text={piece}
+      {...(docKey === undefined ? {} : { docKey })}
+    />
   ));
   return (
     <AddressesStay>
@@ -129,12 +136,14 @@ export function ApprovedProse({
 /** Text in point form: the Work prose view in a box that may shrink and wrap. */
 export function PointForm({
   text,
+  by,
   className = '',
   renderProse = taskProse,
 }: {
   readonly text: string;
+  readonly by: WhoseWords | undefined;
   readonly className?: string;
   readonly renderProse?: ProseRenderer;
 }) {
-  return <div className={`${className} min-w-0 break-words`.trim()}>{renderProse(text)}</div>;
+  return <div className={`${className} min-w-0 break-words`.trim()}>{renderProse(text, by)}</div>;
 }
