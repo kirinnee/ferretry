@@ -7023,12 +7023,13 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
   });
 
   it('should leave a ferret that died on the struck-off login where it is, and say why, when no other login can take it', async () => {
-    // Arrange: only A and the login that does not come up (B) are set up
+    // Arrange: the other login (C) is full, so the ferret went to B, which does not come up, and nothing else can take it
     const two = facts({
-      runtimes: [runtime('claude-a'), runtime('claude-b')],
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
       credentials: [
         credential('claude-a-login'),
         credential('claude-b-login', { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+        credential('claude-c-login', { usage: { fiveHour: { usedPercent: 99 }, weekly: {} } }),
       ],
       tools: [tool('claude', true)],
     });
