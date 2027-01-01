@@ -76,9 +76,18 @@ const PostSchema = z.object({
   went: z.array(z.string()),
   /**
    * The words about a ferret that hangs which this lead has: since when, the first try (it may have had them before we knew), and the end
-   * of its first turn since then.
+   * of its first turn since then. Each thing it sends the ferret begins these anew, but for `heard`, when it first had the word.
    */
-  told: z.array(WordSchema.extend({ at: z.number(), tried: z.number(), turned: z.number().optional() })).default([]),
+  told: z
+    .array(
+      WordSchema.extend({
+        at: z.number(),
+        heard: z.number().optional(),
+        tried: z.number(),
+        turned: z.number().optional(),
+      }),
+    )
+    .default([]),
 });
 type Post = z.infer<typeof PostSchema>;
 type Word = z.infer<typeof WordSchema>;
@@ -361,7 +370,7 @@ export class ChatLeads {
   /** A lead HAS the word about a ferret that hangs. No act of it on that ferret after its time: the next lead above hears it, else the owner. */
   private async follow(
     lead: string,
-    { at, tried, turned, ...word }: Told,
+    { at, heard = at, tried, turned, ...word }: Told,
     over: boolean,
     fleet: ReadonlyMap<string, WardenSessionView>,
   ): Promise<void> {
@@ -370,7 +379,7 @@ export class ChatLeads {
     const ended =
       over || (ferret === undefined ? await this.ports.rosterWhole() : isTerminalStatus(ferret.state.status));
     const now = this.ports.nowMs();
-    const had = now - at;
+    const had = now - heard;
     const first = turned ?? turnEndedSince(fleet.get(lead), at);
     if (first !== turned)
       await this.change(lead, kept => ({
@@ -380,9 +389,9 @@ export class ChatLeads {
     // A turn of its own may be about it; one that never ends is no answer either.
     const its = fleet.get(lead)?.state.turnState === 'working' || now - (first ?? at) < CHAT_LEAD_UNREAD_MS;
     if (!ended && its && had < CHAT_LEAD_HIS_MS) return;
-    if (!ended && (await this.ports.leadSent(lead, id, tried).catch(() => false))) {
-      // It did something about it. That may not help, and no step of the ladder is told again: it has its time once more.
-      const again = { at: now, tried: now, turned: undefined };
+    if (!ended && had < CHAT_LEAD_HIS_MS && (await this.ports.leadSent(lead, id, tried).catch(() => false))) {
+      // It did something about it. That may not help, and no step of the ladder is told again: it has its time once more, two hours in all.
+      const again = { at: now, heard, tried: now, turned: undefined };
       await this.change(lead, kept => ({
         ...kept,
         told: kept.told.map(each => (each.id === word.id ? { ...each, ...again } : each)),

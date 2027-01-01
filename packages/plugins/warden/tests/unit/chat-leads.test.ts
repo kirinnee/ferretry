@@ -492,6 +492,21 @@ describe('to the parent, then to the parent', () => {
     should(w.hung).eql(['kid hangs']);
   });
 
+  it('should go on up two hours after the first word, though the lead still writes to the ferret that hangs', async () => {
+    const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss' }, { id: 'kid', parent: 'chat' });
+    w.hangs.add('kid');
+    await w.leads.take({ lead: 'chat', message: 'kid does not answer', hang: hang('kid') });
+    let up = 0;
+    for (let minute = 1; minute <= 180 && up === 0; minute += 1) {
+      await minutes(w, 1);
+      if (minute % 9 === 0) w.acted.set('chat>kid', w.now);
+      if (w.sent.some(each => each.lead === 'boss')) up = minute;
+    }
+    // One minute until it is typed, two hours from there, and the minute in which the next lead is written to.
+    should(up).be.within(121, 123);
+    should(w.sent.filter(each => each.lead === 'chat')).have.length(1);
+  });
+
   it('should count an act of the lead from the first try, before it was known that it has the word', async () => {
     const w = world(CHAT, { id: 'kid', parent: 'chat' });
     w.hangs.add('kid');
