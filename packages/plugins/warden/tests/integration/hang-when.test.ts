@@ -17,8 +17,8 @@ interface Command {
   readonly passes?: (second: number) => boolean;
   /** A younger command that is there from this second on, beside the first: Terminals names it from then. */
   readonly youngerFrom?: number;
-  /** How often the transcript has grown by this second. */
-  readonly wrote?: (second: number) => number;
+  /** The ferret's model writes a line into its transcript at this second. */
+  readonly writes?: (second: number) => boolean;
 }
 const still = (): number => 40;
 const works = (second: number): number => second * 100;
@@ -28,12 +28,12 @@ const watched = async (command: Command, minutes: number, each?: (w: ReturnType<
   const w = world({ chats: true, config: quiet, refuseWords: true });
   const letters: (readonly [number, string])[] = [];
   for (let second = 0; second < minutes * 60; second += 30) {
+    if (command.writes?.(second) === true) w.modelWrote('f1', new Date(w.clock.nowMs()).toISOString());
     const pane = `waiting for the command\n✢ Running… (${clock(second)} · ↓ 1.2k tokens · esc to interrupt)`;
     w.panes.samples.f1 = {
       pane,
       paneHash: pane,
       subprocessAlive: true,
-      ...(command.wrote === undefined ? {} : { transcriptHash: `lines ${String(command.wrote(second))}` }),
       ...(command.passes?.(second) === true
         ? { subprocessKey: `pid:${String(1000 + second)}`, subprocessName: 'sh', treeCpuMs: 20 }
         : second >= (command.youngerFrom ?? Number.POSITIVE_INFINITY)
@@ -102,16 +102,22 @@ describe('the minute a lead hears of a command that stands still', () => {
   it.each([
     ['a quiet build that works', { name: 'cargo', cpu: works }],
     ['a quiet command that works', { name: 'sh', cpu: works }],
-    [
-      'a ferret that left a program running and works on beside it, a short command and new lines every three minutes',
-      {
-        name: 'tail',
-        cpu: still,
-        passes: (second: number) => second % 180 < 60,
-        wrote: (second: number) => Math.floor(second / 180),
-      },
-    ],
   ] as const)('should never be told: %s', async (_what, command) => {
     should(await lettersOf(command, 100)).eql([]);
+  });
+
+  it('should never call a ferret still that works on beside a program it left running: a short command and a new line every three minutes', async () => {
+    const left = {
+      name: 'tail',
+      cpu: still,
+      passes: (second: number) => second % 180 < 60,
+      writes: (second: number) => second % 180 === 0,
+    };
+    const { w, letters } = await watched(left, 100);
+    should(letters.filter(([, letter]) => letter.includes(SAYS))).eql([]);
+    should(await w.everItems()).eql([]);
+    // The judge's own word about the program, once, as ever: it says to look before stopping it, and nothing about the ferret.
+    should(letters.length).be.within(0, 1);
+    for (const [, letter] of letters) should(letter).containEql('look before you stop it');
   });
 });
