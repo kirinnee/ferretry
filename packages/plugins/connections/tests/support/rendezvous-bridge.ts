@@ -56,6 +56,7 @@ export class RendezvousBridge {
   #daemonSocket: FakeSocket | undefined;
   #link: RelayLink | undefined;
   readonly #clients: ClientEndpoint[] = [];
+  readonly #leaving = new WeakMap<BrowserSocket, () => void>();
   readonly #timers = new Set<ReturnType<typeof setTimeout>>();
 
   constructor() {
@@ -117,6 +118,13 @@ export class RendezvousBridge {
       },
       close: () => undefined,
     };
+    this.#leaving.set(adapted, () =>
+      this.#enqueue(async () => {
+        if (mine === undefined) return;
+        await this.rendezvous.webSocketClose(mine as RelaySocket);
+        this.#drain();
+      }),
+    );
     this.#clients.push({
       socket: () => mine,
       receive: bytes => {
@@ -133,6 +141,11 @@ export class RendezvousBridge {
     });
     return adapted;
   };
+
+  /** That browser's own socket is gone (its program ended, its network went): the real rendezvous hears it and tells the daemon. */
+  clientLeaves(socket: BrowserSocket): void {
+    this.#leaving.get(socket)?.();
+  }
 
   /** Wait until nothing is left to carry AND nothing new has crossed for several real turns (crypto answers late). */
   async settle(): Promise<void> {
