@@ -85,7 +85,7 @@ async function openWorld(): Promise<World> {
     await rm(root, { recursive: true, force: true });
   };
   if (!targetId) {
-    await close();
+    await close().catch(() => undefined);
     throw new Error('target page missing');
   }
   return { context, client, workers, target, source, targetId, close };
@@ -119,13 +119,22 @@ async function inAWorld(row: (world: World) => Promise<void>): Promise<void> {
     giveBackAPlace();
   }
 }
+/** The row's own error comes first, whatever the clean-up says after it. A clean-up that fails alone is red too, and says that the row held. */
 async function inAPlacedWorld(row: (world: World) => Promise<void>): Promise<void> {
   const world = await openWorld();
+  let own: { readonly error: unknown } | undefined;
   try {
     await row(world);
-  } finally {
-    await world.close();
+  } catch (error) {
+    own = { error };
   }
+  try {
+    await world.close();
+  } catch (error) {
+    if (own === undefined) throw new Error('the row itself held; only its clean-up failed', { cause: error });
+    console.error('the clean-up failed as well, after the error of the row itself:', error);
+  }
+  if (own !== undefined) throw own.error;
 }
 
 async function fillRelated({ source, target }: World) {
