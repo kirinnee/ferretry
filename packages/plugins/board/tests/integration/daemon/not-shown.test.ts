@@ -495,6 +495,19 @@ describe('the plan of a task that was put aside', () => {
       await w.host.stop();
     },
   );
+
+  test('put aside and back at its plan between two looks: its question simply stays', async () => {
+    const w = await world();
+    // A look while it stands at its plan.
+    await w.later(1);
+    expect(w.plans()).toEqual(['open']);
+    await w.stage('parked', 'owner');
+    await w.stage('spec', 'owner');
+    await w.later(1);
+    await w.later(1);
+    expect(w.plans()).toEqual(['open']);
+    await w.host.stop();
+  });
 });
 
 describe('the plan of a task that was joined into another one', () => {
