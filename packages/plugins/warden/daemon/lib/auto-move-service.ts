@@ -835,11 +835,14 @@ export class WardenAutoMoveService {
     config: WardenConfig,
     nowMs: number,
   ): Promise<{ readonly kind: 'moved' | 'not_struck' } | { readonly kind: 'held'; readonly reason: string }> {
-    const subject = subjectOf(view, 'rate_limited');
-    if (subject === undefined) return { kind: 'not_struck' };
+    const made = subjectOf(view, 'rate_limited');
+    if (made === undefined) return { kind: 'not_struck' };
+    const subject = { ...made, struck: true as const };
     return await this.exclusive(async () => {
       const stored = await this.load();
-      const own = (await this.ports.facts()).runtimes.find(runtime => runtimeNamed(runtime, subject.agent));
+      // Which login it is cannot be read (Logins is away, or knows no such runtime): nothing says it is struck off, and the revive goes on as ever.
+      const known = await this.ports.facts().catch(() => undefined);
+      const own = known?.runtimes.find(runtime => runtimeNamed(runtime, subject.agent));
       if (own === undefined || !loginFailedNow(stored, own.credential.id, nowMs)) return { kind: 'not_struck' as const };
       if ((await this.ports.agentOf(subject.id)) !== subject.agent)
         return { kind: 'held' as const, reason: 'it is no longer on that login' };
@@ -1307,7 +1310,8 @@ export class WardenAutoMoveService {
         },
       );
     // Said to nobody: a look a few minutes later knows whether the login it is on now is really used up.
-    if (subject.trigger === 'rate_limited' && movedJustNow(memory, subject.id, nowMs)) return { memory, moved: false };
+    if (subject.trigger === 'rate_limited' && subject.struck !== true && movedJustNow(memory, subject.id, nowMs))
+      return { memory, moved: false };
 
     let target: FleetRuntimeView;
     let reading: string | undefined;

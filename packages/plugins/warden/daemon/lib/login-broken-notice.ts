@@ -31,7 +31,7 @@ export class LoginBrokenNotices {
       {
         title,
         subject: title,
-        why: `${ferret ?? 'A ferret'} was moved to ${wrapper} by the Warden and gave no sign of life at its start.`,
+        why: `${clipAtWord(ferret ?? 'A ferret', 40)} was moved to ${clipAtWord(wrapper, 50)} by the Warden and gave no sign of life at its start.`,
         context: `The Warden leaves ${wrapper} alone until ${dayTimeOf(untilMs, this.zone() ?? OWNER_ZONE)}; ferrets that hit a limit go to other logins meanwhile. ${ferret ?? 'The ferret that was moved there'} has stopped; the Warden moves it on to another login as soon as one can take it.`,
         howToResolve: `Nothing to answer. Check ${wrapper} or sign in to it again. You can still move a ferret there yourself.`,
         waitingSince: this.nowIso(),

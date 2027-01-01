@@ -7012,11 +7012,28 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
 
     // Assert
     should(answer).deepEqual({ kind: 'moved' });
+    // ONE broken login is ONE line for the owner: the login's item, and nothing more from the move that went on to C
+    should(r.recorded.brokenRaised).have.length(1);
+    should(r.recorded.notices.filter(notice => notice.title.includes('failed'))).have.length(1);
     should(r.recorded.agents.get('s1')).equal('claude-c-wrapper');
     should((r.recorded.moves as { agent: string }[]).map(move => move.agent)).deepEqual([
       'claude-b-wrapper',
       'claude-c-wrapper',
     ]);
+  });
+
+  it('should say not struck off, and move nothing, when the logins cannot be read (the revive then goes on as it always did)', async () => {
+    const r = subject({
+      facts: async () => {
+        throw new Error('Logins is away');
+      },
+      landsThenFails: brokenB,
+    });
+
+    const answer = await r.service.goOn(limited('s1', 'failed', 'claude-b-wrapper'), config(), NOW);
+
+    should(answer).deepEqual({ kind: 'not_struck' });
+    should(r.recorded.moves).deepEqual([]);
   });
 
   it('should say not struck off, and move nothing, for a ferret that died on a login that is fine', async () => {

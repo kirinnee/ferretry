@@ -83,6 +83,8 @@ export interface AutoMoveSubject {
   /** `login_ended` only: the login that ended, and the sign-in counter it ended at (the key of every effect). */
   readonly loginId?: string;
   readonly signIn?: number;
+  /** It stands DEAD on a login a move of the Warden's landed on and that did not start: it was moved there seconds ago, and that is no reason to wait. */
+  readonly struck?: true;
   /** `rate_limited` only, before the cut: its login is NEAR its limit (`auto-move-near.ts`). Absent: it sits on a limit. */
   readonly near?: NearLimit;
   /** `near` only: it is in the middle of a turn, and is moved at a break between two steps (`auto-move-working.ts`). Absent: it rests. */
