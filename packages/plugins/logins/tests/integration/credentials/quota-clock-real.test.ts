@@ -70,8 +70,9 @@ describe('every login is read about every 15 minutes, also while it rests', () =
       await w.put('work/.credentials.json', key('work'));
       await w.put('off/.credentials.json', key('off'));
       await w.put('rests/.credentials.json', key('rests', NOW - HOUR));
+      await w.putOwn(key('own'));
       await w.minutes(90);
-      expect({ off: w.asks('off'), rests: w.asks('rests') }).toEqual({ off: 0, rests: 0 });
+      expect({ off: w.asks('off'), rests: w.asks('rests'), own: w.asks('own') }).toEqual({ off: 0, rests: 0, own: 0 });
       expect(w.asks('work')).toBe(6);
       expect(w.bearers).toHaveLength(6);
       expect(w.started).toEqual([]);

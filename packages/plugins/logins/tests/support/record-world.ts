@@ -63,6 +63,11 @@ export async function recordWorld(
     await mkdir(dirname(join(base, path)), { recursive: true, mode: 0o700 });
     await writeFile(join(base, path), JSON.stringify(value), { mode: 0o600 });
   };
+  /** The sign-in of the person's own terminal, as Claude Code writes it in their home. */
+  const putOwn = async (value: unknown) => {
+    await mkdir(join(userHome, '.claude'), { recursive: true, mode: 0o700 });
+    await writeFile(join(userHome, '.claude', '.credentials.json'), JSON.stringify(value), { mode: 0o600 });
+  };
   const roots: RootsPort = rootsPortFor(
     nodeFs(() => 'fixture'),
     { home: fyHome, plugin: 'logins', worktrees: `${fyHome}-worktrees` },
@@ -138,6 +143,7 @@ export async function recordWorld(
     host,
     clock,
     put,
+    putOwn,
     asked,
     bearers,
     started,
