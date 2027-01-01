@@ -17,13 +17,12 @@ import {
   type HeadingRequest,
   type ProseTerm,
   ReferenceSurfaceProvider,
-  ShownWhole,
   useHeadingLanding,
   useReferenceSurface,
   WorkProse,
 } from '@ferretry/app';
 import { Dialog, scrollerOf } from '@ferretry/app/ui';
-import { everySignSeen, plainWords } from '@ferretry/std';
+import { plainWords } from '@ferretry/std';
 import { ArrowLeft, ArrowRight, Menu } from 'lucide-react';
 import {
   type ReactNode,
@@ -46,6 +45,7 @@ import { Prose } from './board-detail-sections.tsx';
 import { PageBody } from './page-body.tsx';
 import { ChangedLines } from './changed-lines.tsx';
 import { PageList } from './page-list.tsx';
+import { WholeText } from '../whole-text.tsx';
 import { RunningTitle } from './running-title.tsx';
 
 export interface WorkDocumentPage {
@@ -294,14 +294,16 @@ export function WorkDocument({
     shown?.approved !== true || shown.markdown === undefined || written === undefined ? (
       prose
     ) : (
-      <ShownWhole
+      <WholeText
+        docKey={docKey}
         live={live}
         onShown={now => setStands(now ? docKey : null)}
-        plain={everySignSeen(shown.markdown)}
+        plain={shown.markdown}
+        terms={terms}
         written={written}
       >
         {prose}
-      </ShownWhole>
+      </WholeText>
     );
   useEndSeen(
     end,
