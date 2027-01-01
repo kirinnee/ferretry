@@ -460,6 +460,8 @@ start, and the command raises **one Request** for it, by the same way every refu
   and the ferret asks again.
 - **The login.** One the ferret named (`--runtime`) stays. With `--auto` the Request names the one chosen and says "or another one with room": the
   model is held, and a press starts it on another login that serves it when the first one is full by then.
+- **Fast mode** costs more, so it has a line of its own when the ferret asked for it (`--fast`). Where it did not, the new ferret starts without it,
+  also on a login that has it saved as on.
 - **It runs as the person who pressed**, behind the same rights, passkey and folder rules as their own start; the security log names them, and the
   ferret that asked. Two presses start it once.
 - **The new ferret's first message ends with who wrote it**: the words of a ferret never stand there as the owner's.

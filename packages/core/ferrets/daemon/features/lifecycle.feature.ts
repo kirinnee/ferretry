@@ -136,7 +136,9 @@ function register(f: FerretsContext): FeatureContribution | undefined {
    */
   const askForTopLevel = async (call: CallContext, own: FerretId, given: Omit<StartRequest, 'by'>): Promise<never> => {
     topLevelRefusal(given, registry.get(own)?.mode === 'interactive' ? 'interactive' : 'auto');
-    const asked = { ...given, options: { ...given.options, mode: 'interactive' as const } };
+    // A login can have fast mode saved as on, and it costs more: where the ferret did not ask for it, the new one starts without, so the question hides no cost.
+    const fast = given.options?.fast === true;
+    const asked = { ...given, options: { ...given.options, mode: 'interactive' as const, fast } };
     const nameOf = (id: FerretId): string => registry.get(id)?.name ?? 'a ferret';
     const asker = nameOf(own);
     const lead = registry.get(own)?.parent;

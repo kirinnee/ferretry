@@ -49,6 +49,7 @@ interface Row {
   readonly parent?: string;
   readonly mode?: string;
   readonly secureBrowser?: boolean;
+  readonly fast?: boolean;
 }
 const fleet = async (): Promise<Row[]> => {
   const body = JSON.parse((await daemon.call('GET', '/v1/ferrets')).text) as Row[] | { ferrets: Row[] };
@@ -99,6 +100,7 @@ describe('a ferret asks for a top-level ferret', () => {
       expect(card.text).toContain(said);
     expect(card.text).toContain('"Start"');
     expect(card.text).not.toContain('"Always"');
+    expect(card.text).not.toContain('Fast mode');
 
     // The machine's own token is one that a ferret can have too.
     const host = await daemon.call('POST', agendaOf(ASKER.id), pressed(card.id, 'Start'), {
@@ -116,6 +118,8 @@ describe('a ferret asks for a top-level ferret', () => {
     expect(fresh).toHaveLength(1);
     expect(fresh[0]?.parent).toBeUndefined();
     expect(JSON.stringify(fresh[0])).toContain('interactive');
+    // What the login last saved does not count: the question said nothing of fast mode.
+    expect(fresh[0]?.fast).toBe(false);
     expect(await open(ASKER.id)).toEqual([]);
 
     const { records } = JSON.parse((await daemon.call('GET', '/v1/audit?limit=200')).text) as {
@@ -192,6 +196,17 @@ describe('a ferret asks for a top-level ferret', () => {
     expect(answer.status, answer.text).toBe(200);
     const fresh = (await fleet()).filter(row => !before.some(each => each.id === row.id));
     expect(fresh.map(row => [row.parent, row.secureBrowser])).toEqual([[undefined, true]]);
+  });
+
+  it('fast mode stands on the card when it is asked for, and the new ferret has it', async () => {
+    const before = await fleet();
+    expect((await asks(ASKER.id, 'Paint the gutter.', '--fast')).code).toBe(0);
+    const card = await one(ASKER.id);
+    expect(card.text).toContain('Fast mode: on, which can cost more');
+    const answer = await press(ASKER.id, card.id, 'Start');
+    expect(answer.status, answer.text).toBe(200);
+    const fresh = (await fleet()).filter(row => !before.some(each => each.id === row.id));
+    expect(fresh.map(row => row.fast)).toEqual([true]);
   });
 
   it('a model that was changed under a card that waits: Start runs nothing, and the next card names the new one', async () => {

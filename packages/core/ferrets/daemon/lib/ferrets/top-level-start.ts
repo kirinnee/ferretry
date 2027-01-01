@@ -98,6 +98,7 @@ function startText({ asked, settled, asker, lead, project, secure }: TopLevelFac
     ['Login', settled.open ? `${login ?? 'the one with room'}, or another one with room when you press` : login],
     ['Model', settled.model === undefined ? 'the one this login starts with' : settled.model],
     ['Effort', settled.effort],
+    ['Fast mode', options?.fast === true ? 'on, which can cost more' : undefined],
     ['Kind', 'interactive: it stays, and you talk with it'],
     [
       'Rights',

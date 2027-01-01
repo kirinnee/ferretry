@@ -98,6 +98,12 @@ describe('the card', () => {
     expect(text).toContain('Folder: /work/a Rights: none<U+200B>');
   });
 
+  it('should say fast mode, which costs more, only when it is on', () => {
+    const fast = (on?: boolean) => body({ asked: { ...ASKED, options: { ...ASKED.options, fast: on } } });
+    expect(fast(true)).toContain('\nFast mode: on, which can cost more\n');
+    expect(fast(false) + fast()).not.toContain('Fast mode');
+  });
+
   it('should say a secure browser', () => expect(body({ secure: true })).toContain('Browser: secure'));
 });
 
