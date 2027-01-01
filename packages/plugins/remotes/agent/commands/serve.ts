@@ -9,6 +9,7 @@ import {
   MAX_COMMANDS,
   MAX_TERMINALS,
 } from '../../contract/command-wire.ts';
+import type { LinkPipe } from '../pipe.ts';
 import type { CommandChild, CommandExit, CommandSpec, CommandStart } from './child.ts';
 import type { OwnersYes } from './owner.ts';
 import type { TerminalChild, TerminalSpec, TerminalStart } from './terminal.ts';
@@ -27,6 +28,8 @@ import type { TerminalChild, TerminalSpec, TerminalStart } from './terminal.ts';
 
 /** Past this much unsent output the worker stops reading its commands, which then wait as they would for a slow pipe. */
 const WAITING_MAX_BYTES = 1_048_576;
+/** While a live terminal is open on the link everybody sends in turns, so much at a time: one turn is one record of the session below. */
+const TURN_BYTES = 2 * 1024;
 const WAIT_MS = 20;
 /** How long the last output of a command may still come once it has ended. Time in which WE hold it back for the link is not counted. */
 const LAST_OUTPUT_MS = 1_000;
@@ -104,6 +107,11 @@ interface Grant {
   cancelClock: () => void;
 }
 
+/** One who has output and waits for the link. */
+interface Turn {
+  readonly what: YesAllows;
+}
+
 /** The output of one command. */
 interface Output {
   sent: number;
@@ -132,8 +140,8 @@ export class CommandServer {
   constructor(readonly ports: CommandServerPorts) {}
 
   /** Serves one link's lane. Returns what to call when the link ends. */
-  serve(lane: ByteLink): () => void {
-    const link = new ServedLink(this, lane);
+  serve(lane: ByteLink, small: LinkPipe['small'] = () => undefined): () => void {
+    const link = new ServedLink(this, lane, small);
     this.#links.add(link);
     return () => link.stop();
   }
@@ -287,11 +295,15 @@ class ServedLink {
   readonly #running = new Map<number, () => void>();
   /** The live terminals among them, once they have started. */
   readonly #terminals = new Map<number, TerminalChild>();
+  /** Who has output for the link, in the order it came. Kept to while a live terminal is open. */
+  readonly #line: Turn[] = [];
+  #last: YesAllows | undefined;
   #over = false;
 
   constructor(
     private readonly server: CommandServer,
     lane: ByteLink,
+    private readonly small: LinkPipe['small'],
   ) {
     this.#frames = new FrameLink<CommandHostFrame, CommandWorkerFrame>(lane, CommandHostFrameSchema);
     this.#frames.onFrame(frame => this.#hear(frame));
@@ -412,7 +424,10 @@ class ServedLink {
           : await processes.open({ cols: frame.cols, rows: frame.rows, ...where });
       if (!started.ok) return refuse(started.sentence);
       const { child } = started;
-      if (isTerminal(child)) this.#terminals.set(ch, child);
+      if (isTerminal(child)) {
+        this.#terminals.set(ch, child);
+        this.small(true);
+      }
       group = child.group;
       under.hold(group);
       this.#frames.send({ t: 'started', ch });
@@ -439,7 +454,7 @@ class ServedLink {
     } finally {
       under.done();
       this.#running.delete(ch);
-      this.#terminals.delete(ch);
+      if (this.#terminals.delete(ch)) this.small(this.#terminals.size > 0);
       server.running[what] -= 1;
     }
   }
@@ -477,21 +492,21 @@ class ServedLink {
   /** One stream, to its end. Past the bound, and once the end was told, it is still read (and let go), so nothing there stands still. */
   async #pump(ch: number, fd: 1 | 2, stream: AsyncIterable<Uint8Array>, count: Output, what: YesAllows): Promise<void> {
     // A terminal stands for hours and is looked at now: no end to all it prints, and little of it waits for a slow link.
-    const [most, waits] =
-      what === 'run' ? [COMMAND_OUTPUT_MAX_BYTES, WAITING_MAX_BYTES] : [Number.POSITIVE_INFINITY, COMMAND_CHUNK_BYTES];
+    const most = what === 'run' ? COMMAND_OUTPUT_MAX_BYTES : Number.POSITIVE_INFINITY;
     try {
       for await (const chunk of stream) {
         if (count.told) continue;
         const kept = chunk.subarray(0, count.cut ? 0 : Math.max(0, most - count.sent));
         count.sent += kept.length;
         count.dropped += chunk.length - kept.length;
-        for (let at = 0; at < kept.length; at += COMMAND_CHUNK_BYTES) {
-          await this.#room(count, waits);
+        for (let at = 0; at < kept.length; ) {
+          await this.#room(count, what);
           if (count.cut) {
             count.dropped += kept.length - at;
             break;
           }
-          const part = kept.subarray(at, at + COMMAND_CHUNK_BYTES);
+          const part = kept.subarray(at, at + (this.#terminals.size > 0 ? TURN_BYTES : COMMAND_CHUNK_BYTES));
+          at += part.length;
           this.#frames.send({ t: 'out', ch, fd, b64: Buffer.from(part).toString('base64') });
         }
       }
@@ -500,13 +515,28 @@ class ServedLink {
     }
   }
 
-  /** Waits until the link takes more. */
-  async #room(count: Output, waits: number): Promise<void> {
-    if (this.#frames.waitingBytes <= waits) return;
-    count.held += 1;
-    count.waited = true;
-    while (!this.#over && !count.cut && this.#frames.waitingBytes > waits) await this.#pause(WAIT_MS);
-    count.held -= 1;
+  /**
+   * Waits until the link takes more. While a live terminal is open everybody has one turn after the other, or a command that prints without
+   * end would hold the link for itself until its bound is reached.
+   */
+  async #room(count: Output, what: YesAllows): Promise<void> {
+    const mine: Turn = { what };
+    this.#line.push(mine);
+    if (!this.#takes(mine)) {
+      count.held += 1;
+      count.waited = true;
+      while (!this.#over && !count.cut && !this.#takes(mine)) await this.#pause(WAIT_MS);
+      count.held -= 1;
+    }
+    this.#line.splice(this.#line.indexOf(mine), 1);
+    this.#last = what;
+  }
+
+  #takes(mine: Turn): boolean {
+    if (this.#terminals.size === 0) return this.#frames.waitingBytes <= WAITING_MAX_BYTES;
+    // A terminal goes before every command, and after its turn a command that waits has one.
+    const first = this.#last === 'terminal' ? 'run' : 'terminal';
+    return this.#frames.waitingBytes === 0 && (this.#line.find(one => one.what === first) ?? this.#line[0]) === mine;
   }
 
   #pause(ms: number): Promise<void> {

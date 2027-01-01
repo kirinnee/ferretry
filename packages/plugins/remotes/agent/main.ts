@@ -184,7 +184,7 @@ function commandsHere(env: Env, directory: string, deviceId: string, name: strin
       }
       return {
         offer: { user, reaches: await owner.reaches(), can: CAN },
-        serve: lane => server.serve(lane),
+        serve: (lane, small) => server.serve(lane, small),
       };
     },
     untilKey: (ready: () => void): (() => void) => {

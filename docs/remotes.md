@@ -336,7 +336,10 @@ A shell on the worker that the person sees under Terminals, watches, types into 
 - **No stored secret goes there**, as far as it can be seen: a paste, or what a tool types, is looked through and not sent when it holds one.
   **Typed letter by letter it is not found.** A question for a password (`terminal_request_input`) is refused for such a terminal: this machine can not
   see who would read it there. The person types it into the terminal.
-- A terminal has no end to what it prints. Over a slow link the oldest is left out, a line says so, and the screen is drawn anew.
+- A terminal has no end to what it prints. Over a slow link the oldest is left out, a line says so, and the screen is drawn anew. While one is open,
+  everything from that worker goes in small pieces and in turns, the terminal first: over 40 KB a second a typed line is answered after four to five seconds
+  beside a command that prints without end. Commands there are slower for that time. The first terminal opened while such a command already runs stands
+  still once, until what was on its way is through.
 
 ### On the wire
 
