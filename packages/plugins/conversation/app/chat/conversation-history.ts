@@ -309,15 +309,17 @@ export class ConversationHistory {
     this.#aheadOver = true;
     const next = await this.#ahead({ afterId: newest.id, max: AHEAD_ROWS, newest: true });
     if (next === undefined) return;
+    // A kept row that was written again since stands at a later version too: it is there already.
+    const held = new Set(this.#view.rows.map(row => row.id));
+    const again = (row: ChatLogRow): boolean => held.has(row.id) && older(newest.version, row.version);
     // The kept row goes with them: the machine said that they follow it, also where a version between them has no row.
     if (next.newest !== true && next.below !== 'more') {
-      if (next.rows.length > 0) this.#addAhead([newest, ...next.rows]);
+      const after = next.rows.filter(row => !again(row));
+      if (after.length > 0) this.#addAhead([newest, ...after]);
       return;
     }
     const rows = (next.newest === true ? next : await this.#ahead({ max: AHEAD_ROWS }))?.rows ?? [];
-    // A kept row that changed since stands at a later version too: it is there already.
-    const held = new Set(this.#view.rows.map(row => row.id));
-    const later = rows.filter(row => !held.has(row.id) && older(newest.version, row.version));
+    const later = rows.filter(row => older(newest.version, row.version) && !again(row));
     // The page reaches back to the kept rows. The last of them goes with what follows it: the page shows that nothing stands between
     // them, also where a version between them has no row.
     if (rows.some(row => !older(newest.version, row.version))) {
