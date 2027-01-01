@@ -6,9 +6,8 @@ import { renderDiff } from 'durian-markdown/diff/view';
 import './md-diff.css';
 import 'durian-markdown/diff-styles.css';
 import { useId, useMemo, useSyncExternalStore } from 'react';
-import { DIAGRAM_FENCES } from '../render/diagram-door.tsx';
 import { readLook, serverLook, subscribeToLook } from './look.ts';
-import { diffOptions, namesOf, overCharacters, viewOptions, withDiagramsDrawn } from './md-diff-options.ts';
+import { diffOptions, namesOf, overCharacters, viewOptions } from './md-diff-options.ts';
 import { usePartLinks } from './part-links.ts';
 
 /**
@@ -30,8 +29,8 @@ function readYaml(text: string): unknown {
   return read.read.value;
 }
 
-/** The door a diagram is drawn through, the one every text of strangers is lent; nothing else is. Module-level: it must be stable. */
-const SURFACE = { fences: DIAGRAM_FENCES };
+/** Nothing is lent to what a file holds: no file, no proof, no door. Module-level: it must be stable. */
+const SURFACE = {};
 /**
  * Every link the package draws by itself: a reference's, a heading's, the way to where a block was moved, and the Download of a file at an
  * address: a browser does not save another host's file, it opens it where the link stands, which would be in place of the app. Only a file the
@@ -49,7 +48,7 @@ export default function MarkdownDiff({ oldText, newText, trust, mode, fallback }
   const model = useMemo(() => {
     if (long !== undefined) return undefined;
     setYamlParser(readYaml);
-    return withDiagramsDrawn(diffDocuments(oldText ?? '', newText ?? '', diffOptions(names)));
+    return diffDocuments(oldText ?? '', newText ?? '', diffOptions(names));
   }, [oldText, newText, names, long]);
   const drawn = useMemo(
     () => (model === undefined ? null : renderDiff(model, viewOptions({ mode, theme }, names))),

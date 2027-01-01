@@ -1,8 +1,8 @@
 /**
  * DURIAN'S DRAWING ENGINES, AS THE BUNDLE HOLDS THEM: absent (r12 H8 fix, review item 1).
  *
- * Durian's parser lays out an animation, a composed stage and a state, class or ER diagram while it reads the text, so it imports every one of those engines: about 3 MB of source since 0.7.0. This app shows each of those parts as the
- * code it is, before Durian reads the message (`held-fence-parse.ts`, `contract/durian-fences.ts`), so none of them is ever reached.
+ * Durian's parser lays out an animation and a composed stage while it reads the text, so it imports those engines: about 3 MB of source since 0.7.0.
+ * This app lays an animation out on the page (`late-animation.tsx`) and has no composed stage, so none of them is reached here.
  * Never reached is not the same as not shipped: `vite-durian.ts` resolves the parser's imports of them to THIS file, so the engines are
  * in no bundle, and a part that somehow reached one would throw (Durian turns a throw into a problem on that part, which is not drawn)
  * rather than run.
@@ -15,12 +15,10 @@ const held = (): never => {
   throw new Error('this part is held as code in a message: Durian does not read it');
 };
 
-// core/scene, core/diagrams
+// core/scene
 export const compileScene = held;
 export const sceneLlm = held;
 export const KINDS: readonly string[] = [];
-export const diagramOf = held;
-export const isDiagram = (): boolean => false;
 // core/stage, core/stage-part
 export const compileStage = held;
 export const stageOf = held;
