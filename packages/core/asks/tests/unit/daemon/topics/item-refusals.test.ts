@@ -369,7 +369,7 @@ describe('finishing with a long result', () => {
 });
 
 describe('a near item', () => {
-  test('a result raised again with the same words is made: only a question is compared', async () => {
+  test('a result raised again with the same words, still open, is the one that stands', async () => {
     const lead = agentIn('f-ref-14');
     const topic = await topicOf(lead, 'Repeated words topic');
     const add = async () => {
@@ -377,7 +377,7 @@ describe('a near item', () => {
       expect([made.status, made.status === 200 ? '' : textOf(made)]).toEqual([200, '']);
       return (jsonBody(made) as { id: string }).id;
     };
-    expect(await add()).not.toBe(await add());
+    expect(await add()).toBe(await add());
   });
 });
 
