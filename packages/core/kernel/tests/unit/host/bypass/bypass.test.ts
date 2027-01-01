@@ -317,6 +317,10 @@ describe('Allow', () => {
       [jsonResponse({ ok: true }), 'It is done.'],
       [errorResponse(500, 'the disk is full'), 'did not go through: the disk is full.'],
       [
+        errorResponse(403, 'this device has not been given it', 'grant_device_not_granted'),
+        'did not go through: this device has not been given it.',
+      ],
+      [
         errorResponse(403, 'confirm', 'grant_step_up_required'),
         'it needed the passkey of the owner. Run the command again',
       ],

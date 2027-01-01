@@ -384,8 +384,8 @@ export function bypass(sources: BypassSources): Bypass {
   const settle = async (row: Kept, outcome: Outcome, answer: ApplyingBypass['answer']): Promise<void> => {
     // The press that still waits gets the passkey's question itself. One that did not wait is over: its ferret hears why nothing was done.
     if (outcome.kind === 'passkey' && row.left !== true) return;
-    // A press without the right is no answer: the one who pressed reads why, and the ferret waits on.
-    if (outcome.kind === 'no' && outcome.notTheirs === true) return;
+    // A press without the right is no answer: the one who pressed reads why, and the ferret waits on. One that did not wait read nothing and closed the question.
+    if (outcome.kind === 'no' && outcome.notTheirs === true && row.left !== true) return;
     const says =
       outcome.kind === 'no' ? outcome.says : 'it needed the passkey of the owner. Run the command again and ask anew';
     const act = `“${actWordsOf(row)}”`;
