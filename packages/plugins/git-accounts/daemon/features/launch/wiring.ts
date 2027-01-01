@@ -1,5 +1,5 @@
 /** The ferrets' Git settings over the real ports: one decision (`parts.ts`) for a start and, whenever something it follows changes, for every ferret that runs. */
-import type { FerretChangedPayload, LaunchPartSource } from '@ferretry/core-ferrets/contract';
+import type { FerretChangedPayload, FerretState, LaunchPartSource } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts, Log } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import type { RunFolder } from '@ferretry/plugin-accounts/contract';
@@ -40,7 +40,11 @@ export interface LaunchKeys {
 /** The plugins that may be off: `undefined` is not "there are none". */
 export interface LaunchNeighbours {
   projects(): { list(): Promise<readonly ProjectInfo[]> } | undefined;
-  ferrets(): { list(filter: { readonly live: true }): Promise<readonly { readonly id: string }[]> } | undefined;
+  ferrets():
+    | {
+        list(filter: { readonly live: true }): Promise<readonly { readonly id: string; readonly state: FerretState }[]>;
+      }
+    | undefined;
   conversation(): ConversationNoticeApi | undefined;
 }
 
