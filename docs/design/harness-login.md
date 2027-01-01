@@ -829,10 +829,14 @@ out of the 15-minute "read and mark ended" job; there is no second loop. Code: `
 - **Only the harness's own refresh** (`renewAhead`, the same refresh and the same per-credential lock as Check now and a start, with no
   usage read after it): the harness reads and writes its own token file. It answers one closed word (`advanced`, `unchanged`, `refused`,
   `unavailable`) and the refresher records that, never the harness's words. The daemon never holds a token or a password (the 8 Dec call). Codex has such a refresh (`app-server`);
-  **Claude has none that runs without a person**, so a due Claude login is marked **renewal needs you** (`renewal.last.result:
-needs_you`) and nothing is tried — part C is what asks. It is marked only when no live ferret is on it (a running Claude renews
-  its own login), **once for each expiry**: a new sign-in brings a new expiry, which clears the old mark and lets the next due time
-  mark it once more. Nothing is faked.
+  **Claude has none that runs without a person**, but it does not need one while its file still holds the RENEWAL token: Claude Code
+  renews the login itself on the next use. That login is **resting** (`HealthReading.renewable`, read from the file as a flag, never the
+  token): nothing is marked, nothing is asked ahead (no Request, no push, no started sign-in) and a `needs_you` held for it from the
+  old rule falls away on the next pass. Only a Claude login whose file holds NO renewal token is marked **renewal needs you**
+  (`renewal.last.result: needs_you`, nothing tried — part C is what asks), only when no live ferret is on it, **once for each
+  expiry**: a new sign-in brings a new expiry, which clears the old mark and lets the next due time mark it once more. `needs_you`
+  is never read as "refused": a person is needed only where the record says there is no renewal token, or the harness really
+  refused one. Nothing is faked.
 - **Safe to run**: `store: ferretry` only; the login is alive; no live ferret on it (a roster that cannot be read counts as "maybe");
   no start under way (the launch lease); at most two renewals machine-wide. **A renewal never runs twice at once for one login**:
   the per-login single flight, the refresh lease and the running set each refuse a second.
@@ -866,11 +870,11 @@ needs_you`) and nothing is tried — part C is what asks. It is marked only when
   ahead (W1-21) acts on it. When the Registry adds a renew command, only the group's `#due` changes. The group's `snapshot()` is what
   W1-21 reads; no surface shows tool renewals yet.
 - **Asking ahead (W1-21)**: the third group (`daemon/lib/health/ask-ahead.ts`, rules in `ask-ahead-plan.ts`) raises ONE Request when a
-  renewal that needs a person is within **30 minutes** of its expiry: a Claude login (`LoginHealth.needsYouSoon`: no live ferret on it,
+  renewal that needs a person is within **30 minutes** of its expiry: a Claude login that cannot renew itself (its file holds no renewal token, or the provider refused it; `LoginHealth.needsYouSoon`: no live ferret on it,
   its expiry known, listed well before its renewal is due) and every tool with a known end (`ToolRenewals.askItems`). Several due together
   are one Request in the refresher's order (agent logins, tools, MCP servers; soonest first inside a group), under the one problem key
   `signin:renewals:machine` (`raiseRequest`, place `request`, default `park`, expiry = the earliest end it lists, urgency 3 so it appears
-  in Requests). Each login's line says only when it ends, and the last line says where to go (Settings › Logins). No address is written in a Request's text, for the page drops one on purpose: the way is a button the item page draws over the answers, decided by the Request's problem key (`agenda/app/features/agenda/item/notice-ways.tsx`). When the
+  in Requests). Its title names the sign-in (several: the one that ends first, and how many more), for the bar on top of the app shows the title alone; the push has fixed words and no name. Each login's line says only when it ends, and the last line says where to go (Settings › Logins). No address is written in a Request's text, for the page drops one on purpose: the way is a button the item page draws over the answers, decided by the Request's problem key (`agenda/app/features/agenda/item/notice-ways.tsx`). When the
   list changes the old Request is ended (`cleared`) and a new one lists the whole list; when nothing is left it ends (`resolved`, or
   `cleared` if one lapsed). **The first notice is silent; one push is asked for (`requestPush`) when an item has 10 minutes left**, once
   per unresolved login on its Request (countdown estimate jitter keeps the same identity). A positive decision delivers one generic push
@@ -890,7 +894,9 @@ needs_you`) and nothing is tried — part C is what asks. It is marked only when
   **GAP: each login and tool asks on its own; related sign-ins are not yet grouped by their root (follow-up).**
 - **Status surface**: a login row carries `renewal: { nextAt?, last?: { at, result } }` (`renewed`, `no_change`, `failed`, `needs_you`; the
   schema is `contract/renewal-wire.ts`). The Sign-ins tab (card and login page) and `fy login ls` show it in one sentence
-  (`contract/renewal-words.ts`): the next renewal, the last result, and for a due Claude login "Needs you to sign in again".
+  (`contract/renewal-words.ts`): the next renewal, the last result, and for a Claude login with no renewal token "Needs you to sign in again". A resting login (access token run out, renewal token held:
+  status `refresh_due`, reason `access_expired_refreshable`, Claude only) says "Resting. It renews itself when a ferret uses it." and is
+  drawn without the warning tone on every surface that shows it (`contract/resting.ts` is the one predicate); Codex keeps "Refresh due".
   `nextAt` is when the next renewal is due (after any back-off). The result is held in memory: a restart forgets the last result, not
   the schedule, which is derived from the file every pass.
 - **Declared GAPs**: the refresher adds no read of a credential; it reuses what the existing health pass already read (expiry instant and

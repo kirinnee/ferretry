@@ -324,6 +324,43 @@ describe('the refresher’s renewal on the card and on the login’s page', () =
   });
 });
 
+describe('an idle Claude login that holds its renewal token', () => {
+  const NOW = Date.parse('2026-12-19T20:00:00.000Z');
+  const resting = (id: string, harness: string) =>
+    login({
+      id,
+      harness,
+      harnesses: [harness],
+      email: `${id}@example.com`,
+      status: {
+        word: 'refresh_due',
+        label: 'Refresh due',
+        reason: 'access_expired_refreshable',
+        explanation: 'The access token has expired. It renews itself the next time it is used.',
+        lastCheckInconclusive: false,
+      },
+      usage: { fiveHour: { usedPercent: 18 }, weekly: { usedPercent: 40 } },
+      renewal: { nextAt: '2026-12-19T19:50:00.000Z', last: { at: '2026-12-19T19:50:00.000Z', result: 'needs_you' } },
+    });
+
+  it('says it rests, draws no brown line and no half circle, and keeps its quota; Codex keeps its own words', async () => {
+    const client = scripted({
+      [LIST]: loginList(resting('claude-idle', 'claude-code'), resting('codex-due', 'codex')),
+    });
+    const view = await mount(<SignInsTab client={client} now={() => NOW} />);
+    await until(() => view.container.querySelector('[data-logins-tab]') !== null, 'the tab');
+    const card = (id: string) => view.container.querySelector(`[data-login-card-wrap="${id}"]`);
+    const idle = card('claude-idle')?.textContent ?? '';
+    expect(idle).toContain('Resting. It renews itself when a ferret uses it.');
+    expect(idle).not.toContain('Needs you to sign in');
+    expect(idle).not.toContain('Refresh due');
+    expect(card('claude-idle')?.querySelector('[data-status-shape="refresh_due"]')).toBeNull();
+    expect(card('claude-idle')?.querySelector('[data-login-renewal="needs_you"]')).toBeNull();
+    expect(card('codex-due')?.textContent ?? '').toContain('Refresh due');
+    await view.unmount();
+  });
+});
+
 describe('the page the address names', () => {
   /** Set the address the way a browser does, and tell the tab it changed. */
   const address = async (hash: string): Promise<void> => {

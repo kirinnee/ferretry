@@ -11,6 +11,8 @@
  * - The first notice is silent. It buzzes at {@link BUZZ_AT_MS} (10 minutes) left for each unresolved login.
  */
 
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
+
 export const ASK_AHEAD_MS = 30 * 60 * 1_000;
 export const BUZZ_AT_MS = 10 * 60 * 1_000;
 
@@ -63,19 +65,21 @@ export function planAsk(items: readonly AskItem[], now: number, buzzed: Readonly
   };
 }
 
-const count = (n: number, word: string): string => `${String(n)} ${word}${n === 1 ? '' : 's'}`;
-
 /**
- * What the one Request says. The title carries no name; the first line says what to do and by when, and the page the owner opens
- * lists the sign-ins by the names they gave them, one per line, in the details (the lock screen's push is the generic Request
- * line, owner ruling 17 Dec: no digits, no account details).
+ * What the one Request says. The title NAMES the sign-in, for the bar on top of the app shows the title alone: several are the one that
+ * ends first and how many more. The first line says what to do and by when, and the details list every one, one per line. No name
+ * reaches a lock screen: a Request's push has fixed words of its own (`REQUEST_PUSH_TITLE`).
  */
 export function askWords(
   items: readonly AskItem[],
   endsAt: string,
 ): { readonly title: string; readonly premise: string } {
+  const first = items.toSorted((a, b) => a.expiresAt - b.expiresAt)[0]?.label ?? '';
   return {
-    title: items.length === 1 ? 'A sign-in needs you soon' : `${count(items.length, 'sign-in')} need you soon`,
+    title:
+      items.length === 1
+        ? `${clipAtWord(first, 30)}'s sign-in ends soon`
+        : `${clipAtWord(first, 20)} and ${String(items.length - 1)} more sign-in${items.length === 2 ? '' : 's'} end soon`,
     premise: `Sign in again before ${endsAt} so ferrets keep working.`,
   };
 }
