@@ -4,6 +4,7 @@ import { err, ok } from '@ferretry/std';
 import type { RuntimeStartResolution, StartChoice, StartRequest } from '../../../../contract/index.ts';
 import { FakeHarness, FakeRunner, fenced, ferretId, T0 } from '../../../../contract/testing/index.ts';
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
+import { startDefaultModel } from '../../../../daemon/lib/ferrets/model-refusal.ts';
 import { cardHolds } from '../../../../daemon/lib/ferrets/top-level-start.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
@@ -66,6 +67,24 @@ test('where Ferretry chooses, the model is held and the login is open: a press w
   expect(now.login).toBe('lb');
   expect(w.chosen.at(-1)).toMatchObject({ model: 'opus', harness: 'claude-code' });
   expect(cardHolds(card, now)).toBe(true);
+});
+
+test('the card names the model also where nobody named one: the one the runtime starts on', async () => {
+  const choices = [
+    { value: 'haiku', label: 'Haiku', reasoningEfforts: [] },
+    { value: 'sonnet', label: 'Sonnet', isDefault: true as const, reasoningEfforts: [] },
+  ];
+  const read = async (runtime: string) => {
+    if (runtime === 'rb') throw new Error('away');
+    return { harness: 'claude-code' as const, source: 'wrapper-inventory' as const, choices };
+  };
+  const w = rig({
+    defaultModel: startDefaultModel(read, async answer => await answer),
+    runtimeStart: async () => ({ ok: true, harness: 'claude-code', login: 'la' }),
+  });
+  expect((await w.settled(NAMED)).model).toBe('sonnet');
+  expect((await w.settled({ ...NAMED, options: { model: 'opus' } })).model).toBe('opus');
+  expect((await w.settled({ ...NAMED, runtime: 'rb' })).model).toBeUndefined();
 });
 
 test('a card of a named runtime is not true any more with another login or model, nor any card with other rights', async () => {

@@ -280,6 +280,8 @@ export interface FerretsPorts {
   runtimeStart?(runtime: string, harness?: string, mode?: 'auto' | 'interactive'): Promise<RuntimeStartResolution>;
   /** Why a start naming this model on this runtime is refused (the runtime does not serve it), or `undefined`. Unbound in a unit fixture. */
   modelRefusal?(runtime: string | undefined, model: string | undefined): Promise<string | undefined>;
+  /** The model this runtime starts on when a start names none, or `undefined` when it cannot say. Unbound in a unit fixture. */
+  defaultModel?(runtime: string): Promise<string | undefined>;
   /**
    * The machine's default runtime, or `undefined` when it has none (Runtimes' `runtime.start`, `defaultRuntime`). A start
    * that names no runtime, login or harness starts on it. Unbound in a unit fixture: such a start is then as it was.
@@ -3890,12 +3892,17 @@ export class FerretsService
         last = account.error;
         continue;
       }
-      const model = pick.options?.model ?? account.value?.model;
-      const unserved = await this.ports.modelRefusal?.(account.value?.runtime ?? pick.runtime, pick.options?.model);
+      const runtime = account.value?.runtime ?? pick.runtime;
+      const unserved = await this.ports.modelRefusal?.(runtime, pick.options?.model);
       if (unserved !== undefined) {
         last = { code: 'unservable_model', reason: unserved };
         continue;
       }
+      // The owner reads which model it is, also where nobody named one.
+      const model =
+        pick.options?.model ??
+        account.value?.model ??
+        (runtime === undefined ? undefined : await this.ports.defaultModel?.(runtime));
       const open = request.options?.auto === true;
       const harness = account.value?.harness ?? pick.harness;
       const login = account.value?.login ?? pick.login;
