@@ -244,6 +244,11 @@ anyway (Device Sync, which sends only what is new). Opening one draws what is al
 nor one that ended, and a person whose browser asks to save data gets nothing ahead
 (`packages/plugins/conversation/app/chat/ready-chats.ts`).
 
+## A design that was read before stands at the press
+
+The pages of a design are named by the checksum of their text, so a page this device keeps is never asked for again. Which version counts is
+asked each time; until the machine has said it, the version read before is there to read, and no yes is taken on it.
+
 ## A new message draws itself alone
 
 Every message on the screen of a chat draws itself again when its entry is a new object. A turn of a ferret at work is hundreds of rows long,
