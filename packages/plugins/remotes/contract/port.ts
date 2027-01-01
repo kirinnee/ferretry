@@ -3,7 +3,7 @@ import type { ChannelKind } from './process-channel.ts';
 import type { ByteLink } from './byte-link.ts';
 import type { LaneName } from './lanes.ts';
 import type { CommandsOffer, RemoteCapability, RemoteWorker } from './wire.ts';
-import type { WorkerSaysOfItself, YesProof } from './yes.ts';
+import type { WorkerSaysOfItself, YesAsked, YesProof } from './yes.ts';
 
 /** What this daemon knows of a named worker machine: its link is up, it was seen and is down, or it has never been seen. */
 export type RemoteMachineState = 'online' | 'offline' | 'unknown';
@@ -113,11 +113,8 @@ export type WorkerSaid<T> =
   | { readonly kind: 'lost'; readonly sentence: string };
 
 /** A yes as the page made it; the worker counts the signed words itself and takes nothing here on trust. */
-export interface RemoteYes {
+export interface RemoteYes extends YesAsked {
   readonly press: string;
-  readonly ferret: string;
-  readonly minutes: number;
-  readonly why: string;
   readonly proof: YesProof;
 }
 
