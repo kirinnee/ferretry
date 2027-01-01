@@ -1,4 +1,4 @@
-import { MAX_COUNT, type RemoteCapability } from '../contract/index.ts';
+import { COMMANDS_OFFER, MAX_COUNT, type RemoteCapability, type WorkerOffer } from '../contract/index.ts';
 
 /** What one hello says: the names a worker offers and, for those that come in numbers, how many. */
 export interface Advertisement {
@@ -9,7 +9,7 @@ export interface Advertisement {
 type Apple = 'ios' | 'ipados' | 'watchos';
 
 export interface AdvertisePorts {
-  readonly requested: readonly RemoteCapability[];
+  readonly requested: readonly WorkerOffer[];
   /** `android × N` from what adb sees now. */
   readonly androidCount: () => Promise<{ readonly count: number; readonly note?: string }>;
   /** `ios`, `ipados`, `watchos` × N from what simctl lists now. A machine without Xcode says nothing but a note. */
@@ -41,6 +41,8 @@ export async function advertise(ports: AdvertisePorts): Promise<Advertisement> {
   const offers: RemoteCapability[] = [];
   let apple: Awaited<ReturnType<NonNullable<AdvertisePorts['appleCounts']>>> | undefined;
   for (const name of ports.requested) {
+    // Always there when it was asked for, and said by the link itself (it is no count of things on this machine).
+    if (name === COMMANDS_OFFER) continue;
     if (name === 'browser') {
       const refusal = ports.browserRefusal?.();
       if (refusal !== undefined) ports.say(`Not offering browser: ${refusal}`);
@@ -65,6 +67,7 @@ export async function advertise(ports: AdvertisePorts): Promise<Advertisement> {
     }
     offers.push(name);
   }
-  if (offers.length === 0) throw new Error('nothing this machine offers is available right now');
+  if (offers.length === 0 && !ports.requested.includes(COMMANDS_OFFER))
+    throw new Error('nothing this machine offers is available right now');
   return { offers, counts };
 }
