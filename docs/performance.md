@@ -241,6 +241,11 @@ than sixteen pieces only the part near the reader is ever drawn.
 The line a person reads does not move while older pieces take their room above it. Safari does not hold it by itself, so the chat does
 (`hold-line.tsx`).
 
+Nor does it move when a message above it gets another height. On a page loaded anew every message first stands as plain text and is laid out
+again once it is read, and somebody who had gone up at once saw their line go down by more than a screen. The chat looks where the line stands after
+each scroll and each layout, and puts it back before the picture is drawn (`reading-line.ts`). It does not while the chat still moves or a finger
+is on it, and it finds nothing to do in a browser that holds the line by itself.
+
 ## A new message draws itself alone
 
 Every message on the screen of a chat draws itself again when its entry is a new object. A turn of a ferret at work is hundreds of rows long,
