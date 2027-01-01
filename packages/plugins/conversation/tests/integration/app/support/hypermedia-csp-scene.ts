@@ -563,6 +563,62 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
+    describe('a chart whose slider is moved', () => {
+      const FENCE = '`'.repeat(3);
+      const text = `${FENCE}chart\nkind: bar\ntitle: Water\ncontrols:\n  - slider: litres\n    label: Litres\n    min: 1\n    max: 10\n    value: 2\nlet:\n  days: range(1, 3)\n  each: litres * days\nx: days\nseries:\n  - name: roses\n    data: each\n${FENCE}`;
+      /** Every bar at each frame of a second after the slider went to `value`: how high it is, how clear, and how often it is drawn. */
+      const watch = (value: number): string => `(async () => {
+        const slider = document.querySelector('.dh-doc .chart input[type=range]');
+        const look = () => [...document.querySelectorAll('.dh-doc .chart svg rect[data-key]')].map(bar => ({
+          key: bar.dataset.key, height: Number(bar.getAttribute('height')), clear: Number(bar.getAttribute('opacity') ?? 1),
+        }));
+        const frames = [look()];
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, '${String(value)}');
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+        const until = performance.now() + 1000;
+        while (performance.now() < until) { await new Promise(next => requestAnimationFrame(next)); frames.push(look()); }
+        return frames;
+      })()`;
+      type Bar = { readonly key: string; readonly height: number; readonly clear: number };
+      /** What the bars that changed did: the heights between the first and the last, and whether one was faint or drawn twice. */
+      const moved = (frames: readonly (readonly Bar[])[]) => {
+        const first = new Map(frames[0]?.map(bar => [bar.key, bar.height]));
+        return (frames.at(-1) ?? [])
+          .filter(bar => Math.abs((first.get(bar.key) ?? bar.height) - bar.height) > 5)
+          .map(({ key, height }) => {
+            const seen = frames.map(bars => bars.filter(bar => bar.key === key));
+            const [low, high] = [first.get(key) ?? 0, height].sort((a, b) => a - b) as [number, number];
+            const between = new Set(seen.flat().flatMap(bar => (bar.height > low + 1 && bar.height < high - 1 ? [bar.height] : [])));
+            return { between: between.size, faint: seen.flat().some(bar => bar.clear < 1), twice: seen.some(bars => bars.length > 1) };
+          });
+      };
+
+      it('glides: each bar grows through heights in between, never faint and never there twice; with less motion it jumps', async () => {
+        const visit = await open(`text=${encodeURIComponent(text)}`);
+        try {
+          expect(await until(visit.page, "document.querySelector('.dh-doc .chart svg rect[data-key]') !== null", 20_000)).toBe(true);
+          const glide = moved((await visit.page.evaluate(watch(10))) as Bar[][]);
+          expect(glide).toHaveLength(3);
+          for (const bar of glide) {
+            expect(bar.between).toBeGreaterThanOrEqual(3);
+            expect(bar).toMatchObject({ faint: false, twice: false });
+          }
+        } finally {
+          await visit.close();
+        }
+        // What Ferretry's own Motion, Reduced, writes on the page (`shell/context.tsx`).
+        const still = await open(`text=${encodeURIComponent(text)}`, {
+          init: "new MutationObserver((_, seen) => { if (document.documentElement) { document.documentElement.dataset.dhMotion = 'off'; seen.disconnect(); } }).observe(document, { childList: true })",
+        });
+        try {
+          expect(await until(still.page, "document.querySelector('.dh-doc .chart svg rect[data-key]') !== null", 20_000)).toBe(true);
+          expect(moved((await still.page.evaluate(watch(10))) as Bar[][]).map(bar => bar.between)).toEqual([0, 0, 0]);
+        } finally {
+          await still.close();
+        }
+      }, 60_000);
+    });
+
     describe('many charts in one answer (phone)', () => {
       const FENCE = '`'.repeat(3);
       const chart = (kind: string, name: string): string =>
@@ -582,18 +638,17 @@ export function defineCspSuite(slice: CspSlice): void {
           expect(
             await until(
               visit.page,
-              "document.querySelectorAll('.fy-hm-drawing-far, .dh-doc .chart').length === 8",
+              "document.querySelectorAll('.dh-doc .chart svg').length >= 8",
               30_000,
             ),
           ).toBe(true);
           // The answer stands at its end; a finger takes it to its start in about a second.
           const far = await visit.page.evaluate(() => document.querySelector('.fy-transcript')?.scrollHeight ?? 0);
           await phone.send('Input.synthesizeScrollGesture', { x: 195, y: 700, yDistance: far, speed: 4_000 });
-          const drawn = await until(visit.page, "document.querySelectorAll('.dh-doc .chart svg').length >= 8", 20_000);
-          const left = await visit.page.evaluate(
-            () => document.querySelectorAll('.fy-hm-drawing-far, [data-fy-drawing-waits]').length,
+          const asks = await visit.page.evaluate(
+            () => [...document.querySelectorAll('.dh-doc button')].filter(each => each.textContent?.startsWith('Draw the')).length,
           );
-          expect({ drawn, left }).toEqual({ drawn: true, left: 0 });
+          expect(asks).toBe(0);
           await expectClean(visit, 'eight charts');
         } finally {
           await visit.close();

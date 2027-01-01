@@ -15,7 +15,6 @@ import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx
 import { readMessage } from '../../../../app/hypermedia/parse-message.ts';
 import { checkMessage } from '../../../../cli/reading/check.ts';
 import { RENDER_GUIDE_SECTION } from '../../../../cli/reading/guide-text.ts';
-import { drawAtOnce } from './near-screen.ts';
 import { fixture, inShell } from './surface-fixture.tsx';
 
 /** One fenced block of the guide: its info string, its body, and the whole fence as an agent would copy it. */
@@ -24,8 +23,6 @@ interface Example {
   readonly body: string;
   readonly text: string;
 }
-
-drawAtOnce();
 
 const OPENER = /^(?<run>`{3,}|~{3,})(?<info>.*)$/u;
 

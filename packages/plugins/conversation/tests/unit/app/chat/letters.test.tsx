@@ -19,7 +19,6 @@ import { daemonConnection } from '../../../../app/composer/seam.ts';
 import { QueueProse } from '../../../../app/queue/queue-prose.tsx';
 import { testHref } from '../../../support/app/client.tsx';
 import { untilDrawn, withDurianReader } from '../../../support/durian-reader.tsx';
-import { NEAR_SCREEN } from '../hypermedia/near-screen.ts';
 
 ensureDom();
 const FENCE = '`'.repeat(3);
@@ -140,15 +139,16 @@ describe('whose file a letter shows', () => {
   };
   const show = async (row: ReactNode) => {
     const real = globalThis.IntersectionObserver;
-    globalThis.IntersectionObserver = class extends NEAR_SCREEN {
+    globalThis.IntersectionObserver = class {
       readonly #saw: IntersectionObserverCallback;
       constructor(saw: IntersectionObserverCallback) {
-        super(saw);
         this.#saw = saw;
       }
-      override observe(): void {
+      observe(): void {
         this.#saw([{ isIntersecting: true } as IntersectionObserverEntry], this as never);
       }
+      unobserve(): void {}
+      disconnect(): void {}
     } as unknown as typeof IntersectionObserver;
     const { asked, surface } = folders();
     const { box, end } = await drawn(<ReferenceSurfaceProvider surface={surface}>{row}</ReferenceSurfaceProvider>);
