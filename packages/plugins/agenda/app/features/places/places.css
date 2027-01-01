@@ -90,6 +90,12 @@
   gap: 0;
   min-height: 0;
 }
+/* A move that is being made has no button in its row, and a row has its room from its button: the same room, on the words. */
+.fy-ask-row.fy-inbox-row[data-moving] > .fy-inbox-row__main {
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: var(--gap-sm) var(--gap-md);
+}
 /* The title is two lines at most, here and on a Request. */
 .fy-inbox-row .fy-ask-row__title,
 .fy-request-row .fy-ask-row__title {

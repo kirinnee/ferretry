@@ -11,6 +11,7 @@ import { useAskList } from '../../hooks/use-ask-list.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { ferretRequestsQuery } from '../../lib/ask-find.ts';
 import type { AskList } from '../../lib/ask-store.ts';
+import { ferretOf } from '../../lib/ask-answer.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import { ferretOrder } from '../../lib/ferret-order.ts';
 import { ferretPass } from '../../lib/ferret-pass.ts';
@@ -42,6 +43,8 @@ export function FerretEnd({
   const read = () => ferretPass.of(of);
   const pass = useSyncExternalStore(ferretPass.subscribe, read, read);
   const names = useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot);
+  const { moving } = runtime.answers;
+  const moves = useSyncExternalStore(moving.subscribe, moving.snapshot, moving.snapshot);
   // Read at the end only: a Request of this ferret is no item, and "nothing more" would be wrong beside one.
   const requests = useAskList(runtime, ferretRequestsQuery(ferret), { names: false, enabled: pass?.ended === true });
   // The skipped one itself, with its answers, is the second look: asked beside it, it would stand here twice. Put away there, it is not asked about either.
@@ -59,7 +62,11 @@ export function FerretEnd({
     skipped: pass.skipped,
     requests: requestsOf(requests.list.rows).length,
     // The Requests as they were read at an earlier end say nothing about this one.
-    unknown: mayBeMore(list, requests.list) || (requests.list.readAt ?? 0) < pass.endedAt,
+    // A move of this ferret the computer is still making may ask again: until then it is not known that nothing more comes.
+    unknown:
+      mayBeMore(list, requests.list) ||
+      (requests.list.readAt ?? 0) < pass.endedAt ||
+      moves.some(each => !each.done && each.daemonId === daemon && ferretOf(each.row) === ferret),
     putOff: putOffOf([...later, ...parkedRequestsOf(requests.list.rows)]),
   });
   if (end === undefined) return null;

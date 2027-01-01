@@ -25,6 +25,7 @@
  */
 
 import type { ToldReply } from '@ferretry/core-asks/contract/v2';
+import type { AskRow } from '../../../contract/index.ts';
 import { NOT_SURE } from '../../lib/answer-words.ts';
 import { RECORD_FORMAT } from '../../shell.ts';
 import { HeldAnswers } from './held-answers.ts';
@@ -59,6 +60,8 @@ export interface AgendaOutboxEntry {
   /** The item's title, for a line about an answer whose item is in no list any more. */
   readonly title?: string;
   readonly request: AgendaOutboxRequest;
+  /** The row of an item that stays in its list until the machine has answered (`moving-items.ts`). */
+  readonly stays?: AskRow;
   /** What a ferret will be told of it, worked out at the press from the item as it was read: drawn in that ferret's chat (`device-replies.ts`). */
   readonly told?: ToldReply;
   /** The owner's own words and picks that went with it, by the key they are kept under on this device: put back when it is refused. */
@@ -337,6 +340,7 @@ export interface AgendaOutboxSubmit {
   readonly title?: string;
   readonly drafts?: Readonly<Record<string, string>>;
   readonly request: AgendaOutboxRequest;
+  readonly stays?: AskRow | undefined;
   /** What a ferret will be told of it, by the request id it goes under. */
   readonly told?: (requestId: string) => ToldReply | undefined;
   /** The screen that gave it goes on at once: a refusal is kept on this device for the owner, whoever else hears it. */
@@ -522,6 +526,7 @@ export class AgendaOutbox {
       ...(input.title === undefined ? {} : { title: input.title }),
       ...(input.drafts === undefined ? {} : { drafts: input.drafts }),
       request: input.request,
+      ...(input.stays === undefined ? {} : { stays: input.stays }),
       ...(told === undefined ? {} : { told }),
       ...(input.holdMs === undefined || this.#backend.durable === false
         ? {}
