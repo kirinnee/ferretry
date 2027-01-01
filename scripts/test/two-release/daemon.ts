@@ -45,6 +45,8 @@ export interface RouteEntry {
 export interface RouteMeter {
   entries(): readonly RouteEntry[];
   reset(): void;
+  /** Holds every answer back for so long from now on; 0 lets them go at once. */
+  hold(ms: number): void;
 }
 
 export interface StartedDaemon {
@@ -272,6 +274,7 @@ const METER_KEEP = 20_000;
 /** Wraps the host's dispatcher (the one object the session layer and the listener both call) so each carried request is metered. */
 function meterRoutes(host: RunningHost): RouteMeter {
   let entries: RouteEntry[] = [];
+  let holdMs = 0;
   const dispatcher = host.dispatcher as { dispatch(request: ApiRequest): Promise<ApiResponse> };
   const dispatch = dispatcher.dispatch.bind(dispatcher);
   dispatcher.dispatch = async request => {
@@ -285,6 +288,7 @@ function meterRoutes(host: RunningHost): RouteMeter {
         request.onRoute?.(route);
       },
     });
+    if (holdMs > 0) await Bun.sleep(holdMs);
     const answer = finalised(response);
     entries.push({
       route: matched ?? `${request.method} ${request.path}`,
@@ -296,7 +300,7 @@ function meterRoutes(host: RunningHost): RouteMeter {
     if (entries.length > METER_KEEP) entries = entries.slice(-METER_KEEP);
     return response;
   };
-  return { entries: () => entries, reset: () => void (entries = []) };
+  return { entries: () => entries, reset: () => void (entries = []), hold: ms => void (holdMs = ms) };
 }
 
 /** Writes `work: on` as the owner (the host's admin token over loopback applies it at once). */
