@@ -12,10 +12,7 @@ import LateDiagram from '../../../../app/hypermedia/late-diagram.tsx';
 import { checkMessage } from '../../../../cli/reading/check.ts';
 import { DIAGRAM_WORDS } from '../../../../contract/durian-fences.ts';
 import { mustRead } from './must-read.ts';
-import { drawAtOnce } from './near-screen.ts';
 import { fixture, inShell } from './surface-fixture.tsx';
-
-drawAtOnce();
 
 const FENCE = '`'.repeat(3);
 const fence = (info: string, ...body: readonly string[]): string => [`${FENCE}${info}`, ...body, FENCE].join('\n');

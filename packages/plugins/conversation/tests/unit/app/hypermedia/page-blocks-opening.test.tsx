@@ -1,7 +1,6 @@
 /**
- * A PAGE OF TEN DRAWINGS COSTS ITS OPENING NOTHING: a drawing is laid out only when it comes near the screen, so none of them has started when the page is first
- * shown. Here every one is FAR from the screen (an observer that reports nothing near), which is the page as it opens; the same page with its
- * drawings near is the other half: they draw.
+ * A PAGE OF TEN DRAWINGS DRAWS ALL TEN when it opens, near the screen or far from it: nothing of ours holds a part of Durian Markdown back. Here
+ * every one is FAR from the screen (an observer that reports nothing near).
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
@@ -35,28 +34,19 @@ const original = globalThis.IntersectionObserver;
 afterEach(() => {
   globalThis.IntersectionObserver = original as never;
 });
-/** An observer that says every element is far (`near: false`) or on screen. */
-const observing = (near: boolean): void => {
-  globalThis.IntersectionObserver = class {
-    constructor(private readonly callback: IntersectionObserverCallback) {}
-    observe(target: Element): void {
-      const entry = {
-        isIntersecting: near,
-        target,
-        intersectionRatio: near ? 1 : 0,
-      } as unknown as IntersectionObserverEntry;
-      queueMicrotask(() => this.callback([entry], this as never));
-    }
-    unobserve(): void {}
-    disconnect(): void {}
-    takeRecords(): IntersectionObserverEntry[] {
-      return [];
-    }
-  } as never;
-};
-
-/** What a drawing has once it is laid out. */
-const LAID_OUT = '.scn svg, .chart-svg, canvas';
+/** An observer that says every element is far. */
+const FAR = class {
+  constructor(private readonly callback: IntersectionObserverCallback) {}
+  observe(target: Element): void {
+    const entry = { isIntersecting: false, target, intersectionRatio: 0 } as unknown as IntersectionObserverEntry;
+    queueMicrotask(() => this.callback([entry], this as never));
+  }
+  unobserve(): void {}
+  disconnect(): void {}
+  takeRecords(): IntersectionObserverEntry[] {
+    return [];
+  }
+} as never;
 
 const open = async (blocks: number) => {
   const surface: ReferenceSurface = fixture().surface;
@@ -72,25 +62,15 @@ const open = async (blocks: number) => {
 };
 
 describe('a page of blocks, opened with every block far from the screen', () => {
-  it('lays out none of 0, 3 and 10 drawings', async () => {
-    observing(false);
+  it('draws all of 0, 3 and 10 drawings', async () => {
+    globalThis.IntersectionObserver = FAR;
     for (const blocks of [0, 3, 10]) {
       const { container, unmount } = await open(blocks);
-      expect(container.querySelectorAll('iframe').length).toBe(0);
-      expect(container.querySelectorAll(LAID_OUT).length).toBe(0);
+      const drawn = (): number => container.querySelectorAll('.part-state, .part-chart').length;
+      const laidOut = (): number => container.querySelectorAll('.scn svg, .chart-svg').length;
+      await settleUntil(() => drawn() === blocks && laidOut() >= blocks, 'every drawing', interact);
       expect(container.textContent).toContain('Words after.');
       await unmount();
     }
-  });
-
-  it('draws them once they are near (the other half of the claim)', async () => {
-    observing(true);
-    const { container, unmount } = await open(2);
-    await settleUntil(
-      () => container.querySelector('.chart-svg') !== null && container.querySelector('.scn svg') !== null,
-      'the diagram and the chart',
-      interact,
-    );
-    await unmount();
   });
 });
