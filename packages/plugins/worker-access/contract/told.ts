@@ -5,9 +5,12 @@ import type { AskAnswer, WorkerCard } from './wire.ts';
 export const comingBackTold = (name: string): string =>
   `The link to ${name} ended a moment ago. It links again by itself, most often within a minute: try again then.`;
 
-/** A computer as a person is told of it: by its name, and by the end of its id too when another one bears that name. */
+/** A computer as a person is told of it: by the name it was added under, and by the end of its id too when another one bears a name of it. */
 export const calledOf = ({ name, sign }: { readonly name: string; readonly sign?: string | undefined }): string =>
   sign === undefined ? name : `${name} (…${sign})`;
+/** Said beside that name wherever a person decides by it: a computer chooses what it calls itself. */
+export const itselfTold = ({ name, itself }: Pick<WorkerCard, 'name' | 'itself'>): string | undefined =>
+  itself === name ? undefined : `It calls itself ${itself} today.`;
 /** What a ferret types for it. */
 export const typedFor = ({ id, name, sign }: Pick<WorkerCard, 'id' | 'name' | 'sign'>): string =>
   sign === undefined ? name : id;

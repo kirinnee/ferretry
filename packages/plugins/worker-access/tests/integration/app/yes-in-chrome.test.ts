@@ -148,7 +148,7 @@ describe('the owner’s yes: made and signed by the page, judged by the worker',
 
   const other = <T extends object>(change: T) => change;
   test.each([
-    ['another worker', other({ worker: 'fy_device_id_BBBBBBBBBBBBBBBBBBBBBB' })],
+    ['another worker that calls itself the same', other({ worker: 'fy_device_id_BBBBBBBBBBBBBBBBBBBBBB' })],
     ['another number', other({ number: 'number9999999999' })],
     ['another name on the card', other({ name: 'test-box' })],
     ['another user', other({ user: 'root' })],

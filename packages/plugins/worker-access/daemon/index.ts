@@ -3,6 +3,7 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { EMPTY_LEDGER, WorkerAccessChanged, WorkerAccessLedger } from '../contract/index.ts';
 import manifest from '../manifest.ts';
+import { AddedNames } from './adapters/added-names.ts';
 import { asksOf } from './adapters/asks.ts';
 import { ferretsOf } from './adapters/ferrets.ts';
 import { taughtSource } from './lib/launch.ts';
@@ -19,10 +20,13 @@ export default implementDaemon(manifest, {
     if (commands === undefined) throw new Error('the remotes plugin did not lend its commands to worker-access');
     const after = (ms: number, run: () => void) => kernel.clock.after(milliseconds(Math.max(0, Math.ceil(ms))), run);
     const runs: RunsPorts = { after, redaction: async fn => await kernel.redaction.read(fn) };
+    const changed = () => kernel.events.publish(WorkerAccessChanged, { at: kernel.clock.nowMs() });
+    const names = new AddedNames(needs.access, { learned: changed, warn: line => kernel.log.warn(line) });
     const access = new WorkerAccess(
       {
         ...runs,
         commands,
+        addedAs: names.of,
         nowMs: () => kernel.clock.nowMs(),
         forwardMs: () => performance.now(),
         once: () => randomBytes(12).toString('hex'),
@@ -42,7 +46,7 @@ export default implementDaemon(manifest, {
             ...line,
             ...(actor === undefined ? { actor: { kind: 'host' }, cause: 'daemon' } : { actor }),
           }),
-        changed: () => kernel.events.publish(WorkerAccessChanged, { at: kernel.clock.nowMs() }),
+        changed,
         warn: line => kernel.log.warn(line),
       },
       new CommandLog(kernel.state),
@@ -52,7 +56,9 @@ export default implementDaemon(manifest, {
       routes: workerAccessRoutes(access),
       subscribers: {
         'access.devices-changed': async ({ device, change }) => {
-          if (change === 'revoked' || change === 'expired') await access.deviceGone(device);
+          if (change === 'grants') return;
+          await names.read();
+          if (change !== 'paired') await access.deviceGone(device);
         },
         'asks.v2.changed': async ({ ask }) => await access.asksChanged(ask),
       },
@@ -64,7 +70,10 @@ export default implementDaemon(manifest, {
           { id: 'worker-commands', item: taughtSource(() => commands.workers().some(worker => worker.relay)) },
         ],
       },
-      beforeListen: async () => await access.start(),
+      beforeListen: async () => {
+        await names.read();
+        await access.start();
+      },
     };
   },
 });

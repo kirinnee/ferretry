@@ -81,7 +81,7 @@ describe('a ferret asks', () => {
         kind: 'refused',
         sentence: expect.stringContaining('The link to office-box ended a moment ago. It links again by itself'),
       });
-    expect(access.mine(WILLOW)).toEqual({ comingBack: ['office-box'], workers: [] });
+    expectaccess.mine(WILLOW).toEqual({ comingBack: ['office-box'], workers: [] });
     expect(await access.ask(WILLOW, { ...ask, worker: 'lab' })).toMatchObject({
       sentence: 'No worker computer that takes commands is connected.',
     });
@@ -100,6 +100,77 @@ describe('a ferret asks', () => {
     expect(askTold({ kind: 'may', worker: (asked as { worker: WorkerCard }).worker, until: 0 })).toContain(
       `fy remote run ${OFFICE} --`,
     );
+  });
+
+  describe('a computer added as lab-box that calls itself office-box today', () => {
+    const other = async (beside: 'alone' | 'beside the true office-box') => {
+      const given = await started();
+      given.addedAs[LAB] = 'lab-box';
+      given.linked[1] = { ...(given.linked[1] as (typeof given.linked)[number]), name: 'Office-Box' };
+      if (beside === 'alone') given.linked.splice(0, 1);
+      return given;
+    };
+
+    test('is asked for, told of and run under the name it was added with; the question says what it calls itself', async () => {
+      const given = await other('alone');
+      const { access, raised, told, security, yeses } = given;
+      const asked = await access.ask(WILLOW, { ...ask, worker: 'lab-box' });
+      expect(asked).toMatchObject({ kind: 'asked', worker: { id: LAB, name: 'lab-box', itself: 'Office-Box' } });
+      expect(raised.at(-1)?.title).toBe('Willow wants to run commands on lab-box');
+      expect(raised.at(-1)?.context).toContain(
+        'lab-box, where commands run as the user deploy. It calls itself Office-Box today.',
+      );
+      expect(askTold(asked)).toContain('run commands on lab-box.');
+      expect((await access.view()).asks[0]?.worker).toMatchObject({ name: 'lab-box', itself: 'Office-Box' });
+      // What the page has signed is the computer's own word.
+      expect(await access.askPress('A1', PRESS)).toMatchObject({ worker: { id: LAB, name: 'Office-Box' } });
+      // This machine calls it something else on the way: the yes still goes to the same computer.
+      given.addedAs[LAB] = 'renamed';
+      await access.answer('A1', { say: 'yes', press: PRESS, minutes: 240, proof }, given.phone);
+      given.addedAs[LAB] = 'lab-box';
+      expect(yeses).toMatchObject([{ to: LAB, ferret: WILLOW }]);
+      expect(told.at(-1)?.text).toContain('fy remote run lab-box --');
+      expect(security.at(-1)?.subject).toBe('lab-box');
+      const ran = await given.run(WILLOW, { worker: 'lab-box' });
+      expect(ran.answer).toMatchObject({ kind: 'running', worker: 'lab-box' });
+      expect(given.sent.map(({ worker }) => worker)).toEqual([LAB]);
+    });
+
+    test('is not found by what it calls itself, and the ferret reads which one is there', async () => {
+      const { access, run, sent } = await other('alone');
+      const sentence =
+        'No worker computer called office-box is connected. lab-box only calls itself so today. Connected: lab-box.';
+      expect(await access.ask(WILLOW, ask)).toEqual({ kind: 'refused', sentence });
+      expect((await run()).answer).toEqual({ kind: 'refused', sentence });
+      expect(sent).toEqual([]);
+    });
+
+    test('beside the true office-box: that name means the true one, and both show the end of their id', async () => {
+      const { access } = await other('beside the true office-box');
+      expect(await access.ask(WILLOW, ask)).toMatchObject({ kind: 'asked', worker: { id: OFFICE } });
+      expect((await access.view()).workers.map(({ name, sign }) => [name, sign])).toEqual([
+        ['office-box', 'AAAA'],
+        ['lab-box', 'BBBB'],
+      ]);
+    });
+
+    test('coming back it is said by the name it was added with', async () => {
+      const { access, comingBack, linked } = await other('alone');
+      linked.length = 0;
+      comingBack.push({ id: LAB, name: 'office-box' });
+      expect(access.mine(WILLOW).comingBack).toEqual(['lab-box']);
+      expect(await access.ask(WILLOW, { ...ask, worker: 'lab-box' })).toMatchObject({
+        sentence: expect.stringContaining('The link to lab-box ended a moment ago.'),
+      });
+    });
+  });
+
+  test('one name on both sides is said once, and a computer nobody added is none', async () => {
+    const { access, addedAs, raised } = await started();
+    await access.ask(WILLOW, ask);
+    expect(raised[0]?.context).not.toContain('calls itself');
+    addedAs[LAB] = undefined;
+    expect((await access.view()).workers.map(({ name }) => name)).toEqual(['office-box']);
   });
 
   test('a No is told at once, and the owner is not asked again for ten minutes, by its helpers neither', async () => {
