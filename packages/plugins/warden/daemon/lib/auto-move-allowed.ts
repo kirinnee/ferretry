@@ -25,7 +25,9 @@ export type AskedWhy =
   | { readonly code: 'hour'; readonly from?: number }
   | { readonly code: 'address' }
   /** A login of the pair is taken out of automatic moves (`allowAutoMove: false`): the one reason that is the owner's own switch. */
-  | { readonly code: 'off' };
+  | { readonly code: 'off' }
+  /** Every login is under the room the settings ask for: none is taken by itself, and the owner may still pick one (the card lists what is left). */
+  | { readonly code: 'room' };
 
 const rowOf = (facts: PackFleetFacts, loginId: string): FleetCredentialView | undefined =>
   facts.credentials.find(credential => credential.id === loginId);
