@@ -69,6 +69,8 @@ export interface StickToBottom {
    * tail never toggles it). A host renders the pill from this and keeps its box the same either way.
    */
   readonly jumpShown: boolean;
+  /** The rows that stood in view when the chat was left, by name, where it opens further up: they are to be drawn first. */
+  readonly leftAt: readonly string[];
   /** A virtual piece changed its measured layout without changing the rows. Preserve follow before paint. */
   readonly layoutChanged: () => void;
   readonly onScroll: () => void;
@@ -93,6 +95,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     const saved = memory?.read() ?? null;
     opening.current = saved !== null && !saved.atLatest ? saved : null;
   }
+  const [leftAt] = useState(() => opening.current?.rows?.map(({ row }) => row) ?? []);
   /** The reset key the view opened under: only that open restores; every later key is a return. */
   const openKey = useRef(resetKey);
   const following = useRef(opening.current === null);
@@ -404,6 +407,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     [],
   );
   return {
+    leftAt,
     viewportRef,
     contentRef,
     following,

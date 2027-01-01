@@ -22,6 +22,8 @@ interface WindowProps extends SharedProps {
   readonly onLayout: () => void;
   /** The chat opens further up: every piece is drawn at once, for the rows it was left at are looked for among the drawn ones. */
   readonly whole: boolean;
+  /** Those rows, by name, the first one first. A chat too long to be drawn whole begins around the first of them that is there. */
+  readonly leftAt: readonly string[];
   /** An older page was asked for and is not on screen yet. */
   readonly olderAsked: boolean;
   readonly readsFurtherUp: () => boolean;
@@ -109,6 +111,11 @@ const openingFrom = (pieces: readonly TranscriptSettledPiece[], room: number): s
   }
   return pieces.at(-WHOLE_PIECES)?.id ?? null;
 };
+/** The piece that holds the first of the named rows that is there; -1 where none of them is. */
+const pieceLeftAt = (pieces: readonly TranscriptSettledPiece[], leftAt: readonly string[]): number => {
+  const holds = (row: string) => pieces.findIndex(piece => piece.items.some(({ entry }) => screenIdOf(entry) === row));
+  return leftAt.map(holds).find(index => index >= 0) ?? -1;
+};
 /** A chat of at most this many pieces is drawn whole in the end; of a longer one only what is near the reader. */
 const WHOLE_PIECES = 16;
 /** The older pieces wait this long after an opening, so the newest words and the news behind them come first. */
@@ -133,6 +140,7 @@ export function TranscriptWindow({
   compaction,
   onLayout,
   whole,
+  leftAt,
   olderAsked,
   readsFurtherUp,
   scrollTo,
@@ -148,7 +156,11 @@ export function TranscriptWindow({
   const [range, setRange] = useState({ first: -1, last: -1 });
   /** The oldest piece drawn so far; `undefined` before there are rows, `null` once nothing is waiting. */
   const [oldest, setOldest] = useState<string | null | undefined>(undefined);
-  if (oldest === undefined && pieces.length > 0) setOldest(whole ? null : openingFrom(pieces, globalThis.innerHeight));
+  if (oldest === undefined && pieces.length > 0) {
+    setOldest(whole ? null : openingFrom(pieces, globalThis.innerHeight));
+    const place = pieceLeftAt(pieces, leftAt);
+    if (place >= 0) setRange({ first: place - 1, last: place + 1 });
+  }
   // The reader is near the top and an older page is on its way: the opening is over, in a step of its own before the page comes. What comes in
   // is drawn and measured while it is held back, never guessed (`transcript-staging.ts`).
   if ((olderAsked || stagedBefore !== null) && typeof oldest === 'string') setOldest(null);
