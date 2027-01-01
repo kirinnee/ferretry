@@ -88,6 +88,9 @@ const texts = Array.from({ length: PAGES }, (_, index) => {
     '',
     ...(number === 1 ? ['![The plan of the bed](pictures/plan.svg)', '', ...DRAWING, ''] : []),
     ...(number === 30 ? [...BESIDE, ''] : []),
+    // The same page twice; the signs of the one line more are drawn as something else, so that one is drawn piece by piece.
+    ...(number === 29 || number === 31 ? ['Words above.', '', '## Under them', ''] : []),
+    ...(number === 31 ? ['::toc{depth=2}', ''] : []),
     ...(number > 1 && number <= PICTURES ? [`![Bed ${number}](pictures/bed-${number}.png)`, ''] : []),
     ...Array.from(
       { length: 30 },
@@ -340,6 +343,42 @@ test('the sign of a source lies over no word of a text side by side', async () =
   });
   await shot(phone, 'beside-390');
   expect(under).toBe(0);
+});
+
+test('one line that shows less than its text is code alone: the rest of the page stands as it always does', async () => {
+  const phone = windows[0]?.page;
+  if (phone === undefined) throw new Error('no phone');
+  const standing = async (bed: number) => {
+    await phone.goto(`${taskUrl()}?tab=design&page=bed-${String(bed)}`);
+    const text = phone.locator(`[data-doc-page="bed-${String(bed)}"]`);
+    await text.getByText(`Line 30 of bed ${String(bed)}:`).waitFor({ timeout: 90_000 });
+    await phone.getByRole('button', { name: 'Approve version 1' }).and(phone.locator(':enabled')).waitFor();
+    await shot(phone, `pieces-${String(bed)}`);
+    return text.evaluate(
+      (page, name) => {
+        const place = (words: string): DOMRect => {
+          const all = [...page.querySelectorAll('p, h2')];
+          // A heading begins with the sign of its own link.
+          const one = all.find(each => each.textContent?.replace(/^#/u, '').startsWith(words) === true);
+          if (one === undefined) throw new Error(`no "${words}"`);
+          return one.getBoundingClientRect();
+        };
+        return {
+          code: [...page.querySelectorAll('[data-shown-whole="code"]')].map(each => each.textContent),
+          overTheHeading: place('Under them').top - place('Words above').bottom,
+          betweenTwoLines: place(`Line 2 of ${name}`).top - place(`Line 1 of ${name}`).bottom,
+        };
+      },
+      `bed ${String(bed)}`,
+    );
+  };
+  const whole = await standing(29);
+  const pieces = await standing(31);
+  say(`drawn whole: ${JSON.stringify(whole)}, piece by piece: ${JSON.stringify(pieces)}`);
+  expect(whole.code).toEqual([]);
+  expect(pieces.code).toEqual(['::toc{depth=2}']);
+  expect(Math.abs(pieces.betweenTwoLines - whole.betweenTwoLines)).toBeLessThan(3);
+  expect(Math.abs(pieces.overTheHeading - whole.overTheHeading)).toBeLessThan(6);
 });
 
 test('two quick taps on Next page before the last page approve nothing', async () => {
