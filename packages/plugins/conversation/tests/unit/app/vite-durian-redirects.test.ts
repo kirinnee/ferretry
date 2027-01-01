@@ -239,6 +239,7 @@ describe('drawnStyles', () => {
     'controls.css (scoped)',
     'parts.css (scoped)',
     'tiers.css (scoped)',
+    'codewalk.css (scoped)',
   ];
   const more = ['hold.css (scoped)', 'parts/kit/kit.css (scoped)', 'parts/glossary/style.css (scoped)'];
   const last = [
@@ -266,7 +267,7 @@ describe('drawnStyles', () => {
 
   it('makes the stylesheet that comes late of the sheets of those parts alone', () => {
     const late = LATE.map(name => `parts/${name}/style.css (scoped)`).filter(name => !all.includes(name));
-    const css = `${sheet(all)}\n${sheet(late)}\n${mark('codewalk.css (scoped)')}\n.atlas{a:b}`;
+    const css = `${sheet(all)}\n${sheet(late)}\n${mark('refs.css (scoped)')}\n.atlas{a:b}`;
     const drawn = drawnStyles(css, 'late');
     expect(drawn.match(/\.x\{/gu)).toHaveLength(late.length);
     expect(drawn).not.toContain('atlas');
@@ -275,9 +276,9 @@ describe('drawnStyles', () => {
   });
 
   it('holds a sheet that a release adds, and refuses a stylesheet that one is gone from', () => {
-    const more = `${sheet(all)}\n${mark('brand-new.css (scoped)')}\n.new{a:b}\n${mark('codewalk.css (scoped)')}\n.walk{a:b}`;
+    const more = `${sheet(all)}\n${mark('brand-new.css (scoped)')}\n.new{a:b}\n${mark('refs.css (scoped)')}\n.ref{a:b}`;
     expect(drawnStyles(more)).toContain('.new{a:b}');
-    expect(drawnStyles(more)).not.toContain('.walk');
+    expect(drawnStyles(more)).not.toContain('.ref');
     expect(
       drawnStyles(`${more}\n${sheet(LATE.map(name => `parts/${name}/style.css (scoped)`))}`, 'late'),
     ).not.toContain('.new');

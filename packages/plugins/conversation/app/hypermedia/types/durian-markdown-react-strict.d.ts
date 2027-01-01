@@ -11,6 +11,7 @@ import type {
   BlockDef,
   BlockType,
   ChartBlock,
+  CodeWalkBlock,
   ColumnsBlock,
   DiagramBlock,
   Document,
@@ -131,6 +132,7 @@ export declare const TerminalPart: ComponentType<{ readonly block: TerminalBlock
 export declare const FileTreePart: ComponentType<{ readonly block: FileTreeBlock }>;
 /** The editor part (` ```editor `). */
 export declare const EditorPart: ComponentType<{ readonly block: EditorBlock }>;
+export declare const CodeWalkPart: ComponentType<{ readonly block: CodeWalkBlock }>;
 /** The chart part (` ```chart `). */
 export declare const ChartPart: ComponentType<{ readonly block: ChartBlock }>;
 /** The animation part (` ```animation `): 2D in SVG, 3D (three.js, a lazy module) when a reader opens it. */

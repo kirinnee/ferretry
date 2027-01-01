@@ -3,10 +3,10 @@ import { closesBox, DIAGRAM_WORDS, DRAWN_PART_WORDS, opensDrawnBox, opensDrawnFe
 
 describe('the line that opens a drawn part', () => {
   it('is a fence with a word of the lists, whatever stands behind it, or data a reader opens', () => {
-    for (const word of [...DIAGRAM_WORDS, ...DRAWN_PART_WORDS, 'terminal', 'chart'])
+    for (const word of [...DIAGRAM_WORDS, ...DRAWN_PART_WORDS, 'terminal', 'chart', 'codewalk'])
       expect(opensDrawnFence(`${word} title="The shed"`), word).toBe(true);
     expect(opensDrawnFence('json explore')).toBe(true);
-    for (const info of ['', 'ts', 'json', 'mermaid', 'Chart', 'svg', 'references', 'codewalk', 'tabs', 'human'])
+    for (const info of ['', 'ts', 'json', 'mermaid', 'Chart', 'svg', 'references', 'tabs', 'human'])
       expect(opensDrawnFence(info), info).toBe(false);
   });
 

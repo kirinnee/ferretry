@@ -168,9 +168,19 @@ describe('the parts of a page of a design', () => {
   it('take every part of Durian Markdown for a drawing, with its title too, and no other word', () => {
     const grid = `${FENCE}tierlist title="What to sow first"\nS: Beans\n${FENCE}`;
     expect(parts(grid)).toMatchObject([{ kind: 'drawing', block: grid, plain: grid, lines: 1 }]);
-    for (const word of ['alignment', 'filetree', 'terminal', 'chart', 'sequence', 'class', 'gallery', 'json explore'])
+    for (const word of [
+      'alignment',
+      'filetree',
+      'terminal',
+      'chart',
+      'sequence',
+      'class',
+      'gallery',
+      'codewalk',
+      'json explore',
+    ])
       expect(kinds(grid.replace('tierlist', word)), word).toEqual(['drawing']);
-    for (const word of ['mermaid', 'fy-render', 'tabs', 'tierlists', 'codewalk', 'ts'])
+    for (const word of ['mermaid', 'fy-render', 'tabs', 'tierlists', 'ts'])
       expect(kinds(grid.replace('tierlist', word))).toEqual(['text']);
   });
 
