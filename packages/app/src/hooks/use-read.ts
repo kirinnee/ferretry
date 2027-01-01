@@ -28,6 +28,20 @@ interface Subject {
   live: boolean;
   /** The read in flight. */
   reading: AbortController | undefined;
+  /** The machine has answered, or the screen put its own answer there: what was kept from before is not drawn any more. */
+  answered: boolean;
+}
+
+/** What a read shows before the machine has answered ({@link useKeptRead}). Internal to the hooks of this folder. */
+export interface FirstOf<Value> {
+  /** The answer this device keeps, or a rejection when it keeps none. */
+  readonly kept: () => Promise<Value>;
+  /** Whether the machine's answer says the same as what is drawn: then nothing is drawn again. */
+  readonly same: (drawn: Value, answer: Value) => boolean;
+  /** Whether a failure says that this device has no business with the answer any more: what was kept is not drawn then. */
+  readonly over: (failure: unknown) => boolean;
+  /** Nobody looks at this part yet: the machine is asked only when nothing is kept. */
+  readonly ahead: boolean;
 }
 
 /**
@@ -51,12 +65,16 @@ export function useRead<Value>(
     readonly every?: number | ((value: Value | undefined) => number | undefined) | undefined;
     /** With `every`: also read at once each time the tab is shown again, for an answer a slow poll leaves minutes old. */
     readonly onReturn?: boolean;
+    readonly first?: FirstOf<Value> | undefined;
   } = {},
 ): Read<Value> {
   const latest = useRef(read);
   latest.current = read;
+  const first = useRef(options.first);
+  first.current = options.first;
+  const ahead = options.first?.ahead === true;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `deps` IS the identity of what is read
-  const subject = useMemo<Subject>(() => ({ live: true, reading: undefined }), deps);
+  const subject = useMemo<Subject>(() => ({ live: true, reading: undefined, answered: false }), deps);
   const [held, setHeld] = useState<{
     readonly subject: Subject;
     readonly value?: Value | undefined;
@@ -79,9 +97,13 @@ export function useRead<Value>(
       const { signal } = reading;
       try {
         const value = await latest.current({ signal, ...cause });
-        if (!signal.aborted) show(() => ({ value }));
+        if (signal.aborted) return;
+        subject.answered = true;
+        const same = first.current?.same;
+        show(drawn => ({ value: drawn !== undefined && same?.(drawn, value) === true ? drawn : value }));
       } catch (error) {
-        if (!signal.aborted) show(value => ({ value, error }));
+        const over = !subject.answered && first.current?.over(error) === true;
+        if (!signal.aborted) show(value => ({ value: over ? undefined : value, error }));
       } finally {
         if (subject.reading === reading) subject.reading = undefined;
       }
@@ -95,6 +117,7 @@ export function useRead<Value>(
   }, [ask, show]);
   const set = useCallback<Read<Value>['set']>(
     next => {
+      subject.answered = true;
       show(value => ({ value: next(value) }));
       // A read that began before this answer may carry what was true before it: ask again.
       if (subject.live && subject.reading !== undefined) void refresh();
@@ -104,21 +127,31 @@ export function useRead<Value>(
 
   useEffect(() => {
     subject.live = true;
-    void refresh();
+    // What was kept stands first and is asked again behind it; an answer that came sooner wins. A failure said meanwhile stays said.
+    void first.current?.kept().then(
+      value => {
+        if (!subject.answered)
+          setHeld(current =>
+            current.subject === subject && current.value !== undefined ? current : { ...current, subject, value },
+          );
+      },
+      () => (ahead && subject.live ? refresh() : undefined),
+    );
+    if (!ahead) void refresh();
     return () => {
       subject.live = false;
       subject.reading?.abort();
     };
-  }, [subject, refresh]);
+  }, [subject, refresh, ahead]);
 
   const shown = held.subject === subject ? held : undefined;
   const every = typeof options.every === 'function' ? options.every(shown?.value) : options.every;
   const { onReturn } = options;
   useEffect(() => {
-    if (every === undefined) return;
+    if (every === undefined || ahead) return;
     const read = () => (subject.reading === undefined ? ask({ quiet: true }) : undefined);
     return startFeedAwarePoll({ read, everyMs: every, liveEveryMs: every, immediate: false, onReturn });
-  }, [subject, ask, every, onReturn]);
+  }, [subject, ask, every, onReturn, ahead]);
 
   return { value: shown?.value, error: shown?.error, reload, refresh, set };
 }

@@ -5,7 +5,7 @@
  * other screen does (`runtimeWords`). Missing evidence stays missing: a read that fails, or a runtime that is not
  * in the answer, is named by its tool ("Claude runtime"), never by its stored name.
  */
-import { type RereadClient, useReadTickets, useReread, whenEvent } from '@ferretry/app';
+import { isNotKept, keptFirst, type RereadClient, useReadTickets, useReread, whenEvent } from '@ferretry/app';
 import { LoginChanged } from '@ferretry/plugin-logins/contract';
 import { useEffect, useState } from 'react';
 import {
@@ -34,7 +34,10 @@ const readRuntimeNames = async (
       await client.call<unknown>('GET /v1/runtimes', { query: WITH_NAMES, ...call }),
     ).runtimes;
     // Logins' list is read here as a plain route and loosely; a read that fails names every runtime from the runtime itself.
-    const logins = await client.call<unknown>('GET /v1/logins', call).then(loginsFrom, () => loginsFrom(null));
+    const logins = await client.call<unknown>('GET /v1/logins', call).then(loginsFrom, (failure: unknown) => {
+      if (isNotKept(failure)) throw failure;
+      return loginsFrom(null);
+    });
     const words = runtimeWords(runtimes, logins);
     // Two that read alike say whose account each is beside the name (a sentence has one line for both).
     return new Map(
@@ -46,7 +49,8 @@ const readRuntimeNames = async (
         ] as const;
       }),
     );
-  } catch {
+  } catch (failure) {
+    if (isNotKept(failure)) throw failure;
     return NONE;
   }
 };
@@ -60,7 +64,11 @@ export const useRuntimeNames = (client: McpClient & RereadClient, enabled = true
     if (!enabled) return undefined;
     let live = true;
     const mine = tickets.start({ restart: true });
-    void readRuntimeNames(client).then(read => {
+    // The names this device read before stand until the machine has answered.
+    const early = (read: RuntimeNames): void => {
+      if (live) setNames(drawn => (drawn.size === 0 ? read : drawn));
+    };
+    void keptFirst(client, readRuntimeNames, early).then(read => {
       if (live && tickets.land(mine)) setNames(read);
     });
     return () => {
