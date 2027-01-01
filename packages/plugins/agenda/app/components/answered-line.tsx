@@ -6,6 +6,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { type AnsweredItem, answeredNotice } from '../lib/answered-notice.ts';
 import { Button, useRouter } from '../shell.ts';
+import { SlidingWords } from './sliding-words.tsx';
 import './answered-line.css';
 
 const wordsOf = (failure: unknown): string =>
@@ -26,6 +27,22 @@ const pressedNow = (): Pressed | null => {
     : { line, nth: answeredNotice.nth(), undo: answeredNotice.undo(), item: answeredNotice.item() };
 };
 
+/** One row: a long title runs in its place, and what was answered stays beside it. */
+function OneRow({ line }: { readonly line: string }) {
+  const [, before, title, after] = /^([^“]*“)(.*)(”.*)$/su.exec(line) ?? [];
+  return (
+    <span className="fy-answered">
+      {before === undefined ? null : <span>{before}</span>}
+      <SlidingWords title={title ?? line} />
+      {after === undefined ? null : (
+        <span className="fy-answered__end">
+          <SlidingWords title={after} />
+        </span>
+      )}
+    </span>
+  );
+}
+
 function PressedLine({
   pressed: { line, nth, undo, item },
   onBack,
@@ -40,7 +57,7 @@ function PressedLine({
   const instead = useSyncExternalStore(answeredNotice.subscribe, wrong, wrong);
   return (
     <p className="fy-ask-page__line" data-agenda-answered="" role={instead === undefined ? 'status' : 'alert'}>
-      <span>{said ?? instead ?? line}</span>
+      {said === null && instead === undefined ? <OneRow line={line} /> : <span>{said ?? instead}</span>}
       {undo === undefined || said !== null || instead !== undefined ? null : (
         <Button
           busy={busy}
