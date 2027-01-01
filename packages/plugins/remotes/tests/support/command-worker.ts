@@ -1,6 +1,7 @@
 import type { CommandExit, CommandSpec, CommandStart } from '../../agent/commands/child.ts';
 import { CommandServer, type CommandProcesses } from '../../agent/commands/serve.ts';
-import { type ByteLink, FrameLink, type YesKey } from '../../contract/index.ts';
+import type { TerminalSpec } from '../../agent/commands/terminal.ts';
+import { allowsKnown, type ByteLink, FrameLink, type YesAllows, type YesKey } from '../../contract/index.ts';
 import {
   type CommandHostFrame,
   type CommandWorkerFrame,
@@ -43,12 +44,22 @@ function paperProcesses() {
     say: (fd: 1 | 2, text: string | Uint8Array) => void;
     exit: (exit: CommandExit) => void;
   }[] = [];
+  const terminals: {
+    spec: TerminalSpec;
+    typed: string[];
+    sizes: string[];
+    hungUp: boolean;
+    say: (fd: 1 | 2, text: string | Uint8Array) => void;
+    exit: (exit: CommandExit) => void;
+  }[] = [];
   const ended: { prefix: string; groups: number[] }[] = [];
   let group = 1_000;
   const state = {
     left: undefined as 'ours' | 'theirs' | undefined,
     endsAll: true,
     refuse: undefined as string | undefined,
+    ready: true,
+    held: [] as number[],
   };
   const processes: CommandProcesses = {
     start: async (spec): Promise<CommandStart> => {
@@ -70,6 +81,42 @@ function paperProcesses() {
       });
       return { ok: true, child: { stdout: out.read(), stderr: err.read(), exited: exit, group } };
     },
+    open: async spec => {
+      if (state.refuse !== undefined) return { ok: false, sentence: state.refuse };
+      const out = stream();
+      group += 1;
+      let exited = (_exit: CommandExit): void => undefined;
+      const exit = new Promise<CommandExit>(done => {
+        exited = done;
+      });
+      const one = {
+        spec,
+        typed: [] as string[],
+        sizes: [] as string[],
+        hungUp: false,
+        say: (_fd: 1 | 2, text: string | Uint8Array) => out.say(text),
+        exit: (how: CommandExit) => {
+          out.end();
+          exited(how);
+        },
+      };
+      terminals.push(one);
+      started.push({ ...one, spec: { argv: ['shell'], mark: spec.mark } });
+      return {
+        ok: true,
+        child: {
+          stdout: out.read(),
+          stderr: (async function* () {})(),
+          exited: exit,
+          group,
+          write: bytes => void one.typed.push(new TextDecoder().decode(bytes)),
+          resize: (cols, rows) => void one.sizes.push(`${cols}x${rows}`),
+          hangUp: () => {
+            one.hungUp = true;
+          },
+        },
+      };
+    },
     end: async (prefix, groups) => {
       ended.push({ prefix, groups: [...groups] });
       if (state.endsAll)
@@ -78,8 +125,10 @@ function paperProcesses() {
     },
     left: () => state.left,
     forgetEmpty: () => undefined,
+    ready: () => state.ready,
+    hold: one => void state.held.push(one),
   };
-  return { processes, started, ended, state };
+  return { processes, started, terminals, ended, state };
 }
 
 const KEY: YesKey = { algorithm: -7, spki: 'key', origin: 'https://app.example' };
@@ -105,8 +154,10 @@ export function commandWorker() {
         user: 'deploy',
         reaches: 'office network',
       }),
-      run: async () =>
-        known.yes ? { ok: true, key: KEY } : { ok: false, sentence: 'This computer did not take that yes.' },
+      run: async (_press, { allows = ['run'] }) =>
+        known.yes
+          ? { ok: true, key: KEY, allows: allowsKnown(allows) }
+          : { ok: false, sentence: 'This computer did not take that yes.' },
       change: async () => (known.yes ? { ok: true } : { ok: false, sentence: 'This computer did not take that yes.' }),
       stillKnown: () => known.key,
     },
@@ -179,11 +230,12 @@ export const runFrame = (over: Partial<Extract<CommandHostFrame, { t: 'run' }>> 
   argv: ['uname', '-a'],
   ...over,
 });
-export const yesFrame = (ferret = 'f1', minutes = 60): CommandHostFrame => ({
+export const yesFrame = (ferret = 'f1', minutes = 60, allows?: YesAllows[]): CommandHostFrame => ({
   t: 'yes',
   press: PRESS,
   ferret,
   minutes,
   why: 'look',
+  ...(allows === undefined ? {} : { allows }),
   proof: { clientDataJSON: 'a', authenticatorData: 'b', signature: 'c' },
 });

@@ -9,11 +9,14 @@ import type { CommandProcesses } from './serve.ts';
  */
 
 export const KEEPER_COMMAND = '__keep';
+const FOLLOW_EVERY_MS = 1_000;
 
 /** The keeper's whole life (`fyw __keep <mark>`): read the groups, wait for the pipe to close, end everything. */
 export async function keep(own: string, input: AsyncIterable<Uint8Array | string>): Promise<void> {
   const groups = new Set<number>();
   let partial = '';
+  // It follows what these groups start, as the worker does: once the worker is gone, a parent may be gone too.
+  const beat = setInterval(() => forgetEmpty(groups), FOLLOW_EVERY_MS);
   try {
     for await (const chunk of input) {
       partial += typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk);
@@ -30,6 +33,7 @@ export async function keep(own: string, input: AsyncIterable<Uint8Array | string
   } catch {
     // A pipe that broke is a pipe that closed.
   }
+  clearInterval(beat);
   await endMarked(`${own}.`, groups);
 }
 
@@ -102,7 +106,7 @@ export function startKeeper(command: readonly string[], own: string, say: (line:
  * The processes, with the keeper told of every group that begins and ends. A number the keeper holds is one it WILL end, and the system gives
  * the number of a group that is gone to somebody else one day: so it is dropped as soon as the group is gone, whatever ended it.
  */
-export function kept(processes: CommandProcesses, keeper: Keeper): CommandProcesses {
+export function kept(processes: Omit<CommandProcesses, 'ready' | 'hold'>, keeper: Keeper): CommandProcesses {
   const standing = new Set<number>();
   const dropGone = (): void => {
     const before = [...standing];
@@ -110,18 +114,12 @@ export function kept(processes: CommandProcesses, keeper: Keeper): CommandProces
     for (const group of before) if (!standing.has(group)) keeper.drop(group);
   };
   return {
-    start: async spec => {
-      if (!keeper.stands)
-        return {
-          ok: false,
-          sentence: 'The worker there is not ready to run commands yet. Try again in a few seconds.',
-        };
-      const started = await processes.start(spec);
-      if (started.ok) {
-        standing.add(started.child.group);
-        keeper.add(started.child.group);
-      }
-      return started;
+    start: async spec => await processes.start(spec),
+    open: async spec => await processes.open(spec),
+    ready: () => keeper.stands,
+    hold: group => {
+      standing.add(group);
+      keeper.add(group);
     },
     end: async (prefix, groups) => {
       const all = await processes.end(prefix, groups);

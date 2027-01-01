@@ -1,6 +1,7 @@
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { defineEvent, defineState } from '@ferretry/kernel/contract';
 import { PairedDeviceIdSchema } from '@ferretry/plugin-access/contract';
+import { YES_ALLOWS } from '@ferretry/plugin-remotes/contract';
 import { z } from 'zod';
 import { CommandLineSchema, WorkerCardSchema } from './wire.ts';
 
@@ -29,12 +30,16 @@ export const LedgerSchema = z.strictObject({
       worker: PairedDeviceIdSchema,
       workerName: z.string(),
       why: z.string(),
+      /** What the yes covers. One written down before there was a list covers commands. */
+      allows: z.array(z.enum(YES_ALLOWS)).min(1).default(['run']),
       since: Ms,
       until: Ms,
       /** The paired device the yes came from; absent from a browser that gave none. Revoked, it takes the grant along. */
       by: PairedDeviceIdSchema.optional(),
       /** How many commands were sent under it. */
       commands: z.number().int().min(0),
+      /** How many live terminals were opened under it. */
+      terminals: z.number().int().min(0).default(0),
     }),
   ),
   nos: z.array(z.strictObject({ ferret: FerretIdSchema, worker: PairedDeviceIdSchema, at: Ms })),
@@ -61,6 +66,16 @@ export const WorkerCommandsLog = defineState({
   store: 'jsonl',
   format: 1,
   schema: CommandLineSchema,
+});
+
+/** One word for each pane that is about to come in, for some seconds ({@link WORD_LASTS_MS}). Read by that pane alone. */
+export const PaneWords = defineState({
+  name: 'pane-words',
+  path: 'pane-words/*',
+  store: 'opaque',
+  format: 1,
+  mode: 0o600,
+  onDamaged: { narrower: 'no live terminal on a worker computer can be opened; those that stand go on' },
 });
 
 /** A question, a grant or a worker's words changed. A wake-up: read the truth again. */
