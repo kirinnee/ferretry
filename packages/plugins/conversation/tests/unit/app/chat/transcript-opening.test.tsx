@@ -1,5 +1,6 @@
 /** An opening draws the newest pieces of a chat and the older ones behind them; the line a person reads stays where it is meanwhile. */
 import { afterEach, expect, test } from 'bun:test';
+import type { ChatScroll, ChatScrollSlot } from '@ferretry/app';
 import { interact, mount, must, type Mounted } from '@ferretry/app/testing';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
@@ -96,6 +97,12 @@ const layOut = (): { readonly topOf: (piece: Element) => number } => {
     },
   });
   globalThis.Element.prototype.getBoundingClientRect = function (this: Element) {
+    const piece = this.matches('[data-transcript-row]') ? this.closest('[data-transcript-piece]') : null;
+    if (piece !== null) {
+      const all = [...piece.querySelectorAll('[data-transcript-row]')];
+      const each = height(piece) / all.length;
+      return new DOMRect(0, topOf(piece) + all.indexOf(this) * each, 390, each);
+    }
     const inside = this.matches('[data-transcript-piece], .fy-transcript-space');
     return new DOMRect(0, inside ? topOf(this) : 0, 390, inside ? height(this) : this === scroller ? 600 : 0);
   };
@@ -197,6 +204,99 @@ test('steps that fold into a few lines do not count as a full window: older rows
   view = await mount(<Transcript daemonId="d" sessionId="s" entries={steps} />);
   expect(view.container.textContent).toContain('Invented 199.');
   expect(view.container.textContent).not.toContain('Invented 5.');
+});
+
+/** One chat's kept place, as the shell keeps it. */
+const placeOf = (first: ChatScroll | null = null): ChatScrollSlot & { kept: ChatScroll | null } => ({
+  kept: first,
+  read() {
+    return this.kept;
+  },
+  write(place) {
+    this.kept = place;
+  },
+});
+const rowNamed = (id: string): Element =>
+  must(log().querySelector(`[data-transcript-row="${id}"]`) ?? undefined, `the row ${id}`);
+const topOfRow = (id: string): number => rowNamed(id).getBoundingClientRect().top;
+/** Turns up until the row begins `at` px under the top edge. */
+const readsRow = async (id: string, at: number): Promise<void> => {
+  await turnUpTo(log(), log().scrollTop + topOfRow(id) - at);
+  await clock.wait(100);
+};
+
+test('a chat left before its older rows were drawn opens again at the line that was read, not at the pixel', async () => {
+  const memory = placeOf();
+  const chat = <Transcript daemonId="d" sessionId="s" entries={rows(320)} readingPosition={memory} />;
+  view = await mount(chat);
+  layOut();
+  await readsRow('r260', 40);
+  expect(topOfRow('r260')).toBe(40);
+  await time(200);
+  expect(drawn(), 'left while older rows still wait').toBeLessThan(320);
+  const left = log().scrollTop;
+  await view.unmount();
+
+  view = await mount(chat);
+  layOut();
+  await time(4_100);
+  expect(drawn()).toBe(320);
+  expect(topOfRow('r260')).toBe(40);
+  expect(log().scrollTop).not.toBe(left);
+});
+
+test('so does one in which an older page came meanwhile, although its pieces are cut anew', async () => {
+  const memory = placeOf();
+  const older = rows(50).map(row => ({ ...row, id: `old-${row.id}`, records: [`old-${row.id}`] }));
+  const chat = (entries: TranscriptEntry[]) => (
+    <Transcript daemonId="d" sessionId="s" entries={entries} readingPosition={memory} />
+  );
+  view = await mount(chat(rows(192)));
+  layOut();
+  await time(4_000);
+  await readsRow('r40', 40);
+  await interact(() => {
+    log().dispatchEvent(new Event('scroll'));
+  });
+  await view.render(chat([...older, ...rows(192)]));
+  await time(300);
+  await readsRow('r40', 40);
+  await time(300);
+  expect(rowNamed('r40').closest('[data-transcript-piece]')?.getAttribute('data-transcript-piece')).toBe('r32');
+  await view.unmount();
+
+  view = await mount(chat([...older, ...rows(192)]));
+  layOut();
+  await time(4_100);
+  expect(rowNamed('r40').closest('[data-transcript-piece]')?.getAttribute('data-transcript-piece')).not.toBe('r32');
+  expect(topOfRow('r40')).toBe(40);
+});
+
+test('where the first row in view is gone, the next one below it is the place; where all are, the pixel is', async () => {
+  const gone = { row: 'gone', at: -100 };
+  for (const [kept, top] of [
+    [[gone, { row: 'r64', at: 40 }], 1_960],
+    [[gone], 500],
+    [undefined, 500],
+  ] as const) {
+    const memory = placeOf({ top: 500, atLatest: false, ...(kept === undefined ? {} : { rows: kept }) });
+    view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows(320)} readingPosition={memory} />);
+    layOut();
+    await time(4_100);
+    expect(log().scrollTop).toBe(top);
+    await view.unmount();
+  }
+});
+
+test('a fast switch to another chat writes no place of one under the other', async () => {
+  const [one, other] = [placeOf(), placeOf()];
+  view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows(64)} readingPosition={one} />);
+  layOut();
+  await turnUpTo(log(), 300);
+  await view.render(<Transcript daemonId="d" sessionId="t" entries={rows(64)} readingPosition={other} />);
+  await time(400);
+  expect(other.kept?.rows).toBeUndefined();
+  expect(other.kept?.atLatest ?? true).toBe(true);
 });
 
 test('no older piece is put in while a person scrolls', async () => {
