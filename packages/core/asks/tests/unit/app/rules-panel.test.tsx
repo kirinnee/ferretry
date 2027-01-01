@@ -8,7 +8,7 @@ import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { RulesClient } from '../../../app/features/asks/rules-api.ts';
 import {
   isOwners,
-  pacificTime,
+  pacific,
   refusalText,
   RulesPanel,
   shownWords,
@@ -202,12 +202,13 @@ describe('Rules you gave', () => {
     const rows = [...root.querySelectorAll('[data-rule]')].map(row => row.textContent);
     expect(rows[0]).toStartWith('Stop asking me before small fixes.');
     expect(rows[0], 'the number stands small under the words, never before them').toContain('R1 · In your words');
-    expect(rows[0]).toContain('Dec 24, 2:30 PM PST');
+    expect(rows[0]).toContain('Dec 24, 2026');
+    expect(root.querySelector('[data-rule="R1"] time')?.getAttribute('title')).toBe('Dec 24, 2026, 2:30 PM PST');
     expect(rows[0]).toContain('In your words');
     expect(rows[1]).toContain('Set by you');
     expect(rows[2]).toContain('By the ferret');
     expect(calls[0]).toMatchObject({ route: 'GET /v1/ferrets/:ferretId/agenda-rules', params: { ferretId: 'f1' } });
-    expect(pacificTime('not a date')).toBe('not a date');
+    expect(pacific('not a date')).toEqual({ day: 'not a date', time: 'not a date' });
     expect(isOwners(RULE_1 as never)).toBe(true);
     expect(isOwners(RULE_2 as never)).toBe(true);
     expect(isOwners(RULE_3 as never)).toBe(false);

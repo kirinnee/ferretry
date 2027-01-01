@@ -1,7 +1,7 @@
 /**
  * RULES, a tab of a ferret's side panel (`ferret.side`) like Terminal and Browser: the standing words the ferret kept from the owner
- * (`fy agenda rule add`), one card each. The sentence is large; under it ONE line: its number, who wrote it and its time in Pacific, small, and at that line's
- * end a Change (one text field, 240 characters) and a Remove that asks once, both quieter than the sentence.
+ * (`fy agenda rule add`), one card each. The sentence is large; under it, small, its number with who wrote it, and the day in Pacific (the whole
+ * time is its title): side by side where there is room, else two lines. At their end a Change (one text field, 240 characters) and a Remove that asks once, both quieter than the sentence.
  * Two lists, never one: the rules that are the owner's (their own words, or set by them here) and, apart, the ferret's own notes,
  * which are NOT confirmed by the owner and allow nothing. After each act the list is what the daemon answered; a refusal is drawn as the
  * owner's sentence when the page words that refusal (by its code, see `refusalText`), otherwise
@@ -23,19 +23,20 @@ export interface RulesPanelProps {
   readonly ferret: string;
 }
 
-const PACIFIC = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/Los_Angeles',
-  month: 'short',
-  day: 'numeric',
+const DAY = { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric' } as const;
+const PACIFIC_DAY = new Intl.DateTimeFormat('en-US', DAY);
+const PACIFIC_TIME = new Intl.DateTimeFormat('en-US', {
+  ...DAY,
   hour: 'numeric',
   minute: '2-digit',
   timeZoneName: 'short',
 });
 
-/** "Dec 24, 2:30 PM PST", always Pacific; a stamp that is not a date is shown as it came. */
-export function pacificTime(at: string): string {
+/** "Dec 24, 2026" and "Dec 24, 2026, 2:30 PM PST", always Pacific; a stamp that is not a date is shown as it came. */
+export function pacific(at: string): { readonly day: string; readonly time: string } {
   const date = new Date(at);
-  return Number.isNaN(date.getTime()) ? at : PACIFIC.format(date);
+  if (Number.isNaN(date.getTime())) return { day: at, time: at };
+  return { day: PACIFIC_DAY.format(date), time: PACIFIC_TIME.format(date) };
 }
 
 /** The one `source` the daemon sends for words it found whole in a message the owner really sent: the contract's own value. */
@@ -173,6 +174,7 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
     const editing = row?.id === rule.id && row.mode === 'edit';
     const asking = row?.id === rule.id && row.mode === 'confirm';
     const words = `${wordsId}-${rule.id}`;
+    const written = pacific(rule.at);
     return (
       <li
         className="flex min-w-0 flex-col gap-3 rounded-panel border border-solid border-border-soft bg-surface p-4"
@@ -186,11 +188,13 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
             </p>
           )}
           <div className="flex min-w-0 items-center justify-between gap-2">
-            <p className="m-0 flex min-w-0 flex-wrap gap-x-2 text-cell leading-base text-muted" data-rule-about="">
-              <span>
+            <p className="m-0 flex min-w-0 flex-wrap gap-x-4 text-cell leading-base text-muted" data-rule-about="">
+              <span className="whitespace-nowrap">
                 {rule.id} · {whoWrote(rule)}
               </span>
-              <span>{pacificTime(rule.at)}</span>
+              <time className="whitespace-nowrap" dateTime={rule.at} title={written.time}>
+                {written.day}
+              </time>
             </p>
             {editing || asking ? null : (
               <div className="flex shrink-0" data-rule-acts="">

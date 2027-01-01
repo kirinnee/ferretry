@@ -56,6 +56,18 @@ describe('the Rules tab', () => {
           small: 0,
         });
         await run.shot(page, `rules-tab-${where}`);
+        const lines = await page.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>('[data-rule-about]')].map(about =>
+            Math.round(about.clientHeight / Number.parseFloat(getComputedStyle(about).lineHeight)),
+          ),
+        );
+        expect(
+          Math.max(...lines),
+          `${where}: number and writer, then the day, and nothing on a third line`,
+        ).toBeLessThan(3);
+        await page.locator('[data-rules-notes] h3').evaluate(heading => heading.scrollIntoView({ block: 'start' }));
+        await settled(page, { within: 30_000 });
+        await run.shot(page, `rules-tab-${where}-notes`);
         const last = page.locator('[data-rule="R20"]');
         await last.getByRole('button', { name: 'Change' }).click();
         await last.locator('textarea').waitFor({ state: 'visible' });
