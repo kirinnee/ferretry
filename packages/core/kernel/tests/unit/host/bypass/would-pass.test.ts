@@ -208,6 +208,27 @@ test('a no that says the thing is gone takes its question away once the press ha
   expect(w.told).toHaveLength(1);
 });
 
+test('the same call right after its thing is gone is asked anew: the question on its way out does not stand for it', async () => {
+  let gone = true;
+  const yes = wouldPass(() =>
+    jsonResponse(gone ? { refused: 'It has another commit now.', gone: true } : { told: 'It is done.' }),
+  );
+  const { w, code } = await refused(yes);
+  await w.way.ask({ code, why: 'x' }, FERRET, OWN);
+  await w.press('A1', ALLOW);
+  gone = false;
+  const answer = await w.way.offer(
+    { request: RUN(), key: KEY, owner: 'Git accounts', yes },
+    FERRET,
+    jsonResponse({ refused: NO }),
+  );
+  const again = /fy bypass ([a-z0-9]{6})/u.exec(answer.body)?.[1];
+  expect(again).not.toBe(code);
+  expect(await w.way.ask({ code: again, why: 'x' }, FERRET, OWN)).not.toContain('asked already');
+  expect(w.shelf.rows.map(row => row.open)).toEqual([false, true]);
+  expect(await w.press('A2', ALLOW)).toBe('applied');
+});
+
 test('a no of any other cause leaves its question open: it can be pressed again', async () => {
   const { w, code } = await refused(wouldPass(() => jsonResponse({ refused: 'GitHub could not be read just now.' })));
   await w.way.ask({ code, why: 'x' }, FERRET, OWN);

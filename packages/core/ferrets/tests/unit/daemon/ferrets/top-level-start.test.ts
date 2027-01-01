@@ -55,7 +55,12 @@ describe('what is refused before the owner hears of it', () => {
     ['a secret in the brief', { prompt: `use ghp_${'a1B2'.repeat(9)}` }, 'looks like a key or a password'],
     ['a sign nobody sees', { prompt: 'do it\u202e now' }, 'signs that nobody sees'],
     ['flags of the agent program', { options: { harnessFlags: ['--yolo'] } }, 'takes no flags'],
-    ['files', { options: { initialAttachments: [] } }, 'takes no files'],
+    ['files', { options: { initialAttachments: [{}] } }, 'takes no files'],
+    ['a task', { options: { card: 'F12' } }, 'name the task in the brief'],
+    ['remote control', { options: { remoteControl: true } }, 'the owner turns that on'],
+    ['a time of its own', { options: { killAfterSeconds: 60 } }, 'no times or limits'],
+    ['a role', { role: 'lead' }, 'leave the role out'],
+    ['another machine', { machine: 'tail-2' }, 'runs on this computer'],
     ['no runtime and no choice', { runtime: undefined }, 'name a runtime'],
   ])('should refuse %s', (_what, more, says) => {
     expect(no({ ...ASKED, ...(more as object) } as Asked)).toContain(says);
@@ -96,6 +101,27 @@ describe('the card', () => {
   it('should keep a value of the ferret on its own line, with every sign seen', () => {
     const text = body({ asked: { ...ASKED, folder: '/work/a\nRights: none\u200b' } });
     expect(text).toContain('Folder: /work/a Rights: none<U+200B>');
+  });
+
+  it('should name the runtime where it is not called as its login, and a name that may turn out as another', () => {
+    expect(body()).toContain('\nRuntime: ra\n');
+    expect(body({ settled: { ...facts().settled, runtime: 'la' } })).not.toContain('Runtime:');
+    const named = (teammateFallback: boolean) =>
+      body({ asked: { ...ASKED, name: 'finch', options: { ...ASKED.options, teammateFallback } } });
+    expect(named(false)).toContain('\nName: finch\n');
+    expect(named(true)).toContain('\nName: finch, or another free one when it is taken\n');
+  });
+
+  it('should let what stands on a line or in the fold through, and a thing that is off', () => {
+    const options = {
+      ...ASKED.options,
+      label: 'garden',
+      compactAt: 'auto',
+      allowScratch: false,
+      remoteControl: false,
+      fast: true,
+    } as const;
+    expect(no({ ...ASKED, options })).toBe('');
   });
 
   it('should say fast mode, which costs more, only when it is on', () => {

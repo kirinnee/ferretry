@@ -252,9 +252,15 @@ export function bypass(sources: BypassSources): Bypass {
     one.body === call.body &&
     JSON.stringify([...one.query]) === JSON.stringify([...call.query]) &&
     ACT_HEADERS.every(name => one.headers.get(name) === call.headers.get(name));
-  /** The same call, and a yes to it would still be to the same thing: a merge holds a commit, and the next one is another act. */
+  /**
+   * The same call, and a yes to it would still be to the same thing: a merge holds a commit, and the next one is another act. One whose thing is gone
+   * only waits for its question to close: the same call is asked anew.
+   */
   const same = (one: Kept, call: Call): boolean =>
-    sameCall(one, call) && one.yes?.act === call.yes?.act && one.yes?.words === call.yes?.words;
+    one.gone === undefined &&
+    sameCall(one, call) &&
+    one.yes?.act === call.yes?.act &&
+    one.yes?.words === call.yes?.words;
 
   /** Keeps a refused call, or finds the one that already stands for it. The oldest that nobody asked for makes room. */
   const keep = (call: Call): Kept => {

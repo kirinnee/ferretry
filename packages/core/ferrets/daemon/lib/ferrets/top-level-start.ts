@@ -6,7 +6,7 @@
 import { ApiError, type OwnCard } from '@ferretry/kernel/contract';
 import { everySignSeen } from '@ferretry/std';
 import { rawTextHoldsSecret } from '@ferretry/std/credential-words';
-import type { StartRequest } from '../../../contract/index.ts';
+import type { StartOptions, StartRequest } from '../../../contract/index.ts';
 import type { SettledStart } from './service.ts';
 
 /** The code of the no that carries the way to ask. */
@@ -22,6 +22,83 @@ const refuse = (reason: string, code = 'invalid_request'): never => {
   throw new ApiError(code === 'owner_only' ? 403 : 400, reason, code);
 };
 
+/** Where the owner finds one field of the start: on a line of its own, only in the folded call, or nowhere, and then it is refused with this sentence. */
+type Place = 'line' | 'fold' | { readonly no: string; readonly code?: 'owner_only' };
+
+const NO_LEAD: Place = {
+  no: 'a top-level ferret has no lead and stands in no pack: leave the parent and the pack out',
+};
+const NOT_NEW: Place = {
+  no: 'a ferret asks for a new top-level ferret only, never for one that continues a past conversation',
+  code: 'owner_only',
+};
+const NO_TIMES: Place = {
+  no: 'a start that waits for a yes takes no times or limits of its own (interval, turn timeout, nudge, stall kill, direct size, snapshots): leave them out',
+};
+const HERE_ONLY: Place = {
+  no: 'a start that waits for a yes runs on this computer, in the folder it names: leave the machine out',
+};
+
+/** Every field a start has. One that is added later does not compile until somebody says here where the owner sees it. */
+const REQUEST_FIELDS: Readonly<Record<keyof Asked, Place>> = {
+  name: 'line',
+  folder: 'line',
+  runtime: 'line',
+  login: 'line',
+  prompt: 'line',
+  options: 'line',
+  harness: 'fold',
+  detach: 'fold',
+  role: { no: 'a top-level ferret stands at the top whatever it is called: leave the role out' },
+  parent: NO_LEAD,
+  pack: NO_LEAD,
+  machine: HERE_ONLY,
+  workFolder: HERE_ONLY,
+  harnessConversation: NOT_NEW,
+  conversationSource: NOT_NEW,
+  relocated: NOT_NEW,
+};
+
+/** The same for every option of a start. */
+const OPTION_FIELDS: Readonly<Record<keyof StartOptions, Place>> = {
+  title: 'line',
+  model: 'line',
+  effort: 'line',
+  fast: 'line',
+  mode: 'line',
+  auto: 'line',
+  secureBrowser: 'line',
+  teammateFallback: 'line',
+  label: 'fold',
+  purpose: 'fold',
+  compactAt: 'fold',
+  allowScratch: 'fold',
+  // The yes runs as the owner, so a task would change hands as the owner's own act, whoever holds it.
+  card: { no: 'a start that waits for a yes takes no task: name the task in the brief' },
+  harnessFlags: {
+    no: 'a start that waits for a yes takes no flags of the agent program: they can change what it may do',
+  },
+  initialAttachments: { no: 'a start that waits for a yes takes no files: name them in the brief' },
+  remoteControl: { no: 'a start that waits for a yes takes no remote control: the owner turns that on' },
+  intervalSeconds: NO_TIMES,
+  timeoutSeconds: NO_TIMES,
+  nudgeAfterSeconds: NO_TIMES,
+  killAfterSeconds: NO_TIMES,
+  directSendMaxChars: NO_TIMES,
+  maxSnapshots: NO_TIMES,
+  resumeMenuChoice: NO_TIMES,
+};
+
+/** Refuses the first field that is set and has no place for the owner to see it. */
+function refuseUnseen<Fields extends object>(given: Fields, places: Readonly<Record<keyof Fields, Place>>): void {
+  for (const key of Object.keys(places) as (keyof Fields)[]) {
+    const place = places[key];
+    const value: unknown = given[key];
+    const set = value !== undefined && value !== false && !(Array.isArray(value) && value.length === 0);
+    if (set && typeof place !== 'string') refuse(place.no, place.code);
+  }
+}
+
 /**
  * What no yes should be asked for: said to the ferret before the owner hears of it. Only a ferret that talks with a person asks, and what it asks for
  * is one too: one that works by itself has a lead, or a result, to say it in. Its no carries no way to ask (`ASK_LEAD_CODE`, docs/bypass.md).
@@ -36,13 +113,8 @@ export function topLevelRefusal(asked: Asked, askerMode: 'auto' | 'interactive')
     );
   if (asked.options?.mode === 'auto')
     refuse('a top-level ferret that the owner is asked for is interactive: leave the mode out');
-  if (asked.parent !== undefined || asked.pack !== undefined)
-    refuse('a top-level ferret has no lead and stands in no pack: leave the parent and the pack out');
-  if (asked.harnessConversation !== undefined || asked.conversationSource !== undefined)
-    refuse(
-      'a ferret asks for a new top-level ferret only, never for one that continues a past conversation',
-      'owner_only',
-    );
+  refuseUnseen(asked, REQUEST_FIELDS);
+  refuseUnseen(asked.options ?? {}, OPTION_FIELDS);
   if (brief === '')
     refuse('give the whole brief: the owner reads it before they say yes, and the new ferret knows nothing else');
   if (brief.length > TOP_LEVEL_BRIEF_MAX)
@@ -57,10 +129,6 @@ export function topLevelRefusal(asked: Asked, askerMode: 'auto' | 'interactive')
     refuse(
       'the brief holds signs that nobody sees (a control sign, or one that turns the writing round): take them out, the owner reads it as it is',
     );
-  if ((asked.options?.harnessFlags ?? []).length > 0)
-    refuse('a start that waits for a yes takes no flags of the agent program: they can change what it may do');
-  if (asked.options?.initialAttachments !== undefined)
-    refuse('a start that waits for a yes takes no files: name them in the brief');
   if (asked.options?.auto !== true && asked.runtime === undefined)
     refuse('name a runtime, or let Ferretry choose one (auto), so the owner can see what it would run on');
 }
@@ -91,11 +159,17 @@ function startText({ asked, settled, asker, lead, project, secure }: TopLevelFac
   const login = settled.login ?? settled.runtime;
   const rows: readonly (readonly [string, string | undefined])[] = [
     ['Asked by', lead === undefined ? asker : `${asker}, a helper of ${lead}`],
-    ['Name', asked.name],
+    [
+      'Name',
+      asked.name === undefined
+        ? undefined
+        : `${asked.name}${options?.teammateFallback === true ? ', or another free one when it is taken' : ''}`,
+    ],
     ['Title', options?.title],
     ['Project', project ?? 'none that Ferretry knows'],
     ['Folder', asked.folder],
     ['Login', settled.open ? `${login ?? 'the one with room'}, or another one with room when you press` : login],
+    ['Runtime', settled.open || settled.runtime === login ? undefined : settled.runtime],
     ['Model', settled.model === undefined ? 'the one this login starts with' : settled.model],
     ['Effort', settled.effort],
     ['Fast mode', options?.fast === true ? 'on, which can cost more' : undefined],
