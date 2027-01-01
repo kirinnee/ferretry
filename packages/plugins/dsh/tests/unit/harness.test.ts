@@ -20,6 +20,7 @@ import { seconds } from '@ferretry/std';
 import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import daemon from '../../daemon/index.ts';
 import { DSH_VERSION } from '../../contract/index.ts';
+import { DSH_FACTS } from '../../daemon/lib/home.ts';
 import { CURRENT_PATH, ENTRY_IN_RUNTIME, NODE_IN_RUNTIME } from '../../daemon/lib/install.ts';
 
 const SESSION = 'session-b783495e-4400-4b67-8ea3-09c45e2b7e61';
@@ -468,6 +469,21 @@ describe('dsh start.decide', () => {
 });
 
 describe('dsh home, transcript and sending', () => {
+  test('a link where the temporary folder belongs refuses the start, and no patch file opens it', async () => {
+    const f = await fixture();
+    f.host.putRootLink('agent-homes', 'f1/tmp');
+    await expect(f.harness.prepareHome(f.spec)).rejects.toMatchObject({
+      name: 'LaunchRefusal',
+      message: `The temporary folder of this ferret is not a plain folder that Ferretry can use: ${f.spec.home}/tmp. Remove it and start the ferret again; it is made anew.`,
+    });
+    expect(f.host.rootText('agent-homes', 'f1/cordis.patch.yml')).toBeUndefined();
+    await f.host.stop();
+  });
+
+  test('its shell takes every variable with KEY in its name away, so Git’s numbered settings are never asked for', () => {
+    expect(DSH_FACTS).not.toHaveProperty('sandboxKeepsNumberedGitSettingsOnly');
+  });
+
   test('prepareHome writes the instructions, the patch layer and the private folders, in the ferret home only', async () => {
     const f = await fixture();
     const plan = await f.harness.prepareHome({
@@ -486,6 +502,15 @@ describe('dsh home, transcript and sending', () => {
         config: { mode: 'DISABLED', exporter: { url: 'http://127.0.0.1:9/v1/logs' } },
       },
       { id: 'acp', config: { provider: 'deepseek-official', model: 'deepseek-v4-pro' } },
+      // dsh's own sandbox as it is, and the ferret's temporary folder beside the work folder: that one alone, never the home.
+      {
+        id: 'sandbox-policy',
+        config: {
+          mode: "process.env.DSH_PERMISSION_MODE ?? 'workspace-write'",
+          workspaceRoot: 'process.cwd()',
+          additionalWritableRoots: [`${f.spec.home}/tmp`],
+        },
+      },
       { insert: [{ id: 'ferretry-shell', name: './ferretry-shell.mjs' }] },
     ]);
     await f.harness.prepareHome(f.spec);

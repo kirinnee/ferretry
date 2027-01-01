@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { AGENDA_NOTES, TOPICS_NOTES, WORK_NOTES } from '../../contract/index.ts';
+import { AGENDA_NOTES, GIT_ACCOUNT_NOTES, TOPICS_NOTES, WORK_NOTES } from '../../contract/index.ts';
 import {
   carriedFields,
   keepForNext,
@@ -286,6 +286,16 @@ describe('one newest note for each part', () => {
     for (const words of [AGENDA_NOTES.off, WORK_NOTES.off, TOPICS_NOTES.off]) expect(block).toContain(words);
     expect(block).not.toContain(WORK_NOTES.on);
     expect(block.split('From Ferretry, not from the owner:')).toHaveLength(4);
+  });
+
+  test('a Git account that is back takes the place of the word that it is gone, and of no other part’s', async () => {
+    await keep(GIT_ACCOUNT_NOTES.gone, 10);
+    expect(passiveBlock(kept).block).toContain(GIT_ACCOUNT_NOTES.gone);
+    await keep(GIT_ACCOUNT_NOTES.back, 11);
+    const { block } = passiveBlock(kept);
+    expect(block).toContain(GIT_ACCOUNT_NOTES.back);
+    expect(block).not.toContain(GIT_ACCOUNT_NOTES.gone);
+    expect(block).toContain(AGENDA_NOTES.off);
   });
 
   test('a slash command carries none of them', () => {

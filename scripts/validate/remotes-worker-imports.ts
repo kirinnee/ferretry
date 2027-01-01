@@ -1,7 +1,7 @@
 /**
  * The worker program (`fyw`, `packages/plugins/remotes/agent/`) is a standalone process on another machine, not a plugin half, and
  * it must run the SAME pairing client the browser runs and read the SAME relay advertisement: a copy of either would be a second
- * reading of one protocol. So it may import exactly three leaf entries, each its owner's published seam for it, and nothing else of
+ * reading of one protocol. It checks the owner's passkey with Access's own check, for the same reason. So it may import exactly four leaf entries, each its owner's published seam for it, and nothing else of
  * another package. Its integration proof drives the real rendezvous and Access's real pairing service, through exactly the
  * private fixtures named below (the same pattern as `move-relay-imports.ts`); no product half gains an edge.
  */
@@ -10,6 +10,7 @@ import type { ImportEdge } from '../gen/lib/imports.ts';
 
 const PROGRAM_SEAMS: ReadonlySet<string> = new Set([
   '@ferretry/app/pair-client',
+  '@ferretry/plugin-access/passkey-check',
   '@ferretry/kernel/worker',
   '@ferretry/plugin-connections/discovery',
 ]);
@@ -39,7 +40,19 @@ const DEVICES_PROOFS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ],
 ]);
 
+/**
+ * Commands on a worker: the page makes the passkey the worker checks and reads its public half with the SAME check the worker uses (Access's
+ * `passkey-check`), and one proof runs a real browser's answer against the worker's own code (`commands-worker`). Exactly these files.
+ */
+const WORKER_ACCESS: ReadonlyMap<string, string> = new Map([
+  ['app/lib/make-passkey.ts', '@ferretry/plugin-access/passkey-check'],
+  ['app/lib/sign-yes.ts', '@ferretry/plugin-access/passkey-check'],
+  ['tests/integration/app/yes-in-chrome.test.ts', '@ferretry/plugin-remotes/commands-worker'],
+]);
+
 export function isRemotesWorkerImport(edge: ImportEdge): boolean {
+  if (edge.fromPkg.name === '@ferretry/plugin-worker-access')
+    return WORKER_ACCESS.get(edge.from.slice(edge.fromPkg.dir.length + 1)) === edge.specifier;
   if (edge.fromPkg.name === '@ferretry/plugin-devices')
     return (
       edge.fromArea === 'tests' &&

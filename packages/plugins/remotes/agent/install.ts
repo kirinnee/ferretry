@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import root from '../../../../package.json' with { type: 'json' };
-import { REMOTE_CAPABILITIES, type RemoteCapability } from '../contract/index.ts';
+import { WORKER_OFFERS, type WorkerOffer } from '../contract/index.ts';
 import { WORKER_BIN } from './key-file.ts';
 
 /**
@@ -46,20 +46,20 @@ export interface InstallPorts {
 }
 
 export interface InstallPlan {
-  readonly offers: readonly RemoteCapability[];
+  readonly offers: readonly WorkerOffer[];
 }
 
 /** `--offer a,b` / `FYW_OFFERS`: what this machine says it can run. One sentence for anything else. */
-export function parseOffers(text: string | undefined): readonly RemoteCapability[] {
-  const flag = `--offer <${REMOTE_CAPABILITIES.join(',')}>`;
+export function parseOffers(text: string | undefined): readonly WorkerOffer[] {
+  const flag = `--offer <${WORKER_OFFERS.join(',')}>`;
   const names = (text ?? '')
     .split(',')
     .map(name => name.trim())
     .filter(name => name !== '');
   if (names.length === 0) throw new InstallRefusal(`Say what this machine can run: ${WORKER_BIN} run ${flag}.`);
-  const offers: RemoteCapability[] = [];
+  const offers: WorkerOffer[] = [];
   for (const name of names) {
-    const known = REMOTE_CAPABILITIES.find(capability => capability === name);
+    const known = WORKER_OFFERS.find(offer => offer === name);
     if (known === undefined) throw new InstallRefusal(`"${name}" is not something a worker can run. Use ${flag}.`);
     if (!offers.includes(known)) offers.push(known);
   }

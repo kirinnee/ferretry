@@ -10,6 +10,14 @@ const crypto = new WebCryptoRelayCrypto();
 /** Timers that never fire: a pairing attempt that settles has no use for its deadline. */
 const after = (_delayMs: number, _run: () => void): void => undefined;
 
+/** The link that Add machine shows for one code of this machine. */
+export const workerLink = (machine: Awaited<ReturnType<typeof workerMachine>>, code: string): string =>
+  `https://app.example.test/#${formatPairingFragment({
+    daemonUrl: 'https://workstation.example.test',
+    code: code as never,
+    daemonId: machine.daemonId,
+  })}`;
+
 /** `fyw register` through the machine's real rendezvous and real pairing service, into the key directory. */
 export async function registerWorker(
   machine: Awaited<ReturnType<typeof workerMachine>>,
@@ -37,10 +45,5 @@ export async function registerWorker(
     machineName: 'build box',
     now: () => new Date('2026-12-19T09:00:00.000Z'),
   };
-  const link = `https://app.example.test/#${formatPairingFragment({
-    daemonUrl: 'https://workstation.example.test',
-    code: code as never,
-    daemonId: machine.daemonId,
-  })}`;
-  return await register(link, ports);
+  return await register(workerLink(machine, code), ports);
 }

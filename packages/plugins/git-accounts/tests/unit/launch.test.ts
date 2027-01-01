@@ -129,6 +129,7 @@ describe('what the ferret is handed', () => {
     ]);
     expect(Object.keys(env).sort()).toEqual(
       [
+        'GIT_CONFIG_PARAMETERS',
         'GIT_CONFIG_COUNT',
         ...config(env).flatMap((_, i) => [`GIT_CONFIG_KEY_${String(i)}`, `GIT_CONFIG_VALUE_${String(i)}`]),
         'SSH_AUTH_SOCK',
@@ -174,7 +175,8 @@ describe('what the ferret is handed', () => {
 describe('the launch source', () => {
   const a = account(1, 'alice');
   const b = account(2, 'bob');
-  const spec = (folder: string) => ({ folder }) as unknown as Omit<LaunchSpec, 'parts' | 'credential'>;
+  const spec = (folder: string) =>
+    ({ folder, harness: 'claude-code' }) as unknown as Omit<LaunchSpec, 'parts' | 'credential'>;
   function source(projects: readonly ProjectInfo[], kits: Record<string, AccountKit> = {}) {
     const asked: string[] = [];
     return {
@@ -284,7 +286,8 @@ describe('a key that cannot be served says so in the pane, and runs with no iden
     expect(settings['core.sshCommand']).toContain('IdentityAgent=none');
     // Signing is the GPG signer's: it is not switched off.
     expect(settings['commit.gpgsign']).toBe('true');
-    expect(paneEnv(parts).GIT_CONFIG_PARAMETERS).toBeUndefined();
+    expect(paneEnv(parts).GIT_CONFIG_PARAMETERS).toContain("'commit.gpgsign=true'");
+    expect(paneEnv(parts).GIT_CONFIG_PARAMETERS).not.toContain('gpgsign=false');
   });
 
   test('a GPG signer that fails is the same sentence and signing is switched off', async () => {
@@ -457,7 +460,7 @@ describe('a clone past the cap is unlisted: it is told, never handed the host’
       projects: async () => [cut],
       accounts: async () => [account(1, 'alice')],
       kit: async () => KIT,
-    }).parts({ folder } as unknown as Omit<LaunchSpec, 'parts' | 'credential'>);
+    }).parts({ folder, harness: 'claude-code' } as unknown as Omit<LaunchSpec, 'parts' | 'credential'>);
 
   test('a launch there is told so and given no identity at all', async () => {
     const parts = await launch('/work/big/argon-201', '/work/big/argon-201/.git');
@@ -479,7 +482,7 @@ describe('a clone past the cap is unlisted: it is told, never handed the host’
 describe('the ferret never holds the project’s SSH authentication', () => {
   const a = account(1, 'alice');
   const app = project('/work/app', { accounts: ['github-1'] });
-  const spec = { folder: '/work/app' } as unknown as Omit<LaunchSpec, 'parts' | 'credential'>;
+  const spec = { folder: '/work/app', harness: 'claude-code' } as unknown as Omit<LaunchSpec, 'parts' | 'credential'>;
   const launch = (kit: AccountKit, rest: { signing?: (real: string) => Promise<string>; helper?: boolean } = {}) =>
     accountLaunchParts({
       commonDirectory: fakeCheckouts([app]),

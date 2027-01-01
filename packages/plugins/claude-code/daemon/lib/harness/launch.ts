@@ -19,6 +19,7 @@ import {
 } from './fixed-layer.ts';
 import { deepMergeSettings, pinnedOverlay } from './settings.ts';
 import { launchReasoningEffort, reasoningLevel } from './launch-effort.ts';
+import { sandboxInstruction, sandboxSettings } from './own-sandbox.ts';
 import { startupEffortArguments, startupModelArguments } from './startup.ts';
 import { ownStatusLine, USAGE_STAMP_FILE, usageStatusLine } from './statusline.ts';
 import { SEND_NOW_KEYBINDINGS } from './send-now.ts';
@@ -74,6 +75,8 @@ export interface HomeInputs {
    */
   readonly login?: string | undefined;
   readonly home?: string | undefined;
+  /** The installed Claude's version, when known. */
+  readonly version?: string | undefined;
 }
 
 /**
@@ -171,10 +174,14 @@ const onACloud = (document: Readonly<Record<string, unknown>>): boolean =>
 export function homeText(inputs: HomeInputs): HomeText {
   // The compaction hooks carry what a plugin added to them for THIS launch (Board's task lines, while Board is on).
   const fixed = fixedLayer(inputs.permissionMode, inputs.folder, compactionExtrasOf(inputs.parts));
+  const own = settingsDocument(inputs);
+  // The repository's approved settings ride in the overlay (below): a pinned launch reads the project's settings from nowhere else.
+  const pin = projectPinOf(inputs.parts);
   const memory = [
     ...inputs.instructions.map(entry => entry.text.trim()),
     // Ferretry's own channel words come BEFORE the parts, so the person's profile rules (the last part) stay the last words.
     ...(inputs.channels === true ? [CHANNEL_AGENT_INSTRUCTION] : []),
+    ...sandboxInstruction(inputs.parts, [own, ...(pin?.documents ?? [])]),
     ...inputs.parts.flatMap(part => (part.kind === 'instruction' ? [part.text.trim()] : [])),
   ]
     .filter(text => text !== '')
@@ -188,7 +195,6 @@ export function homeText(inputs: HomeInputs): HomeText {
   // The runtime's default model (a `model` part) stands where the person's own `model` would: the runtime was published with
   // that one already weighed (`runtimeModels`), and here a project's settings and a resumed conversation still win over it. Where
   // the settings themselves send Claude to a cloud it is left out: a cloud's model names are the person's own.
-  const own = settingsDocument(inputs);
   // (A token launch turns every cloud off in its overlay below, so there the settings' switch says nothing.)
   const model =
     inputs.tokenLogin !== true && onACloud(own)
@@ -202,10 +208,8 @@ export function homeText(inputs: HomeInputs): HomeText {
     ...(inputs.tokenLogin === true ? { ...TOKEN_LAUNCH_SETTINGS_KEYS, env: tokenPins(inputs.loginAddress) } : {}),
     ...(inputs.fast === undefined ? {} : { fastMode: inputs.fast }),
     ...(compactAt === undefined ? {} : { autoCompactWindow: compactAt }),
+    ...sandboxSettings(inputs.parts, inputs.version),
   };
-  // The repository's approved settings ride in THIS file (Claude takes one `--settings`; measured), under the launch's own
-  // keys, so a pinned launch reads the project's settings from nowhere else.
-  const pin = projectPinOf(inputs.parts);
   // The person's own status line (their settings, else the approved project's last one) is chained, never replaced.
   const ownLine = (pin?.documents ?? []).reduce<ReturnType<typeof ownStatusLine>>(
     (found, document) => ownStatusLine(document) ?? found,
@@ -224,6 +228,7 @@ export function homeText(inputs: HomeInputs): HomeText {
             extra: ownLine?.extra,
           }),
         };
+  // They ride in THIS file (Claude takes one `--settings`; measured), under the launch's own keys.
   const overlay = pin === undefined ? withUsage : pinnedOverlay(pin.documents, withUsage);
   return {
     memory: memory === '' ? '' : `${memory}\n`,

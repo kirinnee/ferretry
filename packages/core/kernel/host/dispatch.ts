@@ -9,7 +9,7 @@ import type {
   PublishedApiResponse,
   RouteParameters,
 } from '../contract/http.ts';
-import { ApiError, errorResponse } from '../contract/http.ts';
+import { ApiError, arrivedLocal, errorResponse } from '../contract/http.ts';
 import { BodyTooLargeError } from '../contract/body.ts';
 import type { PluginId } from '../contract/ids.ts';
 import { PUBLIC_DOOR_PLUGINS } from '../contract/ports/public-door.ts';
@@ -82,6 +82,8 @@ export interface MountedMemberRoute extends MemberRouteDescriptor {
 export interface DispatchBindings {
   /** Bound after build (§7.6 step 5). Undefined = fail closed for everything but `minimum: 'none'` without a remedy. */
   admission(): Admission | undefined;
+  /** The files that cannot be read, where they are why there is no admission. Absent or empty: there is another reason. */
+  readonly admissionDamage?: () => readonly string[];
   /** Undefined, a throw or a damaged Vault: a `guard: 'secrets'` body is withheld. */
   outputGuard(): OutputGuard | undefined;
   readonly version: string;
@@ -127,6 +129,18 @@ const UNROUTED: Omit<ScopedRoute, 'method' | 'path'> = Object.freeze({
 
 const ADMISSION_UNAVAILABLE = (): PlainApiResponse =>
   errorResponse(503, 'The daemon cannot check who is calling right now, so it refuses.', 'admission_unavailable');
+
+/** The same refusal where admission is missing: a caller on this machine is told which file to put right, nobody else is. */
+const admissionMissing = (bindings: DispatchBindings, request: ApiRequest): PlainApiResponse => {
+  const files = arrivedLocal(request) ? (bindings.admissionDamage?.() ?? []) : [];
+  return files.length === 0
+    ? ADMISSION_UNAVAILABLE()
+    : errorResponse(
+        503,
+        `The daemon can let nobody in: it cannot read ${files.join(', ')}. Its log says why. The owner of this computer puts the file right, then restarts the daemon.`,
+        'admission_unavailable',
+      );
+};
 
 /**
  * A route `minimum: 'none'` without a warden remedy is the only thing served while admission is missing (§7.1). A route
@@ -195,7 +209,7 @@ function admit(
   if (admission === undefined) {
     return request.arrival.kind !== 'delegated' && servableWithoutAdmission(descriptor)
       ? { outcome: 'admitted', standing: {}, actor: DEFAULT_ACTOR }
-      : refuse(ADMISSION_UNAVAILABLE());
+      : refuse(admissionMissing(bindings, request));
   }
   try {
     const decision = admission.admit({ table, descriptor, request, params, ...(open ? { open } : {}) });

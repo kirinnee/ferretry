@@ -74,6 +74,9 @@ and is cut between two looks leaves the ferret "at rest" until the next one. So 
 about the limit of this very minute (Codex: on a message nobody answered), the ferret is told that its turn was cut and goes on with it. An older cut, and a turn its
 owner stopped, is never gone on with.
 
+A limit on record ends with the first turn that goes through, also one that began and ended between two looks. It does **not** end by its reset alone: a ferret
+whose limit has reset with no turn since still reads as at its limit, and by that the Warden finds it and sets it going again.
+
 **The owner's off wins, right up to the move.** Both logins are read again immediately before the move, after the facts and
 jobs reads and after any jobs were stopped: a login taken out meanwhile turns the move into a proposal.
 

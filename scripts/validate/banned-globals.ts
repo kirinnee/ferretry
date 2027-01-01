@@ -302,6 +302,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         'fy at the person terminal reads the package folder the person named (tool.yaml and its skill folder, a path outside every declared root) to send it to the daemon: lstat, a directory listing and text reads only; a link, a file past the skill size bounds or a depth past 8 is refused, nothing is written (Registry 4a; same owner-ruled gap as the Registry export: the CLI half has no directory-read port)',
     },
     {
+      pkg: 'worker-access',
+      folder: 'cli/adapters/out-file.ts',
+      reason:
+        'fy at a terminal writes the bytes a command printed into the one file that was named with --out (a path outside every declared root), 0600, piece by piece as they come; it reads nothing and deletes nothing (same owner-ruled gap as the Registry export: the CLI half has no file port)',
+    },
+    {
       pkg: 'git-accounts',
       folder: 'cli/adapters/regular-file.ts',
       reason:

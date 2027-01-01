@@ -1,0 +1,194 @@
+import { type ChildProcess, spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadIdentity } from '../../agent/key-file.ts';
+import { addYesKey } from '../../agent/commands/owner.ts';
+import type { RemoteCommandEnd } from '../../contract/index.ts';
+import { RemoteCommands } from '../../daemon/lib/commands.ts';
+import { quietLog } from './far-end.ts';
+import { ownerPasskey } from './owner-passkey.ts';
+import { until } from './real-worker.ts';
+import { registerWorker } from './register-worker.ts';
+import { workerMachine } from './worker-machine.ts';
+
+const MAIN = fileURLToPath(new URL('../../agent/main.ts', import.meta.url));
+const PRELOAD = fileURLToPath(new URL('./relay-preload.ts', import.meta.url));
+export const FERRET = 'mabc1234-0011aabb';
+
+type Change = (bytes: Uint8Array) => readonly Uint8Array[];
+
+/**
+ * THE REAL `fyw run --offer terminal` AS A PROCESS, linked through the real rendezvous to this side's real commands, with an owner's passkey in
+ * software. Every byte that passes the rendezvous is kept (`relay.bytes`) and can be changed on its way (`relay.toWorker`), which is all a
+ * relay that turned against its users could do.
+ */
+export async function realCommandWorker(options: { readonly env?: Readonly<Record<string, string>> } = {}) {
+  const cleanups: (() => void | Promise<void>)[] = [];
+  const stopAll = async (): Promise<void> => {
+    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  };
+  const machine = await workerMachine();
+  const commands = new RemoteCommands(
+    machine.registry,
+    {
+      after: (delay: unknown, run: () => void) => {
+        const handle = setTimeout(run, Number(delay));
+        return () => clearTimeout(handle);
+      },
+    } as never,
+    quietLog,
+  );
+  const grants = new Set<string>();
+  commands.grantsOn(() => [...grants]);
+  const root = mkdtempSync(join(tmpdir(), 'fyw-cmd-'));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const keys = join(root, 'worker');
+  await registerWorker(machine, machine.service.mint('full', undefined, 'worker').code, keys);
+  const passkey = await ownerPasskey();
+  addYesKey(passkey.key, { directory: keys });
+  const worker = loadIdentity(keys)?.deviceId ?? '';
+
+  type Adapted = ReturnType<typeof machine.bridge.openSocket>;
+  const relay = {
+    bytes: [] as Uint8Array[],
+    toWorker: undefined as Change | undefined,
+    sockets: new Set<{ close: () => void }>(),
+  };
+  const server = Bun.serve<{ path: string; adapted?: Adapted }>({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: (request, bun) =>
+      bun.upgrade(request, { data: { path: new URL(request.url).pathname } })
+        ? undefined
+        : new Response('no', { status: 400 }),
+    websocket: {
+      open: ws => {
+        const adapted = machine.bridge.openSocket(`https://relay.example${ws.data.path}`);
+        ws.data.adapted = adapted;
+        relay.sockets.add(ws);
+        adapted.onmessage = event => {
+          const bytes = new Uint8Array((event.data as ArrayBuffer).slice(0));
+          relay.bytes.push(bytes);
+          for (const each of relay.toWorker?.(bytes) ?? [bytes]) ws.send(each.slice());
+        };
+        adapted.onclose = event => ws.close(event.code >= 1000 && event.code < 5000 ? event.code : 1011, event.reason);
+      },
+      message: (ws, message) => {
+        // The edge answers a ping itself; no other text is part of the protocol.
+        if (typeof message === 'string') return void (message === 'fy-ping' && ws.send('fy-pong'));
+        const bytes = message;
+        relay.bytes.push(new Uint8Array(bytes));
+        ws.data.adapted?.send(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+      },
+      close: ws => {
+        relay.sockets.delete(ws);
+        if (ws.data.adapted !== undefined) machine.bridge.clientLeaves(ws.data.adapted);
+      },
+    },
+  });
+  cleanups.push(() => void server.stop(true));
+
+  const output: string[] = [];
+  const start = (): ChildProcess => {
+    const child = spawn(process.execPath, ['--preload', PRELOAD, MAIN, 'run', '--offer', 'terminal'], {
+      env: {
+        PATH: process.env['PATH'],
+        HOME: root,
+        FYW_HOME: keys,
+        FYW_NAME: 'office-box',
+        FYW_TEST_RELAY_PORT: String(server.port),
+        ...options.env,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout?.on('data', chunk => output.push(String(chunk)));
+    child.stderr?.on('data', chunk => output.push(String(chunk)));
+    cleanups.push(async () => {
+      // This very process, which this file started, and only while it still runs.
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const gone = new Promise<'ended'>(done => child.once('exit', () => done('ended')));
+      child.kill('SIGTERM');
+      const late = setTimeout(() => child.kill('SIGKILL'), 12_000);
+      const from = performance.now();
+      await gone;
+      clearTimeout(late);
+      if (performance.now() - from > 11_000) throw new Error('the worker did not stop when it was told to');
+    });
+    return child;
+  };
+  const linked = async (): Promise<void> => {
+    try {
+      await until('the worker offers commands', () => commands.workers().length === 1, 60_000);
+    } catch (error) {
+      throw new Error(`${(error as Error).message}; the worker said: ${output.join('').slice(-3_000)}`);
+    }
+  };
+  let pressed = 0;
+  /** The owner's whole press: the worker's number, the signature over what it says of itself, and the worker's own word. */
+  const allow = async (ferret = FERRET, minutes = 60, signer = passkey) => {
+    pressed += 1;
+    const press = `press${String(pressed).padStart(11, '0')}`;
+    const own = await commands.number(worker, press);
+    if (own.kind !== 'ok') return own;
+    const { kind: _kind, ...said } = own;
+    const why = 'Look why it is slow.';
+    const proof = await signer.sign({ for: 'run', worker, ...said, ferret, minutes, why });
+    const answer = await commands.yes(worker, { press, ferret, minutes, why, proof });
+    if (answer.kind === 'ok') grants.add(ferret);
+    return answer;
+  };
+  let ran = 0;
+  const run = (argv: readonly string[], over: { ferret?: string; id?: string; dir?: string } = {}) => {
+    ran += 1;
+    const heard = { out: '', err: '' };
+    const command = commands.run(
+      worker,
+      { id: `run${String(ran).padStart(13, '0')}`, ferret: FERRET, argv, ...over },
+      {
+        output: (fd, bytes) => {
+          heard[fd === 1 ? 'out' : 'err'] += Buffer.from(bytes).toString();
+        },
+      },
+      () => true,
+    );
+    return { ...command, heard, all: async (): Promise<RemoteCommandEnd> => await command.ended };
+  };
+  let child: ChildProcess;
+  try {
+    child = start();
+    await linked();
+  } catch (error) {
+    await stopAll();
+    throw error;
+  }
+  return {
+    allow,
+    child: () => child,
+    commands,
+    grants,
+    home: root,
+    linked,
+    machine,
+    output: () => output.join(''),
+    relay,
+    restart: async () => {
+      child = start();
+      await linked();
+    },
+    run,
+    stop: stopAll,
+    worker,
+  };
+}
+
+/** Whether a process that wrote its number down still runs (a zombie does not). */
+export function runs(pid: number): boolean {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3) !== 'Z';
+  } catch {
+    return false;
+  }
+}

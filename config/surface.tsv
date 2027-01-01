@@ -1264,9 +1264,19 @@ flag	registry versions --json
 flag	registry withdraw --json
 flag	registry withdraw --yes
 flag	registry withdraw -y
+flag	remote ask --for
+flag	remote ask --json
+flag	remote ask --why
 flag	remote list --json
+flag	remote mine --json
+flag	remote read --json
+flag	remote read --out
 flag	remote revoke --yes
 flag	remote revoke -y
+flag	remote run --dir
+flag	remote run --json
+flag	remote run --keep
+flag	remote run --out
 flag	rename --json
 flag	rename --title
 flag	reply --file
@@ -2008,7 +2018,6 @@ flag	worktrees --json
 flag	writing --json
 flag	writing reset --json
 flag	writing set --json
-route	POST /v1/bypass
 route	account_hint
 route	account_propose
 route	avatar_video_status
@@ -2114,6 +2123,7 @@ route	DELETE /v1/sign-in-rules/stages/:stage
 route	DELETE /v1/tools/installs/:tool/:install
 route	DELETE /v1/voice/engine
 route	DELETE /v1/voice/reply-voice
+route	DELETE /v1/worker-access/grants/:worker/:ferret
 route	ferret_settings
 route	generate_avatar_video
 route	generate_image
@@ -2530,6 +2540,11 @@ route	GET /v1/warden/stops
 route	GET /v1/warden/verdicts
 route	GET /v1/watches/:task
 route	GET /v1/web-search
+route	GET /v1/worker-access
+route	GET /v1/worker-access/mine
+route	GET /v1/worker-access/runs
+route	GET /v1/worker-access/runs/:run
+route	GET /v1/worker-access/workers/:worker/commands
 route	GET /v1/worktrees
 route	GET /v1/worktrees/removal
 route	GET /v1/worktrees/repo
@@ -2572,7 +2587,6 @@ route	PATCH /v1/security
 route	PATCH /v1/usage/budget
 route	PATCH /v1/usage/pricing
 route	PATCH /v1/warden/config
-route	PUT /v1/warden/setup-answer
 route	plugin_ask
 route	plugin_tool_call
 route	plugin_tools_list
@@ -2657,6 +2671,7 @@ route	POST /v1/board/triage
 route	POST /v1/browser/identities/:identity/stop
 route	POST /v1/browser/login
 route	POST /v1/browser/proxy/test
+route	POST /v1/bypass
 route	POST /v1/chatgpt-signin/logins/:login/sign-out
 route	POST /v1/chatgpt-signin/logins/:login/welcome-seen
 route	POST /v1/chatgpt-signin/sign-in
@@ -2998,6 +3013,13 @@ route	POST /v1/watches/:task/heard
 route	POST /v1/watches/:task/stop
 route	POST /v1/web-search/test
 route	POST /v1/webrtc/offer
+route	POST /v1/worker-access/asks
+route	POST /v1/worker-access/asks/:ask/answer
+route	POST /v1/worker-access/asks/:ask/press
+route	POST /v1/worker-access/runs
+route	POST /v1/worker-access/runs/:run/stop
+route	POST /v1/worker-access/workers/:worker/press
+route	POST /v1/worker-access/workers/:worker/reaches
 route	POST /v1/workers/key
 route	POST /v1/worktrees
 route	POST /v1/worktrees/adopt
@@ -3047,6 +3069,7 @@ route	PUT /v1/secrets/:name/limits
 route	PUT /v1/topics/:id
 route	PUT /v1/tunnel
 route	PUT /v1/ul/words/:kind/:id
+route	PUT /v1/warden/setup-answer
 route	PUT /v1/web-search/setup
 route	PUT /v1/writing
 route	search_work
@@ -3474,8 +3497,13 @@ verb	registry uninstall
 verb	registry unshare
 verb	registry versions
 verb	registry withdraw
+verb	remote ask
 verb	remote list
+verb	remote mine
+verb	remote read
 verb	remote revoke
+verb	remote run
+verb	remote stop
 verb	rename
 verb	render
 verb	render check
