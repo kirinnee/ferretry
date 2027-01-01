@@ -2,9 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { lazy, type ReactElement, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { provideToShell } from '../../../src/connect/provides.ts';
-import { ReferenceSurfaceProvider, useReferenceSurface } from '../../../src/references/reference-surface.tsx';
 import { PENDING_PROSE_ATTRIBUTE } from '../../../src/prose/pending-prose.ts';
 import {
   deviceHeights,
@@ -61,27 +59,6 @@ const lateProvider = (arrives: Promise<void>): SurfaceEntry => {
     return { default: ({ text }: { text: string }) => <section data-mark="durian">{text}</section> };
   });
   return entryOf(manifest, provideToShell(implementApp(manifest, { build: () => ({}) }), { prose: Late as never }));
-};
-
-/** A prose that says what surface it was handed, so a test can read what Work text inherits. */
-const surfaceReader = (): SurfaceEntry => {
-  const manifest = manifestOf('conversation', { ui: { screens: [] } });
-  return entryOf(
-    manifest,
-    provideToShell(implementApp(manifest, { build: () => ({}) }), {
-      prose: function Reader({ text }) {
-        const surface = useReferenceSurface();
-        return (
-          <section
-            data-door={String(surface.fences !== undefined)}
-            data-proves={String(surface.taskReferenceResolver !== undefined)}
-          >
-            {text}
-          </section>
-        );
-      },
-    }),
-  );
 };
 
 const inShell = (surfaces: readonly SurfaceEntry[], child: ReactNode, daemon = 'd1'): ReactElement => {
