@@ -28,6 +28,21 @@ test('UP and DOWN keep their own cursor direction and isolate an unreadable page
   await readConversationPage(client, 'f', { afterId: row.id, max: 20 });
   expect(client.calls[2]?.query).toEqual({ afterId: row.id, max: '20' });
 });
+test('the newest of what came after a row: a machine that knows it says what is below, and one that does not is read as today', async () => {
+  const given = [
+    { rows: [row], next: '1.1', below: 'more', head },
+    { rows: [row], next: '1.1', above: 'more', head },
+    { rows: [], next: null, above: 'head', head },
+  ];
+  const client = fakeClient({ 'GET /v1/ferrets/:ferretId/conversation-rows': () => given.shift() });
+  const ask = { afterId: 'invented:0', max: 10, newest: true } as const;
+  expect(await readConversationPage(client, 'f', ask)).toMatchObject({ below: 'more', newest: true });
+  expect(client.calls[0]?.query).toEqual({ afterId: 'invented:0', max: '10', newest: 'true' });
+  const older = await readConversationPage(client, 'f', ask);
+  expect([older.below, older.newest]).toEqual(['more', undefined]);
+  const nothing = await readConversationPage(client, 'f', ask);
+  expect([nothing.rows, nothing.below, nothing.newest]).toEqual([[], 'start', undefined]);
+});
 test('AROUND sends exact identity and line start, and reads its bounded piece', async () => {
   const identity = '0123456789abcdef';
   const client = fakeClient({
