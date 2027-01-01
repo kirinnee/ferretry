@@ -25,10 +25,15 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-/** Whether `pid` still runs. One that has ended and waits to be cleared away (`Z`), or is being cleared away just now (`X`), does not. */
-async function running(pid: number): Promise<boolean> {
+/**
+ * Whether `pid` still runs. One that has ended and waits to be cleared away (`Z`), or is being cleared away just now (`X`), does not; and
+ * with `start`, a number that another process has got since does not either.
+ */
+async function running(pid: number, start?: string | number): Promise<boolean> {
   const stat = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => undefined);
-  return stat !== undefined && !['Z', 'X'].includes(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[0] ?? '');
+  if (stat === undefined) return false;
+  const words = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  return !['Z', 'X'].includes(words[0] ?? '') && (start === undefined || words[19] === String(start));
 }
 
 /** The kernel's own start for `pid` (field 22 of `/proc/<pid>/stat`): the oracle the runner is checked against. */
@@ -168,12 +173,12 @@ describe('TmuxRunner.identify and signalDescendant over a real tmux server', () 
     should(await runner.signalDescendant(handle, first.pid, first.start, 'SIGTERM', FERRET)).equal(true);
 
     // Assert — only that pid ended; its sibling, the pane and the outsider are untouched
-    await waitFor(async () => !(await running(first.pid)), 'the signalled process to end');
+    await waitFor(async () => !(await running(first.pid, first.start)), 'the signalled process to end');
     should(await running(second.pid)).equal(true);
     should(await running(rootPid)).equal(true);
     should(await running(outsider.pid)).equal(true);
     should(await runner.signalDescendant(handle, second.pid, second.start, 'SIGKILL', FERRET)).equal(true);
-    await waitFor(async () => !(await running(second.pid)), 'the SIGKILLed process to end');
+    await waitFor(async () => !(await running(second.pid, second.start)), 'the SIGKILLed process to end');
     // A pid that has ended is no descendant any more.
     should(await runner.signalDescendant(handle, first.pid, first.start, 'SIGTERM', FERRET)).equal(false);
   });
@@ -229,8 +234,8 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
       );
 
       // Assert — the job is gone with its helper; a wrong start counts as gone already and is not signalled; the rest still runs.
-      should(await running(job.pid)).equal(false);
-      should(await running(helper.pid)).equal(false);
+      should(await running(job.pid, job.start)).equal(false);
+      should(await running(helper.pid, helper.start)).equal(false);
       should(await running(beside.pid)).equal(true);
       should(await running(outsider.pid)).equal(true);
       should(await running(rootPid)).equal(true);
@@ -286,7 +291,7 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
 
         // Assert
         should(left).deepEqual([]);
-        for (const { pid } of targets) should(await running(pid)).equal(false);
+        for (const { pid, start } of targets) should(await running(pid, start)).equal(false);
         await Bun.sleep(150);
         should(await Bun.file(made).exists()).equal(false);
       }
@@ -345,7 +350,7 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
 
       // Assert — never an error, which would say that nothing was stopped
       should(left).deepEqual([deaf.pid]);
-      should(await running(other.pid)).equal(false);
+      should(await running(other.pid, other.start)).equal(false);
     });
 
   it.skipIf(!linux)('should fail when it cannot name what to end: no signal went out', async () => {
@@ -387,7 +392,7 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
 
       // Assert — only a sure answer says that a process is gone
       should(left).deepEqual([first.pid]);
-      should(await running(first.pid)).equal(false);
+      should(await running(first.pid, first.start)).equal(false);
     },
   );
 

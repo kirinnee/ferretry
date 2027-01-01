@@ -356,10 +356,11 @@ export function defineCspSuite(slice: CspSlice): void {
 })()`;
 
   /**
-   * What a browser says inside a closed frame when its script asks for the page's cookies or its store: the refusal itself. It can come from no other
-   * place, for the page is not sandboxed.
+   * What a browser says inside a closed frame when its script asks for the page's cookies or its store, or reaches for the page above it: the
+   * refusal itself. It can come from no other place, for the page is not sandboxed and its origin is not `null`.
    */
-  const REFUSED_IN_ITS_FRAME = /The document is sandboxed and lacks the 'allow-same-origin' flag/u;
+  const REFUSED_IN_ITS_FRAME =
+    /The document is sandboxed and lacks the 'allow-same-origin' flag|^Failed to read a named property 'document' from 'Window': Blocked a frame with origin "null" from accessing a cross-origin frame\.$/u;
 
   const expectClean = async (visit: Visit, label: string): Promise<void> => {
     const report = await visit.report();
