@@ -166,7 +166,10 @@ export class ConversationHistory {
     }
     this.#holes.clear();
     for (const [id, hole] of next) this.#holes.set(id, hole);
-    return { rows: inserted.rows, holes };
+    // Every row on screen reads the gaps: the same ones stay the same map, or each new row would draw all the others again.
+    const was = this.#view.holes;
+    const same = holes.size === was.size && [...holes].every(([id, hole]) => was.get(id) === hole);
+    return { rows: inserted.rows, holes: same ? was : holes };
   }
 
   accept(object: ObjectView): void {

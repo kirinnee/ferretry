@@ -133,6 +133,8 @@ interface ChatRouteProps {
 function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps) {
   const router = useOptionalRouter();
   const navigate = router?.navigate;
+  // One function for as long as the page stands: every message reads its references through what is built from it, and draws again for a new one.
+  const goTo = useMemo(() => (navigate === undefined ? undefined : (to: string) => navigate(to)), [navigate]);
   const { controls } = useDaemonControls(daemonId);
   // A phone gets the compact composer (its status line, its dock layout, its sheet) — the shell's own phone width.
   const compact = useLayoutMode() === 'drawer';
@@ -488,7 +490,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
                 onCancel={cancelSend}
                 onDismiss={dismissSend}
                 onExpand={toggleSend}
-                {...(navigate === undefined ? {} : { onNavigate: (to: string) => navigate(to) })}
+                {...(goTo === undefined ? {} : { onNavigate: goTo })}
                 onRefresh={refresh}
                 onRetry={retrySend}
                 onSubmit={submitSend}
