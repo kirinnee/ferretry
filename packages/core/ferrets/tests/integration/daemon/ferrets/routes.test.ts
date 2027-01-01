@@ -605,8 +605,8 @@ describe('what a ferret may control (limits.yaml agentControl)', () => {
       terminals: true,
       browsers: true,
       files: true,
-      ferretrySettings: false,
-      pageScripts: false,
+      ferretrySettings: true,
+      pageScripts: true,
     });
     expect(Object.values(await api.agentControl(ferretId('nobody'))).some(Boolean)).toBe(false);
   });
@@ -620,7 +620,7 @@ describe('what a ferret may control (limits.yaml agentControl)', () => {
     h.setConfig('limits.yaml', { agentControl: { browsers: false } });
     expect(await api.agentControl(ferretId('lead'))).toMatchObject({
       files: true,
-      pageScripts: false,
+      pageScripts: true,
       browsers: false,
     });
   });

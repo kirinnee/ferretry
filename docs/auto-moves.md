@@ -21,24 +21,12 @@ allowAutoMove: false # this login is kept out; omitted or true: allowed, the def
   file too) **loosens** what the Warden may do on its own, so it is judged like every loosening ([config-files.md](config-files.md), rule 2): the owner's own edit
   takes effect at once; an edit by a ferret, a job, a member or a hand edit on the disk is **held** until the owner confirms it, and the version before it
   stays in effect meanwhile. Deleting the whole file is held as every removal is, so nobody lets a login in by making its file anew.
-- **A login nobody answered for waits one hour.** One quiet notice, once on a computer, names the logins nobody ever set, says from when ferrets move, and the way to the
-  switch (`daemon/lib/notices/moves-allowed.ts` in Logins). Automatic moves to and from those logins begin **one hour after that notice stands**; until then the Warden asks. A
-  notice that could not be written lets nothing move and is tried again every five minutes. A login with a written `true` moves at once. Until this was the default,
-  switching a login off took the key out of its file, so a login that was switched off then is allowed now and stands among the named ones.
-- **With the Agenda switched off no page shows that notice**, so it does not stand and no hour begins: the Warden goes on asking about those logins, and only the ones with a
-  written `true` move by themselves. Once the Agenda is on, the notice comes with the next look and its hour runs from then. Switched off after the notice stood, the hour goes on.
-- **A computer set up fresh has no hour:** the first look of the Logins plugin found no login, and that was PROVED (the files were read, none stood in the folder, a broken or held
-  one counted, and none was ever in effect). In doubt the hour runs.
-- The notice stands once two logins are there that a ferret could really go between: the same tool, the same maker and the same address. It names every login nobody ever set, those
-  that have no other one to swap with yet in a list of their own: the hour is one for the whole computer, and nothing is said again when a second one comes.
-- **The same line says what becomes of the background jobs in the way of a move**, one of two things and never both. Where `warden.yaml` says nothing of them they are
-  stopped, which is new to an owner who never set it: the line says after how many minutes, that the ferret is told how to start them again, and the way to the box. **Jobs are
-  stopped only from one hour after that stands**; until then they hold a move as before (`stopsJobsFrom` in the Warden, `jobsFrom` in Logins' answer). A written `true` needs no line and no
-  hour, and a computer set up fresh has none either. With the Agenda off it does not stand, so no job is stopped until it does.
-- **It says when background jobs still hold a move**, where `warden.yaml` itself holds `forceStopBackground: false` and moving is on, and names
-  the box that changes it. The app of version 4 wrote the whole section when one key of it was changed, so that "no" can stand there with nobody having chosen it;
-  it is never turned for the owner. Every login answered for, or the line said before: either comes once alone. Logins asks the Warden what the
-  file says (`jobsUnderMoves` in its port); an answer that cannot be had says nothing, and the next look asks again.
+- **A login nobody answered for is allowed at once.** There is no notice and no hour: Logins tells the Warden `from: 0` and `jobsFrom: 0`
+  (`daemon/lib/notices/moves-allowed.ts`), so a login with no written answer moves like one with a written `true`. The owner is told in plain words where he
+  turns it off: on the login's page ("Allow automatic moves"), in Settings › Warden ("Logins ferrets may move between by themselves") and in one plain line on the setup's last page (text only, with a link to the login's page). An older build raised one quiet notice (and two about background jobs) once; every pass closes what is still open under
+  `logins.moves-allowed`, `logins.moves-jobs` and `logins.moves-stop-jobs`, and the old memory of it falls away with the next read of the logins.
+- **Background jobs in the way of a move follow `warden.yaml`.** Where it says nothing of them they are stopped (the ferret is told how to start them again); where it holds
+  `forceStopBackground: false` they still hold a move, and that "no" is never turned for the owner.
 - It is a plain key: edits change only that key and keep comments. In the app it is the **Allow automatic moves**
   switch on the login's page (the Sign-ins tab), which goes through the same reviewed change as every other edit of a login
   (`login.auto-move`), with the passkey step-up a login edit already asks off the machine. `fy config` writes it the same
@@ -80,6 +68,11 @@ A turn that runs is **not now**, and no failure: a message to a ferret on a full
 told, and the next look tries again. The wait for its jobs goes on over a short turn: under another limit (another reset, or one
 nobody knows), or after more than three minutes of work, it begins anew. After ten minutes of it the refusal is told like any other, so a ferret that hangs in a turn
 is not kept silent. A move you approved is always told.
+
+A ferret is moved **at rest** before its limit without a word, for its turn is over. The cut can fall into that very moment: a turn that begins on the full login
+and is cut between two looks leaves the ferret "at rest" until the next one. So its transcript is read once more when its old pane is gone; does it end on a line
+about the limit of this very minute (Codex: on a message nobody answered), the ferret is told that its turn was cut and goes on with it. An older cut, and a turn its
+owner stopped, is never gone on with.
 
 **The owner's off wins, right up to the move.** Both logins are read again immediately before the move, after the facts and
 jobs reads and after any jobs were stopped: a login taken out meanwhile turns the move into a proposal.

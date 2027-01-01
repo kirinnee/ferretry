@@ -37,12 +37,6 @@ const make = (stage: WorkBlock['stage'] = 'built', extra: Partial<WorkBlock> = {
 const watch = (stage: WorkBlock['stage'] = 'work', over: Partial<Task> = {}): Task =>
   boardTask({ id: 'F2', parent: { id: 'F1' }, work: block('watch', stage), ...over });
 
-const stored = (world: ReturnType<typeof workWorld>, id: TaskId): Task => {
-  const task = world.store.cards.get(id);
-  if (task === undefined) throw new Error(`no task ${id}`);
-  return task;
-};
-
 const refusal = async (work: Promise<unknown>): Promise<BoardError> => {
   try {
     await work;
@@ -117,123 +111,66 @@ describe('proofVerdict', () => {
 });
 
 describe('ProveService.windowEnded', () => {
-  it('should finish the watch and move the make task built → proven → done, with both moves in its history', async () => {
+  /** Every task as it stands: the answer must leave them so. */
+  const all = (world: ReturnType<typeof workWorld>) => JSON.stringify([...world.store.cards.values()]);
+
+  it('should say that a quiet window proves the parent, with the moves its lead makes, and move neither task', async () => {
     // Arrange
     const world = workWorld([make(), watch()]);
+    const before = all(world);
 
     // Act
     const answer = await world.prove.windowEnded(F2, QUIET);
 
     // Assert
-    should(answer).containEql({ watch: 'done', proof: 'proven', proved: 'F1' });
-    should(stored(world, F2).work?.stage).equal('done');
-    const made = stored(world, F1);
-    should(made.work?.stage).equal('done');
-    should(made.work?.milestones?.provenAt).be.a.String();
-    should(made.history.filter(event => event.type === 'staged').map(event => [event.from, event.to])).deepEqual([
-      ['built', 'proven'],
-      ['proven', 'done'],
-    ]);
+    should(answer).deepEqual({
+      watch: 'kept',
+      proof: 'none',
+      reason: 'It proves &F1 (next: fy task stage F2 done, then fy task stage F1 proven, then fy task stage F1 done).',
+    });
+    should(all(world)).equal(before);
   });
 
-  it('should be the same answer for the same window twice, moving nothing a second time', async () => {
+  it('should name only the moves that are left: a watch that is over, a parent already at proven, a parent that is done', async () => {
     // Arrange
-    const world = workWorld([make(), watch()]);
-    await world.prove.windowEnded(F2, QUIET);
-    const moves = stored(world, F1).history.length;
+    const milestones = { builtAt: '2026-12-16T11:00:00.000Z', provenAt: '2026-12-16T12:00:00.000Z' };
+    const half = workWorld([make('proven', { milestones }), watch('done')]);
+    const over = workWorld([make('done', { milestones }), watch('done')]);
 
     // Act
-    const again = await world.prove.windowEnded(F2, QUIET);
+    const left = await half.prove.windowEnded(F2, QUIET);
+    const none = await over.prove.windowEnded(F2, QUIET);
 
     // Assert
-    should(again).containEql({ watch: 'already-done', proof: 'already', proved: 'F1' });
-    should(stored(world, F1).history.length).equal(moves);
+    should(left).containEql({
+      watch: 'already-done',
+      proof: 'none',
+      reason: 'It proves &F1 (next: fy task stage F1 done).',
+    });
+    should(none).deepEqual({
+      watch: 'already-done',
+      proof: 'already',
+      proved: 'F1',
+      reason: '&F1 was already proven.',
+    });
   });
 
-  it('should finish a proof an earlier call left at proven, without moving the watch again', async () => {
-    // Arrange
-    const world = workWorld([
-      make('proven', { milestones: { builtAt: '2026-12-16T11:00:00.000Z', provenAt: '2026-12-16T12:00:00.000Z' } }),
-      watch('done'),
-    ]);
-
-    // Act
-    const answer = await world.prove.windowEnded(F2, QUIET);
-
-    // Assert
-    should(answer).containEql({ watch: 'already-done', proof: 'proven', proved: 'F1' });
-    should(stored(world, F1).work?.stage).equal('done');
-  });
-
-  it('should prove a task that waits on its own watch, because the watch is finished first', async () => {
-    // Arrange
-    const waiting = make(
-      'built',
-      {},
-      { dependsOn: [{ task: { id: 'F2' }, until: 'done-after', since: '2026-12-16T10:00:00.000Z' }] },
-    );
-    const world = workWorld([waiting, watch()]);
-
-    // Act
-    const answer = await world.prove.windowEnded(F2, QUIET);
-
-    // Assert
-    should(answer.proof).equal('proven');
-    should(stored(world, F1).work?.stage).equal('done');
-  });
-
-  it('should leave the make task built, and say why, when it waits on another open task', async () => {
-    // Arrange
-    const waiting = make(
-      'built',
-      {},
-      { dependsOn: [{ task: { id: 'F9' }, until: 'done-after', since: '2026-12-16T10:00:00.000Z' }] },
-    );
-    const world = workWorld([waiting, watch(), boardTask({ id: 'F9' })]);
-
-    // Act
-    const answer = await world.prove.windowEnded(F2, QUIET);
-
-    // Assert
-    should(answer.proof).equal('none');
-    should(answer.reason).containEql('&F1 was not proven').and.containEql('F9');
-    should(stored(world, F1).work?.stage).equal('built');
-    should(stored(world, F2).work?.stage).equal('done');
-  });
-
-  it('should say a task is proven but not done when a wait it holds refuses the last move', async () => {
-    // Arrange
-    const stuck = make(
-      'proven',
-      { milestones: { builtAt: '2026-12-16T11:00:00.000Z', provenAt: '2026-12-16T12:00:00.000Z' } },
-      { dependsOn: [{ task: { id: 'F9' }, until: 'done-after', since: '2026-12-16T10:00:00.000Z' }] },
-    );
-    const world = workWorld([stuck, watch(), boardTask({ id: 'F9' })]);
-
-    // Act
-    const answer = await world.prove.windowEnded(F2, QUIET);
-
-    // Assert
-    should(answer.proof).equal('none');
-    should(answer.reason).containEql('&F1 is proven but not done').and.containEql('F9');
-    should(stored(world, F1).work?.stage).equal('proven');
-  });
-
-  it('should finish the watch and prove nothing for a stopped watch, a window with a wake, or short coverage', async () => {
+  it('should prove nothing for a stopped watch, a window with a wake, or short coverage, and still name the watch’s own end', async () => {
     // Arrange
     const ends = [STOPPED, WAKES, LONELY];
 
     // Act / Assert
     for (const end of ends) {
       const world = workWorld([make(), watch()]);
+      const before = all(world);
       const answer = await world.prove.windowEnded(F2, end);
-      should(answer).containEql({ watch: 'done', proof: 'none' });
-      should(stored(world, F1).work?.stage).equal('built');
-      should(stored(world, F2).work?.stage).equal('done');
+      should(answer.proof).equal('none');
+      should(answer.reason).endWith(' (next: fy task stage F2 done).');
+      should(all(world)).equal(before);
     }
   });
 
-  it('should prove nothing when the Proven check names another watch, and leave the make task as it was', async () => {
+  it('should prove nothing when the Proven check names another watch, and say so', async () => {
     // Arrange
     const other = make('built', { spec: approved(SPEC.replace('&F2', '&F7')) });
     const world = workWorld([other, watch()]);
@@ -244,21 +181,6 @@ describe('ProveService.windowEnded', () => {
     // Assert
     should(answer.proof).equal('none');
     should(answer.reason).containEql('does not name &F2');
-    should(stored(world, F1).work?.stage).equal('built');
-  });
-
-  it('should keep a watch that is not at work where it is, and say so, while still proving its parent', async () => {
-    // Arrange
-    const world = workWorld([make(), watch('spec')]);
-
-    // Act
-    const answer = await world.prove.windowEnded(F2, QUIET);
-
-    // Assert
-    should(answer.watch).equal('kept');
-    should(answer.proof).equal('proven');
-    should(answer.reason).containEql('The watch itself stays');
-    should(stored(world, F2).work?.stage).equal('spec');
   });
 
   it('should refuse a task that is not a watch, one that is not there, and a window end that is not a fact', async () => {
@@ -272,18 +194,5 @@ describe('ProveService.windowEnded', () => {
 
     // Assert
     should([notWatch.code, gone.code, lie.code]).deepEqual(['invalid', 'not-found', 'invalid']);
-    should(stored(world, F1).work?.stage).equal('built');
-  });
-
-  it('should refuse a write on an archived board, so nothing is moved', async () => {
-    // Arrange
-    const world = workWorld([make(), watch()], { archived: async () => 'Old project' });
-
-    // Act
-    const error = await refusal(world.prove.windowEnded(F2, QUIET));
-
-    // Assert
-    should(error.message).containEql('Old project is archived');
-    should(stored(world, F2).work?.stage).equal('work');
   });
 });

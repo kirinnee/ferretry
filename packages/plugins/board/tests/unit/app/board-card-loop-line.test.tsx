@@ -39,6 +39,18 @@ describe('the line of a card that went back', () => {
   });
 });
 
+describe('the title of a card', () => {
+  it('is its words, without the marks they were typed with', async () => {
+    const model = await boardModelOf([
+      boardTask('F1', { laneId: 'doing', lane: 'doing', title: 'Water the **roses** in `beds.md`' }),
+    ]);
+    view = await mount(
+      <KanbanView env={envOf(model)} hideClosed={false} model={model} projectName={() => 'ferretry'} />,
+    );
+    expect(view.container.querySelector('.fy-board-card__title')?.textContent).toBe('Water the roses in beds.md');
+  });
+});
+
 describe('the line "now" of a card', () => {
   it('has a row of its own with the words, and a card with no loop has none', async () => {
     const model = await boardModelOf([

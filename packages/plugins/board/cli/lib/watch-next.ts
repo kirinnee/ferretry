@@ -1,5 +1,5 @@
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** 30 days from now, to the hour before: the longest a ferret's own watch runs with no question (Loops' `SELF_START_DAYS`; a row over the real daemon types the command). */
+/** 30 days from now, to the hour before: the end the printed command names (a ferret may name any end or none; a row over the real daemon types the command). */
 const longest = (nowMs: number): string => `${new Date(nowMs + 30 * DAY_MS).toISOString().slice(0, 13)}:00:00Z`;
 
 /**

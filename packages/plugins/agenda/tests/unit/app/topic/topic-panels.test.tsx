@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { requestOpens } from '@ferretry/app';
-import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
 import { createTopicDecisionsPanel } from '../../../../app/views/agenda-topic-panels.tsx';
@@ -105,24 +105,21 @@ describe('Decisions', () => {
     ).toEqual(['Later', 'Yes', 'No']);
   });
 
-  it('does not offer a yes that needs a typed word: it links the page that has the field, and keeps the other answers', async () => {
+  it('offers a risky yes as every other answer: one press, and the word an older computer asks for goes with it', async () => {
     const world = topicWorld();
     world.topic = topicRead({ agendas: [summary(2)] });
     world.agendas = { A2: openAgenda(2, { request: { match: { yes: 'yes', text: 'garden-plan' } } }) };
     const root = await draw(world, { tab: 'decisions' });
     const item = root.querySelector('[data-agenda="A2"]') as HTMLElement;
-    expect(
-      [...item.querySelectorAll('button')].map(
-        each =>
-          each.getAttribute('aria-label') ??
-          each.querySelector('.fy-topic__answer-label')?.textContent ??
-          each.textContent,
-      ),
-    ).toEqual(['Later', 'No']);
-    expect(item.querySelector('[data-needs-word]')?.textContent).toBe('“Yes” needs a word typed first. Open it');
-    await click(item, '[data-open-page]');
-    expect(window.location.pathname).toContain('agenda');
-    expect(world.asked.some(each => each.route === 'POST /v1/agendas/:id/answer')).toBe(false);
+    expect(item.textContent).not.toMatch(/needs a word|garden-plan/u);
+    const yes = [...item.querySelectorAll('button')].find(
+      each => each.querySelector('.fy-topic__answer-label')?.textContent === 'Yes',
+    ) as HTMLButtonElement;
+    await interact(() => yes.click());
+    await spin();
+    expect(world.asked.find(each => each.route === 'POST /v1/agendas/:id/answer')?.init).toMatchObject({
+      body: { reply: { type: 'choice', choice: 'yes', match: 'garden-plan' } },
+    });
   });
 
   it('never sends Change on the Board’s plan question from a row: it says Change needs words and links the item; other raisers keep their answers', async () => {

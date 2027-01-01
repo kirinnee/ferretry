@@ -374,18 +374,18 @@ export class AnswerService {
   /** Only a Discovery at work, or one that is done, takes an answer: it never moves a task that stands elsewhere. */
   private requireAnswerable(task: Task, request: WorkAnswerRequest): void {
     const ref = formatTaskRef(task);
-    const { kind, stage, answer, ownerHold } = task.work;
+    const { kind, stage, answer } = task.work;
     if (isUntriaged(task)) throw new BoardError('invalid', triageFirstSentence(task));
     if (kind !== 'find-out')
       throw new BoardError(
         'invalid',
         `${ref} is ${kindWord(kind)}, and only a Discovery ends with an answer. Something unknown on the way: fy task unknown ${task.id} "<the question>"`,
       );
-    if (task.dropped !== null || ownerHold !== undefined || (stage !== 'work' && stage !== 'done'))
+    if (task.dropped !== null || (stage !== 'work' && stage !== 'done'))
       throw new BoardError(
         'invalid',
-        `${ref} is at ${task.dropped === null ? stage : 'dropped'}${ownerHold === undefined ? '' : ' and held for the owner'}: an answer ends a Discovery that is at work${
-          task.dropped === null && ownerHold === undefined ? ` (fy task stage ${task.id} work --reason "…" first)` : ''
+        `${ref} is at ${task.dropped === null ? stage : 'dropped'}: an answer ends a Discovery that is at work${
+          task.dropped === null ? ` (fy task stage ${task.id} work --reason "…" first)` : ''
         }`,
       );
     if (stage === 'work' && request.answer === undefined && answer === undefined)
@@ -401,7 +401,7 @@ export class AnswerService {
     );
     const lacks = [
       ...(changedUnasked(task) ? ['a yes to the change its pull request makes'] : []),
-      ...(design === true ? ['the owner’s yes to its design'] : []),
+      ...(design === true ? ['a yes to its design'] : []),
     ];
     return lacks.length === 0 ? undefined : `ended without ${lacks.join(', and without ')}`;
   }

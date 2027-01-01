@@ -12,6 +12,7 @@ import {
 } from '../../../contract/index.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
 import { boardTask } from '../../support/board.ts';
+import { doorTo } from '../../support/old-item.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -75,8 +76,8 @@ const rig = (given: readonly PlacePlanLine[], sentences: readonly string[] = [])
       reviews: world.reviews,
     } as never,
     host: world.board,
+    door: doorTo({ raiseAgenda: async input => (raised.push(input as never), 'A9') as never }),
     asks: {
-      raiseAgenda: async input => (raised.push(input as never), 'A9') as never,
       find: async () => ({ rows: [] }) as never,
       show: async () => undefined,
       close: async () => undefined,
@@ -118,9 +119,10 @@ describe('what other plugins add to a plan, at the moment it is written', () => 
     await should(wiring.service.write(F1, { markdown: own }, OWNER)).be.rejectedWith(ADDED_SECTION_SENTENCE);
     should(markdown()).equal('');
     await wiring.service.write(F1, { markdown: spec(record) }, OWNER);
-    await should(wiring.service.write(F1, { markdown: `${markdown()}- Mine\n` }, OWNER)).be.rejectedWith(
-      ADDED_SECTION_SENTENCE,
-    );
+    // The section is behind the goal now, not last: a row of its own goes INTO it.
+    const added = markdown().replace(`- ${STAYS.text}\n`, `- ${STAYS.text}\n- Mine\n`);
+    should(added).not.equal(markdown());
+    await should(wiring.service.write(F1, { markdown: added }, OWNER)).be.rejectedWith(ADDED_SECTION_SENTENCE);
     should(markdown()).not.containEql('Mine');
   });
 

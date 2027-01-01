@@ -53,9 +53,9 @@ const NOW_MS = Date.parse('2026-12-22T12:00:00.000Z');
 const FILE = 'limits.yaml';
 const DISK = `/home/fy/config/${FILE}`;
 
-/** What the owner has in effect, then what a ferret wrote beside it (a loosening), then the person's own save. */
-const IN_EFFECT = 'enabled: true\n';
-const FERRET_EDIT = 'enabled: true\nagentControl:\n  ferretrySettings: true\n';
+/** What the owner has in effect (the two switches that start on, turned off), then what a ferret wrote beside it (a loosening), then the person's own save. */
+const IN_EFFECT = 'enabled: true\nagentControl:\n  ferretrySettings: false\n  pageScripts: false\n';
+const FERRET_EDIT = 'enabled: true\nagentControl:\n  ferretrySettings: true\n  pageScripts: false\n';
 
 type Who = 'unlocked-phone' | 'fresh-phone' | 'host-admin';
 
@@ -472,8 +472,9 @@ describe('Projects › Merging: a Never or an Ask saved over a waiting Always ta
 
 describe('a ferret’s edit that is INVALID on disk is not held, and a repair of it is still not a yes to its loosening', () => {
   /** A loosening beside a bad value: the file does not check, so the last good version stays in effect and nothing is "held". */
-  const INVALID = 'enabled: true\nagentControl:\n  ferretrySettings: true\nfleet:\n  tasksMax: banana\n';
-  const REPAIRED = 'enabled: true\nagentControl:\n  ferretrySettings: true\n';
+  const INVALID =
+    'enabled: true\nagentControl:\n  ferretrySettings: true\n  pageScripts: false\nfleet:\n  tasksMax: banana\n';
+  const REPAIRED = 'enabled: true\nagentControl:\n  ferretrySettings: true\n  pageScripts: false\n';
   const invalidMachine = () =>
     machine({ defs: LIMITS.defs, seed: { [FILE]: IN_EFFECT }, ferret: { [FILE]: INVALID }, held: 0 });
 
@@ -500,8 +501,9 @@ describe('a ferret’s edit that is INVALID on disk is not held, and a repair of
   });
 
   test('a file that never had a version in effect and is broken on disk: the repair is judged against the defaults', async () => {
+    // Against the defaults the two switches that start on are no loosening, so the repair raises a cap instead (16384 is the default).
     const m = await machine({ defs: LIMITS.defs, seed: {}, ferret: { [FILE]: INVALID }, held: 0 });
-    expect((await m.save('host-admin', REPAIRED)).json.outcome).toBe('pending');
+    expect((await m.save('host-admin', 'enabled: true\nfleet:\n  tasksMax: 20000\n')).json.outcome).toBe('pending');
     expect((await m.save('host-admin', IN_EFFECT)).json.outcome).toBe('applied');
   });
 
@@ -516,7 +518,10 @@ describe('a ferret’s edit that is INVALID on disk is not held, and a repair of
     const m = await machine({ defs: LIMITS.defs, seed: { [FILE]: IN_EFFECT }, ferret: {}, held: 0 });
     await m.fs.writeAtomic(DISK, `${IN_EFFECT}ionice: true\n`, 0o600);
     await m.files.reload();
-    const answer = await m.save('host-admin', `${IN_EFFECT}ionice: true\nagentControl:\n  ferretrySettings: true\n`);
+    const answer = await m.save(
+      'host-admin',
+      'enabled: true\nionice: true\nagentControl:\n  ferretrySettings: true\n  pageScripts: false\n',
+    );
     expect(answer.json.outcome).toBe('applied');
   });
 });
@@ -646,8 +651,8 @@ describe('what `fy machine set agent-control` says is TRUE: the daemon’s own a
     terminals: true,
     browsers: true,
     files: true,
-    ferretrySettings: false,
-    pageScripts: false,
+    ferretrySettings: true,
+    pageScripts: true,
   } as const;
   const WORDS = {
     terminals: 'terminals',
@@ -660,12 +665,9 @@ describe('what `fy machine set agent-control` says is TRUE: the daemon’s own a
   const FIELDS = Object.keys(DEFAULTS) as Field[];
   const STATES = ['unstated', 'true', 'false'] as const;
 
-  // A text on disk that turns a default-OFF switch ON is itself a loosening: it is held, never in effect, so "stated true"
-  // is an in-effect state only for the switches that are on by default.
+  // Every switch is on when nothing is written, so each starts unstated, written on or written off.
   const cases = FIELDS.flatMap(field =>
-    STATES.filter(stated => !(stated === 'true' && !DEFAULTS[field])).flatMap(stated =>
-      ([true, false] as const).map(asked => ({ field, stated, asked })),
-    ),
+    STATES.flatMap(stated => ([true, false] as const).map(asked => ({ field, stated, asked }))),
   );
 
   /** `fy machine set agent-control` as the person runs it, against the real route, as `who`. */
@@ -701,13 +703,15 @@ describe('what `fy machine set agent-control` says is TRUE: the daemon’s own a
   }
 
   test('the table: every switch x every in-effect state x both directions x the host admin and the app with only its unlock', async () => {
-    expect(cases).toHaveLength(26);
+    expect(cases).toHaveLength(30);
     for (const caller of ['host-admin', 'unlocked-phone'] as const) {
       for (const { field, stated, asked } of cases) {
-        // A ferret raises ANOTHER switch that is off in effect: that edit loosens, so it waits.
+        // A ferret raises ANOTHER switch that the person turned off: that edit loosens, so it waits.
         const raised: Field = field === 'ferretrySettings' ? 'pageScripts' : 'ferretrySettings';
         const inEffect =
-          stated === 'unstated' ? 'enabled: true\n' : `enabled: true\nagentControl:\n  ${field}: ${stated}\n`;
+          stated === 'unstated'
+            ? `enabled: true\nagentControl:\n  ${raised}: false\n`
+            : `enabled: true\nagentControl:\n  ${field}: ${stated}\n  ${raised}: false\n`;
         const waiting =
           stated === 'unstated'
             ? `enabled: true\nagentControl:\n  ${raised}: true\n`
@@ -721,7 +725,7 @@ describe('what `fy machine set agent-control` says is TRUE: the daemon’s own a
         const after = effectiveAgentControl(m.files.port('ferrets').file(LimitsConfigFile));
         // The ferret's waiting raise is neither in effect nor gone, whatever was said.
         expect(m.files.writer().held(), label).toHaveLength(1);
-        expect(after[raised], label).toBe(DEFAULTS[raised]);
+        expect(after[raised], label).toBe(false);
         const widens = asked && !before;
         if (caller === 'unlocked-phone' && widens) {
           // The app with only its unlock may not widen: the person's own raise is HELD, and the words say where it stands.

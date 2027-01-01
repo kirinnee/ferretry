@@ -17,7 +17,6 @@ export function RequestOnItem({
   onOpen,
   onPressed,
   onAnswered,
-  onStands,
 }: {
   readonly daemon: string;
   readonly request: ShownRequest;
@@ -27,7 +26,6 @@ export function RequestOnItem({
   readonly onOpen?: ((id: ShownRequest['id']) => void) | undefined;
   readonly onPressed?: ((request: string) => void) | undefined;
   readonly onAnswered?: ((request: string, only?: 'yes') => void) | undefined;
-  readonly onStands?: ((stands: boolean) => void) | undefined;
 }): ReactNode {
   const end = requestEnd(request, viewerClock);
   return (
@@ -40,7 +38,6 @@ export function RequestOnItem({
         onPage={onOpen === undefined ? undefined : () => onOpen(request.id)}
         onAnswered={only => onAnswered?.(request.id, only)}
         onPressed={() => onPressed?.(request.id)}
-        onStands={onStands}
         over={end === undefined ? undefined : <RequestLine {...end} />}
         surface="item"
       />

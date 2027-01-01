@@ -27,8 +27,6 @@ interface Stored {
 const COLUMNS = `task, project, lead, state, reason, config, started_at AS startedAt, ended_at AS endedAt, generation`;
 /** The most runs one tick drives: a machine does not run more rounds than this at once (the ceiling is far lower). */
 const MAX_ACTIVE = 200;
-/** The most tripped runs one pass of the owner's items looks at (a hold is looked at while its run is among the newest ones). */
-const MAX_TRIPPED = 200;
 /** The most ended runs one look at "where are the loops" names. */
 const MAX_ENDED = 200;
 
@@ -118,17 +116,6 @@ export class RunStore {
       await this.db.page<Stored>(
         `SELECT ${COLUMNS} FROM round_runs WHERE state != 'active' AND ended_at >= ? ORDER BY ended_at DESC LIMIT ?`,
         [since, MAX_ENDED],
-      ),
-    );
-    return this.readable(rows);
-  }
-
-  /** The runs the breaker stopped, the newest end first (bounded): the stopped loops the owner may still be asked about. */
-  async tripped(limit = MAX_TRIPPED): Promise<readonly RoundRunRow[]> {
-    const rows = unwrap(
-      await this.db.page<Stored>(
-        `SELECT ${COLUMNS} FROM round_runs WHERE state = 'tripped' ORDER BY ended_at DESC LIMIT ?`,
-        [limit],
       ),
     );
     return this.readable(rows);

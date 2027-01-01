@@ -80,6 +80,16 @@ describe('a document of several pages', () => {
     expect(find('.fy-work-doc__here').textContent).toBe('Page 1');
   });
 
+  it('shows the name of a page without the marks it was typed with', async () => {
+    const pages = [
+      { id: 'a', title: 'The **wet** bed', markdown: 'words' },
+      { id: 'b', title: 'Then `beds.md`', markdown: 'words' },
+    ];
+    const root = await show(<Host pages={pages} />);
+    expect(find('.fy-work-doc__here').textContent).toBe('The wet bed');
+    expect(root.textContent).not.toMatch(/\*\*|`/u);
+  });
+
   it('shows the groups, what is new or changed, and which page is open', async () => {
     await show(<Host first="when" pages={GARDEN} />);
     expect([...document.querySelectorAll('.fy-work-doc__group-name')].map(name => name.textContent)).toEqual([

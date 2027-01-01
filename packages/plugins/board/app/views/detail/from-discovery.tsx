@@ -3,7 +3,7 @@
  * live from the board and never a copy, and the ways to the whole of it and to its design. {@link NextTasks}, on the Discovery: the tasks it ended
  * with and where each stands, so an answered wish never looks finished while its work is still open.
  */
-import { everySignSeen } from '@ferretry/std';
+import { everySignSeen, plainWords } from '@ferretry/std';
 import type { ReactNode } from 'react';
 import { formatTaskRef, type TaskView } from '../../../contract/index.ts';
 import { useBoardTask, useBoardTasks } from '../../hooks/use-board.ts';
@@ -75,7 +75,7 @@ export function FromDiscovery({ id, ...reads }: Reads & { readonly id: string })
           onClick={() => onNavigate(taskPagePath(id))}
           type="button"
         >
-          {ref} {task.title}
+          {ref} {plainWords(task.title)}
         </button>
         <span className="fy-board-detail__quiet">{laneWords(task, laneNameOf(task.lane))}</span>
         <DesignLink {...reads} discovery={task} />

@@ -10,6 +10,7 @@
  * not yet read, could still outrank. "Earlier" reads the next page of every source that has one.
  */
 
+import { plainWords } from '@ferretry/std';
 import { viewerMoment } from '@ferretry/app';
 import type { AgendaSummaryRead, ClosedCursor } from '@ferretry/core-asks/contract/v2';
 import type { ReactNode } from 'react';
@@ -98,9 +99,9 @@ export function TopicLog({
             >
               <span className="fy-topic__decision-title">
                 {card === undefined || line.card === undefined ? (
-                  line.title
+                  plainWords(line.title)
                 ) : (
-                  <RouteLink to={card}>{line.title}</RouteLink>
+                  <RouteLink to={card}>{plainWords(line.title)}</RouteLink>
                 )}
               </span>
               <span className="fy-topic__muted">

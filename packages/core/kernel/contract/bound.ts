@@ -26,6 +26,8 @@ export type AdmissionInput =
       readonly descriptor: ScopedRoute;
       readonly request: ApiRequest;
       readonly params: RouteParameters;
+      /** Said by the dispatcher alone: a ferret's own credential goes through this door of a person (docs/bypass.md, "Doors that are open"). */
+      readonly open?: true;
     }
   | {
       readonly table: 'member';
@@ -387,8 +389,7 @@ export const WorkFoldersPort = defineBoundPort<WorkFolders>('work-folders', 'fer
 
 /**
  * The five things "What agents may control" switches independently (today's `AgentControlKind`, copied):
- * `terminal`, `browser`, `files`, `settings` (the `config.*` tools: this machine's configuration files, off by
- * default) and `scripts` (`browser.eval`, off by default). A closed list: a kind not named here cannot be asked.
+ * `terminal`, `browser`, `files`, `settings` (the `config.*` tools: this machine's configuration files) and `scripts` (`browser.eval`); both start on. A closed list: a kind not named here cannot be asked.
  */
 export const AGENT_CONTROL_KINDS = ['terminal', 'browser', 'files', 'settings', 'scripts'] as const;
 export type AgentControlKind = (typeof AGENT_CONTROL_KINDS)[number];
@@ -412,6 +413,8 @@ export interface AgentControlReader {
    * `ended` (stopped, its record kept), `gone` (no live record: archived or deleted). What a ferret asked of the owner leaves with it. Absent on a reader that cannot say: nothing leaves for this reason.
    */
   standingOf?(ferret: FerretId): 'here' | 'away' | 'ended' | 'gone';
+  /** The ferret that started this one, when one did: a card that names a helper names its lead too. Absent on a reader that cannot say. */
+  leadOf?(ferret: FerretId): FerretId | undefined;
 }
 
 export const AgentControlPort = defineBoundPort<AgentControlReader>('agent-control', 'ferrets');

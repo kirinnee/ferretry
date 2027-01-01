@@ -1,4 +1,4 @@
-import type { AsksApiV2, AskId } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, type AskId, closedWithOthers } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/kernel/contract';
 import { type AgendaClearAgentsResult, isBacklog, isOwnItem } from '../../contract/index.ts';
 import { readRows } from './find-pages.ts';
@@ -48,7 +48,11 @@ export class AgendaAgentClearer {
       let here = 0;
       for (const id of await this.openIds(ferret)) {
         const closed = await this.asks
-          .close(id, { reason: 'dismissed', note: CLEARED_NOTE }, { requestId: `agenda.clear:${id}` as never, by })
+          .close(
+            id,
+            { reason: 'dismissed', note: CLEARED_NOTE },
+            { requestId: closedWithOthers.cleared(id) as never, by },
+          )
           .then(
             () => true,
             () => false,
@@ -86,7 +90,7 @@ export class AgendaAgentClearer {
           .close(
             id,
             { reason: 'dismissed', note: STOPPED_NOTE, withItsFerret: true },
-            { requestId: `agenda.stopped:${id}` as never, by: options.by },
+            { requestId: closedWithOthers.stopped(id) as never, by: options.by },
           )
           .catch((reason: unknown) => {
             refused = reason;

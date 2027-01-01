@@ -154,7 +154,7 @@ export default implementDaemon(manifest, {
     const { service } = world;
     // An owner's answer to an ask the board raised (a spec's yes, a topic's word) reaches the board BEFORE Asks marks it answered;
     // a refusal leaves the ask open.
-    ctx.needs.asks.registerSource({ apply: world.applyAnswer, wordsWith: world.wordsWith });
+    ctx.needs.asks.registerSource({ apply: world.applyAnswer, wordsWith: world.wordsWith, late: world.lateAnswer });
 
     // Retention (CORE-20) takes the task kind from here; the host withdraws it on stop, and the cancel does the same.
     kernel.lifecycle.onStop(kernel.retention.offer(world.archivable));
@@ -208,7 +208,8 @@ export default implementDaemon(manifest, {
         return { cards: page.cards, nextCursor: page.nextCursor };
       },
       orphanedCards: world.orphanedCards,
-      remindedAt: world.remindedAt,
+      // The board reminds nobody: there is no reminder to name.
+      remindedAt: async () => ({}),
       cardWaits: async () => await cardWaits(await service.sweepBoard(), id => world.store.get(id)),
       focusOf: world.focusCard,
       create: async (by, request) => await settle(async () => (await service.create(request, callerOf(by))).card),
@@ -222,6 +223,7 @@ export default implementDaemon(manifest, {
       mergeGate: async pr => await service.mergeGate(pr),
       work: world.outcomes.port(settle),
       pullNotices: world.notices.way,
+      say: world.othersWords,
     };
 
     // ── the planner: who would run, and who waits or failed (E5: it starts nothing) ─────────────────────────────

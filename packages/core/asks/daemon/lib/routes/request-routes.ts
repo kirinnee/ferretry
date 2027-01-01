@@ -48,8 +48,6 @@ export interface RequestRows {
   >;
   snooze(ref: never, input: SnoozeInput, meta: RequestMeta): Promise<void>;
   close(ref: never, input: CloseInput, meta: RequestMeta): Promise<void>;
-  /** The button of an act that rests (`hung.ts`), at once. */
-  showButton(ref: never, meta: RequestMeta): Promise<void>;
 }
 
 /** How many ended Requests the page lists after the open ones (the newest). */
@@ -174,11 +172,10 @@ export function requestRoutes(service: RequestsService, reads?: RequestRows, rea
       await reads.close(id as never, { reason: 'dismissed' }, { requestId: requestIdOf(call), by: actorId(call) });
       return jsonResponse({ putAway: true });
     }),
-    // An act rests while its ferret reads what the person wrote. The person asks for its button now.
+    // No button rests any more: a page from before asks for one, and nothing has to change for it.
     'POST /v1/agendas/:id/show-button': guarded(async call => {
       if (!isOwner(actorId(call)) || reads === undefined) throw new NoEffectError(404, 'not found', 'not-found');
-      await reads.showButton(pathId(call) as never, { requestId: requestIdOf(call), by: actorId(call) });
-      return jsonResponse({ shown: true });
+      return jsonResponse({ shown: true, says: 'No button rests any more: it can be pressed now.' });
     }),
     'POST /v1/requests/:id/end': guarded(async call => {
       const body = await parseBody(call.request, EndSchema);

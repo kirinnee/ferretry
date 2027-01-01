@@ -71,12 +71,36 @@ export interface HeldRequestInput {
   };
   /** The key this Request is raised under, so a restart finds it again (per raiser: `kernel`). */
   readonly raiseKey: string;
-  /** The ferret that waits on it: its chat then draws the Request where it was asked. */
+  /** The ferret that waits on it: its chat then draws the Request where it was asked, and an item of it may show it. */
   readonly waiting?: string;
+}
+
+/** One answer of the owner's, before it is recorded (the part of Asks' `ApplyingAnswer` that is read here). */
+export interface ApplyingBypass {
+  readonly ask: string;
+  readonly raiseKey?: string | undefined;
+  readonly answer: {
+    readonly effect: string;
+    readonly choice?: string | undefined;
+    readonly text?: string | undefined;
+  };
+}
+
+/** A question of the daemon's with its own buttons (the part of Asks' `RaiseInput` this builds): what a ferret was refused is asked this way. */
+export interface BypassQuestion {
+  readonly kind: 'choice';
+  readonly title: string;
+  readonly why: string;
+  readonly tabs?: { readonly name: string; readonly body: string }[];
+  readonly options: { readonly label: string }[];
+  readonly urgency: number;
+  readonly about: { readonly kind: 'ferret'; readonly ref: string };
+  readonly raisedBy: 'daemon';
 }
 
 /** The part of Asks' v2 API the raiser uses; Asks' own view is assignable to it. */
 export interface HeldRequestAsks {
+  raise?(input: BypassQuestion, meta: { readonly requestId: string; readonly raiseKey: string }): Promise<unknown>;
   raiseRequest?(input: HeldRequestInput, meta: { readonly requestId: string }): Promise<{ readonly id: string }>;
   endRequest?(
     ref: string,
@@ -86,9 +110,13 @@ export interface HeldRequestAsks {
   /** Closes one because it was decided at its own place: the yes or the no, as every page then says it. */
   close?(
     ref: string,
-    input: { readonly reason: 'approved' | 'refused' },
+    input: { readonly reason: 'approved' | 'refused' | 'withdrawn' },
     meta: { readonly requestId: string },
   ): Promise<void>;
+  /** Hears the owner's answer to what the kernel raised, before it is recorded: a refusal leaves the item open and is what the owner is told. */
+  registerSource?(source: {
+    readonly apply: (answer: ApplyingBypass) => Promise<'applied' | { readonly refused: string }>;
+  }): void;
   /** Types one notice into a ferret's pane once (the same `sendId` twice is one message). Present on the kernel's view of Asks. */
   tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
   find(query: {
@@ -346,6 +374,7 @@ export function heldRequestOf(
       unlocks: `Puts the change to ${file ?? 'the settings file'} into effect.`,
     },
     raiseKey: key,
+    ...(author.ferret === undefined ? {} : { waiting: author.ferret }),
   };
 }
 
@@ -401,6 +430,7 @@ function setRequestOf(
       unlocks: `Puts ${String(changes)} ${noun} into effect.`,
     },
     raiseKey: key,
+    ...(author.ferret === undefined ? {} : { waiting: author.ferret }),
   };
 }
 

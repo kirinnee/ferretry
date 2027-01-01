@@ -87,6 +87,9 @@ function areaOfSubpath(pkg: WorkspacePackage, subpath: string): Area {
       // The one reader of the port a home's own configuration names (`direct.port`): the daemon binds it and `fy` dials
       // it, so neither keeps a second copy. It parses YAML, so it stays out of the barrel the app bundles.
       'contract/home-port': 'kernel-contract',
+      // What a ferret sends to ask past a no (`fy bypass`): only the command and the kernel's own handler read it, so it stays out of the
+      // barrel, whose shapes are the number an open page is held by.
+      'contract/bypass': 'kernel-contract',
       // The Process bus contract alone (types, the protocol number, limits, sentences): a hosted process and the plugin
       // SDK import it without the barrel's graph.
       'contract/bus': 'kernel-contract',

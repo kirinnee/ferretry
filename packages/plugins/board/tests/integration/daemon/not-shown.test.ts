@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
-import { NOTICE_BUZZ_URGENCY, type RaiseMeta } from '@ferretry/core-asks/contract/v2';
+import { AskAnsweredV2, type RaiseMeta } from '@ferretry/core-asks/contract/v2';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
-import { requiredSections, triageDepth } from '../../../contract/index.ts';
+import { requiredSections, triageDepth, UNREAD_KIND } from '../../../contract/index.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
 
@@ -26,13 +26,15 @@ const SPEC = [
 const LEAD = 'f1';
 const MINUTE = 60_000;
 
-const world = async (owner = LEAD, agenda = true) => {
+/** `said`: what the owner said on its topic; `null`: nothing, so the yes is its lead's to give. */
+const world = async (owner = LEAD, agenda = true, said: 'ask' | null = 'ask') => {
+  const autonomy = said ?? undefined;
   /** On which item each question stands; what each was raised with. */
   const on = new Map<string, string>();
   /** The item every question stands on, and what that item asks itself. */
   const shown: { item?: string; answers: readonly string[] } = { answers: [] };
   /** The questions that rest; who leads the thing of each now, as Asks was told. */
-  const rests = new Set<string>();
+  const asleep = new Set<string>();
   const led = new Map<string, { readonly ferret: string; readonly alsoOn?: readonly string[] }>();
   const metas = new Map<string, RaiseMeta>();
   /** What a question was closed with: the stand-in Asks does not keep it, Asks does. */
@@ -59,6 +61,9 @@ const world = async (owner = LEAD, agenda = true) => {
                 });
               return id;
             };
+          // "Ask me first" on the topic: every plan of it is the owner's.
+          if (name === 'readTopic') return async () => ({ state: 'open', topic: { autonomy } });
+          if (name === 'topicFields') return async () => ({ autonomy, pinned: [], title: 'Garden' });
           if (name === 'readAgenda')
             return async (id: string) => ({
               id,
@@ -67,7 +72,7 @@ const world = async (owner = LEAD, agenda = true) => {
               ...(id === shown.item
                 ? { action: { type: 'choice', options: shown.answers.map(label => ({ id: label, label })) } }
                 : {}),
-              ...(rests.has(id) ? { rests: true } : {}),
+              waiting: asleep.has(id) ? 'ferret' : 'owner',
             });
           if (name === 'leadsNow')
             return async (key: string, leads: { readonly ferret: string; readonly alsoOn?: readonly string[] }) => {
@@ -139,13 +144,19 @@ const world = async (owner = LEAD, agenda = true) => {
   const [question] = of('spec');
   if (question === undefined) throw new Error('nothing was asked');
   return {
-    ...{ ...base, id, on, shown, rests, led, metas, notes, talk, question, later, words, stage, note },
+    ...{ ...base, id, on, shown, asleep, led, metas, notes, talk, question, later, words, stage, note },
     /** The stand-in Asks counts its own time: what is asked from here on was asked `minutes` after the start. */
     askedAfter: (minutes: number) => {
       store.clock = minutes * 60;
     },
     plans: () => of('spec').map(ask => ask.state),
+    /** The Board raises no notice about a plan nobody shows: none, ever. */
     notices: () => base.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.not-shown:') === true),
+    /** What stands on the task for the owner to read: the Board's way when no ferret did it. */
+    waits: async () =>
+      ((await base.store.get(id as never))?.worldBlocks ?? []).filter(
+        block => block.kind === UNREAD_KIND && block.freedAt === undefined,
+      ),
   };
 };
 
@@ -159,35 +170,28 @@ describe('a plan no item shows', () => {
   test('stands alone, as it always did, where the Agenda is off: no ferret has an item to show it on, and nobody is told to', async () => {
     const w = await world(LEAD, false);
     expect(w.metas.get(w.question.id)).toMatchObject({ raiseKey: w.question.raiseKey });
-    expect(w.metas.get(w.question.id)?.onItemOnly).toBeUndefined();
+    // A yes never stands by itself, also when nobody shows it: the task's page has it.
+    expect(w.metas.get(w.question.id)?.onItemOnly).toBe(true);
     await w.later(60);
     expect([await w.words(), w.notices().length]).toEqual([[], 0]);
     await w.host.stop();
   });
 
-  test('its ferret hears it once more a minute after its turn, and after ten more the owner has ONE notice; Got it moves nothing', async () => {
+  test('its ferret hears it once more a minute after its turn; nobody else did anything in ten more: the task has it, and no item is raised', async () => {
     const w = await world();
     await w.later(0.5);
-    expect([await w.words(), w.notices().length]).toEqual([[], 0]);
+    expect([await w.words(), w.notices().length, (await w.waits()).length]).toEqual([[], 0, 0]);
     await w.later(1);
-    expect(await w.words()).toEqual([expect.stringContaining(`The spec of &${w.id} (version 1) waits`)]);
+    expect(await w.words()).toEqual([expect.stringContaining(`The spec of &${w.id} (version 1), which`)]);
     await w.later(9);
-    expect(w.notices()).toHaveLength(0);
-    await w.later(1);
-    expect(w.notices()).toHaveLength(1);
+    expect(await w.waits()).toHaveLength(0);
+    await w.later(3);
+    expect(await w.waits()).toHaveLength(1);
     await w.later(30);
     expect(await w.words()).toHaveLength(1);
-    const [notice, ...more] = w.notices();
-    expect(more).toEqual([]);
-    expect(notice).toMatchObject({ state: 'open', about: { kind: 'task', ref: w.id } });
-    expect(notice?.why).toContain('waits for your yes, and its ferret has not shown it to you');
-    // It rings the phone: the work stands still, and nothing else has said so.
-    expect(notice?.urgency).toBeGreaterThanOrEqual(NOTICE_BUZZ_URGENCY);
-    expect(w.metas.get(notice?.id ?? '')?.onItemOnly).toBeUndefined();
-
-    await w.ownerAnswer(notice?.id ?? '', undefined);
-    await w.later(30);
-    expect(w.notices()).toHaveLength(1);
+    expect(await w.waits()).toHaveLength(1);
+    // The Board raised no item of its own for it, and the question itself is as it was.
+    expect(w.notices()).toEqual([]);
     expect(w.plans()).toEqual(['open']);
     expect((await w.store.get(w.id as never))?.work.spec?.approved).toBeUndefined();
     await w.host.stop();
@@ -216,108 +220,91 @@ describe('a plan no item shows', () => {
     await w.host.stop();
   });
 
-  test('seven more notes come into the story after the word: it goes out once, and the notice comes', async () => {
+  test('seven more notes come into the story after the word: it goes out once, and the task has it', async () => {
     const w = await world();
     await w.later(2);
     expect(await w.words()).toHaveLength(1);
     for (const n of [1, 2, 3, 4, 5, 6, 7]) await w.note(`the bed number ${String(n)} is measured`);
     await w.later(9);
-    expect(w.notices()).toHaveLength(0);
-    await w.later(1);
-    expect([(await w.words()).length, w.notices().map(each => each.state)]).toEqual([1, ['open']]);
+    expect(await w.waits()).toHaveLength(0);
+    await w.later(3);
+    expect([(await w.words()).length, (await w.waits()).length, w.notices().length]).toEqual([1, 1, 0]);
     await w.host.stop();
   });
 
-  test('shown on an item: no word, no notice; and a notice that stands goes when it is shown after all', async () => {
+  test('shown on an item: no word and nothing on the task; out of sight and its ferret stopped: its lead hears it, nothing is raised', async () => {
     const w = await world();
     w.on.set(w.question.id, 'A90');
     await w.later(70);
-    expect([await w.words(), w.notices().length]).toEqual([[], 0]);
+    expect([await w.words(), w.notices().length, (await w.waits()).length]).toEqual([[], 0, 0]);
     w.on.delete(w.question.id);
     w.ferrets.setState(ferretId(LEAD), 'stopped');
     await w.later(11);
-    expect(w.notices().map(each => each.state)).toEqual(['open']);
-    expect(w.notices()[0]?.why).toContain('its ferret does not run');
-    w.on.set(w.question.id, 'A90');
-    await w.later(1);
-    expect(w.notices().map(each => each.state)).not.toContain('open');
+    expect(await w.words()).toHaveLength(1);
+    expect(w.notices()).toEqual([]);
     await w.host.stop();
   });
 
-  test('seen, and out of sight again: a second notice comes where the first went by itself, none where the owner closed it', async () => {
+  test('seen, and out of sight again: it is another occasion, and the road tells again, counted from then', async () => {
     const w = await world();
     w.ferrets.setState(ferretId(LEAD), 'stopped');
     await w.later(70);
-    expect(w.notices().map(each => each.state)).toEqual(['open']);
+    expect(await w.words()).toHaveLength(1);
     w.on.set(w.question.id, 'A90');
     await w.later(1);
     w.on.delete(w.question.id);
     await w.later(11);
-    expect(w.notices().map(each => each.state)).toEqual(['dismissed', 'open']);
-
-    await w.ownerAnswer(w.notices()[1]?.id ?? '', undefined);
-    w.on.set(w.question.id, 'A90');
-    await w.later(1);
-    w.on.delete(w.question.id);
-    await w.later(70);
-    expect(w.notices()).toHaveLength(2);
+    expect(await w.words()).toHaveLength(2);
+    expect(w.notices()).toEqual([]);
     expect(w.plans()).toEqual(['open']);
     await w.host.stop();
   });
 
-  test('the owner answered its item with words and the ferret says nothing on it: the word after a minute, the notice after ten more', async () => {
+  test('the owner answered its item with words and the ferret says nothing on it: the word after a minute, the task after ten more', async () => {
     const w = await world();
     w.on.set(w.question.id, 'A90');
     await w.later(30);
-    w.rests.add(w.question.id);
+    w.asleep.add('A90');
     await w.later(0.5);
     expect([await w.words(), w.notices().length]).toEqual([[], 0]);
     await w.later(1);
-    expect(await w.words()).toEqual([expect.stringContaining('Approve is away until you write that item again')]);
-    await w.later(10);
-    expect(w.notices()).toHaveLength(1);
-    expect(w.notices()[0]?.why).toContain('since you answered its item');
-    w.rests.delete(w.question.id);
-    await w.later(1);
-    expect(w.notices().map(each => each.state)).toEqual(['dismissed']);
+    expect(await w.words()).toEqual([expect.stringContaining('it sleeps until it is written again')]);
+    await w.later(13);
+    expect(await w.waits()).toHaveLength(1);
+    expect(w.notices()).toEqual([]);
     await w.host.stop();
   });
 
-  test('the owner answered its item: a ferret that works on hears it after ten minutes, and thirty after his words the notice comes all the same', async () => {
+  test('the owner answered its item: a ferret that works on hears it after ten minutes, and the task has it after ten more', async () => {
     const w = await world();
     w.on.set(w.question.id, 'A90');
     await w.later(1);
     w.ferrets.add({ id: ferretId(LEAD), parent: ferretId('f0'), state: 'working' });
-    w.rests.add(w.question.id);
+    w.asleep.add('A90');
     await w.later(9);
     expect(await w.words()).toEqual([]);
     await w.later(1);
     expect(await w.words()).toHaveLength(1);
     await w.later(19);
-    expect(w.notices()).toHaveLength(0);
-    await w.later(1);
-    expect([(await w.words()).length, w.notices().map(each => each.state)]).toEqual([1, ['open']]);
-    expect(w.notices()[0]?.why).toContain('since you answered its item');
+    expect(await w.waits()).toHaveLength(1);
+    expect([(await w.words()).length, w.notices().length]).toEqual([1, 0]);
     await w.host.stop();
   });
 
-  test('the owner answered its item, and its ferret stopped at once: the notice comes after ten minutes, with no word before it', async () => {
+  test('the owner answered its item, and its ferret stopped at once: its lead hears it with no wait, nothing is raised', async () => {
     const w = await world();
     const stands = (state: 'working' | 'stopped', stateAt: string) =>
       w.ferrets.add({ id: ferretId(LEAD), parent: ferretId('f0'), state, stateAt: stateAt as never });
     w.on.set(w.question.id, 'A90');
     await w.later(1);
     stands('working', '2026-12-08T12:01:00.000Z');
-    w.rests.add(w.question.id);
+    w.asleep.add('A90');
     await w.later(5);
     expect([await w.words(), w.notices().length]).toEqual([[], 0]);
     stands('stopped', '2026-12-08T12:06:00.000Z');
-    await w.later(9);
-    expect(w.notices()).toHaveLength(0);
     await w.later(1);
-    expect(await w.words()).toEqual([]);
-    expect(w.notices().map(each => each.state)).toEqual(['open']);
-    expect(w.notices()[0]?.why).toContain('its ferret does not run');
+    expect(await w.words()).toHaveLength(1);
+    expect(w.notices()).toEqual([]);
     await w.host.stop();
   });
 
@@ -332,9 +319,7 @@ describe('a plan no item shows', () => {
     }));
     await w.later(1);
     expect(w.led.get(w.question.raiseKey ?? '')).toEqual({ ferret: 'f5' });
-    await w.later(9);
-    expect(w.notices()).toHaveLength(0);
-    await w.later(1);
+    await w.later(10);
     const heard = (await w.talk.sends(ferretId('f5'))).sends.map(each => each.message);
     expect(heard).toEqual([expect.stringContaining('no open item of yours names')]);
     expect(w.notices()).toHaveLength(0);
@@ -360,22 +345,75 @@ describe('a plan no item shows', () => {
     await w.host.stop();
   });
 
-  test('a person has the task now: nobody shows it, so the notice comes at once', async () => {
+  test('its ferret ended by itself and nobody leads it: it is told once, and started for it; no item is raised', async () => {
+    const w = await world('f0');
+    w.ferrets.add({
+      id: ferretId('f0'),
+      state: 'stopped',
+      cause: { kind: 'completed', at: '2026-12-08T12:00:00.000Z' } as never,
+    });
+    await w.later(11);
+    const heard = (await w.talk.sends(ferretId('f0'))).sends.map(each => each.message);
+    expect(heard.filter(each => each.includes('cannot see it'))).toHaveLength(1);
+    expect(w.notices()).toEqual([]);
+    await w.later(30);
+    expect(
+      (await w.talk.sends(ferretId('f0'))).sends.filter(each => each.message.includes('cannot see it')),
+    ).toHaveLength(1);
+    await w.host.stop();
+  });
+
+  test('a person has the task now: nobody shows it, no ferret hears it, and the task has it', async () => {
     const w = await world();
     await w.store.write(w.id as never, async current => ({
       task: { ...(current as object), owner: 'device:phone' } as never,
       result: undefined,
     }));
-    await w.later(1);
-    expect(w.notices()).toHaveLength(1);
+    await w.later(11);
+    expect(w.notices()).toHaveLength(0);
+    expect(await w.waits()).toHaveLength(1);
     await w.host.stop();
   });
 
-  test('a ferret there is no record of: the notice comes at once', async () => {
+  test('a ferret there is no record of: nobody to tell, and the task has it', async () => {
     const w = await world('f9');
-    await w.later(1);
-    expect(w.notices()).toHaveLength(1);
+    await w.later(11);
+    expect(w.notices()).toHaveLength(0);
+    expect(await w.waits()).toHaveLength(1);
     await w.host.stop();
+  });
+
+  test('a yes that is its lead’s, and no ferret runs: the task says so; the lead runs again: it hears that it decides, once, and the line goes', async () => {
+    for (const read of [false, true]) {
+      const w = await world('f9', true, null);
+      await w.later(11);
+      expect((await w.waits()).map(block => block.note)).toEqual([
+        'A spec waits for a yes, and no ferret runs that could say it. Approve is on this page.',
+      ]);
+      await w.later(30);
+      expect(await w.waits()).toHaveLength(1);
+      // The owner reads that line first, and starts a ferret then, as it asks for: the line is over, and the word is still due.
+      if (read) {
+        const over = await w.host.request('POST', `/v1/board/tasks/${w.id}`, {
+          body: { action: 'unblock', kind: UNREAD_KIND, reason: 'read' },
+          headers: as('owner'),
+        });
+        expect(over.status === 200 ? 'ok' : over.body).toBe('ok');
+        expect(await w.waits()).toEqual([]);
+      }
+      w.ferrets.add({ id: ferretId('f9') });
+      const heard = async () =>
+        (await w.talk.sends(ferretId('f9'))).sends.filter(each => each.message.includes('You decide who says yes'));
+      await w.later(1);
+      await w.later(1);
+      expect(await heard()).toHaveLength(1);
+      expect(await w.waits()).toEqual([]);
+      await w.later(30);
+      expect(await heard()).toHaveLength(1);
+      expect(await w.waits()).toEqual([]);
+      expect(w.plans()).toEqual(['open']);
+      await w.host.stop();
+    }
   });
 
   test('a question from before this rule stands alone, in sight, as it did, and Asks hears whose item may hold it', async () => {
@@ -388,9 +426,54 @@ describe('a plan no item shows', () => {
     await w.host.stop();
   });
 
-  test('a task a person holds: its question needs no item', async () => {
+  test('a task a person holds: its question stands on no item, and the task’s page has it', async () => {
     const w = await world('device:phone');
-    expect(w.metas.get(w.question.id)?.onItemOnly).toBeUndefined();
+    expect(w.metas.get(w.question.id)?.onItemOnly).toBe(true);
+    await w.host.stop();
+  });
+});
+
+describe('the line on the task ends in the very act that answers the plan', () => {
+  type W = Awaited<ReturnType<typeof world>>;
+  const PLAN = `A spec waits for your yes. Approve is on this page.`;
+  const onTheAgenda = async (w: W, choice: string, words?: string) => {
+    await w.ownerAnswer(w.question.id, choice, words, 'host', undefined, w.question.version);
+    const answer = w.asks.answers.filter(each => each.ask === w.question.id).at(-1);
+    w.host.emit(AskAnsweredV2, { ask: w.question.id as never, answerId: answer?.answerId as never, raiser: 'board' });
+    await w.host.settle();
+  };
+  const ANSWERS: readonly (readonly [string, (w: W) => Promise<void>])[] = [
+    [
+      'Approve on its page',
+      async w => {
+        const sent = await w.host.request('POST', `/v1/board/tasks/${w.id}/spec/approve`, {
+          ...{ body: { version: 1 }, headers: as('owner') },
+        });
+        expect(sent.status === 200 ? 'ok' : sent.body).toBe('ok');
+        expect((await w.store.get(w.id as never))?.work.spec?.approved).toBeDefined();
+      },
+    ],
+    ['Approve on the agenda', async w => await onTheAgenda(w, 'approve')],
+    ['Change it', async w => await onTheAgenda(w, 'change', 'make it smaller')],
+    ['Not now', async w => await onTheAgenda(w, 'not-now')],
+    [
+      'a new version of its ferret',
+      async w => {
+        const sent = await w.host.request('PUT', `/v1/board/tasks/${w.id}/spec`, {
+          ...{ body: { markdown: SPEC.replace('said', 'said again') }, headers: as(`ferret:${LEAD}`) },
+        });
+        expect(sent.status === 200 ? 'ok' : sent.body).toBe('ok');
+      },
+    ],
+  ];
+  test.each(ANSWERS)('%s', async (_name, answer) => {
+    const w = await world();
+    await w.later(11);
+    await w.later(11);
+    expect((await w.waits()).map(block => block.note)).toEqual([PLAN]);
+    // No look of the clock comes in between.
+    await answer(w);
+    expect(await w.waits()).toEqual([]);
     await w.host.stop();
   });
 });
@@ -429,13 +512,13 @@ describe('the plan of a task that was joined into another one', () => {
   };
   const open = (states: readonly string[]) => states.filter(state => state === 'open').length;
 
-  test('no word and no notice comes for it any more; after the join is taken back both may, counted anew', async () => {
+  test('no word and nothing on the task comes for it any more; after the join is taken back the road may, counted anew', async () => {
     const w = await world();
     const { join, undo } = await joining(w);
     await w.later(0.5);
     await join();
     for (const minutes of [1, 11, 70]) await w.later(minutes);
-    expect([await w.words(), w.notices().length, open(w.plans())]).toEqual([[], 0, 0]);
+    expect([await w.words(), w.notices().length, (await w.waits()).length, open(w.plans())]).toEqual([[], 0, 0, 0]);
 
     w.askedAfter(82.5);
     await undo();
@@ -443,31 +526,32 @@ describe('the plan of a task that was joined into another one', () => {
     await w.later(0.5);
     expect([await w.words(), w.notices().length]).toEqual([[], 0]);
     await w.later(1);
-    expect(await w.words()).toEqual([expect.stringContaining(`The spec of &${w.id} (version 1) waits`)]);
-    await w.later(10);
-    expect(w.notices().map(each => each.state)).toEqual(['open']);
+    expect(await w.words()).toEqual([expect.stringContaining(`The spec of &${w.id} (version 1), which`)]);
+    await w.later(12);
+    expect(w.notices()).toEqual([]);
+    expect(await w.waits()).toHaveLength(1);
     expect(open(w.plans())).toBe(1);
     await w.host.stop();
   });
 
-  test('a notice that stands goes with the join, and a new one may come after it is taken back', async () => {
+  test('a line on the task stays with it, and the road may speak again after the join is taken back', async () => {
     const w = await world();
     const { join, undo } = await joining(w);
     await w.later(11);
     await w.later(11);
-    expect([(await w.words()).length, w.notices().map(each => each.state)]).toEqual([1, ['open']]);
+    expect([(await w.words()).length, (await w.waits()).length, w.notices().length]).toEqual([1, 1, 0]);
 
     await join();
     await w.later(1);
-    expect([open(w.plans()), w.notices().map(each => each.state)]).toEqual([0, ['dismissed']]);
+    expect(open(w.plans())).toBe(0);
     await w.later(70);
-    expect([(await w.words()).length, w.notices().length]).toEqual([1, 1]);
+    expect([(await w.words()).length, w.notices().length]).toEqual([1, 0]);
 
     w.askedAfter(93);
     await undo();
     await w.later(11);
     await w.later(11);
-    expect([(await w.words()).length, w.notices().map(each => each.state)]).toEqual([2, ['dismissed', 'open']]);
+    expect([(await w.words()).length, w.notices().length]).toEqual([2, 0]);
     await w.host.stop();
   });
 });

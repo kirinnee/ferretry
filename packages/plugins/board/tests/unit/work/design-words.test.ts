@@ -79,7 +79,7 @@ describe('the item about a design', () => {
       reason,
     ) as DesignItem['body']['reasons'];
     const weigh =
-      '**Before you say yes:** The work can touch data, money or something people use now, or is hard to undo. You were asked about an earlier version and did not say yes to it.';
+      '**Before you say yes:** The work changes stored data, or is hard to undo. You were asked about an earlier version and did not say yes to it.';
     expect(designItemWords(item({ reasons })).whereWeAre.split('\n\n').at(-1)).toBe(weigh);
     const decisions = [{ page: 'rain', words: 'a second tank' }];
     expect(designItemWords(item({ reasons, decisions })).whereWeAre.split('\n\n').slice(-2)).toEqual([
@@ -117,11 +117,12 @@ describe('the line its ferret gets', () => {
   test.each([
     [{}, 'now write the spec from it (fy task spec C12 --file <file>)'],
     [{ later: true }, 'Look at what the spec of &C12 says'],
+    [{ late: true, note: 'blue' }, 'as well: go on with your work. They wrote something with the yes'],
     [{ holds: 'one question is open' }, 'could not go on by itself: one question is open. Settle'],
     [{ task: { ...task, work: { ...task.work, kind: 'find-out' } } as Task }, 'it is the result'],
     [{ verb: 'change', words: 'less water' }, 'less water. Find out what that needs'],
     [{ verb: 'change' }, 'wrote no words'],
-    [{ verb: 'park' }, 'put &C12 aside'],
+    [{ verb: 'park' }, 'and put it aside (fy task stage C12 parked)'],
     [{ verb: 'park', later: true }, 'the version before it counts'],
     [{ verb: 'park', task: DONE }, '&C12 stays done, and there is nothing to do.'],
     [
@@ -198,6 +199,13 @@ describe('the rules', () => {
     // Nobody is asked about a dropped task, so its ferret is not told to wait for a yes.
     const dropped = { ...task, dropped: { at: NOW, by: 'ferret', reason: 'x' } as never };
     expect(designHolds(dropped, 'spec', designStanding([row(1, 'waits')]), false)).toContain('to its Discovery first');
+  });
+  test('a yes that is its lead’s to give holds the task with the way to give it, and not past the owner’s own words', () => {
+    const waits = designStanding([row(1, 'waits', null)]);
+    expect(designHolds(task, 'spec', waits, false)).toContain(
+      'you decide who says it: say it yourself (fy task approve C12 --design)',
+    );
+    expect(designHolds(task, 'spec', waits, true)).toBeUndefined();
   });
   test('a task that is done takes no new version of its design', () => {
     const done = boardTask({ work: { kind: 'make', stage: 'done', triage: triage() } });

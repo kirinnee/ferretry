@@ -30,10 +30,19 @@ const phoneCard = (client: AccountsClient, approval: PhoneApproval): RequestCard
   raisedAt: approval.raisedAt,
   title: REQUEST_TITLE['phone-approval'],
   leaveAfterMs: ANSWERED_STAYS_MS,
-  render: ({ onDone }) => (
+  render: ({ onDone, onTaken }) => (
     <div className="flex min-w-0 flex-col gap-3" data-request-card="phone-approval">
       <RequestHeader facts={phoneFacts(approval)} />
-      <PhoneApprovalHost approvalId={approval.id} client={client} ferret={approval.sessionId} onDone={onDone} />
+      <PhoneApprovalHost
+        approvalId={approval.id}
+        client={client}
+        ferret={approval.sessionId}
+        onDone={() => {
+          // His own No was taken: the words he left in the host's message box follow it.
+          onTaken?.();
+          onDone();
+        }}
+      />
     </div>
   ),
 });

@@ -19,7 +19,7 @@ export interface ActRow {
 /** Order and names are the page's (natalie, Dec 26). `work`, `merge` and `read` stand for what ferrets could do before the table. */
 export const GH_ROWS = {
   work: { name: 'Pull requests, issues and CI', start: 'on' },
-  // Its own gate asks (merge-consent), so nothing here lets a merge go: `ask` is only said.
+  // Its own gate decides (merge-consent), so nothing here lets a merge go; the page names no setting for it.
   merge: { name: 'Merge a PR', start: 'ask' },
   workflow: { name: 'Start a workflow', start: 'ask' },
   release: { name: 'Make or change a release', start: 'ask' },

@@ -41,7 +41,10 @@ export function dddRoutes(book: MarkBook, things: Things, files: ContextFiles) {
       const { file, contexts, notes } = await files.read(ferretFrom(call));
       return { ...(file === undefined ? {} : { file }), contexts: [...contexts], notes: [...notes] };
     },
-    mark: async ({ call, params }) => answerOf(await things.shownById((await reached(params.id, ferretOf(call))).id)),
+    mark: async ({ call, params }) => {
+      const { id } = await reached(params.id, ferretOf(call));
+      return answerOf(await things.shownById(id));
+    },
     set: async ({ call, params, body }) => {
       const ferret = ferretFrom(call);
       const { id, thing } = await reached(params.id, ferret);

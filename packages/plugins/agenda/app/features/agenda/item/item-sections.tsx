@@ -9,6 +9,7 @@
  * question (or, when the question was taken out, at the end) with Copy until the round is answered, also after another tab or a reload.
  */
 
+import { plainWords } from '@ferretry/std';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useKept } from '../../../hooks/use-kept.ts';
 import { LeftBlock, useUndo } from '../left-words.tsx';
@@ -45,8 +46,6 @@ interface SectionsProps {
   readonly sendDisabled?: boolean;
   readonly pressed: string | null;
   readonly onAnswer: (round: AgendaRound, reply: AgendaRoundReply) => void;
-  /** Words wait in the message box: they are not sent with this. */
-  readonly wordsStay: boolean;
   /** The arrow of the message box sends the answers: no Send here. */
   readonly byArrow?: boolean | undefined;
   /** Told what stands in the fields, at first and on every change. */
@@ -135,7 +134,6 @@ function SectionsBody({
   sendDisabled,
   pressed,
   onAnswer,
-  wordsStay,
   byArrow = false,
   onReply,
 }: SectionsProps & { readonly slot: string }) {
@@ -345,7 +343,7 @@ function SectionsBody({
             key={section.id}
           >
             <h3 className="fy-item__sectionTitle" id={`${base}-${section.id}`}>
-              {section.title}
+              {plainWords(section.title)}
             </h3>
             {section.body === '' ? null : (
               <WorkProse docKey={`agenda:${read.id}:section:${section.id}`} text={section.body} {...cards} />
@@ -421,11 +419,6 @@ function SectionsBody({
           <p className="fy-item__count" data-item-count="" role="status">
             {count.answered} of {count.total} answered
           </p>
-          {wordsStay ? (
-            <p className="fy-item__line" data-item-words="">
-              Your words in the message box are not sent with a form. They stay there.
-            </p>
-          ) : null}
           {byArrow ? null : (
             <Button
               busy={pressed === 'form'}

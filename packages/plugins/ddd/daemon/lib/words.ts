@@ -49,17 +49,43 @@ const crossingLine = ({ context, why }: Crossing): PlacePlanLine => ({
   decision: true,
 });
 
-/** The lines in a plan: it stays inside, or one line for each step over the border, which is a decision the owner has not made. */
-export const planLinesOf = (mark: Mark): readonly PlacePlanLine[] =>
-  mark.crossings.length === 0
-    ? [{ text: `Stays in ${names(mark)}.` }]
-    : [{ text: `Stands in ${names(mark)}.` }, ...mark.crossings.map(crossingLine)];
+/** What a plan says when no door is named for a crossing. */
+const NO_DOOR = 'no door named yet';
+
+/** The door a crossing goes through: what the contexts of the mark say they may use of the other one, or that none is named. */
+const doorLine = (mark: Mark, { context }: Crossing): PlacePlanLine => ({
+  text: clip(
+    `Door into ${context}: ${mark.contexts.flatMap(each => each.uses).find(use => use.context === context)?.through ?? NO_DOOR}`,
+    PLACE_LIMITS.line,
+  ),
+});
+
+/**
+ * The lines in a plan, under "Where it stands": the part with its own sentence (a thing in one part says what it is; in several, only which),
+ * then one line for each step over the border, which is a new decision, and behind it the door that step goes through.
+ * At most {@link PLACE_LIMITS.planLines}: a crossing is never left out, a door is when there is no room.
+ */
+export const planLinesOf = (mark: Mark): readonly PlacePlanLine[] => {
+  const [only] = mark.contexts;
+  const sentence = mark.contexts.length === 1 && only !== undefined ? `: ${only.desc}` : '.';
+  const first = {
+    text: clip(
+      `${mark.crossings.length === 0 ? 'Stays in' : 'Stands in'} ${names(mark)}${sentence}`,
+      PLACE_LIMITS.line,
+    ),
+  };
+  const room = PLACE_LIMITS.planLines - 1 - mark.crossings.length;
+  return [
+    first,
+    ...mark.crossings.flatMap((each, at) => [crossingLine(each), ...(at < room ? [doorLine(mark, each)] : [])]),
+  ];
+};
 
 /** Whether a plan says this line of ours: a row of its own, a decision with its mark. */
 const standsIn = (markdown: string, line: PlacePlanLine): boolean =>
   markdown.split('\n').some(row => row.trimEnd() === `- ${line.text}${line.decision === true ? ' (new)' : ''}`);
 
-/** The mark with only the crossings its plan names: one that was named after the owner's yes is not agreed. */
+/** The mark with only the crossings its plan names: one that was named after the yes is not agreed. */
 export const agreedIn = (mark: Mark, markdown: string | undefined): Mark => ({
   ...mark,
   crossings: markdown === undefined ? [] : mark.crossings.filter(each => standsIn(markdown, crossingLine(each))),
@@ -124,8 +150,8 @@ function fitted(mark: Mark, head: string, tail: string): string {
 export const workText = (mark: Mark, id: string, binary: string): string =>
   fitted(
     mark,
-    `${id} stands in the context ${names(mark)} of this project. Stay inside it.`,
-    `Must you change something of another context (\`${binary} ddd\` lists them)? Say so before the owner's yes: \`${binary} ddd set ${id} ${mark.contexts.map(context => `"${context.name}"`).join(' ')} --cross "CONTEXT=why"\`, then write the plan. A tiny task says it in its result. A folder of no context (root files, docs, shared tools) is no crossing.`,
+    `${id} stands in the context ${names(mark)} of this project. Stay inside it. Begin each step of your plan's Approach with its context: "${mark.contexts[0]?.name ?? ''}: …".`,
+    `Must you change something of another context (\`${binary} ddd\` lists them)? Say so before the yes: \`${binary} ddd set ${id} ${mark.contexts.map(context => `"${context.name}"`).join(' ')} --cross "CONTEXT=why"\`, then write the plan. A tiny task says it in its result. A folder of no context (root files, docs, shared tools) is no crossing.`,
   );
 
 /** What its reviewer is told: the same border, and what is a finding. */
@@ -133,7 +159,7 @@ export const reviewText = (mark: Mark, id: string, binary: string): string =>
   fitted(
     mark,
     `${id} stands in the context ${names(mark)} of this project.`,
-    `A change in a folder of another context (\`${binary} ddd\` lists them) that is no named crossing is a finding. A folder of no context (root files, docs, shared tools) is not one by itself.`,
+    `A change in a folder of another context (\`${binary} ddd\` lists them) that is no named crossing is a finding of its own, never minor. A folder of no context (root files, docs, shared tools) is not one by itself.`,
   );
 
 /** After a verb: the task of a project with contexts names none yet. */

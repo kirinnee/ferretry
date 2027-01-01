@@ -1,3 +1,3 @@
-## A watch wakes you when something happens
+## A watch wakes you on a change
 
-- `fy watch start F12 --probe command --target "<command>" --every 600 --rule exit-nonzero`. Its last line: WATCHING, or NOT WATCHING YET (it waits for the owner's yes: do not say you watch). It ends in 30 days, or `--until`. `fy` in your check sends nothing. 10 messages/day. Cured? `fy watch heard F12`. End: `fy watch stop F12`.
+- `fy watch start F12 --probe command --target "<command>" --every 600 --rule exit-nonzero`. It starts at once; your own runtime asks as for any command. It runs until its task ends or `--until`. Your own task, woken to you. `fy` in your check sends nothing. 10 messages/day. Cured? `fy watch heard F12`. End: `fy watch stop F12`.

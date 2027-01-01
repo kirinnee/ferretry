@@ -76,7 +76,7 @@ export type StandingConsent = z.infer<typeof StandingConsentSchema>;
  * topic. Always shown with the merge, never implied.
  */
 export const MergeConsentSourceSchema = z.discriminatedUnion('kind', [
-  /** The owner let the topic(s) of the pull request's task(s) run on their own, and the judge passed this head (D18). */
+  /** The owner let the topic(s) of the pull request's task(s) run on their own (D18). */
   z.strictObject({
     kind: z.literal('topic-grant'),
     tasks: z.array(z.string().min(1).max(40)).min(1).max(1_000),
@@ -85,7 +85,8 @@ export const MergeConsentSourceSchema = z.discriminatedUnion('kind', [
   /** The owner said yes to this one merge (the ask that carried it). */
   z.strictObject({ kind: z.literal('owner-yes'), ask: z.string().min(1).max(40) }),
 ]);
-export type MergeConsentSource = z.infer<typeof MergeConsentSourceSchema>;
+/** `lead`: nothing written asks for a yes, so the lead decided. In the daemon alone: no route carries it, so the shape above stays as it is. */
+export type MergeConsentSource = z.infer<typeof MergeConsentSourceSchema> | { readonly kind: 'lead' };
 
 /** The ferret ids a grant may name: exactly what Ferrets accepts as an id (one rule, owned by Ferrets; it is also the record's file name). */
 export const MergeGrantFerretSchema = z

@@ -8,6 +8,7 @@ import should from 'should';
 import { FindQuerySchema, type Task, type TaskId } from '../../../contract/index.ts';
 import { FindViews } from '../../../daemon/lib/board/index.ts';
 import { FindReader } from '../../../daemon/find/index.ts';
+import { UnreadTasks } from '../../../daemon/adapters/store/unread-tasks.ts';
 import { PROJECT, world, FakeProjects, findPorts } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { workTask } from '../../support/work.ts';
@@ -25,6 +26,7 @@ const open = async () => {
   const find = new FindReader({
     store: rig.store,
     viewsOf: async tasks => await views.viewsOf(tasks),
+    unread: async lane => await new UnreadTasks(rig.db).in(lane),
   });
   const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
   return { find, seed };

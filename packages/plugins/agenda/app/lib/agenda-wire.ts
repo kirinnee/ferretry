@@ -15,8 +15,6 @@ export const MACHINE_AGENDA_ACT = 'POST /v1/machine/agenda';
 export const AGENDA_ONE = 'GET /v1/agendas/:id';
 /** The owner's reply to the current round of an E7a agenda, under the etag its read returned. */
 export const AGENDA_ANSWER = 'POST /v1/agendas/:id/answer';
-/** The button of an act that rests while its ferret reads what the person wrote (`lib/item-acts.ts`). */
-export const AGENDA_SHOW_BUTTON = 'POST /v1/agendas/:id/show-button';
 /** Takes the join of an item back: it stands on its own again. */
 export const AGENDA_UNMERGE = 'POST /v1/agendas/:id/unmerge';
 /** What was closed or joined without the owner in the last 30 days, each with its Undo (Asks'). */

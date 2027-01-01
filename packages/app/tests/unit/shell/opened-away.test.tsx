@@ -160,7 +160,7 @@ describe('a page opened while its machine is off', () => {
       await pass(5_000);
       expect(app.view.container.querySelector('[data-settings-offline]')).toBeNull();
       await pass(20_000);
-      const line = app.view.container.querySelector('[data-slot="status"] [data-settings-offline]');
+      const line = app.view.container.querySelector('[data-slot="status-float"] [data-settings-offline]');
       expect(line?.textContent).toContain(openedAwayWords('ws-host'));
       expect(line?.querySelector('[data-settings-look-again]')).not.toBeNull();
       expect(app.view.container.querySelector('main[data-machine-offline]')).not.toBeNull();

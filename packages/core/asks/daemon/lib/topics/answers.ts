@@ -16,7 +16,6 @@ import {
   isOwner,
   isYes,
   LEAD_CANNOT_ANSWER,
-  matchProblem,
   ownerOnly,
   replyProblem,
   type StoredRequest,
@@ -91,17 +90,20 @@ export async function answerAgenda(
       throw new AskRefusedError(WORDS_BESIDE_REFUSED, 'invalid');
     const problem = replyProblem(asked, parsed.reply);
     if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
-    // A risky yes carries its match, checked on the round the answer applies to, before the raiser's `apply`.
-    const unmatched = matchProblem(
-      request,
-      parsed.reply.type === 'choice' ? parsed.reply.choice : undefined,
-      parsed.reply.type === 'choice' ? parsed.reply.match : undefined,
-    );
-    if (unmatched !== undefined) throw new AskRefusedError(unmatched, 'invalid');
   };
   if (parsed.reply.type !== 'later') {
     const answer = late ? { effect: 'ask-again' as const, text: late, version } : answerOfReply(parsed.reply, version);
-    return await ctx.deps.asks.answerAgenda(caller, ref, answer, parsed.etag, meta, check);
+    try {
+      return await ctx.deps.asks.answerAgenda(caller, ref, answer, parsed.etag, meta, check);
+    } catch (error) {
+      if (!(error instanceof AskRefusedError) || error.code !== 'closed') throw error;
+      const taken = await ctx.deps.asks.lateAnswer?.(caller, ref, answer, meta);
+      if (taken === undefined) throw error;
+      if (taken === 'applied') return {};
+      // The same question is up again for this very reply: it goes there, and is recorded there.
+      const again = { ...parsed, etag: etagOf(taken.ask, taken.version) };
+      return await answerAgenda(ctx, caller, taken.ask, again, meta, options);
+    }
   }
   // A later with no time returns after LATER_DEFAULT_DAYS (the asks service sets it); the time recorded is what comes back.
   const parked = await ctx.deps.asks.snoozeAgenda(

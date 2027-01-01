@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { join } from 'node:path';
 import { NUMBER, REPO } from './support/merge-names.ts';
-import { checkoutOf, LEAD, readyToMerge } from './support/merge-world.ts';
+import { askFirst, checkoutOf, LEAD, readyToMerge } from './support/merge-world.ts';
 import { type PairedDevice, pairedDevice } from './support/paired-device.ts';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
@@ -22,6 +22,7 @@ const AGENDA = `/v1/ferrets/${LEAD.id}/agenda`;
 
 let daemon: RealDaemon;
 let app: PairedDevice;
+let topic: string;
 beforeAll(async () => {
   app = await pairedDevice();
   daemon = await bootRealDaemon([LEAD, HELPER, OTHER], app.seed, {
@@ -30,7 +31,7 @@ beforeAll(async () => {
   });
   // A device that opens without its passkey: what a passkey guards is Gate's own test.
   expect((await daemon.call('PATCH', '/v1/security', { unlockOnOpen: false })).status).toBe(200);
-  await readyToMerge(daemon);
+  topic = await readyToMerge(daemon);
 });
 afterAll(async () => await daemon?.dispose());
 
@@ -43,11 +44,11 @@ const asLead = async (path: string, body: object): Promise<{ refused?: string; a
 };
 const merge = async () => await asLead('/v1/git-accounts/gh/run', { argv: MERGE });
 /** The managed Git helper's question about one push to the default branch: it is answered at once, never waited on. */
-const push = async (to: string) => {
+const push = async (to: string, from = '1'.repeat(40)) => {
   const body = {
     argv: ['git@github.com', `git-receive-pack '${REPO}.git'`],
     ref: 'refs/heads/main',
-    from: '1'.repeat(40),
+    from,
     to,
   };
   const answer = await daemon.call('POST', '/v1/git-accounts/ssh/ask', body, bearer(daemon.tokenOf(LEAD.id)));
@@ -104,7 +105,16 @@ const sent = async (): Promise<string[]> => {
   const { records } = JSON.parse((await daemon.call('GET', '/v1/audit?limit=200')).text) as {
     records: { event: string; detail?: Record<string, unknown> }[];
   };
-  return records.filter(each => each.event === 'git-account.merge.intent').map(each => String(each.detail?.consentRef));
+  return records
+    .filter(each => each.event === 'git-account.merge.intent' && each.detail?.consent === 'owner-yes')
+    .map(each => String(each.detail?.consentRef));
+};
+/** How each merge that went out was allowed, as the security log says it. */
+const consents = async (): Promise<string[]> => {
+  const { records } = JSON.parse((await daemon.call('GET', '/v1/audit?limit=200')).text) as {
+    records: { event: string; detail?: Record<string, unknown> }[];
+  };
+  return records.filter(each => each.event === 'git-account.merge.intent').map(each => String(each.detail?.consent));
 };
 
 /** Every way to say yes without the owner's finger in the app: a ferret by its own key, and the machine's own access, which a ferret can have too. */
@@ -135,6 +145,47 @@ const sayYesWithoutTheApp = async (id: string): Promise<void> => {
 };
 
 describe('the owner’s press on a merge question', () => {
+  it('with nothing written the lead decides: it merges and adds commits with no question and the log names the lead; a push that overwrites, or cannot be told, asks', async () => {
+    await merge();
+    expect(await open()).toEqual([]);
+    // The real git, in a real small repository: a commit on top of the old one only adds and goes; one beside it replaces and asks.
+    const git = (...args: string[]): string => {
+      const done = Bun.spawnSync({
+        cmd: [
+          'git',
+          '-c',
+          'user.name=Orchard',
+          '-c',
+          'user.email=orchard@example.test',
+          '-c',
+          'commit.gpgsign=false',
+          ...args,
+        ],
+        cwd: checkoutOf(daemon),
+      });
+      expect(done.exitCode, done.stderr.toString()).toBe(0);
+      return done.stdout.toString().trim();
+    };
+    git('commit', '-q', '--allow-empty', '-m', 'one');
+    const one = git('rev-parse', 'HEAD');
+    git('commit', '-q', '--allow-empty', '-m', 'two');
+    const two = git('rev-parse', 'HEAD');
+    git('checkout', '-q', '-b', 'beside', one);
+    git('commit', '-q', '--allow-empty', '-m', 'beside');
+    const beside = git('rev-parse', 'HEAD');
+    git('checkout', '-q', 'main');
+    expect(await push(two, one)).toEqual({ allowed: true });
+    expect(await open()).toEqual([]);
+    expect((await push(beside, two)).refused).toContain('Still waiting');
+    await press(await asked(), 'No');
+    // Commits the checkout does not know cannot be told from an overwrite either: they ask.
+    expect((await push('5'.repeat(40))).refused).toContain('Still waiting');
+    await press(await asked(), 'No');
+    expect((await consents()).filter(each => each === 'lead')).toEqual(['lead', 'lead']);
+    // The owner writes "Ask me first" on the topic: the rows below are about what is asked of him then.
+    await askFirst(daemon, topic);
+  });
+
   it('a yes of a ferret or of the machine’s own access is none; the owner’s press in the app merges once', async () => {
     const merging = merge();
     const question = await asked();

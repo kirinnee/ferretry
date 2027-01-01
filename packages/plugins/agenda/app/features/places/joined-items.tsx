@@ -4,6 +4,7 @@
  * `GET /v1/tidy`). A read that fails is no line: the list stands without it.
  */
 
+import { plainWords } from '@ferretry/std';
 import { AsksChangedV2, askReference, type TidyLineView, TidyLinesSchema } from '@ferretry/core-asks/contract/v2';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
@@ -63,7 +64,7 @@ function JoinedLine({
   const into = line.into === undefined ? 'another item' : askReference(line.into);
   return (
     <li className="fy-asks__status" data-joined-item={line.ask}>
-      {askReference(line.ask)} {line.title}: joined into {into} by {line.byName}
+      {askReference(line.ask)} {plainWords(line.title)}: joined into {into} by {line.byName}
       {line.why === undefined ? '' : ` (${line.why})`}. Undo until {day(line.until)}.{' '}
       <Button
         disabled={busy}

@@ -18,7 +18,7 @@ import { ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { chatReferenceSurface } from '../../../../../app/chat/reference-surface.ts';
 import type { TranscriptEntry } from '../../../../../app/chat/transcript-entries.ts';
 import { Transcript } from '../../../../../app/chat/transcript.tsx';
-import { ProvidedProse } from '../../../../../app/hypermedia/hypermedia-prose.tsx';
+import { ProvidedProse } from '../../../../../app/hypermedia/provided-prose.tsx';
 
 const params = new URLSearchParams(window.location.search);
 const theme = params.get('theme') ?? 'studio-light';

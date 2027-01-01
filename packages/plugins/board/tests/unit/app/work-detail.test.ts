@@ -12,17 +12,34 @@ it('shows approval reasons only from the read of the current spec version', () =
 });
 
 describe('triageView', () => {
-  it('says a quick start was begun without triage, with no questions to show', () => {
+  it('says of a part that it was triaged with the task above it, with no questions to show', () => {
     const work = specTask().work;
-    const view = triageView(
-      work === undefined || work.triage === undefined ? work : { ...work, triage: { ...work.triage, quick: true } },
-    );
+    const view = triageView({
+      ...work,
+      triage: { ...TRIAGE, quick: true },
+      origin: { kind: 'part', of: 'F2' },
+    } as never);
 
     expect(view?.facts).toEqual([
-      { label: 'Started', value: 'without triage: no spec step, and a merged pull request builds it' },
+      { label: 'Triaged', value: 'with the task it is a part of: no plan, and a merged pull request builds it' },
     ]);
     expect(view?.questions).toEqual([]);
     expect(view?.assumptions).toEqual([]);
+  });
+
+  it('shows the triage of a tiny task, dropped or not, and never says that it began without one', () => {
+    const work = specTask().work;
+    for (const stage of ['work', 'dropped'] as const) {
+      const tiny = { ...TRIAGE, size: 'tiny', discovery: null, risk: { level: 'low', tags: [] }, quick: true };
+      const view = triageView({ ...work, stage, triage: tiny } as never);
+      expect(view?.facts.slice(0, 4)).toEqual([
+        { label: 'Clarity', value: 'partly clear' },
+        { label: 'Size', value: 'tiny' },
+        { label: 'Risk', value: 'low' },
+        { label: 'Goes to', value: 'straight to work, with no plan' },
+      ]);
+      expect(view?.questions).toHaveLength(6);
+    }
   });
 
   it('words the record with the model’s own rules: bucket, depth and route are called, not copied', () => {
@@ -157,7 +174,7 @@ describe('specView: where the yes stands is the daemon’s answer, the history i
     expect(none?.stateText).toBe('needs no yes');
     expect(none?.boundCrossed).toBe(true);
     const lead = specView(specTask(), state({ state: 'waiting-lead', approver: 'lead', canApprove: false }), NOW);
-    expect(lead?.stateText).toBe('waiting for the lead’s yes');
+    expect(lead?.stateText).toBe('waiting for a yes: its ferret decides, and you can say it too');
     expect(lead?.canApprove).toBe(false);
     const byLead = specView(
       specTask(

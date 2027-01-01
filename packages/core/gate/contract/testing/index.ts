@@ -425,7 +425,8 @@ export class StandInAdmission implements Admission {
       return descriptor.minimum === 'none' && descriptor.wardenRemedy === undefined
         ? { outcome: 'admitted', standing: {}, actor: 'ferret' }
         : { outcome: 'refused', response: errorResponse(401, 'this call needs a credential', 'unauthorized') };
-    if (descriptor.caller === 'person' && callerIsAgent(standing.credential, standing.actor))
+    const open = input.table === 'route' && input.open === true && standing.credential?.tokenClass === 'ferret';
+    if (descriptor.caller === 'person' && !open && callerIsAgent(standing.credential, standing.actor))
       return {
         outcome: 'refused',
         response: errorResponse(403, ownerOnlyWords(`may use ${request.method} ${request.path}`), OWNER_ONLY_CODE),

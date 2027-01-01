@@ -88,7 +88,7 @@ export function paneCredentialWarnings(environment: Environment): readonly strin
   ];
 }
 
-/** Said, whatever the verb, when a person-only call is made from a ferret's pane (S59, S61). `--as-owner` does not lift it. */
+/** Said when a person-only tool or socket is called from a ferret's pane (S59, S61). `--as-owner` does not lift it. */
 export const PERSON_ONLY_REFUSAL = "this is the owner's command; a ferret's pane can't run it";
 
 /**

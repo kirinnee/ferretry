@@ -40,7 +40,7 @@ describe('what holds with limits.yaml as it is', () => {
       cpuPercent: 'no limit',
     });
     expect(now.perFerret).toMatchObject({ memoryMax: '19.2 GB', memoryHigh: '16 GB', cpuWeight: 100, tasksMax: 4_096 });
-    expect(now.agentControl).toMatchObject({ files: true, pageScripts: false });
+    expect(now.agentControl).toMatchObject({ files: true, pageScripts: true });
   });
 
   test('a share is said as a size, no limit as that, a small size in MB', () => {

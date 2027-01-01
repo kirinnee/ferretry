@@ -2,8 +2,10 @@
  * AN ITEM THE OWNER ANSWERED STAYS ASLEEP (the owner, 2026-12-25: "it should stay slepted … until a new requirement from me comes up"): what a
  * ferret writes on it afterwards wakes it only when it waits for the owner: it ASKS something new, or it is a Got it they have to press, and the owner's answer stands exactly once, on what it was given to.
  */
+import { closedWithOthers } from '@ferretry/core-asks/contract/v2';
 import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { ASKED_TAIL } from '../../../../contract/v2/reply-part.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -382,13 +384,29 @@ test('results that sleep never keep their ferret from asking: they do not count 
 
 describe('a second item beside the one they answered', () => {
   // The door as the daemon opens it: with the check on a second item, which the other rows of this file leave out.
-  const add = async (item: object, more: object = {}) =>
-    await routeDispatcher(topicRoutes(topics))({
+  const add = async (item: object, more: object = {}, who: object = lead) => {
+    const done = await routeDispatcher(topicRoutes(topics))({
       method: 'POST',
       path: '/v1/agendas',
-      headers: lead as never,
+      headers: who as never,
       body: JSON.stringify({ item, ...more }),
     });
+    if (done.status === 200) made.push((jsonBody(done) as { id: string }).id);
+    return done;
+  };
+  // A ferret may have twenty open: what a row here left open is taken back.
+  const made: string[] = [];
+  afterEach(async () => {
+    for (const id of made.splice(0))
+      if ((await read(id)).state === 'open')
+        await rig
+          .service()
+          .close('asks', id as never, { reason: 'withdrawn' }, { requestId: `tidy-${id}`, by: 'host' });
+  });
+  const putAway = async (id: string) =>
+    await rig
+      .service()
+      .close('asks', id as never, { reason: 'dismissed' }, { requestId: `away-${id}`, by: 'device:phone' });
   const refusal = async (item: object) => {
     const done = await add(item);
     return [done.status, String((jsonBody(done) as { error?: string }).error)];
@@ -414,6 +432,118 @@ describe('a second item beside the one they answered', () => {
     await answer(id, { type: 'choice', choice: 'yes' });
     expect((await refusal(pick('Merge PR 5143?')))[0]).toBe(400);
     await ok(add(pick('Merge PR 5144?')));
+  });
+
+  test('lets every next step of the same work through, after a yes and after "Not needed", and says that the old answer is not for it', async () => {
+    const steps = [
+      ['Merge the login fix?', 'Merge the login fix and release it?'],
+      ['Merge the mail fix?', 'The mail fix is merged. Release it to everybody?'],
+      ['Plan for moving the photos', 'Moving the photos: start now?'],
+      ['Turn on the new login page for you?', 'Turn on the new login page for everybody?'],
+      ['Delete the old backups?', 'Delete the old backups of the photos too?'],
+      ['Send the letter to Anna?', 'Send the letter to Anna and Ben?'],
+      ['Restart the daemon now?', 'Restart the daemon again, with the new settings?'],
+      ['Buy the domain garden.example?', 'The domain garden.example costs 40 dollars a year, still buy it?'],
+      ['Try the agenda search on your phone', 'The agenda search on the phone: which size for the text?'],
+      // From here on they need not look alike; one that does is told the same way.
+      ['Merge the shop search?', 'Release the shop search to everybody?'],
+      ['Stop the import of the old orders?', 'Start the import of the old orders again?'],
+      ['Approve the plan for the bike shed?', 'Approve the design of the bike shed?'],
+      ['Do we keep the old map page?', 'When does the old map page go?'],
+      ['Which timber for the barn?', 'The timber for the barn is here: build it on Saturday?'],
+      ['Which plan for the kitchen?', 'The kitchen plan is written: may I start on it?'],
+    ] as const;
+    let ferret = 0;
+    for (const away of [false, true])
+      for (const [at, [before, next]] of steps.entries()) {
+        // A ferret of its own for each: what stands open is compared by another rule.
+        ferret += 1;
+        const who = agentIn(`f-step-${String(ferret)}`);
+        const asks = async (title: string, corner: string) =>
+          await add({ ...pick(title), topic: undefined, newTopic: `Corner ${String(ferret)} ${corner}` }, {}, who);
+        const { id } = await ok(asks(before, 'one'));
+        if (away) await putAway(id);
+        else await answer(id, { type: 'choice', choice: 'yes' });
+        const done = await asks(next, 'two');
+        expect([next, done.status === 200 ? '' : JSON.stringify(done.body)]).toEqual([next, '']);
+        const { id: made2, hint } = jsonBody(done) as { id: string; hint?: string };
+        if (at >= 9 && hint === undefined) continue;
+        expect([next, hint]).toEqual([
+          next,
+          expect.stringContaining(
+            `${made2} looks like ^${id} «${before}», which the owner ${away ? 'put away as not needed' : 'answered'} on 20`,
+          ),
+        ]);
+        expect(hint).toContain('that was about that question alone and says nothing for this one');
+        expect(hint).toEndWith(`(fy agenda dismiss ${made2}) and read theirs: fy agenda show ${id}`);
+      }
+  });
+
+  /** Whether the answer of an add holds the line that it looks like one the owner answered (its own open ones are listed after it). */
+  const saysLike = (hint: string | undefined): boolean => hint?.includes('that was about that question alone') === true;
+
+  test('says no such line of a result, after --new, of another thing, or of what another ferret was answered', async () => {
+    const id = await raise(pick('Which soap for the workshop sink?'));
+    await answer(id, { type: 'choice', choice: 'yes' });
+    const hint = async (item: object, more: object = {}, who: object = lead) =>
+      saysLike(((await ok(add(item, more, who))) as { hint?: string }).hint);
+    expect(await hint(got('The soap for the sink in the workshop is bought', 'It stands there.'))).toBe(false);
+    expect(await hint(pick('Buy soap for the workshop sink?'), { newItem: { reason: 'the next step' } })).toBe(false);
+    expect(await hint(pick('Shall the parrot learn to sing?'))).toBe(false);
+    const theirs = { ...pick('Fill the soap of the workshop sink?'), topic: undefined, newTopic: 'The other corner' };
+    expect(await hint(theirs, {}, agentIn('f-other'))).toBe(false);
+  });
+
+  test('is refused after "Not needed" word for word and when it is only turned round; a reason passes', async () => {
+    const id = await raise(pick('Where do we put the rain barrel?'));
+    await putAway(id);
+    for (const title of ['Where do we put the rain barrel?', 'The rain barrel: where do we put the barrel?']) {
+      const [status, said] = await refusal(pick(title));
+      expect([title, status]).toEqual([title, 400]);
+      expect(said).toContain(`^${id} «Where do we put the rain barrel?», which the owner put away as not needed`);
+      expect(said).toContain(`What they said: fy agenda show ${id}. Do not ask it again.`);
+      expect(said).not.toContain('agenda done');
+    }
+    await ok(
+      add(pick('Where do we put the rain barrel?'), { newItem: { reason: 'the old place is under water now' } }),
+    );
+  });
+
+  test('is a new question when nobody judged the first one: it went with its stopped ferret, with all of them, or its lead put it away', async () => {
+    for (const [title, by, requestId] of [
+      ['Is the ladder long enough?', 'device:phone', closedWithOthers.stopped],
+      ['Do the hens need a lamp?', 'device:phone', closedWithOthers.cleared],
+      ['Shall the scarecrow get a hat?', 'f-asleep-lead', () => 'lead-away'],
+    ] as const) {
+      const id = await raise(pick(title));
+      if (by === 'f-asleep-lead') rig.leads.set(LEAD, by);
+      await rig.service().close('asks', id as never, { reason: 'dismissed' }, { requestId: requestId(id), by });
+      rig.leads.delete(LEAD);
+      expect((await read(id)).state).toBe('dismissed');
+      const again = (await ok(add(pick(title)))) as { hint?: string };
+      expect([title, saysLike(again.hint)]).toEqual([title, false]);
+    }
+  });
+
+  test('is a new question when its own ferret took the first one back, and three days after "Not needed"', async () => {
+    const back = await raise(pick('Who waters the tomatoes?'));
+    await rig.service().close('asks', back as never, { reason: 'withdrawn' }, { requestId: 'tomatoes-back', by: LEAD });
+    await ok(add(pick('Who waters the tomatoes?')));
+    const old = await raise(pick('Shall the pond have a bridge?'));
+    await rig
+      .service()
+      .close('asks', old as never, { reason: 'dismissed' }, { requestId: 'bridge-away', by: 'device:phone' });
+    const done = await rig.db().mutate({
+      request: { caller: 'row', requestId: 'bridge-older', digest: 'x', result: '{}' },
+      statements: [
+        {
+          sql: 'UPDATE asks SET closed_at = ? WHERE id = ?',
+          params: [new Date(Date.now() - 73 * 3_600_000).toISOString(), Number(old.replace(/\D/gu, ''))],
+        },
+      ],
+    });
+    expect(done.ok).toBe(true);
+    await ok(add(pick('Shall the pond have a bridge?')));
   });
 
   test('is a new question once they pressed Got it on the result', async () => {
@@ -488,7 +618,7 @@ describe('the owner’s own words instead of a press', () => {
       .db()
       .read<{ payload: string }>("SELECT payload FROM outbox WHERE payload LIKE '%Paint the bench%' LIMIT 5");
     expect(told.ok ? told.value.map(row => (JSON.parse(row.payload) as { text?: string }).text) : told).toEqual([
-      `The owner answered ^${id} (Paint the bench?): clarify\nYes, but only the outside.\n\nWhat you asked: Pick one.\nThe choices: Yes | No`,
+      `The owner answered ^${id} (Paint the bench?) (${ASKED_TAIL}): clarify\nYes, but only the outside.\n\nWhat you asked: Pick one.\nThe choices: Yes | No`,
     ]);
     await ok(put(id, got('Paint the bench?', 'The outside is green.')));
     expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
@@ -541,6 +671,20 @@ describe('the owner’s own words instead of a press', () => {
       put(id, pick('Paint the fence?', { where: 'I mean the street side.', need: 'Say yes for the street side.' })),
     );
     expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+  });
+
+  test('a wish of their own on a choice: put again word for word it is refused, and with the new last paragraph their ferret is told of, it is theirs again', async () => {
+    const id = await raise(pick('Paint the ladder?'));
+    await answer(id, words('The footer says 2025.'));
+    const same = await put(id, pick('Paint the ladder?'));
+    expect([same.status, String((jsonBody(same) as { error?: string }).error)]).toEqual([
+      400,
+      expect.stringContaining('already answered this'),
+    ]);
+    expect(await turn(id)).toEqual({ state: 'answered', waiting: 'ferret' });
+    await ok(put(id, pick('Paint the ladder?', { need: 'This is still open: pick one.' })));
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    expect((await read(id)).agenda.rounds.at(-1)?.reply).toBeUndefined();
   });
 
   test('leave the steps of a list as they were ticked: words finish no step', async () => {

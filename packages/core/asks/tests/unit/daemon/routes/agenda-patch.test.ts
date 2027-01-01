@@ -486,21 +486,18 @@ describe('a new ask that repeats an open one is refused with the command that re
     ).not.toBe(500);
   });
 
-  test("another ferret's open item on the same card is named as theirs, with no command the caller cannot run", async () => {
+  test("another ferret's open item on the same card is no reason: both stand, each its ferret's own", async () => {
     await raise(OTHER, {
       subject: 'Choose the database for search',
       title: 'Choose the database for search',
       task: { id: 'F20' },
     });
-    const refused = await addAs(FERRET, {
+    const made = await addAs('f-own-card', {
       subject: 'Which database should search use?',
       title: 'Which database should search use?',
       task: { id: 'F20' },
     });
-    expect(refused.status).toBe(400);
-    const said = JSON.stringify(refused.body);
-    expect(said).toContain("f-other's");
-    expect(said).not.toContain('agenda put');
+    expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
   });
 });
 
@@ -791,7 +788,7 @@ describe('the raise digest and the card lock', () => {
     expect(seen?.digest).toBe(digestOf('raise', [input, null, null]));
   });
 
-  test('two different ferrets raising the same question on one card at once: one passes, the other is refused', async () => {
+  test('two different ferrets raising the same question on one card at once: both stand', async () => {
     const add = async (ferret: string, subject: string) =>
       await call({
         method: 'POST',
@@ -803,7 +800,7 @@ describe('the raise digest and the card lock', () => {
       add('f-card-a', 'Choose the ledger format'),
       add('f-card-b', 'Choose the ledger format now'),
     ]);
-    expect([a.status, b.status].toSorted()).toEqual([200, 400]);
+    expect([a.status, b.status]).toEqual([200, 200]);
   });
 });
 

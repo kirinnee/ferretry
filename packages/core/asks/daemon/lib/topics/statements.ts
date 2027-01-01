@@ -5,7 +5,7 @@ import { insertRequest } from '../requests/statements.ts';
 import type { Plan } from '../store/queries.ts';
 import { MAX_VERSIONS, insertAsk, insertKey, pruneVersions } from '../store/statements.ts';
 import { summaryOf } from '../store/rows.ts';
-import { onItemSql, wakeHung } from '../hung/statements.ts';
+import { onItemSql } from '../hung/statements.ts';
 import { carryItemKeys } from './item-keys.ts';
 import { keepWords } from './keep-words.ts';
 
@@ -116,8 +116,6 @@ export function insertObject(input: {
   readonly at: string;
   /** The raise key this object is found by (a one-off request's), unique per raiser. */
   readonly raiseKey?: string;
-  /** The same commit closes it: it is made standing with an item of another ferret. */
-  readonly closesAtOnce?: boolean;
 }): Statement[] {
   const { id, write, at } = input;
   return [
@@ -127,7 +125,6 @@ export function insertObject(input: {
       raiser: input.raiser,
       raiseKey: input.raiseKey ?? null,
       at,
-      closesAtOnce: input.closesAtOnce,
     }),
     {
       sql: 'UPDATE asks SET wording = ?, waiting = ? WHERE id = ?',
@@ -201,8 +198,6 @@ export function rewriteObject(input: {
   readonly at: string;
   /** Who writes it. */
   readonly by: string;
-  /** The program writes it (a join), not its ferret: a button that rests until the ferret answered goes on resting. */
-  readonly rests?: true;
 }): Statement[] {
   const { id, version, write, at } = input;
   // A topic written again after it was archived is back as of now (`closed_at` then says when, so the pruning's clock restarts); an
@@ -240,8 +235,6 @@ export function rewriteObject(input: {
       expectChanges: 1,
     },
     ...versionOf(id, version + 1, at, write, input.by),
-    // Its ferret has read what the person wrote: the buttons of what it still shows are back.
-    ...(write.kind === 'agenda' && input.rests !== true ? [wakeHung(id)] : []),
   ];
 }
 

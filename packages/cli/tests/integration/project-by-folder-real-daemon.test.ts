@@ -6,7 +6,7 @@ import { bootRealDaemon } from './support/real-daemon.ts';
 
 /**
  * FERRETS OF ONE FOLDER, end to end and offline: their records name a folder and no project, as a start writes them, and the folder is registered
- * as a project by the REAL `fy`. They read each other's topics, put items on them and are told of a like item; a ferret of another folder, one
+ * as a project by the REAL `fy`. They read each other's topics and put items on them; a ferret of another folder, one
  * in no project and any ferret while the Board is off are not let in. (These folders lie below the machine's scratch folder, where a helper
  * works in the project of its lead whatever the folder is.)
  */
@@ -76,9 +76,10 @@ describe('with the Board on', () => {
   });
   afterAll(async () => await at?.daemon.dispose());
 
-  it('the line of others names the topic, the item goes on it, its answer goes to the one that asked; the same words are told once', async () => {
+  it('a ferret reads the topic of the other in the list of topics, its item goes on it, its answer goes to the one that asked; the same words from the other are an item of its own', async () => {
     const shop = await at.topic('pf-amber', 'Second shop');
-    expect(await at.ran('pf-birch', 'agenda', 'all')).toContain('Second shop');
+    expect(await at.ran('pf-birch', 'topic', 'ls')).toContain('Second shop');
+    expect(await at.ran('pf-birch', 'agenda', 'all')).not.toContain('Second shop');
     const made = await at.ran(
       'pf-birch',
       'agenda',
@@ -107,14 +108,15 @@ describe('with the Board on', () => {
     );
     const first = /\b(A\d+)\b/u.exec(needs)?.[1] ?? '';
     const own = await at.topic('pf-birch', 'Notes of the week');
-    const told = await at.refused(
+    const second = await at.ran(
       'pf-birch',
       'agenda',
       'add',
       '--file',
       await at.item('pf-birch', own, 'Second shop needs'),
     );
-    expect(told).toContain(`^${first} «Second shop needs»`);
+    expect(/\b(A\d+)\b/u.exec(second)?.[1]).not.toBe(first);
+    for (const word of [first, 'pf-amber']) expect(second).not.toContain(word);
   });
 
   it('a ferret of another folder, two in no project, and a helper are told nothing of another project and refused', async () => {

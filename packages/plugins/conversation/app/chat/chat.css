@@ -1185,11 +1185,6 @@ button.fy-receipt {
   color: var(--fy-muted);
   padding-left: 9px;
 }
-/* One sign of a quote is enough: where its ">" is shown (Markdown), the bar is not. */
-.fy-live-editor [data-block='quote']:has(> [data-md-marker='quote']:not([data-md-hidden])) {
-  border-left: 0;
-  padding-left: 0;
-}
 .fy-live-editor [data-block='code'],
 .fy-live-editor [data-block='fence'] {
   background: var(--code-bg, var(--fy-surface-2));
@@ -2126,7 +2121,8 @@ button.fy-receipt {
   color: var(--warn, var(--fy-fg));
   font-weight: 600;
 }
-/* TWO LINES of the words at rest, by the stylesheet alone: no row is measured. A press opens the rest. */
+/* TWO LINES of the words at rest, by the stylesheet alone: no row is measured. A press opens the rest. The clamp counts lines of words only, and a
+   part with a box of its own (a chart, a terminal, a table) is none: the height holds those. */
 .fy-peer-text {
   cursor: pointer;
   margin-top: 2px;
@@ -2137,7 +2133,19 @@ button.fy-receipt {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   display: -webkit-box;
+  max-height: 2lh;
   overflow: hidden;
+}
+/* A heading and the space between two paragraphs would leave half a line of what follows. */
+.fy-peer-text:not([data-open]) .dh-doc :is(h1, h2, h3, h4, h5, h6),
+.fy-sent-text:not([data-open]) .dh-doc :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1em;
+  line-height: inherit;
+  margin-block: 0;
+}
+.fy-peer-text:not([data-open]) .dh-doc p,
+.fy-sent-text:not([data-open]) .dh-doc p {
+  margin-block: 0;
 }
 .fy-peer-text > .fy-peer-body > :first-child {
   margin-top: 0;
@@ -2227,6 +2235,7 @@ button.fy-receipt {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   display: -webkit-box;
+  max-height: 2lh;
   overflow: hidden;
 }
 .fy-sent-text[data-open] {
@@ -2698,7 +2707,7 @@ button.fy-context-ring::after {
 }
 /* J23: a Ferretry note that has more to say ("Show") is ONE quiet line: its first line is cut after the line with an ellipsis, the label and
    "Show" never leave it, and "Show" opens the WHOLE text below. A note that is only its headline wraps as it always did: nothing is hidden
-   that has no way to be read. The text says `data-system-more` itself (agent-message-rows.tsx) when it draws "Show": no `:has()`. */
+   that has no way to be read. What the owner said to a request wraps too, with or without "Show": they read all of what they did. The text says `data-system-more` itself (agent-message-rows.tsx) when it draws "Show": no `:has()`. */
 .fy-system-text[data-system-more] {
   align-items: baseline;
   display: flex;

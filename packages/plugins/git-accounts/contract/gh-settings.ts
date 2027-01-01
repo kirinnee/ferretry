@@ -28,7 +28,7 @@ export const settingOf = (row: GhRow, settings: RowSettings): ActSetting => sett
 export const isLooser = (before: ActSetting, next: ActSetting): boolean => ORDER[next] > ORDER[before];
 
 const MERGE_WORDS =
-  'A merge is decided by its own gate, so it has no row here yet. Take the "merge" line out; Ask me is what it stands at.';
+  'A merge is decided by its own gate, so it has no row here yet. Take the "merge" line out; Merging is set per project.';
 
 /** `acts` in `config/git-accounts.yaml`: a row name and its setting. A row that has no On refuses one; `merge` is not set here yet. */
 export const GhActsSchema = z.partialRecord(z.enum(ROW_NAMES), z.enum(ACT_SETTINGS)).superRefine((acts, context) => {

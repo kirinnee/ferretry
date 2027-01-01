@@ -1,13 +1,15 @@
 /* WHAT IS LEFT (status-view.tsx): one block for each maker, the week as the large number. Tokens only, no new colours; no text
    under 12 px; the one button is 44 px high (the caller's). Blocks sit in two columns where the container is wide and under each
    other on a phone (the file measures its own container, never the window); a block is as high as its own words. */
-.fy-status,
+/* The class is this view's own: the shell's strip over every page is `.fy-status` (shell.css), and with one name for both this grid put 14 px of nothing
+   between two empty things in that strip, above everything the app draws. */
+.fy-status-view,
 .fy-status__glance {
   container: fy-status / inline-size;
   min-width: 0;
   font-variant-numeric: tabular-nums;
 }
-.fy-status {
+.fy-status-view {
   display: grid;
   gap: 14px;
 }

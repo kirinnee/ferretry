@@ -1,5 +1,6 @@
 /** THE ROW OF PAGES (`page-tabs.tsx`): what fits stands by its name, the rest is behind More, the open one is always in the row, and one page is no row. */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { useState } from 'react';
 import { PageTabs, type PageTabSpec, pagePanelId, pageTabId } from '../../../src/ui/page-tabs.tsx';
 import { interact, type Mounted, mount, registerDom } from '../../support/dom.ts';
@@ -125,5 +126,120 @@ describe('a row of pages', () => {
     expect(root.querySelector('[data-page-tabs-more]')).toBeNull();
     expect(root.querySelector('.kt-page-tabs')?.hasAttribute('data-sideways')).toBe(true);
     expect(root.querySelector('.kt-page-tabs')?.hasAttribute('data-close')).toBe(false);
+  });
+});
+
+describe('a sideways row that has more tabs than room', () => {
+  /** Lays the row's strip out as a browser would: how wide it is, how wide what it holds is, and where it is scrolled. */
+  const lay = (strip: HTMLElement, width: number, whole: number): { left: number } => {
+    const state = { left: 0 };
+    Object.defineProperty(strip, 'scrollWidth', { configurable: true, get: () => whole });
+    Object.defineProperty(strip, 'scrollLeft', {
+      configurable: true,
+      get: () => state.left,
+      set: (value: number) => (state.left = value),
+    });
+    Object.defineProperty(strip, 'clientWidth', { configurable: true, get: () => width });
+    return state;
+  };
+  const arrows = (root: ParentNode): (string | undefined)[] =>
+    [...root.querySelectorAll<HTMLElement>('[data-page-tabs-arrow]')].map(each => each.dataset.pageTabsArrow);
+  const scrolled = (strip: HTMLElement) => interact(() => strip.dispatchEvent(new Event('scroll')));
+
+  test('an arrow stands at an end only while more tabs wait beyond that end', async () => {
+    room = 330;
+    const { root } = await draw(TABS, 'now', true);
+    const strip = root.querySelector<HTMLElement>('.kt-page-tabs__list') as HTMLElement;
+    const state = lay(strip, 200, 500);
+    await scrolled(strip);
+    expect(arrows(root)).toEqual(['end']);
+    state.left = 100;
+    await scrolled(strip);
+    expect(arrows(root)).toEqual(['start', 'end']);
+    state.left = 300;
+    await scrolled(strip);
+    expect(arrows(root)).toEqual(['start']);
+    // Nothing beyond either end: no arrow at all.
+    lay(strip, 500, 500);
+    await scrolled(strip);
+    expect(arrows(root)).toEqual([]);
+  });
+
+  test('the wheel moves the row sideways, and a row with nothing beyond is left to the page', async () => {
+    room = 330;
+    const { root } = await draw(TABS, 'now', true);
+    const strip = root.querySelector<HTMLElement>('.kt-page-tabs__list') as HTMLElement;
+    const state = lay(strip, 200, 500);
+    const wheel = new WheelEvent('wheel', { deltaY: 60, bubbles: true, cancelable: true });
+    await interact(() => strip.dispatchEvent(wheel));
+    expect(state.left).toBe(60);
+    expect(wheel.defaultPrevented).toBe(true);
+    lay(strip, 500, 500);
+    const idle = new WheelEvent('wheel', { deltaY: 60, bubbles: true, cancelable: true });
+    await interact(() => strip.dispatchEvent(idle));
+    expect(idle.defaultPrevented).toBe(false);
+  });
+
+  test('a wheel at the end the row is pushed toward is left to the page; the other way it still moves the row', async () => {
+    room = 330;
+    const { root } = await draw(TABS, 'now', true);
+    const strip = root.querySelector<HTMLElement>('.kt-page-tabs__list') as HTMLElement;
+    const state = lay(strip, 200, 500);
+    state.left = 300;
+    const down = new WheelEvent('wheel', { deltaY: 60, bubbles: true, cancelable: true });
+    await interact(() => strip.dispatchEvent(down));
+    expect(down.defaultPrevented, "at the end a further wheel down is the page's").toBe(false);
+    expect(state.left).toBe(300);
+    const up = new WheelEvent('wheel', { deltaY: -60, bubbles: true, cancelable: true });
+    await interact(() => strip.dispatchEvent(up));
+    expect(up.defaultPrevented).toBe(true);
+    expect(state.left).toBe(240);
+  });
+
+  test('a drag let go of outside the row ends at the next move with no button down', async () => {
+    room = 330;
+    const { root } = await draw(TABS, 'now', true);
+    const strip = root.querySelector<HTMLElement>('.kt-page-tabs__list') as HTMLElement;
+    const state = lay(strip, 200, 500);
+    const move = (x: number, buttons: number): Promise<void> =>
+      interact(() => {
+        strip.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x, buttons }));
+      });
+    await interact(() => {
+      strip.dispatchEvent(
+        Object.assign(new MouseEvent('pointerdown', { bubbles: true, clientX: 100, button: 0, buttons: 1 }), {
+          pointerType: 'mouse',
+        }),
+      );
+    });
+    await move(60, 1);
+    expect(state.left, 'the row follows the drag').toBe(40);
+    await move(20, 0);
+    expect(state.left, 'a move with no button down moves nothing').toBe(40);
+  });
+
+  test('the tab on show is brought into sight by moving the row alone, never by scrollIntoView', async () => {
+    room = 330;
+    let called = 0;
+    const putBack = rememberOwn(HTMLElement.prototype, 'scrollIntoView');
+    HTMLElement.prototype.scrollIntoView = () => {
+      called += 1;
+    };
+    try {
+      const { root } = await draw(TABS, 'now', true);
+      await interact(() => (root.querySelector('[data-item-tab="log"]') as HTMLElement).click());
+      expect(called, 'no box around the row is moved').toBe(0);
+    } finally {
+      putBack();
+    }
+  });
+
+  test('no name is cut with dots in a row that scrolls', async () => {
+    const css = (await Bun.file(new URL('../../../src/ui/page-tabs.css', import.meta.url)).text()).replace(
+      /\/\*[\s\S]*?\*\//gu,
+      '',
+    );
+    expect(css).toMatch(/\.kt-page-tabs\[data-sideways\] \.kt-page-tab__name \{[^}]*text-overflow: clip;/u);
+    expect(css).toMatch(/\.kt-page-tabs\[data-sideways\] \.kt-page-tab \{[^}]*max-width: none;/u);
   });
 });

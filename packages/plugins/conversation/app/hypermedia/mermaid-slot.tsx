@@ -77,7 +77,7 @@ function framesOf({ head, steps }: MermaidData): readonly { readonly title: stri
   });
 }
 
-function MermaidDiagram({ data }: { readonly data: MermaidData }): ReactNode {
+export function MermaidDiagram({ data }: { readonly data: MermaidData }): ReactNode {
   const frames = useMemo(() => framesOf(data), [data]);
   const [chosen, setChosen] = useState(0);
   const last = frames.length - 1;
