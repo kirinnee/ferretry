@@ -45,7 +45,7 @@ describe('the move question is a choice card with the logins in it', () => {
     try {
       const shown = await w.api.show(w.id);
       expect(shown?.type).toBe('choice');
-      expect(shown?.title.startsWith('Move ')).toBe(true);
+      expect(shown?.title.startsWith('Where should ')).toBe(true);
       const options = (shown as { options?: { label: string; description?: string }[] } | undefined)?.options ?? [];
       expect(options.map(option => option.label)).toEqual(['claude-b-wrapper', 'claude-c-wrapper', LEAVE_HERE]);
       expect(options[1]?.description).toContain('taken out of automatic moves');

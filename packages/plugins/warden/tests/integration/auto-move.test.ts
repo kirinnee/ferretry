@@ -291,7 +291,7 @@ describe('Warden reads the current launch through the composed Ferrets port', ()
     should(await w.port.launchFacts(ferretId('f1'))).eql({ model: 'pane-model', effort: 'low' });
     await w.sweep();
     const [ask] = await w.proposals();
-    should(ask?.title).containEql('claude-c-wrapper');
+    should(ask?.key).containEql('.claude-c-wrapper.');
     await w.approve(ask!.ref);
     should(w.ferrets.moves.map(move => [move.runtime, move.options.keep])).eql([
       ['claude-c-wrapper', { model: 'pane-model', effort: 'low' }],
@@ -302,7 +302,7 @@ describe('Warden reads the current launch through the composed Ferrets port', ()
     const w = await liveWorld();
     await w.sweep();
     const [ask] = await w.proposals();
-    should(ask?.title).containEql('claude-b-wrapper');
+    should(ask?.key).containEql('.claude-b-wrapper.');
     w.switched();
     await w.approve(ask!.ref).catch(() => undefined);
     should(w.ferrets.moves).eql([]);
@@ -321,7 +321,7 @@ describe('Warden reads the current launch through the composed Ferrets port', ()
     w.switched();
     await w.sweep();
     const [ask] = await w.proposals();
-    should(ask?.title).containEql('claude-c-wrapper');
+    should(ask?.key).containEql('.claude-c-wrapper.');
     w.unreadable();
     await w.approve(ask!.ref).catch(() => undefined);
     should(w.ferrets.moves).eql([]);
@@ -381,7 +381,7 @@ describe('the warden moving a ferret whose login hit its limit', () => {
     // Assert: one approval, asked once however many sweeps see the limit; the ferret is still on its own login.
     should(w.ferrets.moves).eql([]);
     should(asked).have.length(1);
-    should(asked[0]?.title).containEql('claude-b-wrapper');
+    should(asked[0]?.key).containEql('.claude-b-wrapper.');
     should(asked[0]?.key).startWith('warden-move.f1.claude-a-wrapper.claude-b-wrapper.rate_limited.');
     should(status.actions.some(action => action.outcome === 'held' && action.actor === 'auto')).equal(true);
     should(status.actions.some(action => action.outcome === 'done')).equal(false);
@@ -896,7 +896,7 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
   const readyLogins = (at = '2026-11-07T12:00:00.000Z') => ({
     list: async () => ({
       logins: ['a', 'b', 'c'].map(id =>
-        credential('claude-' + id + '-login', {
+        credential(`claude-${id}-login`, {
           allowAutoMove: true,
           usage: { at, fiveHour: { usedPercent: 5 }, weekly: {} },
         }),
@@ -923,7 +923,7 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
   });
 
   for (const code of ['keep_changed', 'unusable']) {
-    it('preserves typed ' + code + ' across the core port and retries after the normal pause', async () => {
+    it(`preserves typed ${code} across the core port and retries after the normal pause`, async () => {
       let readAt = '2026-11-07T12:00:00.000Z';
       const w = world({
         runtimes: [runtime('claude-a'), runtime('claude-b', exact(['high']))],
@@ -946,7 +946,7 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
   }
 
   for (const lead of [true, false]) {
-    it('tells the ' + (lead ? 'lead' : 'owner quietly') + ' once after three unreadable looks', async () => {
+    it(`tells the ${lead ? 'lead' : 'owner quietly'} once after three unreadable looks`, async () => {
       let readable = false;
       const w = world({ lead, live: { launchFacts: async () => (readable ? { model: 'exact-model' } : undefined) } });
       await w.sweep();
@@ -1066,7 +1066,7 @@ describe('a ferret at its limit that no login can take: the stops ladder, on the
 const marked = () => ({
   list: async () => ({
     logins: ['a', 'b', 'c'].map(id =>
-      credential('claude-' + id + '-login', {
+      credential(`claude-${id}-login`, {
         allowAutoMove: true,
         usage: { at: '2026-11-07T12:00:00.000Z', fiveHour: { usedPercent: 5 }, weekly: {} },
       }),
