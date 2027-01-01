@@ -1,3 +1,4 @@
+import { scrollerOf } from '@ferretry/app/ui';
 import { MousePointerClick } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useKeepDrawn } from '../features/tap-to-load/keep-drawn.ts';
@@ -7,7 +8,10 @@ import { type PagePaint, pagePaint } from '../running/page-paint.ts';
 import { documentMode, documentThemeName, THEME_ATTRIBUTES } from '../running/page-theme.ts';
 import './interactive.css';
 
-/** Started when it is about a screen away, and ended when it is three screens away: scrolled a little past and back, a page keeps what its reader did. */
+/**
+ * Started when it is about a screen away, and ended when it is three screens away: scrolled a little past and back, a page keeps what its reader did.
+ * Measured around the box that scrolls: around the window both are lost in the chat, whose soft edge cuts off all that lies outside (`near-screen.tsx`).
+ */
 const NEAR = '800px 0px';
 const HELD = '2400px 0px';
 
@@ -31,8 +35,9 @@ function useRuns(place: React.RefObject<HTMLElement | null>): boolean {
     }
     const crosses = (entries: readonly IntersectionObserverEntry[]): boolean =>
       entries.some(each => each.isIntersecting);
-    const near = new IntersectionObserver(entries => crosses(entries) && setRuns(true), { rootMargin: NEAR });
-    const held = new IntersectionObserver(entries => crosses(entries) || setRuns(false), { rootMargin: HELD });
+    const root = scrollerOf(element);
+    const near = new IntersectionObserver(entries => crosses(entries) && setRuns(true), { root, rootMargin: NEAR });
+    const held = new IntersectionObserver(entries => crosses(entries) || setRuns(false), { root, rootMargin: HELD });
     near.observe(element);
     held.observe(element);
     return () => {
