@@ -47,7 +47,9 @@ export function world(
   const told: { ferret: string; text: string; id: string }[] = [];
   const ran: ApiRequest[] = [];
   const timers: { ms: number; fn: () => void }[] = [];
-  let apply: ((answer: ApplyingBypass) => Promise<'applied' | { readonly refused: string }>) | undefined;
+  let apply:
+    | ((answer: ApplyingBypass) => Promise<'applied' | { readonly did: string } | { readonly refused: string }>)
+    | undefined;
   let count = 0;
   const state = { standing: options.standing ?? ('here' as 'here' | 'away' | 'ended' | 'gone') };
   const asks: HeldRequestAsks = {

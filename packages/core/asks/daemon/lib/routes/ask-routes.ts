@@ -808,7 +808,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const target = found.row;
     const own = ferretOf(call) !== undefined && target.from_ferret === by;
     /** The send a ferret is told of this answer by: made of who gives it, so only this side knows it for sure. */
-    let send: { readonly send?: string } = {};
+    let send: { readonly send?: string; readonly did?: string } = {};
     const waited = own ? await service.waitsOn(ref) : [];
     const told: string[] = [];
     if (request.action === 'resolve') {
@@ -846,8 +846,16 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
           meta,
         );
       } else {
-        await asks.answer(ref, answerOfResponse(request.response, request.note, request.askVersion), meta);
-        send = { send: answerSendId(requestAnswerId(by, meta.requestId)) };
+        const { did } = await service.answer(
+          'asks',
+          ref,
+          answerOfResponse(request.response, request.note, request.askVersion),
+          meta,
+        );
+        send = {
+          send: answerSendId(requestAnswerId(by, meta.requestId)),
+          ...(did === undefined ? {} : { did }),
+        };
       }
     } else if (request.action === 'dismiss') {
       const closing = {
