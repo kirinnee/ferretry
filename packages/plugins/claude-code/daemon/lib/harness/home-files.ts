@@ -82,6 +82,7 @@ export async function writeHomeFiles(home: RootHandle, input: HomeFilesInput): P
     fyCommand: input.fyCommand,
     login: spec.login,
     home: spec.home,
+    version: input.version,
   });
   const files: FencedPath[] = [];
   const write = async (name: string, content: string): Promise<void> => {

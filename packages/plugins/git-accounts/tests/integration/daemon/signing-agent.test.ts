@@ -274,6 +274,32 @@ describe('the signing-only socket limits what one connection may cost', () => {
     expect(answer).toEqual(IDENTITIES);
     await second.stopAll();
   });
+
+  test('the key’s own agent ends (an unlink retires the key): the same socket signs nothing more, for a ferret that has it since its start', async () => {
+    const dir = folder();
+    const upstream = createServer(client => client.on('data', () => client.write(IDENTITIES)));
+    await new Promise<void>(done => upstream.listen(`${dir}/real.sock`, done));
+    const agents = new SigningAgents(
+      { path: dir, remove: async name => rmSync(`${dir}/${name}`, { force: true }) },
+      () => undefined,
+    );
+    const path = await agents.socketFor('acct', 'proj', `${dir}/real.sock`);
+    const ask = () =>
+      new Promise<Uint8Array>((done, fail) => {
+        const link = connect(path);
+        link.on('error', fail);
+        link.on('connect', () => link.write(frame(11)));
+        link.once('data', (data: Buffer) => {
+          link.destroy();
+          done(new Uint8Array(data));
+        });
+      });
+    expect(await ask()).toEqual(IDENTITIES);
+    await new Promise<void>(done => upstream.close(() => done()));
+    rmSync(`${dir}/real.sock`, { force: true });
+    expect(await ask()).toEqual(FAILURE);
+    await agents.stopAll();
+  });
 });
 
 /** The tools are found the way the daemon finds them: by name on the PATH (no state-home folder is on a test's PATH). */

@@ -42,7 +42,7 @@ describe('the settings that close a push to a linked repository', () => {
         PATH: process.env.PATH ?? '',
         HOME: join(dirname(daemon.home), 'user-home'),
         GIT_CONFIG_NOSYSTEM: '1',
-        GIT_CONFIG_PARAMETERS: `'protocol.https.allow'='never' 'include.path'='${file}'`,
+        GIT_CONFIG_PARAMETERS: `'protocol.https.allow=never' 'include.path=${file}'`,
       },
     });
     expect(pushed.exitCode).not.toBe(0);
