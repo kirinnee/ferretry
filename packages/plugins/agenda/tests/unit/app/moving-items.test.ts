@@ -46,6 +46,8 @@ describe('a move the owner picked', () => {
     const source = await Bun.file(resolve(import.meta.dir, '../../../../warden/daemon/lib/move-proposal.ts')).text();
     expect(/export const LEAVE_HERE = '([^']+)'/u.exec(source)?.[1]).toBe(LEAVE_HERE);
     expect(/const OTHERS_TOO = '([^']+)'/u.exec(source)?.[1]).toBe(' and the other ');
+    // the label for one other ferret has no number: the page reads both forms
+    expect(source).toContain("others === 1 ? 'ferret' : `${String(others)} ferrets`");
   });
 
   it('says who goes where, that the pick is taken, and what has not been sent', () => {
@@ -54,6 +56,10 @@ describe('a move the owner picked', () => {
     expect(movingWords(moving(), undefined, true)).toBe('Moving this ferret to spare-login…');
     expect(movingWords(moving({ pick: 'spare-login and the other 3 ferrets' }), 'Fern', true)).toBe(
       'Moving Fern and the other 3 ferrets to spare-login…',
+    );
+    // ONE other ferret is written without a number, as the Warden writes it
+    expect(movingWords(moving({ pick: 'spare-login and the other ferret' }), 'Fern', true)).toBe(
+      'Moving Fern and the other ferret to spare-login…',
     );
     const all = { ...card, title: 'Move old-login ferrets to spare-login?' };
     expect(movingWords(moving({ row: all, pick: 'third-login' }), 'Fern', true)).toBe(
@@ -66,6 +72,9 @@ describe('a move the owner picked', () => {
     expect(said()).toBe('Your pick is taken: Fern goes to spare-login.');
     expect(said({ pick: 'spare-login and the other 3 ferrets' })).toBe(
       'Your pick is taken: Fern and the other 3 ferrets go to spare-login.',
+    );
+    expect(said({ pick: 'spare-login and the other ferret' })).toBe(
+      'Your pick is taken: Fern and the other ferret go to spare-login.',
     );
     expect(said({ row: { ...card, title: 'Move old-login ferrets to spare-login?' } })).toBe(
       'Your pick is taken: old-login ferrets go to spare-login.',

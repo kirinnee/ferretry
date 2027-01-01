@@ -44,7 +44,8 @@ const moveOf = (entry: AgendaOutboxEntry, done: boolean): MovingItem | undefined
 
 /** Who goes where by a pick, in the question's own words. */
 const partsOf = (pick: string, title: string, name: string) => {
-  const others = / and the other (\d+ ferrets?)$/u.exec(pick);
+  // The Warden writes "and the other ferret" for one and "and the other 3 ferrets" for more.
+  const others = / and the other (\d+ ferrets?|ferret)$/u.exec(pick);
   const all = /^Move (.+ ferrets) to /u.exec(title)?.[1];
   return {
     who: all ?? `${name}${others === null ? '' : ` and the other ${others[1]}`}`,
