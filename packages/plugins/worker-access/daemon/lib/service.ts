@@ -42,7 +42,7 @@ import { holdsPlace, writtenWords } from './words.ts';
 type Grant = Ledger['grants'][number];
 type Waiting = Ledger['asks'][number];
 type Proof = Parameters<WorkerAccessPorts['commands']['reaches']>[1]['proof'];
-type EndedBy = 'owner' | 'time' | 'ferret' | 'device' | 'worker' | 'restart';
+type EndedBy = 'owner' | 'time' | 'ferret' | 'device' | 'unseen' | 'worker' | 'restart';
 
 /** How often what may have been missed is looked at again: an end that was not heard, a question that was closed elsewhere. */
 const LOOK_EVERY_MS = 60_000;
@@ -54,6 +54,7 @@ const ENDED: Readonly<Record<EndedBy, string>> = {
   time: 'Its time was over.',
   ferret: 'The ferret it was given to has ended.',
   device: 'The device the yes came from was taken away.',
+  unseen: 'It could not be seen whether the device the yes came from is still paired.',
   worker: 'The worker computer was taken away.',
   restart: 'The worker on that computer was started again.',
 };
@@ -111,7 +112,9 @@ export class WorkerAccess {
 
   /** Before any worker links: what it is told first is whose grants still run. */
   async start(): Promise<void> {
-    this.#ledger = await this.ports.ledger.read();
+    const ledger = await this.ports.ledger.read();
+    const gone = await this.#goneMeanwhile(ledger.grants);
+    this.#ledger = { ...ledger, grants: ledger.grants.filter(grant => !gone.has(grant)) };
     for (const grant of this.#ledger.grants)
       this.#forwardEnd.set(this.#key(grant), this.ports.forwardMs() + grant.until - this.ports.nowMs());
     this.ports.commands.grantsOn(worker =>
@@ -121,6 +124,29 @@ export class WorkerAccess {
     );
     this.ports.commands.onOver((worker, ferret) => void this.#workerEnded(worker, ferret));
     this.#look();
+    // They count no more already. The start of the daemon does not wait for what is written and told of it.
+    if (gone.size > 0)
+      void this.#inTurn(async () => {
+        for (const [grant, by] of gone) await this.#end(grant, by);
+      });
+  }
+
+  /**
+   * The yeses whose phone or whose worker was taken away while nobody here listened: an older version of this program ran then, or this part
+   * was off. When the list can not be read, each yes that came from a phone ends; one given at the machine itself came from none.
+   */
+  async #goneMeanwhile(grants: readonly Grant[]): Promise<ReadonlyMap<Grant, EndedBy>> {
+    if (grants.length === 0) return new Map();
+    const paired = await this.ports.paired().catch(error => {
+      this.ports.warn(`the paired devices could not be looked at, so the yeses they gave end: ${String(error)}`);
+      return undefined;
+    });
+    const gone = new Map<Grant, EndedBy>();
+    for (const grant of grants)
+      if (paired?.has(grant.worker) === false) gone.set(grant, 'worker');
+      else if (grant.by !== undefined && paired?.has(grant.by) !== true)
+        gone.set(grant, paired === undefined ? 'unseen' : 'device');
+    return gone;
   }
 
   // ─── a ferret's side ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -456,10 +482,14 @@ export class WorkerAccess {
 
   /** A paired device was taken away: a worker with all it had, or a phone with the yeses it gave. */
   async deviceGone(device: string): Promise<void> {
+    const by = (grant: Grant): EndedBy | undefined =>
+      grant.worker === device ? 'worker' : grant.by === device ? 'device' : undefined;
+    this.#endNow(by);
     await this.#inTurn(async () => {
-      for (const grant of this.#ledger.grants)
-        if (grant.worker === device) await this.#end(grant, 'worker');
-        else if (grant.by === device) await this.#end(grant, 'device');
+      for (const grant of this.#ledger.grants) {
+        const ended = by(grant);
+        if (ended !== undefined) await this.#end(grant, ended);
+      }
       for (const ask of this.#ledger.asks)
         if (ask.worker.id === device) await this.#withdraw(ask, 'That computer was taken away.');
     });
@@ -470,6 +500,7 @@ export class WorkerAccess {
     if (!concerned) return;
     // Its crash, a restart and a move onto another login are no end: it comes back and goes on.
     if ((await this.ports.ferrets.stands(ferret as FerretId)) === 'here') return;
+    this.#endNow(grant => (grant.ferret === ferret ? 'ferret' : undefined));
     await this.#inTurn(async () => {
       for (const grant of this.#ledger.grants) if (grant.ferret === ferret) await this.#end(grant, 'ferret');
       for (const ask of this.#ledger.asks)
@@ -516,6 +547,14 @@ export class WorkerAccess {
         .catch(error => this.ports.warn(`the grants on worker computers could not be looked at: ${String(error)}`))
         .finally(() => this.#look());
     });
+  }
+
+  /** What runs there ends now. Only the paper waits its turn, behind a yes that may still be on its way. */
+  #endNow(why: (grant: Grant) => EndedBy | undefined): void {
+    for (const grant of this.#ledger.grants) {
+      const by = why(grant);
+      if (by !== undefined) this.#endThere(grant, by);
+    }
   }
 
   #endThere(grant: Grant, by: EndedBy): void {
