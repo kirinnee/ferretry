@@ -356,7 +356,7 @@ for (const road of ROADS)
           const last = `NEW-${road}-${width}-${time}`;
           talkOf(world).transcript.append([...someMessages(20), `${last} there is more to read`]);
           await sleep(4000);
-          await measure(`news time ${time}`, width, { go: chat, region: words.region, want: last, drawings: CHART }, 300);
+          await measure(`chat news time ${time}`, width, { go: chat, region: words.region, want: last, drawings: CHART }, 300);
         }
         if (TIMES === 0 && (`${road}-${width}-chat`.includes(ONLY) || ONLY.includes('chat'))) {
           // Somebody who reads further up stays at their line while twenty more come in below.
