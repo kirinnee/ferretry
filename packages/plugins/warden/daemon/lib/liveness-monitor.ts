@@ -101,7 +101,12 @@ export interface WardenLivenessPorts {
    */
   silenceFloor?(): Promise<number | undefined>;
   /** The long-process look (`long-process-service.ts`): what the judge says of the running command now. Absent: no look. */
-  longProcess?(target: LivenessTarget, sample: LivenessSample, nowMs: number, declared: boolean): Promise<LongVerdict>;
+  longProcess?(
+    target: LivenessTarget & { readonly commandSinceMs?: number },
+    sample: LivenessSample,
+    nowMs: number,
+    declared: boolean,
+  ): Promise<LongVerdict>;
 }
 
 /** What the monitor shows the model step about a quiet ferret. */
@@ -544,7 +549,16 @@ export class WardenLivenessMonitor {
           });
         }
       }
-      const command = await this.ports.longProcess?.(target, sample, nowMs, declaredLongWork(target, nowMs));
+      // A younger command that only passes by is none of the judge's business: it hears of the look as of one that named no command.
+      const { subprocessKey, subprocessAlive: _alive, subprocessName: _name, treeCpuMs: _cpu, ...screenOnly } = sample;
+      const passing = subprocessKey !== undefined && subprocessKey !== looked.ledger.subprocessKey;
+      const commandSinceMs = instantMs(looked.ledger.subprocessSince);
+      const command = await this.ports.longProcess?.(
+        { ...target, ...(commandSinceMs === undefined ? {} : { commandSinceMs }) },
+        passing ? screenOnly : sample,
+        nowMs,
+        declaredLongWork(target, nowMs),
+      );
       const longReal = command === 'working';
       const held = command === 'waiting';
       const suspended =

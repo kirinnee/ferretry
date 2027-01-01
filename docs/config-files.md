@@ -997,7 +997,8 @@ an MCP or language server, Codex's app server, and anything they start (a Chrome
 not, however long they live; nor is a server the agent left **listening** on a port (a dev or board server),
 nor a **browser**. Only processes under the ferret's own pane are ever looked at, so another session's
 process or the daemon's own tmux reader can never be blamed on it. A different command running is a new
-episode, so one short command after another never reads as one long one.
+episode, so one short command after another never reads as one long one. A small program that only passes by, a status line or a hook, does
+not end the episode of the command that still runs behind it.
 
 **Waiting on you is never investigated.** While a ferret's turn is over (`your-turn`) with no command of
 its own still running, or it is parked on a question or permission prompt (`needs-input`), no long-think or

@@ -13,12 +13,14 @@ interface Command {
   readonly name: string;
   /** Processor time of the command so far, ms, by the second. */
   readonly cpu: (second: number) => number;
+  /** A small program passes at this second, for one look: a status line, a hook. Terminals names the youngest. */
+  readonly passes?: (second: number) => boolean;
 }
 const still = (): number => 40;
 const works = (second: number): number => second * 100;
 
 /** One ferret waits for one command under its harness's running clock. Gives each letter to its lead, with its minute. */
-const lettersOf = async (command: Command, minutes: number): Promise<readonly (readonly [number, string])[]> => {
+const watched = async (command: Command, minutes: number, each?: (w: ReturnType<typeof world>) => Promise<void>) => {
   const w = world({ chats: true, config: quiet, refuseWords: true });
   const letters: (readonly [number, string])[] = [];
   for (let second = 0; second < minutes * 60; second += 30) {
@@ -27,16 +29,18 @@ const lettersOf = async (command: Command, minutes: number): Promise<readonly (r
       pane,
       paneHash: pane,
       subprocessAlive: true,
-      subprocessKey: 'pid:2',
-      subprocessName: command.name,
-      treeCpuMs: command.cpu(second),
+      ...(command.passes?.(second) === true
+        ? { subprocessKey: `pid:${String(1000 + second)}`, subprocessName: 'sh', treeCpuMs: 20 }
+        : { subprocessKey: 'pid:2', subprocessName: command.name, treeCpuMs: command.cpu(second) }),
     };
     await w.pass(30);
     const typed = await w.typedTo('boss');
     for (const letter of typed.slice(letters.length)) letters.push([(second + 30) / 60, letter]);
+    await each?.(w);
   }
-  return letters;
+  return { w, letters };
 };
+const lettersOf = async (command: Command, minutes: number) => (await watched(command, minutes)).letters;
 
 describe('the minute a lead hears of a command that stands still', () => {
   it.each([
@@ -60,6 +64,27 @@ describe('the minute a lead hears of a command that stands still', () => {
     const said = Number(/nothing moving for (\d+)m/u.exec(letter)?.[1]);
     should(said).be.within(minute - died - 3, minute - died);
   });
+
+  it.each([
+    ['once, five minutes before the letter', (second: number) => second === 15 * 60],
+    ['at every second look', (second: number) => second % 60 === 30],
+    ['while the item stands', (second: number) => second >= 40 * 60 && second % 300 === 270],
+  ] as const)(
+    'should be told at the same minute, as ONE item that stands to the end, while a small program passes: %s',
+    async (_what, passes) => {
+      let stood = false;
+      const { w, letters } = await watched({ name: 'sleep', cpu: still, passes }, 75, async world => {
+        const items = (await world.items()).length;
+        stood ||= items > 0;
+        should(items).equal(stood ? 1 : 0);
+      });
+      should(letters).have.length(1);
+      should(letters[0]?.[0]).be.within(20, 27);
+      should(stood).be.true();
+      should(await w.everItems()).have.length(1);
+      should(await w.buzzes()).equal(1);
+    },
+  );
 
   it.each([
     ['a quiet build that works', { name: 'cargo', cpu: works }],

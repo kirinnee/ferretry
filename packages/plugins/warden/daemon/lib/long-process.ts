@@ -102,6 +102,8 @@ const MAX_LOOKS = 6;
  * long with its looks and its processor sum; it goes on where it was if it comes back. A command really gone is forgotten after it.
  */
 const PARK_MS = 10 * MINUTE_MS;
+/** A command may have run this long before the judge heard of it (it began behind an older one): its first look counts from then, never from longer ago. */
+const HEARD_LATE_MS = 2 * MINUTE_MS;
 /** How many parked commands one ferret keeps. */
 const MAX_PARKED = 6;
 /** A kept answer is good this long after the last whole look (a ferret at rest has a whole look every 60 s). */
@@ -380,7 +382,13 @@ export class LongProcessService {
    * back the LAST whole look's answer, builds no processor sum and counts as no look. Only a whole look moves the judge.
    */
   async look(
-    target: { readonly id: string; readonly mode?: string; readonly turnState?: string },
+    target: {
+      readonly id: string;
+      readonly mode?: string;
+      readonly turnState?: string;
+      /** When its command began, as the monitor saw it. */
+      readonly commandSinceMs?: number;
+    },
     sample: Pick<LivenessSample, 'subprocessKey' | 'subprocessAlive' | 'pane' | 'treeCpuMs' | 'subprocessName'>,
     nowMs: number,
     declared: boolean,
@@ -437,7 +445,12 @@ export class LongProcessService {
   }
 
   private async lookWhole(
-    target: { readonly id: string; readonly mode?: string; readonly turnState?: string },
+    target: {
+      readonly id: string;
+      readonly mode?: string;
+      readonly turnState?: string;
+      readonly commandSinceMs?: number;
+    },
     sample: Pick<LivenessSample, 'subprocessKey' | 'pane' | 'treeCpuMs' | 'subprocessName'>,
     nowMs: number,
     declared: boolean,
@@ -471,6 +484,9 @@ export class LongProcessService {
         declared,
         ...(sample.subprocessName === undefined ? {} : { argv: sample.subprocessName }),
         ...(target.turnState === undefined ? {} : { phase: target.turnState }),
+        ...(target.commandSinceMs === undefined
+          ? {}
+          : { seenSinceMs: Math.max(target.commandSinceMs, nowMs - HEARD_LATE_MS) }),
       });
       if (step.kind !== 'waiting')
         this.ports.note?.('warden: long-process look', {
