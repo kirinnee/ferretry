@@ -32,6 +32,8 @@ export interface HarnessWords {
   readonly account: string;
   /** What its waiting sign-in shows a person to do: a code on the provider's page (`code`) or the address bar of a page that will not load (`address`). */
   readonly demo: 'address' | 'code';
+  /** Whether "refresh due" means only that the login rests: its CLI renews it the next time a ferret uses it, and nobody has to act. */
+  readonly restsWhenDue: boolean;
 }
 
 /** The harnesses Logins has behaviour for, by plugin key, in the order its surfaces list them (Claude Code first). */
@@ -44,6 +46,7 @@ const HARNESS_WORDS = {
     half: 'claude',
     account: 'Claude',
     demo: 'code',
+    restsWhenDue: true,
   },
   codex: {
     name: 'Codex',
@@ -53,6 +56,7 @@ const HARNESS_WORDS = {
     half: 'codex',
     account: 'ChatGPT',
     demo: 'address',
+    restsWhenDue: false,
   },
 } as const satisfies Readonly<Record<string, HarnessWords>>;
 
