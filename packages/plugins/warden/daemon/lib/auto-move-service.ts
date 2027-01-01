@@ -104,6 +104,7 @@ import {
   type LoginChoice,
   type MoveProposal,
   SOFT_MARK,
+  TAKEN_OUT,
   JUST_FAILED,
   failedMark,
   askedInTheHour,
@@ -2025,7 +2026,11 @@ export class WardenAutoMoveService {
             ...choices.filter(login => login.wrapper !== cameFrom.login),
             {
               wrapper: cameFrom.login,
-              room: choices.find(login => login.wrapper === cameFrom.login)?.room ?? 'the login it left',
+              // The login it left is full: the card says so, and when it fills again (not only "put it back").
+              room:
+                subject.resetAt !== undefined && subject.resetAt > nowMs
+                  ? `full, fills again at ${dayTimeOf(subject.resetAt)}`
+                  : (choices.find(login => login.wrapper === cameFrom.login)?.room ?? 'the login it left'),
               mark: 'put it back',
               back: true as const,
             },
@@ -2225,7 +2230,7 @@ export class WardenAutoMoveService {
         ? { mark: JUST_FAILED }
         : facts.credentials.find(row => row.id === runtime.credential.id)?.allowAutoMove === true
           ? {}
-          : { mark: 'taken out of automatic moves' }),
+          : { mark: TAKEN_OUT }),
       ...(runtime.wrapper === target.wrapper && runtime.wrapper !== failedLogin ? { best: true as const } : {}),
       ...(runtime.wrapper === most.wrapper && leftOf(runtime) >= 0 ? { mostRoom: true as const } : {}),
     }));
@@ -2439,10 +2444,15 @@ export class WardenAutoMoveService {
           why: { code: 'refused', reason: result.refused, approved: true },
         },
       );
-    // A card has no Approve on it: a hold that says "press Approve again" says "pick again" there.
-    return chosen !== undefined && result !== 'moved' && result !== 'waiting'
-      ? { refused: result.refused.replace('press Approve again', 'pick again') }
-      : result;
+    // A card has no Approve on it: a hold that says "press Approve again" says "pick again" there. A pick that did not take says so in one short line:
+    // the new card (drawn a moment later) holds the reason and what to do, so the red text has no "stop and resume it".
+    if (chosen !== undefined && result !== 'moved' && result !== 'waiting')
+      return {
+        refused: aboutLogin
+          ? `The move to ${clipAtWord(chosen, 60)} did not take. The list comes back in a moment.`
+          : result.refused.replace('press Approve again', 'pick again'),
+      };
+    return result;
   }
 
   /** A move landed and failed: a moment later (the answer being applied has ended) the card is drawn from where the ferret stands. */

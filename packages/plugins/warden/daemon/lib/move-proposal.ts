@@ -79,6 +79,9 @@ export interface LoginChoice {
 /** The last option of a move card: the ferret stays where it is (a No). */
 export const LEAVE_HERE = 'Leave it here';
 
+/** The mark of a login the owner took out of automatic moves: said once in the card's text, never on each login. */
+export const TAKEN_OUT = 'taken out of automatic moves';
+
 /** What the owner is asked, in plain words: one line to decide on, and the facts behind it. */
 export interface MoveProposalWords {
   /** The trigger's own sentence ("claude-a hit its usage limit"): the FIRST line of the approval's details, read back when it is answered. */
@@ -208,10 +211,19 @@ export function proposalWords(
       : [
           `${String(standing)} other ferret${standing === 1 ? '' : 's'} stand${standing === 1 ? 's' : ''} on ${clipAtWord(limit, 40)} too and wait behind this question.`,
         ];
+  // A card drawn after a move failed says what is true first ("on-second did not start"), never the limit of a login that did start.
+  const failedFirst = options !== undefined && ranOut !== undefined && !ranOut.startsWith('Your earlier Yes') ? ranOut : undefined;
   const firstLine =
-    proposal.trigger === 'verdict' && because.endsWith(DID_NOT_START)
-      ? `${clipAtWord(because, 60)}.`
-      : LEAD[proposal.trigger];
+    failedFirst !== undefined
+      ? clipAtWord(failedFirst, 160)
+      : proposal.trigger === 'verdict' && because.endsWith(DID_NOT_START)
+        ? `${clipAtWord(because, 60)}.`
+        : LEAD[proposal.trigger];
+  const takenOut = (logins ?? []).filter(login => login.mark === TAKEN_OUT).map(login => clipAtWord(login.wrapper, 40));
+  const takenOutLine =
+    takenOut.length === 0
+      ? []
+      : [`${takenOut.join(', ')} ${takenOut.length === 1 ? 'is' : 'are'} taken out of automatic moves: the Warden would not move a ferret there by itself.`];
   return {
     because,
     // A list of logins asks where the ferret goes; only a plain yes or no asks about the one login. What to do stands once, in the way to resolve it.
@@ -232,10 +244,11 @@ export function proposalWords(
             `You can also move it yourself: \`fy ferret move ${proposal.sessionId} -a <runtime>\``,
           ]
         : [
-            ...(ranOut === undefined ? [] : [ranOut]),
+            ...(ranOut === undefined || failedFirst !== undefined ? [] : [ranOut]),
             proposal.trigger === 'verdict'
               ? 'This proposed move needs your approval, even between logins marked allowed.'
               : askedLine(reading, why),
+            ...takenOutLine,
             ...leftOut,
           ],
     recommendation:
@@ -277,7 +290,7 @@ const OTHERS_TOO = ' and the other ';
 
 /** The label of the press that moves this ferret AND the others standing on its login (one switch on the card). */
 const withOthers = (login: string, others: number): string =>
-  `${login.slice(0, 90)}${OTHERS_TOO}${String(others)} ferret${others === 1 ? '' : 's'}`;
+  `${login.slice(0, 90)}${OTHERS_TOO}${others === 1 ? 'ferret' : `${String(others)} ferrets`}`;
 
 /** What a pick on the card names: the login it goes to, and whether the other ferrets of its login go too. */
 export const pickOf = (choice: string): { readonly login: string; readonly all: boolean } => {
@@ -301,7 +314,7 @@ const optionsOf = (
   const options = [
     ...[...shown, ...backs].map(login => ({
       label: login.wrapper.slice(0, 120),
-      description: [login.mostRoom === true ? 'Most room' : undefined, login.room, login.mark]
+      description: [login.mostRoom === true ? 'Most room' : undefined, login.room, login.mark === TAKEN_OUT ? undefined : login.mark]
         .filter((part): part is string => part !== undefined)
         .join(' · ')
         .slice(0, 240),
