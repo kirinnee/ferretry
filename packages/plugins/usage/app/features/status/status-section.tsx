@@ -234,7 +234,8 @@ export function StatusSection(props: StatusSectionProps) {
   const again = failedAt !== undefined && tick - failedAt >= TRY_AGAIN_MS;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a read that is not of now is asked for once more
   useEffect(() => {
-    if (failedAt !== undefined && !again) return;
+    // The minute after a failure holds only while nothing new happened: the computer back, or the tab shown again, reads at once.
+    if (failedAt !== undefined && !again && isOfNow(failedAt, since)) return;
     if (answeredAt === undefined ? !failed : isOfNow(answeredAt, since) && !old) return;
     let live = true;
     const leftAt = now().getTime();

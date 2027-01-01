@@ -103,6 +103,7 @@ describe('the read the clock asks for', () => {
     const counts = { requests: 0, renewals: 0 };
     /** Holds the maker's answers back until it is opened. */
     const gate = { wait: Promise.resolve() };
+    const heads = new InMemoryCredentialStatusStore();
     const facts = () => localCredentialFacts(harness, { outcome: 'found', blob: file() }, 'fp');
     const status = new CredentialStatusService({
       local: async () => facts(),
@@ -124,7 +125,7 @@ describe('the read the clock asks for', () => {
           return { outcome: 'unavailable', reason: 'no' };
         },
       },
-      heads: new InMemoryCredentialStatusStore(),
+      heads,
       now: () => clock.now,
       usageIntervalMs: 60_000,
     });
@@ -138,7 +139,7 @@ describe('the read the clock asks for', () => {
             ownedDirectory: '/fy/fleet/credentials/work',
           };
     const subject = { id: 'work', resolution };
-    return { clock, counts, gate, status, subject, read: () => status.readByClock(subject) };
+    return { clock, counts, gate, heads, status, subject, read: () => status.readByClock(subject) };
   };
   const claudeKey = (expiresAt: number) => () =>
     JSON.stringify({ claudeAiOauth: { accessToken: 'fake', refreshToken: 'fake', expiresAt } });
@@ -214,6 +215,26 @@ describe('the read the clock asks for', () => {
     started.open();
     await renewing;
     should(started.counts.renewals).equal(1);
+  });
+
+  it('a read of the clock that breaks does not break the press that waited for it, and the next one works', async () => {
+    const w = await underWay('claude', claudeKey(NOW + HOUR));
+    const write = w.heads.write.bind(w.heads);
+    w.heads.write = async () => {
+      w.heads.write = write;
+      throw new Error('the disk is full');
+    };
+    const press = w.status.checkNow(w.subject);
+    const broke = w.reading.then(
+      () => 'read',
+      (error: Error) => error.message,
+    );
+    w.open();
+    should(await broke).equal('the disk is full');
+    should((await press).status.word).equal('ready');
+    w.clock.now += 31_000;
+    should(await w.read()).deepEqual({ kind: 'asked' });
+    should((await w.status.view(w.subject)).usage.fiveHour.usedPercent).equal(10);
   });
 
   it('comes back later when somebody is at the login already', async () => {

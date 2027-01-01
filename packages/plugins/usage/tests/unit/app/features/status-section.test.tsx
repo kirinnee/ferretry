@@ -1,9 +1,11 @@
 import type { Instant } from '@ferretry/std';
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { readAgoWords } from '@ferretry/app/ui';
-import { ensureDom, render, runAsync } from '@ferretry/app/testing';
+import type { ViewPlace } from '@ferretry/app';
+import { ensureDom, render, runAsync, WithViewPlace } from '@ferretry/app/testing';
 import { LoginChanged, type LoginList, type LoginView } from '@ferretry/plugin-logins/contract';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
+import { useState } from 'react';
 import { act, type ReactTestRenderer } from 'react-test-renderer';
 import manifest from '../../../../manifest.ts';
 import {
@@ -417,6 +419,82 @@ describe('a Status page whose very first read failed', () => {
     } finally {
       globalThis.setInterval = real;
     }
+  });
+});
+
+describe('a read that failed on a line that then came back', () => {
+  /** A page whose reads fail while `down`, with its clock and its computer's link in the test's hand; its own timer never runs. */
+  const open = async (startsDown: boolean) => {
+    const at = { clock: NOW, reads: 0, down: startsDown };
+    let link: (online: boolean) => void = () => undefined;
+    const now = () => new Date(at.clock);
+    const request = async () => {
+      at.reads += 1;
+      if (at.down) throw new Error('down');
+      return list(claude('ada', 20, {}, at.clock));
+    };
+    const checkLogin = async () => Promise.reject(new Error('no check here'));
+    function Page() {
+      const [online, setOnline] = useState(true);
+      link = setOnline;
+      const place: ViewPlace = {
+        daemon: 'daemon-a',
+        machine: 'laptop',
+        online,
+        authority: () => ({ kind: 'open' }),
+        authorityOf: () => ({ kind: 'open' }),
+        press: run => run(),
+      };
+      return (
+        <WithViewPlace place={place}>
+          <StatusSection checkLogin={checkLogin} connection={connection} now={now} request={request} timeZone="UTC" />
+        </WithViewPlace>
+      );
+    }
+    const renderer = render(<Page />);
+    renderers.push(renderer);
+    await settle();
+    const then = async (happens: () => void) => {
+      await runAsync(async () => {
+        happens();
+        await Promise.resolve();
+      });
+      await settle();
+      return at.reads;
+    };
+    return {
+      at,
+      text: () => textOf(renderer.toJSON()),
+      link: async (online: boolean) => await then(() => link(online)),
+      showTab: async () => await then(() => void document.dispatchEvent(new Event('visibilitychange'))),
+    };
+  };
+
+  it('is made again the moment the computer is back, not a minute later', async () => {
+    const page = await open(false);
+    expect(page.at.reads).toBe(1);
+    page.at.clock += 10 * 60_000;
+    page.at.down = true;
+    expect(await page.showTab()).toBe(2);
+    page.at.clock += 1_000;
+    await page.link(false);
+    page.at.clock += 1_000;
+    page.at.down = false;
+    expect(await page.link(true)).toBe(3);
+    expect(page.text()).toContain('Read just now');
+  });
+
+  it('so is the first read of the page, and a tab shown again does the same', async () => {
+    const page = await open(true);
+    expect(page.at.reads).toBe(1);
+    page.at.clock += 1_000;
+    await page.link(false);
+    page.at.clock += 1_000;
+    expect(await page.link(true), 'still down').toBe(2);
+    page.at.clock += 20_000;
+    page.at.down = false;
+    expect(await page.showTab()).toBe(3);
+    expect(page.text()).toContain('80%');
   });
 });
 
