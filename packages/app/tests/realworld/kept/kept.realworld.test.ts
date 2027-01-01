@@ -1,0 +1,518 @@
+/**
+ * FROM A PRESS TO THE WORDS (docs/performance.md, "Kept and shown at once"): the real signed app, a sandbox daemon and a real Chromium,
+ * straight to the daemon and over a slow rendezvous (150 ms each way). A page a person opens is measured twice: `new` is the first time
+ * on this page load, `again` is after they were somewhere else, which is what a person does all day.
+ *
+ *   FY_REALWORLD_KEPT_ONLY=<text>   only the presses whose name holds the text       FY_REALWORLD_KEPT_ROADS=direct,relay   FY_REALWORLD_KEPT_WIDTHS=390,1280
+ *   FY_REALWORLD_KEPT_JUDGE=1       red when a page seen before takes longer than its limit; left out, the walk only measures
+ *   FY_REALWORLD_KEPT_HEAVY=<list>  nearer to a machine in daily use, any of: crowd (10,000 ferrets that ended, 9,000 of them archived; FY_REALWORLD_KEPT_CROWD=<n> for another number), writers (25 that write all the time), long
+ *                                   (4000 messages with drawings), plain (one sentence a message), drawn (every third with a drawing or a card), narrow (300 kbit/s), phone (a CPU four times slower), desk (an ordinary window with a mouse, not a phone), hold (every answer 3 s late)
+ *   FY_REALWORLD_KEPT_PROFILE=<text> a CPU profile and what React drew, of every press whose name holds the text (with FY_REALWORLD_NAMES=1 it can be read)
+ *   FY_REALWORLD_KEPT_OUT=<folder>  where `kept.jsonl` (with every request of a press) and the pictures go
+ */
+import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Page } from 'playwright-core';
+import { CLEAN, type LinkProfile } from '../../../../../scripts/test/shaper/index.ts';
+import { pageSettled } from '../../support/browser/index.ts';
+import { chatUrl, talkOf } from '../bad-network/chat.ts';
+import { screenText, scrubbed } from '../bad-network/phone.ts';
+import { LEAD_FERRET } from '../bad-network/seed.ts';
+import { TALK_FERRET } from '../bad-network/talk.ts';
+import { startWorld, type World } from '../bad-network/world.ts';
+import { takeCommits, watchCommits } from './commits.ts';
+import { openStopwatch, press, type Press, type Timing } from './stopwatch.ts';
+
+setDefaultTimeout(60 * 60_000);
+process.env.FY_BROWSER_LOOPBACK_ONLY ??= '1';
+
+const ONLY = process.env.FY_REALWORLD_KEPT_ONLY ?? '';
+const ROADS = (process.env.FY_REALWORLD_KEPT_ROADS ?? 'direct,relay').split(',');
+const WIDTHS = (process.env.FY_REALWORLD_KEPT_WIDTHS ?? '390,1280').split(',').map(Number);
+const JUDGE = process.env.FY_REALWORLD_KEPT_JUDGE === '1';
+const OUT = process.env.FY_REALWORLD_KEPT_OUT ?? join(tmpdir(), `kept-${process.pid}`);
+mkdirSync(OUT, { recursive: true });
+const HEAVY = new Set((process.env.FY_REALWORLD_KEPT_HEAVY ?? '').split(',').filter(each => each !== ''));
+const WRITERS = HEAVY.has('writers') ? 25 : 1;
+/** How often a reader further up is looked at while messages come in. */
+const ROUNDS = Number(process.env.FY_REALWORLD_KEPT_ROUNDS ?? 5);
+const HOLD_MS = 3000;
+const CROWD = Number(process.env.FY_REALWORLD_KEPT_CROWD ?? (HEAVY.has('crowd') ? 10_000 : 200));
+const PROFILE = process.env.FY_REALWORLD_KEPT_PROFILE ?? '';
+
+const SLOW_RELAY: LinkProfile = { name: 'relay', rttMs: 300, kbps: HEAVY.has('narrow') ? 300 : 1500, loss: 0 };
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+const shaOf = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+interface Row extends Timing {
+  readonly name: string;
+  readonly asks: number;
+  readonly bytes: number;
+  readonly limitMs: number | undefined;
+}
+const rows: Row[] = [];
+const line = (row: Row): string =>
+  `KEPT ${row.name} | first ${row.firstMs ?? '-'} | filled ${row.filledMs ?? '-'} | wanted ${row.wantedMs ?? '-'} | loader ${row.loaderMs} | shift ${row.shift} | asks ${row.asks} | ${Math.round(row.bytes / 1024)} KB`;
+
+/** A long conversation: a thousand messages, every tenth with a table, a list and code. */
+const messages = (count: number): readonly string[] =>
+  Array.from({ length: count }, (_, index) =>
+    index % 10 === 0
+      ? [
+          `## Step ${index + 1}`,
+          '',
+          '| Bed | Water | When |',
+          '| --- | --- | --- |',
+          ...Array.from({ length: 5 }, (_row, at) => `| ${at + 1} | ${at * 3} litres | before sunrise |`),
+          '',
+          '- the **hose** is laid',
+          '- the `clock` is set',
+          '',
+          '```ts',
+          `const bed = ${index};`,
+          '```',
+        ].join('\n')
+      : `Message ${index + 1}: the garden is watered before sunrise and the hose is rolled up again after it.`,
+  );
+
+const FENCE = '`'.repeat(3);
+/** The same, and every third with a drawing or a card the chat makes itself. */
+const drawnMessages = (count: number): readonly string[] =>
+  messages(count).map((text, index) =>
+    index % 3 !== 0
+      ? text
+      : [
+          text,
+          '',
+          ...(index % 6 === 0
+            ? [`${FENCE}chart`, 'kind: bar', 'x: [Roses, Herbs]', 'series:', '  - name: Litres', '    data: [12, 4]', FENCE]
+            : ['> [!NOTE]', `> Bed ${String(index)} was watered twice.`]),
+        ].join('\n'),
+  );
+/** One sentence each: no table, no list, no code, nothing a library draws. */
+const plainMessages = (count: number): readonly string[] =>
+  Array.from({ length: count }, (_, index) => `Message ${index + 1}: the hose is rolled up again after the garden is watered.`);
+/** What the chat is made of. */
+const someMessages = HEAVY.has('plain') ? plainMessages : HEAVY.has('drawn') || HEAVY.has('long') ? drawnMessages : messages;
+const talkOfLength = (): readonly string[] => someMessages(HEAVY.has('long') ? 4000 : 1000);
+/** How often a chat with 20 new messages is opened again, for a comparison of two versions. */
+const TIMES = Number(process.env.FY_REALWORLD_KEPT_TIMES ?? 0);
+
+const DESIGN = Array.from({ length: 10 }, (_, index) =>
+  [
+    `# Bed ${index + 1}`,
+    '',
+    ...Array.from({ length: 25 }, (_line, at) => `Line ${at + 1} of bed ${index + 1}: it is watered before sunrise.\n`),
+  ].join('\n'),
+);
+
+const call = async (world: World, method: string, path: string, body?: unknown): Promise<unknown> => {
+  const answer = await world.adminCall(method, path, body);
+  if (answer.status < 200 || answer.status > 299)
+    throw new Error(`${method} ${path} answered ${answer.status}: ${answer.text.slice(0, 300)}`);
+  return JSON.parse(answer.text);
+};
+
+/**
+ * The pages that show their last answer when they are opened again, and are judged by it. The others ask each time: a machine's own view and
+ * the accounts (`docs/security/kept-answers.md`), and those that have a memory of their own or none yet. Their times stand in the table.
+ */
+const STANDS_AT_THE_PRESS: ReadonlySet<string> = new Set([
+  'move page',
+  'new ferret',
+  'settings',
+  'profiles',
+  'model sets',
+  'model list',
+  'skills',
+  'lessons settings',
+  'topics',
+  'lessons',
+]);
+
+/** A task whose design waits to be read; answers its number. */
+const plantDesign = async (world: World): Promise<string> => {
+  const made = (await call(world, 'POST', '/v1/board/tasks', {
+    kind: 'feature',
+    title: 'Water the garden',
+    assignee: LEAD_FERRET,
+    ask: { text: 'How shall the garden be watered?', source: 'owner' },
+  })) as { task?: { id: string }; card?: { id: string } };
+  const task = (made.task ?? made.card)?.id ?? '';
+  await call(world, 'POST', `/v1/board/tasks/${task}/triage`, {
+    triage: {
+      kind: 'find-out',
+      size: 'large',
+      clarity: {
+        answers: {
+          doneCheckable: true,
+          placeKnown: true,
+          approachKnown: false,
+          inputsReachable: true,
+          noBlockingUnknowns: true,
+          easyToUndo: true,
+        },
+        goalUnclear: false,
+      },
+      assumptions: [],
+      discovery: null,
+      risk: { level: 'low', tags: [] },
+      emergency: false,
+    },
+  });
+  const at = `/v1/board/tasks/${task}/design`;
+  for (const text of DESIGN) await call(world, 'PUT', `${at}/parts/${shaOf(text)}`, { kind: 'page', text });
+  await call(world, 'PUT', at, {
+    content: {
+      pages: DESIGN.map((text, index) => ({
+        id: `bed-${index + 1}`,
+        title: `Bed ${index + 1}`,
+        sha: shaOf(text),
+        bytes: Buffer.byteLength(text),
+      })),
+      pictures: [],
+    },
+  });
+  return task;
+};
+
+/** A window of the owner's, paired over the clean link, with the app installed on it. */
+const paired = async (world: World): Promise<Page> => {
+  const target = await world.pairTarget();
+  try {
+    const { page } = await (HEAVY.has('desk') ? world.desk() : world.phone());
+    if (PROFILE !== '') await watchCommits(page);
+    await page.goto(target.url);
+    await page.evaluate(fragment => {
+      window.location.hash = fragment;
+    }, target.fragment);
+    await pageSettled(page);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await page.waitForFunction(
+      () => !location.pathname.startsWith('/pair') || document.querySelector('[data-first-passkey-offer]') !== null,
+      null,
+      { timeout: 90_000 },
+    );
+    const wave = async (): Promise<void> =>
+      page
+        .getByRole('button', { name: 'Not now' })
+        .first()
+        .click({ timeout: 5000 })
+        .catch(() => undefined);
+    await wave();
+    await page.waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 });
+    await wave();
+    await page.waitForFunction(
+      async () => (await navigator.serviceWorker.getRegistration())?.active != null,
+      null,
+      { timeout: 240_000, polling: 500 },
+    );
+    return page;
+  } catch (error) {
+    throw new Error(`pairing failed: ${scrubbed(error, [target.fragment, target.code]).split('\n')[0]}`);
+  }
+};
+
+for (const road of ROADS)
+  describe(`from a press to the words, ${road}`, () => {
+    let world: World;
+    let page: Page;
+    let task = '';
+    let marker = '';
+    let base = '';
+    let never = '';
+    let writing: ReturnType<typeof setInterval> | undefined;
+
+    const watchMs = HEAVY.size > 0 ? 15_000 : road === 'relay' ? 9000 : 4000;
+    const measure = async (name: string, width: number, given: Omit<Press, 'watchMs'>, limitMs?: number): Promise<void> => {
+      const full = `${road}-${width}-${name}`;
+      if (!full.includes(ONLY)) return;
+      world.resetCounters();
+      const pressed = Date.now();
+      try {
+        const profiler = PROFILE !== '' && full.includes(PROFILE) ? await page.context().newCDPSession(page) : undefined;
+        await profiler?.send('Profiler.enable');
+        await profiler?.send('Profiler.start');
+        if (profiler !== undefined) await takeCommits(page);
+        const timing = await press(page, { ...given, watchMs });
+        if (profiler !== undefined) {
+          const { profile } = await profiler.send('Profiler.stop');
+          await Bun.write(join(OUT, `${full.replaceAll(' ', '-')}.cpuprofile`), JSON.stringify(profile));
+          await Bun.write(join(OUT, `${full.replaceAll(' ', '-')}.commits.json`), JSON.stringify(await takeCommits(page)));
+          await profiler.detach();
+        }
+        const asked = world.routeEntries();
+        const row: Row = {
+          name: full,
+          ...timing,
+          asks: asked.length,
+          bytes: asked.reduce((sum, each) => sum + each.bytes, 0),
+          limitMs,
+        };
+        rows.push(row);
+        appendFileSync(
+          join(OUT, 'kept.jsonl'),
+          `${JSON.stringify({ ...row, routes: asked.map(each => [each.route, each.startedAt - pressed, each.endedAt - pressed, each.bytes, each.status]) })}\n`,
+        );
+        console.log(line(row));
+      } catch (error) {
+        console.log(`KEPT ${full} | FAILED ${String(error).split('\n')[0]}`);
+        await page.screenshot({ path: join(OUT, `${full}-failed.png`) }).catch(() => undefined);
+      }
+    };
+    const step = async (path: string, wait = 3500): Promise<void> => {
+      await page.evaluate(href => {
+        const link = document.createElement('a');
+        link.href = href;
+        document.querySelector('.fy-frame')?.append(link);
+        link.click();
+        link.remove();
+      }, path);
+      await sleep(road === 'relay' ? wait * 2 : wait);
+    };
+
+    test('set up', async () => {
+      world = await startWorld({
+        seed: 20261231,
+        board: false,
+        talk: true,
+        tailHost: true,
+        crowd: CROWD,
+        writers: WRITERS,
+        ...(road === 'relay' ? { relay: true, shapeRelay: true } : {}),
+      });
+      base = `/d/${encodeURIComponent(world.daemonId)}`;
+      task = await plantDesign(world);
+      marker = `LAST-${road}`;
+      talkOf(world).transcript.append([...talkOfLength(), `${marker} the ferret is waiting for you`]);
+      for (let wait = 0; ; wait += 1) {
+        const tail = await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}/conversation-rows`);
+        if (tail.text.includes(marker)) break;
+        if (wait > 120) throw new Error(`the daemon does not serve the conversation: ${tail.status} ${tail.text.slice(0, 300)}`);
+        await sleep(500);
+      }
+      never = world.writers[0]?.ferret ?? '';
+      world.writers[0]?.transcript.append([...talkOfLength(), `NEVER-${road} this chat was not opened before`]);
+      page = await paired(world);
+      await openStopwatch(page);
+      if (HEAVY.has('phone')) {
+        const devtools = await page.context().newCDPSession(page);
+        await devtools.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+      }
+      if (HEAVY.has('writers'))
+        writing = setInterval(() => {
+          for (const each of world.writers.slice(1)) if (Math.random() < 0.4) each.transcript.append(drawnMessages(3));
+        }, 500);
+    });
+
+    for (const width of WIDTHS)
+      test(`the presses at ${width}`, async () => {
+        world.setProfile(CLEAN);
+        world.holdAnswers(0);
+        await page.setViewportSize({ width, height: width < 600 ? 844 : 800 });
+        await page.goto(chatUrl(world));
+        await page
+          .waitForFunction(text => (document.body?.innerText ?? '').includes(text), marker, { timeout: 90_000 })
+          .catch(async () => {
+            await page.screenshot({ path: join(OUT, `${road}-${width}-no-chat.png`) });
+            throw new Error(`the chat never came: ${await screenText(page, 600)}`);
+          });
+        await sleep(4000);
+        world.setProfile(road === 'relay' ? SLOW_RELAY : CLEAN);
+        await page.goto(`${world.siteOrigin}${base}/ferrets/${LEAD_FERRET}/chat`);
+        await sleep(road === 'relay' ? 12_000 : 6000);
+        if (road === 'relay') {
+          expect(world.relay?.open().client).toBeGreaterThan(0);
+          // The page's own traffic crosses the slow link, not a way round it.
+          const before = world.relayShaper?.counters().down ?? 0;
+          await page.reload();
+          await sleep(12_000);
+          expect((world.relayShaper?.counters().down ?? 0) - before).toBeGreaterThan(20_000);
+        }
+
+        if (HEAVY.has('hold')) world.holdAnswers(HOLD_MS);
+
+        // A chat this device holds, first after the page was loaded, then after another one was read, then with new messages in it.
+        const chat = `${base}/ferrets/${TALK_FERRET}/chat`;
+        const lead = `${base}/ferrets/${LEAD_FERRET}/chat`;
+        const words = { region: '.fy-transcript-content', want: marker };
+        await measure('chat new', width, { go: chat, ...words });
+        await page.screenshot({ path: join(OUT, `${road}-${width}-chat.png`) });
+        await step(lead);
+        await measure('chat again', width, { go: chat, ...words }, 300);
+        await step(lead);
+        const fresh = `NEW-${road}-${width}`;
+        talkOf(world).transcript.append([...messages(20), `${fresh} there is more to read`]);
+        await sleep(road === 'relay' ? 8000 : 4000);
+        await measure('chat with news', width, { go: chat, region: words.region, want: fresh }, 300);
+
+        for (let time = 1; time <= TIMES; time += 1) {
+          await step(lead);
+          const last = `NEW-${road}-${width}-${time}`;
+          talkOf(world).transcript.append([...someMessages(20), `${last} there is more to read`]);
+          await sleep(4000);
+          await measure(`news time ${time}`, width, { go: chat, region: words.region, want: last }, 300);
+        }
+        if (TIMES === 0 && (`${road}-${width}-chat`.includes(ONLY) || ONLY.includes('chat'))) {
+          // Somebody who reads further up stays at their line while twenty more come in below.
+          const moved: string[] = [];
+          // The last round turns the wheel once and hardly at all: a shorter way than the line that goes.
+          for (let round = 1; round <= ROUNDS + 1; round += 1) {
+            const gentle = round === ROUNDS + 1;
+            if (round > 1) {
+              await step(lead);
+              await step(chat);
+              await sleep(2000);
+            }
+          // Every frame on which the box moved or grew, said once: what moved a reader is read from this, not guessed.
+          await page.evaluate(() => {
+            const seen: string[] = [];
+            (globalThis as unknown as { keptFrames: string[] }).keptFrames = seen;
+            const from = performance.now();
+            let last = '';
+            const look = (): void => {
+              const box = document.querySelector('.fy-transcript') as HTMLElement | null;
+              const pieces = [...document.querySelectorAll<HTMLElement>('[data-transcript-piece]')];
+              const now = [
+                Math.round(box?.scrollTop ?? -1),
+                box?.scrollHeight,
+                box?.clientHeight,
+                pieces.length,
+                pieces[0]?.dataset.transcriptPiece?.slice(-8),
+                pieces.at(-1)?.dataset.transcriptPiece?.slice(-8),
+                document.querySelectorAll('[data-staged]').length,
+                document.querySelector('.fy-jump-latest') === null ? '-' : 'jump',
+              ].join(' ');
+              if (now !== last) seen.push(`${Math.round(performance.now() - from)}ms ${now}`);
+              last = now;
+              requestAnimationFrame(look);
+            };
+            look();
+          });
+          // From the end, with the pointer on a message whose time line shows only under it: the turn takes it away in the same frame. Every
+          // round ends with the same words, so that the same message stands under the pointer when the next one begins.
+          const jump = page.locator('.fy-jump-latest');
+          if ((await jump.count()) > 0) await jump.click();
+          await sleep(700);
+          await page.locator('.fy-transcript').hover();
+          await sleep(500);
+          for (let turn = 0; turn < (gentle ? 1 : 6); turn += 1) {
+            await page.mouse.wheel(0, gentle ? -5 : -400);
+            await sleep(150);
+          }
+          await sleep(1500);
+          const placeOf = async (mark: boolean) =>
+            await page.evaluate(first => {
+              const scroller = document.querySelector('.fy-transcript') as HTMLElement | null;
+              const box = scroller?.getBoundingClientRect();
+              const row = first
+                ? [...document.querySelectorAll('[data-transcript-kind]')].find(
+                    each => each.getBoundingClientRect().top >= (box?.top ?? 0) + 20,
+                  )
+                : document.querySelector('[data-kept-read]');
+              if (first) row?.setAttribute('data-kept-read', '');
+              return {
+                line: row?.getBoundingClientRect().top,
+                top: scroller?.scrollTop ?? 0,
+                below: (scroller?.scrollHeight ?? 0) - (scroller?.scrollTop ?? 0) - (scroller?.clientHeight ?? 0),
+              };
+            }, mark);
+          const stood = await placeOf(true);
+          talkOf(world).transcript.append([...messages(20), `NEW-${road}-${width} there is more to read`]);
+          await sleep(road === 'relay' ? 8000 : 4000);
+          const stands = await placeOf(false);
+          console.log(`KEPT ${road}-${width}-reading further up ${round} | stood ${JSON.stringify(stood)} | stands ${JSON.stringify(stands)}`);
+          for (const each of await page.evaluate(() => (globalThis as unknown as { keptFrames: string[] }).keptFrames))
+            console.log(`KEPT-FRAME ${road}-${width} ${round} ${each}`);
+            // The wheel really went up, and the messages really came: only then does the place say anything.
+            if (!gentle && !(stood.below > 300)) moved.push(`${round}: the wheel did not leave the end`);
+            else if (Math.abs((stands.line ?? Number.NaN) - (stood.line ?? 0)) > 2) moved.push(`${round}: the line went`);
+            else if (!(stands.below > stood.below + 300)) moved.push(`${round}: no message came`);
+          }
+          expect(moved).toEqual([]);
+        }
+
+        await step(lead);
+        await measure('chat never opened', width, { go: `${base}/ferrets/${never}/chat`, region: words.region, want: `NEVER-${road}` });
+        await step(chat);
+
+        await measure('options new', width, { click: '[data-modes-trigger]', region: '[data-modes-body]' }, 300);
+        await page.screenshot({ path: join(OUT, `${road}-${width}-options.png`) });
+        await page.keyboard.press('Escape');
+        await step(lead);
+        await step(chat);
+        await measure('options again', width, { click: '[data-modes-trigger]', region: '[data-modes-body]' }, 300);
+        await page.keyboard.press('Escape');
+
+        for (const [name, path] of [
+          ['move page', `${base}/ferrets/${TALK_FERRET}/move`],
+          ['new ferret', `${base}/new`],
+          ['settings', `${base}/settings`],
+          ['runtimes', `${base}/settings/runtimes`],
+          ['profiles', `${base}/settings/runtimes/profiles`],
+          ['model sets', `${base}/settings/runtimes/model-sets`],
+          ['agents', `${base}/settings/runtimes/agents`],
+          ['model list', `${base}/settings/feed`],
+          ['accounts', `${base}/settings/accounts`],
+          ['skills', `${base}/settings/skills`],
+          ['mcp', `${base}/settings/mcp/mcp`],
+          ['warden settings', `${base}/settings/warden`],
+          ['budgets', `${base}/settings/usage`],
+          ['lessons settings', `${base}/settings/lessons`],
+          ['warden', `${base}/warden`],
+          ['topics', `${base}/topics`],
+          ['board', `${base}/board`],
+          ['agenda', `${base}/agenda`],
+          ['lessons', `${base}/lessons`],
+          ['status', `${base}/status`],
+        ] as const) {
+          if (!`${road}-${width}-${name} new again`.includes(ONLY.replace(/ (?:new|again)$/u, ''))) continue;
+          await step(lead, 1500);
+          await measure(`${name} new`, width, { go: path, region: 'main' });
+          await page.screenshot({ path: join(OUT, `${road}-${width}-${name.replaceAll(' ', '-')}.png`) });
+          await step(lead, 1500);
+          await measure(`${name} again`, width, { go: path, region: 'main' }, STANDS_AT_THE_PRESS.has(name) ? 300 : undefined);
+        }
+
+        await step(`${base}/task/${task}?tab=history`, 4000);
+        // Every answer may be held back: the tab is there when the task and its design were read.
+        await page.getByRole('tab', { name: 'Design' }).waitFor({ timeout: 30_000 });
+        const design = { click: '[role="tab"][data-tab="design"], [role="tab"]:is([id*="design"])', region: 'main', want: 'Line 3 of bed 1' };
+        await page.getByRole('tab', { name: 'Design' }).evaluateAll(all => {
+          for (const each of all) each.setAttribute('data-tab', 'design');
+        });
+        await measure('design tab new', width, design);
+        await page.screenshot({ path: join(OUT, `${road}-${width}-design.png`) });
+        await page.getByRole('tab', { name: 'History' }).click();
+        await sleep(1500);
+        await page.getByRole('tab', { name: 'Design' }).evaluateAll(all => {
+          for (const each of all) each.setAttribute('data-tab', 'design');
+        });
+        await measure('design tab again', width, design, 100);
+      });
+
+    test('put away', async () => {
+      clearInterval(writing);
+      await world?.stop();
+    });
+  });
+
+describe('the table', () => {
+  afterAll(() => {
+    for (const row of rows) console.log(line(row));
+  });
+  test('a page seen before stands at the press', () => {
+    expect(rows.length).toBeGreaterThan(0);
+    if (!JUDGE) return;
+    const slow = rows.flatMap(row => {
+      const took = row.wantedMs ?? row.filledMs;
+      return row.limitMs !== undefined && (took === null || took > row.limitMs)
+        ? [`${row.name}: ${took ?? 'never'} ms, wanted ${row.limitMs}`]
+        : [];
+    });
+    expect(slow).toEqual([]);
+  });
+});
