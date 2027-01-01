@@ -12,7 +12,7 @@ prompt and this guide must not present a part whose renderer is not drawing, bec
 part is deliberately NOT taught: the `codewalk` is held as plain code (r12 H4 review: its notes are set as HTML). `packages/plugins/conversation/tests/unit/app/hypermedia/teaching-examples.test.tsx` fails the change that teaches a part the app does not draw:
 every example of the guide must pass `fy render check` and draw.
 An `animation` fence is drawn by Durian (`late-animation.tsx`): its engine is a chunk of its own, and its 3D stage another. It is drawn
-when it comes near the screen, and two that come near at once in two goes, so the page answers in between (`near-screen.tsx`, which a `chart` and a diagram use too);
+when it comes near the screen (when a page opens, after its words and once it is at rest: `watch-near.ts`), and two that come near at once in two goes, so the page answers in between (`near-screen.tsx`, which a `chart` and a diagram use too);
 nobody is asked. How it moves and for how long is Durian's own. One the engine refuses is the code it is. A `:::tabs`, a `:::accordion` and a `:::columns` (text side by side) are drawn, in the chat and
 on a page; one Durian cannot read (no heading in it, or words before its first heading) is shown as the text it is, that one alone, and the rest of the
 text is drawn (`held-fence-parse.ts`). **What Durian reads is drawn**: every part the installed release has, with nobody naming it, where its fence reads as the part with no

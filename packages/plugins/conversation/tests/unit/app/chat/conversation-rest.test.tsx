@@ -5,10 +5,14 @@ import { ConversationBodyContext, ConversationGap, RecordRest } from '../../../.
 ensureDom();
 test('offscreen bodies wait, visible bodies load, leaving cancels the queued read', async () => {
   const original = globalThis.IntersectionObserver;
-  let notify!: (entries: readonly { isIntersecting: boolean }[]) => void;
+  type Notify = (entries: readonly { isIntersecting: boolean }[]) => void;
+  const all: Notify[] = [];
+  const notify: Notify = entries => {
+    for (const each of all) each(entries);
+  };
   class Observer {
-    constructor(next: typeof notify) {
-      notify = next;
+    constructor(next: Notify) {
+      all.push(next);
     }
     observe() {}
     disconnect() {}
@@ -47,7 +51,7 @@ test('a cut record and a hole are asked for 320 px ahead, around the chat’s ow
   const around: unknown[] = [];
   class Observer {
     constructor(_: unknown, { root, rootMargin }: IntersectionObserverInit) {
-      around.push([(root as Element | null)?.className ?? 'the window', rootMargin]);
+      if (rootMargin !== undefined) around.push([(root as Element | null)?.className ?? 'the window', rootMargin]);
     }
     observe() {}
     disconnect() {}

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef } from 'react';
 import { type ReadPress, readPress } from '@ferretry/app/ui';
+import { watchNear } from '../watch-near.ts';
 import type { BodyReadState } from './conversation-bodies.ts';
 
 export interface ConversationBodyControl {
@@ -26,20 +27,12 @@ export function RecordRest({ id }: { readonly id: string | undefined }) {
   useEffect(() => {
     const element = host.current;
     if (element === null || id === undefined || load === undefined) return;
-    if (typeof IntersectionObserver === 'undefined') {
-      void load(id, owner);
-      return () => cancel?.(id, owner);
-    }
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries.some(entry => entry.isIntersecting)) void load(id, owner);
-        else cancel?.(id, owner);
-      },
-      { root: chatBox(element), rootMargin: NEAR },
-    );
-    observer.observe(element);
+    const leave = watchNear(element, { box: chatBox(element), ahead: NEAR }, near => {
+      if (near) void load(id, owner);
+      else cancel?.(id, owner);
+    });
     return () => {
-      observer.disconnect();
+      leave();
       cancel?.(id, owner);
     };
   }, [id, load, cancel, owner]);
@@ -75,14 +68,7 @@ export function ConversationGap({ id }: { readonly id: string }) {
   useEffect(() => {
     const element = host.current;
     if (!available || element === null || fill === undefined || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries.some(entry => entry.isIntersecting)) void fill(id);
-      },
-      { root: chatBox(element), rootMargin: NEAR },
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
+    return watchNear(element, { box: chatBox(element), ahead: NEAR }, near => near && void fill(id));
   }, [id, fill, available]);
   if (hole === undefined) return null;
   return (
