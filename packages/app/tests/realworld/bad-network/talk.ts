@@ -26,8 +26,6 @@ const AT = '2026-12-02T10:00:00.000Z';
 /** The program names a ferret's pane and the daemon's launch checks need on the fake PATH (each resolved once, on the real PATH). */
 const TOOLS = [
   'tmux',
-  // A picture of a ferret is served once git has said that it is not ignored.
-  'git',
   'sh',
   'sed',
   'cat',
@@ -52,7 +50,7 @@ const workFolder = (home: string): string => join(home, '..', 'work-talk');
  * the GitHub-accounts, pulls and shells plugins are turned OFF, because a ferret launch with the first of them on is refused
  * when no GitHub client exists in the sandbox.
  */
-export const plantTalk = async (home: string): Promise<void> => {
+export const plantTalk = async (home: string, others: readonly string[] = []): Promise<void> => {
   const put = async (relative: string, text: string): Promise<void> => {
     const file = join(home, relative);
     await mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
@@ -60,23 +58,24 @@ export const plantTalk = async (home: string): Promise<void> => {
   };
   const work = workFolder(home);
   await mkdir(work, { recursive: true, mode: 0o700 });
-  await put(
-    `state/ferrets/${TALK_FERRET}/ferret.json`,
-    `${JSON.stringify({
-      format: 1,
-      id: TALK_FERRET,
-      name: 'Tal',
-      role: 'lead',
-      mode: 'interactive',
-      harness: 'claude-code',
-      runner: 'tmux',
-      runtime: 'claude-default',
-      folder: work,
-      state: 'stopped',
-      createdAt: AT,
-      stateAt: AT,
-    })}\n`,
-  );
+  for (const [at, id] of [TALK_FERRET, ...others].entries())
+    await put(
+      `state/ferrets/${id}/ferret.json`,
+      `${JSON.stringify({
+        format: 1,
+        id,
+        name: at === 0 ? 'Tal' : `Writer${String(at)}`,
+        role: 'lead',
+        mode: 'interactive',
+        harness: 'claude-code',
+        runner: 'tmux',
+        runtime: 'claude-default',
+        folder: work,
+        state: 'stopped',
+        createdAt: AT,
+        stateAt: AT,
+      })}\n`,
+    );
   await put('state/ferrets/tokens.json', `${JSON.stringify({ format: 1, tokens: [] })}\n`);
   await put(
     'config/plugins.yaml',
@@ -186,12 +185,15 @@ export class TalkTranscript {
   #serial = 0;
   #last: string | null = null;
   #file: string | undefined;
-  constructor(private readonly home: string) {}
+  constructor(
+    private readonly home: string,
+    private readonly ferret: string = TALK_FERRET,
+  ) {}
 
   /** The transcript file: `<agent home>/projects/<encoded cwd>/<conversation>.jsonl`, once the ferret has a conversation. */
   file(): string {
     if (this.#file !== undefined) return this.#file;
-    const agentHome = join(this.home, 'state', 'claude-code', 'agent-homes', TALK_FERRET);
+    const agentHome = join(this.home, 'state', 'claude-code', 'agent-homes', this.ferret);
     const identity = JSON.parse(readFileSync(join(agentHome, 'conversation.json'), 'utf8')) as {
       id: string;
       cwd: string;
@@ -224,6 +226,53 @@ export class TalkTranscript {
       written += Buffer.byteLength(line);
     }
     return written;
+  }
+
+  /**
+   * Appends `steps` steps of one long turn, as the harness writes them: one sentence, a command, and what the command said, three records a
+   * step. The steps before now lie `apartMs` from each other, the last one ends now.
+   */
+  appendWork(steps: number, apartMs: number, sentence: (step: number) => string): void {
+    const began = Date.now() - steps * apartMs;
+    for (let from = 0; from < steps; from += 200) {
+      const lines: string[] = [];
+      for (let step = from; step < Math.min(from + 200, steps); step += 1) {
+        this.#serial += 1;
+        const name = `bn-${began.toString(36)}-${String(this.#serial)}`;
+        const use = `toolu_${name.replaceAll('-', '')}`;
+        const record = (type: 'assistant' | 'user', part: string, message: object): void => {
+          const uuid = `${name}-${part}`;
+          const timestamp = new Date(began + step * apartMs).toISOString();
+          lines.push(JSON.stringify({ type, sessionId: this.session(), uuid, parentUuid: this.#last, timestamp, message }));
+          this.#last = uuid;
+        };
+        const said = (content: object): object => ({ id: `msg-${name}`, role: 'assistant', stop_reason: 'tool_use', content: [content] });
+        record('assistant', 'a', said({ type: 'text', text: sentence(step) }));
+        const input = { command: `rg -n "bed ${String(step)}" garden | head -20`, description: 'Look for the bed' };
+        record('assistant', 'b', said({ type: 'tool_use', id: use, name: 'Bash', input }));
+        const content = Array.from({ length: 12 }, (_, line) => `garden/bed-${String(step)}.md:${String(line)}: watered before sunrise`).join('\n');
+        record('user', 'c', { role: 'user', content: [{ type: 'tool_result', tool_use_id: use, content }] });
+      }
+      appendFileSync(this.file(), `${lines.join('\n')}\n`);
+    }
+  }
+
+  /** One step of a ferret at work, as it happens: a sentence and a command are written, and what the command said comes `commandMs` later. */
+  async step(sentence: string, commandMs: number): Promise<void> {
+    this.#serial += 1;
+    const name = `bn-${Date.now().toString(36)}-${String(this.#serial)}`;
+    const use = `toolu_${name.replaceAll('-', '')}`;
+    const write = (type: 'assistant' | 'user', part: string, message: object): void => {
+      const record = { type, sessionId: this.session(), uuid: `${name}-${part}`, parentUuid: this.#last, timestamp: new Date().toISOString(), message };
+      appendFileSync(this.file(), `${JSON.stringify(record)}\n`);
+      this.#last = record.uuid;
+    };
+    const said = (content: object): object => ({ id: `msg-${name}`, role: 'assistant', stop_reason: 'tool_use', content: [content] });
+    write('assistant', 'a', said({ type: 'text', text: sentence }));
+    write('assistant', 'b', said({ type: 'tool_use', id: use, name: 'Bash', input: { command: 'rg -n "bed" garden | head -40', description: 'Look for the bed' } }));
+    await new Promise(resolve => setTimeout(resolve, commandMs));
+    const content = Array.from({ length: 40 }, (_, line) => `garden/bed.md:${String(line)}: ${sentence}`).join('\n');
+    write('user', 'c', { role: 'user', content: [{ type: 'tool_result', tool_use_id: use, content }] });
   }
 
   /** Appends `texts` as the OWNER's messages (one `user` record each), in the same chain as the replies. */
