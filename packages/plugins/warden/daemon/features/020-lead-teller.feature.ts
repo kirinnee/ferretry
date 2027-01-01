@@ -32,7 +32,7 @@ function register({
 >) {
   // ── telling the lead: a ferret that died, a move that was refused, a ferret that cannot move (`lead-teller.ts`) ─────────
   // One passive inbox receipt per ferret and cause, drained independently of remedies to the live autonomous lead; where nobody leads the
-  // ferret (top-level, a lead gone) the owner gets a QUIET notice on their agenda (one that hangs with no lead buzzes).
+  // ferret (top-level, a lead gone) the owner gets a QUIET notice on their agenda (one that hangs buzzes, once).
   const baseStill = stillFailingOnBase(() => host.pulls?.());
   const leadMemory = new StateLeadTold(kernel.state);
   const state = new StateWardenStateStore(kernel.state);
@@ -114,7 +114,9 @@ function register({
       // The reason's first line is the sentence the card shows (cut at a word); the whole of it, and the rest, are the details.
       const [first = '', ...rest] = why.split('\n');
       const line = clipAtWord(first, NOTICE_LINE_LENGTH);
-      return (
+      const ferret = notice.sessionId;
+      const rings = notice.ping === true && !(await toldOfHang(ferret)) && !(await hangsTold.rang(ferret));
+      const written = (
         await agenda.noticeOutcome(notice.sessionId, {
           sourceRef: notice.sourceRef,
           subject: notice.subject,
@@ -125,9 +127,12 @@ function register({
             'Warden could not deliver this notice to a live autonomous lead.',
           ].join('\n'),
           howToResolve: 'Nothing to answer. Read the notice before deciding whether to act on it.',
-          ...(notice.ping === true && !(await toldOfHang(notice.sessionId)) ? { ping: true as const } : {}),
+          ...(rings ? { ping: true as const } : {}),
         })
       ).write;
+      // One that stands already had its alert when it was written.
+      if (rings && written !== 'rejected') await hangsTold.ring(ferret).catch(() => undefined);
+      return written;
     },
     // A move that did not happen joins the ONE list notice (set by the moves feature), never a card of its own.
     // The list answers whether the ferret is on it now (`false`: stopped, gone or not written); an answer that is not `false` counts as on it.

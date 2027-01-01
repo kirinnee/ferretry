@@ -53,7 +53,15 @@ const WordSchema = z.object({
   message: z.string(),
   since: z.number(),
   leadOnly: z.literal(true).optional(),
-  hang: z.object({ sessionId: z.string(), sourceRef: z.string(), subject: z.string(), why: z.string() }).optional(),
+  hang: z
+    .object({
+      sessionId: z.string(),
+      sourceRef: z.string(),
+      subject: z.string(),
+      why: z.string(),
+      ping: z.literal(true).optional(),
+    })
+    .optional(),
   /** What the next lead reads in place of `message`: the Warden did more since this lead was written to. */
   next: z.string().optional(),
 });

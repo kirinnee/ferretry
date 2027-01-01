@@ -52,6 +52,26 @@ describe('the mark of a hang that was told', () => {
     should([await m.told.told('kid'), await m.told.told('other')]).eql([false, true]);
   });
 
+  it('should keep that the owner heard of this hang once, over a restart and a later word, until the hang is over', async () => {
+    const m = marks();
+    await m.told.ring('kid');
+    should([await m.told.rang('kid'), await m.told.stands('kid')]).eql([false, false]);
+    await m.told.mark('kid', 'seen');
+    should(await m.told.rang('kid')).be.false();
+    await m.told.ring('kid');
+    await m.told.mark('kid');
+    should([await m.again().rang('kid'), await m.again().told('kid'), await m.told.rang('other')]).eql([
+      true,
+      true,
+      false,
+    ]);
+    m.stands.set('kid', false);
+    await m.told.look();
+    m.stands.set('kid', true);
+    await m.told.mark('kid');
+    should(await m.told.rang('kid')).be.false();
+  });
+
   it('should end only on life seen since, an end or another start, and never because nobody looked', () => {
     const mark = { at: at(-9), launch: '%1', wroteAt: at(-30), command: 'pid:7' };
     const still: HangSigns = { onLadder: false, runs: true, atRest: false, launch: '%1', wroteAt: at(-30), turn: 'a' };

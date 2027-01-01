@@ -4,7 +4,8 @@
  * `lead-report.ts` makes the message; this sends it. The route is `lead.ts`'s: the live ancestor receives one passive
  * inbox message through Mailbox’s live-lead route (never a revive or a deferred wake), or, when the owner chats with it, one ordinary
  * message (`chat-leads.ts`); when there is none — a top-level ferret, a lead that is gone — the owner gets a QUIET notice on their
- * agenda. It never buzzes their phone, but for a ferret that hangs and has no lead: nobody else can help that one.
+ * agenda. It never buzzes their phone, but for a ferret that hangs and that no lead could help: once, when every lead above had its time,
+ * or at once where nobody leads it.
  *
  * ONE MESSAGE PER FERRET AND CAUSE. Every cause has a key (`<ferret>:<kind>:<cause key>`: the death, the proposal's
  * episode and structured refusal, the move attempt). Attempts and masked reports are persisted before delivery.
@@ -41,7 +42,7 @@ import {
 import { clipAtWord } from './protocol.ts';
 import { leadGoneFrom, leadsAbove } from './lead.ts';
 import { instantMs, isoFromMs } from './time.ts';
-import { hangRef } from './hang-case.ts';
+import { hangRef, refTellsOfStop } from './hang-case.ts';
 import type { WardenSessionView } from './types.ts';
 
 /** How long a lead may leave a passive notice unread before the next lead above it is told (the owner when none is left). */
@@ -109,7 +110,7 @@ interface LeadPayload {
   readonly awaitsLogin?: string;
   readonly diedAt?: string;
   readonly still?: LeadStill;
-  /** Where NOBODY leads the ferret the notice buzzes: only the owner can help one that hangs. Never for one that has a lead. */
+  /** It is about a ferret that hangs (or that the Warden stopped for it): the owner's notice may buzz ({@link buzzesNow}). */
   readonly buzzes?: true;
 }
 
@@ -437,12 +438,20 @@ function stoppedNotice(
   };
 }
 
+/**
+ * Whether the owner's notice buzzes: a ferret HANGS, and now only the owner is left, for nobody leads it or every lead had its time. That the
+ * Warden stopped it buzzes only where nobody leads it (`alone`).
+ */
+const buzzesNow = (payload: LeadPayload, alone: boolean): boolean =>
+  payload.buzzes === true && (alone || !refTellsOfStop(payload.sourceRef));
+
 /** The owner's notice of a report that no lead read in its time. */
 const unreadNotice = (payload: LeadPayload): LeadOwnerNotice => ({
   sessionId: payload.sessionId,
   sourceRef: payload.sourceRef,
   subject: payload.subject,
   why: unreadWhy(payload),
+  ...(buzzesNow(payload, false) ? { ping: true as const } : {}),
 });
 
 const unreadWhy = ({ why, anomalyKind }: Pick<LeadPayload, 'why' | 'anomalyKind'>): string => {
@@ -988,9 +997,7 @@ export class WardenLeadTeller {
               sourceRef: payload.sourceRef,
               subject: await this.ports.mask(words.subject),
               why: await this.ports.mask(words.why),
-              ...(payload.buzzes === true && line.length === 0 && unreadBy === undefined
-                ? { ping: true as const }
-                : {}),
+              ...(buzzesNow(payload, line.length === 0 && unreadBy === undefined) ? { ping: true as const } : {}),
             };
           })();
     if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'unsent';

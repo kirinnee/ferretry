@@ -39,20 +39,30 @@ interface HangMark {
   readonly wroteAt: string;
   /** The command that ran under it then. Seen again, also after a restart, it is no life. */
   readonly command: string;
+  /** The owner's item of this hang had its one alert. */
+  readonly rang: 'rang' | '';
 }
 
 type Members = Readonly<Record<string, readonly string[]>>;
 
-const readMark = ([at = '', by = '', launch = '', wroteAt = '', command = '']: readonly string[]): HangMark => ({
+const readMark = ([
+  at = '',
+  by = '',
+  launch = '',
+  wroteAt = '',
+  command = '',
+  rang = '',
+]: readonly string[]): HangMark => ({
   at,
   by: by === 'seen' ? 'seen' : 'told',
   launch,
   wroteAt,
   command,
+  rang: rang === 'rang' ? 'rang' : '',
 });
 
 /** Whether the ferret showed life since the mark, ended, or was started again. */
-export function hangIsOver(mark: Omit<HangMark, 'by'>, now: HangSigns, turnBefore?: string): boolean {
+export function hangIsOver(mark: Omit<HangMark, 'by' | 'rang'>, now: HangSigns, turnBefore?: string): boolean {
   if (now.onLadder) return false;
   if (!now.runs || now.atRest) return true;
   const since = (at: string | undefined, before: string): boolean =>
@@ -104,8 +114,25 @@ export class HangsTold {
           ...marks,
           [ferret]: [this.ports.nowIso(), by, signs.launch ?? '', signs.wroteAt ?? '', signs.command ?? ''],
         };
-      const { at, by: first, launch, wroteAt, command } = readMark(before);
-      return first === 'told' || by === 'seen' ? marks : { ...marks, [ferret]: [at, by, launch, wroteAt, command] };
+      const { at, by: first, launch, wroteAt, command, rang } = readMark(before);
+      return first === 'told' || by === 'seen'
+        ? marks
+        : { ...marks, [ferret]: [at, by, launch, wroteAt, command, rang] };
+    });
+  }
+
+  /** Whether the owner's item of this hang had its alert already. One hang is one alert, whatever is said of it later. */
+  async rang(ferret: string): Promise<boolean> {
+    const mark = (await this.ports.memory.read())[ferret];
+    return mark !== undefined && readMark(mark).rang === 'rang';
+  }
+
+  async ring(ferret: string): Promise<void> {
+    await this.change(marks => {
+      const before = marks[ferret];
+      if (before === undefined) return marks;
+      const { at, by, launch, wroteAt, command } = readMark(before);
+      return { ...marks, [ferret]: [at, by, launch, wroteAt, command, 'rang'] };
     });
   }
 

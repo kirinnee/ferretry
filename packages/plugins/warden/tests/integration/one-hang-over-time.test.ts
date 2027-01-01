@@ -33,6 +33,7 @@ describe('one hang over a longer time', () => {
         should(first).have.length(1);
         should(first[0]).containEql('The Warden did nothing to it');
         should(await w.everItems()).have.length(1);
+        should(await w.buzzes()).equal(1);
 
         w.modelWrote('f1', new Date(w.clock.nowMs()).toISOString());
         w.panes.samples.f1 = { paneHash: 'works', subprocessAlive: true, subprocessKey: 'pid:2' };
@@ -41,6 +42,8 @@ describe('one hang over a longer time', () => {
         await freezes(w);
         await watch(w, 50);
         should(await w.typedTo('boss')).have.length(2);
+        // A new hang is a new item, with an alert of its own.
+        should([(await w.everItems()).length, await w.buzzes()]).eql([2, 2]);
       });
 
       it('should ask the lead once about the stop, when the Warden then stops the ferret', async () => {
@@ -132,6 +135,20 @@ describe('one hang over a longer time', () => {
     }
     should(await w.everItems()).have.length(1);
     should(await w.typedTo('boss')).have.length(1);
+    should(await w.buzzes()).equal(1);
+  });
+
+  it('should not alert again when the owner put the item away, the lead ends and Ferretry starts again, while it still hangs', async () => {
+    const w = world({ chats: true, config: quiet, machine: LOAD, refuseWords: true });
+    await freezes(w);
+    await watch(w, 40);
+    should([(await w.items()).length, await w.buzzes()]).eql([1, 1]);
+    await w.gotIt();
+    should(await w.items()).eql([]);
+    await w.leadEnds();
+    w.restart();
+    await watch(w, 45);
+    should(await w.buzzes()).equal(1);
   });
 
   describe.each([
@@ -156,6 +173,7 @@ describe('one hang over a longer time', () => {
       }
       should(await w.items()).eql([]);
       should(await w.everItems()).have.length(1);
+      should(await w.buzzes()).equal(1);
     });
   });
 });

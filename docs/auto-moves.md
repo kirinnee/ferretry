@@ -93,7 +93,8 @@ instead, and so does any lead whose ferret hangs: that word wakes it, and goes t
 10 minutes, counted from the end of the first turn it had with that word and never in the middle of one (`packages/plugins/warden/daemon/lib/chat-leads.ts`). One hang is one letter: what the Warden
 does to that ferret afterwards sends no second one until the hang is over (`hangs-told.ts`), also over a restart of Ferretry: it is over
 when the ferret showed life since, rests, ended or was started again, never because nobody looked. That the Warden stopped it is said once. A lead
-that sent its ferret something has its 10 minutes once more, for two hours from the first word at most; a lead told later reads the latest step. An owner's No is read from the committed
+that sent its ferret something has its 10 minutes once more, for two hours from the first word at most; a lead told later reads the latest step.
+When every lead had its time the owner gets one item, and it buzzes once for that hang, as where nobody leads the ferret; that the Warden stopped it is no alert after a lead. An owner's No is read from the committed
 Asks answer feed, supersedes the proposal report, and excludes the rejected move from the advice. An unreachable lead gets a quiet owner fallback unless an
 existing item for that incident is verified; a lead finishing hands unresolved incidents to the next lead once.
 The rule, the dedupe and the other causes are in

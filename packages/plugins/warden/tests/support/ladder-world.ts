@@ -368,6 +368,17 @@ export function world(
       if (boss !== undefined)
         ferrets.add({ ...boss, state, stateAt: new Date(fake.clock.nowMs()).toISOString() as never });
     },
+    /** The lead is over, as its record says it. */
+    leadEnds: async () => {
+      const boss = await ferrets.get(ferretId('boss'));
+      const at = new Date(fake.clock.nowMs()).toISOString() as never;
+      if (boss !== undefined) ferrets.add({ ...boss, state: 'finished', stateAt: at, finishedAt: at });
+    },
+    /** The owner puts away every item that is open. */
+    gotIt: async () => {
+      for (const ask of await findAll(asks, { state: ['open'] }))
+        await asks.close(ask.id, { reason: 'dismissed' }, { requestId: `owner-${ask.id}` });
+    },
     /** The owner's ONE joint item for the stops that need them (the stop ladder's). */
     stopItems: async () =>
       (

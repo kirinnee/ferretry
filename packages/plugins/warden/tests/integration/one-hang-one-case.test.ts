@@ -23,7 +23,7 @@ describe('one ferret that hangs is one case', () => {
       await watch(w, 45);
       should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
       should(await w.items()).have.length(1);
-      should(await w.buzzes()).equal(0);
+      should(await w.buzzes()).equal(1);
     }
   });
 
@@ -35,6 +35,7 @@ describe('one ferret that hangs is one case', () => {
     const items = await w.items();
     should(items).have.length(1);
     should(items[0]).endWith('does not answer');
+    should(await w.buzzes()).equal(1);
     should((await w.typedTo('boss')).filter(text => TOLD.test(text))).eql([]);
 
     w.modelWrote('f1', new Date(w.clock.nowMs()).toISOString());
@@ -50,6 +51,7 @@ describe('one ferret that hangs is one case', () => {
       await watch(w, 50);
       should(await w.typedTo('boss')).have.length(1);
       should(await w.items()).have.length(1);
+      should(await w.buzzes()).equal(1);
     });
 
     it('should be ONE item of the owner where nobody leads', async () => {
@@ -116,6 +118,7 @@ describe('one ferret that hangs is one case', () => {
       await lost.leadTurn('idle');
       await watch(lost, 15);
       should(await lost.items()).have.length(1);
+      should([await w.buzzes(), await lost.buzzes()]).eql([0, 1]);
     },
   );
 
@@ -136,6 +139,7 @@ describe('one ferret that hangs is one case', () => {
       // The lead does nothing about it, so the next one above hears it, once.
       await watch(w, 15);
       should(await w.everItems()).have.length(1);
+      should(await w.buzzes()).equal(1);
       should(mailbox.typed).have.length(1);
     }
   });
@@ -149,6 +153,7 @@ describe('one ferret that hangs is one case', () => {
     should(await w.items()).eql([]);
     await watch(w, 15);
     should(await w.everItems()).have.length(1);
+    should(await w.buzzes()).equal(1);
     should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
   });
 
@@ -159,6 +164,7 @@ describe('one ferret that hangs is one case', () => {
     should(await w.items()).eql([]);
     await watch(w, 35);
     should(await w.items()).have.length(1);
+    should(await w.buzzes()).equal(1);
   });
 
   it('should go to the lead first also where the Warden may not nudge, and be one item for a ferret nobody leads', async () => {
