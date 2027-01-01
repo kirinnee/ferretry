@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { interact, mount, must } from '@ferretry/app/testing';
 import { PAIRING_SCREEN_SELECTOR } from '@ferretry/std/pairing-screen';
+import { KeepConnected } from '../../app/keep-connected.tsx';
 import { MachinesTab } from '../../app/machines-tab.tsx';
 import app from '../../app/index.ts';
 import manifest from '../../manifest.ts';
@@ -220,6 +221,12 @@ describe('Add machine', () => {
     expect(install.textContent).toStartWith("fyw register 'https://pwa.example.test/pair#");
     expect(must(document.body.querySelector('[role="timer"]'), 'the timer').textContent).toBe('2:00');
     expect(document.body.querySelector('[role="timer"]')?.getAttribute('aria-live')).toBe('off');
+    // Nobody said whose yes it takes yet: there is no line for commands, and what else there is stands folded.
+    const keep = must(document.body.querySelector('[data-machine-keep]'), 'what keeps it connected');
+    expect(keep.querySelector('p')?.textContent).toBe(
+      'First answer the question about commands below. Then your line stands here.',
+    );
+    expect(keep.querySelector('details')?.open).toBe(false);
     // The QR is drawn here and its name never says what it encodes.
     expect(document.body.querySelector('[data-machine-qr]')?.getAttribute('aria-label')).toBe(
       'Code for the new machine',
@@ -235,6 +242,16 @@ describe('Add machine', () => {
     ]);
     expect(document.body.querySelector('[data-machine-install]')).toBeNull();
     expect(document.head.querySelector(PAIRING_SCREEN_SELECTOR)).toBeNull();
+    await view.unmount();
+  });
+
+  test('the line that keeps it connected is for commands once a yes is known, and never for a browser', async () => {
+    const view = await mount(<KeepConnected takesYes />);
+    expect(document.body.querySelector('[data-machine-keep] > p')?.textContent).toBe(
+      'Then keep it connected with fyw install --offer terminal.',
+    );
+    const own = [...document.body.querySelectorAll('details li')].find(line => line.textContent?.includes('browser'));
+    expect(own?.textContent).toContain('Pages then open on that computer without asking you.');
     await view.unmount();
   });
 

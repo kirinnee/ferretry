@@ -15,6 +15,7 @@ import {
   type Machine,
   MACHINE_ROW_SLOT,
 } from '../contract/index.ts';
+import { KeepConnected } from './keep-connected.tsx';
 import { usePairingScreenMarker } from './pairing-screen-marker.ts';
 
 /** The render-only Machines panel: it takes the list and reports intent. It fetches nothing and keeps no code of its own. */
@@ -223,11 +224,7 @@ function AddMachineDialog({ daemon, invite, nowMs, onDone }: AddMachineDialogPro
             touch
           />
         </div>
-        <p className="m-0 text-meta text-faint">
-          Then keep it connected with{' '}
-          <code>fyw install --offer {yesFrom === undefined ? 'browser' : 'browser,terminal'}</code> (name what it can
-          run).
-        </p>
+        <KeepConnected takesYes={yesFrom !== undefined} />
         {daemon === undefined ? null : (
           <PanelSlot
             daemon={daemon}
