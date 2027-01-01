@@ -40,7 +40,7 @@ import {
   askReference,
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
-import { answeredLike, likeOpen, likeSentence, type NearNew, sameTitled } from '../near.ts';
+import { answeredLike, likeNotice, likeOpen, likeSentence, type NearNew, sameTitled } from '../near.ts';
 import { askedAgain, unchangedFields, unchangedLine } from '../unchanged.ts';
 import {
   itemWithFact,
@@ -144,7 +144,7 @@ export async function createItem(
     said,
     ...(compared
       ? [
-          await likeAnswered(ctx, by, parsed.item, made.id).catch(() => undefined),
+          await likeOwn(ctx, by, parsed.item, made.id).catch(() => undefined),
           await ownOpen(ctx, by, { ...parsed.item, id: made.id }).catch(() => undefined),
         ]
       : []),
@@ -159,14 +159,24 @@ const askedOf = (item: ItemCreate['item']): NearNew => ({
   tells: item.type === 'got-it',
 });
 
-/** The sentence of a new question that looks like one of its own the owner answered. */
-async function likeAnswered(
+/**
+ * The sentence of a new item that looks like one of its own: a question like one the owner answered, a notice like one they have not pressed yet. Only told: it
+ * is made, and nothing is joined.
+ */
+async function likeOwn(
   ctx: TopicsContext,
   by: string,
   item: ItemCreate['item'],
   made: AskId,
 ): Promise<string | undefined> {
-  const like = answeredLike(askedOf(item), await nearOpen(ctx, by));
+  const asked = askedOf(item);
+  const own = await nearOpen(ctx, by);
+  if (asked.tells === true) {
+    const unread = own.filter(other => other.tells === true && other.answered !== true && other.id !== made);
+    const notice = likeOpen(asked, unread);
+    return notice === undefined ? undefined : likeNotice(made, notice);
+  }
+  const like = answeredLike(asked, own);
   return like === undefined ? undefined : likeSentence(made, like);
 }
 

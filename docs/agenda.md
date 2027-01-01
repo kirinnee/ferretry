@@ -1357,15 +1357,16 @@ more, write it again.`). `--still-true overview,now` (or `stillTrue:` in the fil
 different work and a different view, and the owner may talk to one of them without the other. So no item or topic of another ferret is ever compared, named or listed when a
 ferret opens one.
 
-A ferret that asks what it has open already, **word for word**, asked it once: the new one is joined into the older one in the same call (`daemon/lib/topics/twin.ts`), it stands whole on a tab
+A ferret that asks or tells (a Got it) what it has open already, **word for word**, said it once: the new one is joined into the older one in the same call (`daemon/lib/topics/twin.ts`), it stands whole on a tab
 there, and the answer says which one it is and how to take it back. Word for word is **all a person reads and can press**: title, boxes, text, tabs, steps, sections, fields, the answers with their details, what
-follows, the links and the topic. Only the ferret's pick and its reason may differ, and then the answer says that the owner still reads the old pick, and how to change it; the same for a question asked again in more haste, which stays as urgent as it was. A Request (an end, a default, a yes that carries something out) is always its own. One yes never stands for two things, so what differs in one word is another question. A topic with the name of its own open topic is that topic. What only **looks alike** is made, and the answer names the ferret's own other
+follows, the links and the topic. Only the ferret's pick and its reason may differ, and then the answer says that the owner still reads the old pick, and how to change it; the same for a question asked again in more haste, which stays as urgent as it was. A Request (an end, a default, a yes that carries something out) is always its own. One yes never stands for two things, so what differs in one word is another question. A Got it they pressed is over: the same words again are a new one, never refused. A topic with the name of its own open topic is that topic. What only **looks alike** is made, and the answer names the ferret's own other
 one. `--new` (with `--reason "<why>"` when it wants to say why: the reason is the item's first message) says beforehand that it is another one: nothing is compared. A saved
 secret in the title of any item a topic lists is masked (`fy topic show`, `fy topic items`, `fy agenda all`), whoever reads.
 
 **What it asks already is shown once.** The same wish in other words is found by no rule, so a ferret that made an item reads under it which of its OWN questions still wait for the
 owner (at most 5, the likeliest first, and how many more), with the one command that joins two of them. The item stands. Nothing is said when it has no other question open, when
-the item only tells, or when `--new` said already that it is another one (`daemon/lib/topics/own-open.ts`).
+the item only tells, or when `--new` said already that it is another one (`daemon/lib/topics/open.ts`).
+A Got it that looks like one of its own that the owner has not pressed yet is made too, and its ferret reads one line that names that one, the likeliest: if it tells the same, its words go there and the new one is dismissed.
 
 Notices, approvals, inputs, tasks,
 reviews, a plugin's or the machine's raise and the owner are never compared. The check runs after a replay of the same request id and one

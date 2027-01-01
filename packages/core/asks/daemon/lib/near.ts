@@ -3,10 +3,10 @@
  *
  * ONLY ITS OWN: an item belongs to its ferret, and two ferrets that ask the same are two questions. Nothing here reads a store, a clock or a network.
  *
- * - The very same open question, word for word ({@link openTwin}): the new words go onto that one, and the ferret is told.
+ * - The very same open question or notice, word for word ({@link openTwin}): the new words go onto that one, and the ferret is told.
  * - The very same question that the owner answered or put away in the last days: it is not asked a second time. {@link askedAlready} finds by title and ask
  *   which ones it may be; whoever refuses compares the rest (`refusedAsAsked`), for two questions may share a title.
- * - What only looks alike is made, and the ferret is told of its own other one ({@link likeOpen}, {@link answeredLike}), judged by `alikeTo` of `@ferretry/std`.
+ * - What only looks alike is made, and the ferret is told of its own other one ({@link likeOpen}, {@link likeNotice}, {@link answeredLike}), judged by `alikeTo` of `@ferretry/std`.
  */
 import { ALIKE_SCORE, aboutOf, alikeTo, namesOf, wordsOf } from '@ferretry/std';
 
@@ -31,6 +31,8 @@ export interface NearCandidate extends NearText {
   readonly putAway?: boolean;
   /** When they did. */
   readonly answeredAt?: string | undefined;
+  /** It asks nothing: a Got it. */
+  readonly tells?: boolean;
 }
 
 /** The new item. */
@@ -63,9 +65,8 @@ function sameQuestion(left: NearText, right: NearText): boolean {
 /** Every word of a title in its order: only spaces, signs and capitals are left out. */
 const inOrder = (title: string): string => (title.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(' ');
 
-/** The open one that asks this very question, word for word, title and ask. What only tells is no question. */
-export function openTwin(created: NearNew, open: readonly NearCandidate[]): NearCandidate | undefined {
-  if (created.tells === true) return undefined;
+/** The open one that says this very thing, word for word, title and ask: a question, or a notice they have not pressed yet. */
+export function openTwin(created: NearText, open: readonly NearCandidate[]): NearCandidate | undefined {
   return open.find(
     item =>
       item.answered !== true &&
@@ -151,6 +152,10 @@ export function likeOpen(created: NearText, open: readonly NearCandidate[]): Nea
   }
   return best?.item;
 }
+
+/** What a ferret reads under the line that says its notice was made, when it looks like one of its own that the owner has not pressed yet. */
+export const likeNotice = (made: string, item: NearCandidate, binary = 'fy'): string =>
+  `${made} looks like your ^${item.id} «${oneLine(item.title)}», which the owner has not read yet. If it tells the same: write what is new there (${binary} agenda show ${item.id} --yaml > f; edit f; ${binary} agenda put ${item.id} --file f), then ${binary} agenda dismiss ${made} --note "now in ^${item.id}"`;
 
 /** What a ferret reads under the line that says its question was made, when it looks like one of its own that the owner answered. */
 export function likeSentence(made: string, item: NearCandidate, binary = 'fy'): string {

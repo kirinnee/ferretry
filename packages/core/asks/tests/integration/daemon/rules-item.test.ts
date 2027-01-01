@@ -208,7 +208,7 @@ describe('the real rules wiring and its chosen item', () => {
     }
   });
 
-  it('should take a second batch of rules on a new item with the very same words once the first batch is approved', async () => {
+  it('should give the open item back for the very same words, and a new one once its rules are approved', async () => {
     const half = await asksHalf();
     try {
       const mine = ferretStanding(ME);
@@ -217,6 +217,13 @@ describe('the real rules wiring and its chosen item', () => {
       const first = await addThroughCli(half, ME, item('Rules to review'));
       await act({ action: 'add', words: 'use plain words' });
       should((await act({ action: 'on', item: first })).status).equal(200);
+
+      // Still open: the same file again names the item the rules stand on, and they stay there.
+      const again = await addThroughCli(half, ME, item('Rules to review'));
+      should(again).equal(first);
+      const still = await act({ action: 'on', item: again });
+      should(still.status).equal(200, still.body);
+      should(still.json<{ agendaItem: string }>().agendaItem).equal(first);
 
       await act({ action: 'approve', ids: ['R1'] }, ownerStanding('cli'));
       should((await half.asksV2For('agenda').show(first))?.closeReason).equal('approved');

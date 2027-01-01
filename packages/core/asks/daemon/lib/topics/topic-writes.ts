@@ -127,6 +127,7 @@ export async function nearOpen(ctx: TopicsContext, by: string): Promise<readonly
     title: string;
     why: string;
     has_page: number | null;
+    tells: number | null;
     answered: number;
     state?: string;
     /** The act that put it away: who, and the id it is kept by. */
@@ -136,7 +137,7 @@ export async function nearOpen(ctx: TopicsContext, by: string): Promise<readonly
   const since = new Date(Date.parse(ctx.deps.clock.now()) - ANSWERED_FOR_MS).toISOString();
   // The open ones come first, so what is over never takes the place of one that is open.
   const sql =
-    "SELECT a.id, a.title, a.why, a.state, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, (a.state <> 'open' OR a.waiting = 'ferret') AS answered, CASE WHEN a.state = 'dismissed' THEN (SELECT json_object('by', d.by, 'id', d.answer_id) FROM ask_acts d WHERE d.ask_id = a.id AND d.effect = 'dismiss' ORDER BY d.seq DESC LIMIT 1) END AS put_away, coalesce(a.closed_at, (SELECT max(d.at) FROM ask_acts d WHERE d.ask_id = a.id AND d.effect <> 'dismiss')) AS answered_at FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND (a.state = 'open' OR (o.action IS NOT 'got-it' AND a.closed_at >= ? AND ((a.state = 'answered' AND a.close_reason IS NULL) OR (a.state = 'dismissed' AND a.close_reason = 'dismissed')))) AND a.raiser = ? ORDER BY a.state = 'open' DESC, a.id DESC LIMIT 50";
+    "SELECT a.id, a.title, a.why, a.state, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, coalesce(json_extract(o.body_json, '$.page.type'), o.action) = 'got-it' AS tells, (a.state <> 'open' OR a.waiting = 'ferret') AS answered, CASE WHEN a.state = 'dismissed' THEN (SELECT json_object('by', d.by, 'id', d.answer_id) FROM ask_acts d WHERE d.ask_id = a.id AND d.effect = 'dismiss' ORDER BY d.seq DESC LIMIT 1) END AS put_away, coalesce(a.closed_at, (SELECT max(d.at) FROM ask_acts d WHERE d.ask_id = a.id AND d.effect <> 'dismiss')) AS answered_at FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND (a.state = 'open' OR (o.action IS NOT 'got-it' AND a.closed_at >= ? AND ((a.state = 'answered' AND a.close_reason IS NULL) OR (a.state = 'dismissed' AND a.close_reason = 'dismissed')))) AND a.raiser = ? ORDER BY a.state = 'open' DESC, a.id DESC LIMIT 50";
   const rows = await ctx.deps.store.rows<Row>({ sql, params: [since, by] });
   return rows
     .filter(row => row.state !== 'dismissed' || putAwayItself(row.id, row.put_away))
@@ -145,6 +146,7 @@ export async function nearOpen(ctx: TopicsContext, by: string): Promise<readonly
       title: row.title,
       ask: row.why,
       ...(row.has_page === 1 ? { page: true } : {}),
+      ...(row.tells === 1 ? { tells: true } : {}),
       ...(row.answered === 1 ? { answered: true } : {}),
       ...(row.state === 'dismissed' ? { putAway: true } : {}),
       ...(row.answered === 1 && row.answered_at ? { answeredAt: row.answered_at } : {}),

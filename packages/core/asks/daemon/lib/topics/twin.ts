@@ -1,5 +1,5 @@
 /**
- * THE SAME QUESTION TWICE. A ferret that asks what it has open already, word for word, asked it once: the new one is made and joined into the first in the
+ * THE SAME ITEM TWICE. A ferret that asks or tells what it has open already, word for word, said it once: the new one is made and joined into the first in the
  * same call ({@link joinItems}: its words stand whole on a tab there, and Undo is there), and the answer says so. Only its own, and only onto an older one,
  * so two equal ones written at the same moment never go into each other.
  *
@@ -144,7 +144,7 @@ export async function ontoItsTwin(
   const joined = await joinItems(ctx, by, twin.id as AskId, {
     from: [made.id],
     same: true,
-    why: 'the same question, word for word',
+    why: asked.tells === true ? 'the same notice, word for word' : 'the same question, word for word',
   });
   const row = await ctx.deps.store.ask(numberOf(joined.into));
   // The person reads the pick of the first: a ferret that gave it up is told so, and how to change it.
@@ -161,11 +161,12 @@ export async function ontoItsTwin(
     now < before
       ? ` It keeps urgency ${String(before)} there, not ${String(now)}: ${change(`urgency to ${String(now)}`)}`
       : '';
+  const [says, other] = asked.tells === true ? ['says', 'notice'] : ['asks', 'question'];
   return {
     id: joined.into,
     existing: true,
     etag: etagOf(joined.into, row?.version ?? 1),
     topic: topicOf(await objectOf(ctx, numberOf(joined.into))) ?? joined.into,
-    hint: `${askReference(joined.into)} asks this already, word for word, so nothing new stands before the owner: this one is a tab there.${pick}${haste} Another question after all? fy agenda merge --undo ${made.id}`,
+    hint: `${askReference(joined.into)} ${says} this already, word for word, so nothing new stands before the owner: this one is a tab there.${pick}${haste} Another ${other} after all? fy agenda merge --undo ${made.id}`,
   };
 }

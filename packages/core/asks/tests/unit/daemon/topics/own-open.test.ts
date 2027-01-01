@@ -46,6 +46,8 @@ interface Item {
   readonly topic?: string;
   /** It asks nothing: a Got it. */
   readonly tells?: true;
+  /** Other parts of the file. */
+  readonly more?: object;
 }
 /** A made-up word per topic, so that no topic looks like another. */
 let words = 0;
@@ -82,6 +84,7 @@ const post = async (who: object, item: Item, extra: object = {}, requestId = cry
               why: 'It is cheap.',
             }),
         after: 'I do it.',
+        ...item.more,
       },
       ...extra,
     }),
@@ -150,6 +153,65 @@ describe('the answer to a new item', () => {
     expect(next.hint).toContain(second.id);
     expect(next.hint).not.toContain(first.id);
     expect(next.hint).toContain('(2), the likeliest first');
+  });
+
+  const PRICES = {
+    title: 'The prices of the market are in',
+    box: 'Apples cost 3 now.',
+    topic: 'The market',
+    tells: true,
+  } as const;
+
+  test('the same notice twice is one while it is open: the first id comes back, its words stand on a tab there, and Undo makes it two', async () => {
+    const who = agentIn('amber-market');
+    const first = await add(who, PRICES);
+    const again = await add(who, PRICES);
+    expect([again.id, (again as { existing?: true }).existing]).toEqual([first.id, true]);
+    expect(again.hint).toContain(`^${first.id} says this already, word for word`);
+    expect(again.hint).toContain('Another notice after all? fy agenda merge --undo A');
+    expect(again.hint).not.toContain('asks this');
+    const stands = async (id: string) => await rig.service().show(id as never);
+    expect(await stands(first.id)).toMatchObject({ state: 'open', waiting: 'owner' });
+    const gone = /merge --undo (A\d+)/u.exec(again.hint ?? '')?.[1] ?? '';
+    expect((await stands(gone))?.state).toBe('archived');
+    await topics.unjoinItem('amber-market', gone as never);
+    expect([(await stands(gone))?.state, (await stands(first.id))?.state]).toEqual(['open', 'open']);
+  });
+
+  test('a notice that differs in one word, a tab or its links, or whose first one they pressed, is its own, and nothing is refused', async () => {
+    const who = agentIn('birch-market');
+    const first = await add(who, PRICES);
+    const ids = [first.id];
+    for (const more of [
+      { after: 'I buy them.' },
+      { tabs: [{ id: 'list', title: 'List', body: 'Apples 3, pears 4.' }] },
+      { links: { tasks: ['F7'], artifacts: [] } },
+    ]) {
+      const other = await add(who, { ...PRICES, more });
+      expect(ids).not.toContain(other.id);
+      ids.push(other.id);
+    }
+    for (const id of ids) await reply(id, { type: 'got-it' });
+    const after = await add(who, PRICES);
+    expect(ids).not.toContain(after.id);
+    expect(after.hint).toBeUndefined();
+  });
+
+  test('a notice that looks like one they have not read names that one, once; another ferret’s, a question and one that is not alike are never named', async () => {
+    const who = agentIn('cedar-market');
+    await add(agentIn('dune-market'), PRICES);
+    const asks = await add(who, { title: 'The prices of the market are in doubt' });
+    const first = await add(who, PRICES);
+    expect(first.hint).toBeUndefined();
+    const like = await add(who, { ...PRICES, title: 'The new prices of the market are in', box: 'Apples cost 4 now.' });
+    expect(like.id).not.toBe(first.id);
+    expect(like.hint?.split('\n')).toEqual([
+      `${like.id} looks like your ^${first.id} «${PRICES.title}», which the owner has not read yet. If it tells the same: write what is new there (fy agenda show ${first.id} --yaml > f; edit f; fy agenda put ${first.id} --file f), then fy agenda dismiss ${like.id} --note "now in ^${first.id}"`,
+    ]);
+    expect((await add(who, { title: 'The roof was mended', tells: true })).hint).toBeUndefined();
+    expect(like.hint).not.toContain(asks.id);
+    const alone = await add(agentIn('elm-market'), { ...PRICES, title: 'The new prices of the market are in' });
+    expect(alone.hint).toBeUndefined();
   });
 
   test('says nothing beside what only tells, after --new, to the owner, or of what was answered', async () => {

@@ -34,10 +34,12 @@ describe('the very same question that is open', () => {
     it(`another question is another one: ${name}`, () => {
       should(openTwin(one, [plan])).be.undefined();
     });
-  it('one the owner answered is not open, and what only tells is no question', () => {
+  it('one the owner answered is not open, and a notice is compared as a question is', () => {
     const same = made(plan.title, plan.ask);
     should(openTwin(same, [{ ...plan, answered: true }])).be.undefined();
-    should(openTwin({ ...same, tells: true }, [plan])).be.undefined();
+    const notice = { ...same, tells: true };
+    should(openTwin(notice, [{ ...plan, tells: true }])?.id).equal('A1');
+    should(openTwin(notice, [{ ...plan, tells: true, answered: true }])).be.undefined();
   });
   it('a topic is found by its name alone', () => {
     should(sameTitled('garden Fence', [open('A4', 'Garden fence', { ask: 'x' })])?.id).equal('A4');
