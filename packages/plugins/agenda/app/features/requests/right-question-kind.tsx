@@ -162,74 +162,76 @@ export function RightQuestionCard({
           </Button>
         </div>
       )}
-      {sent === null ? null : (
-        <p className="m-0 min-w-0 break-words text-ui text-muted" data-right-question-sent="" role="status">
-          {sentWords(sent)}
-        </p>
-      )}
       {mayAnswer ? null : (
         <p className="m-0 min-w-0 break-words text-ui text-muted" data-right-question-not-here="">
           {NOT_HERE_WORDS}
         </p>
       )}
       {mayAnswer ? null : <OfferedNames names={answers.map(answer => yesSays(ask, answer.label, beside?.yes))} />}
-      {sent !== null || !mayAnswer ? null : (
+      {!mayAnswer ? null : (
         <RequestButtons
           says={
-            notice === null ? null : (
+            // Where the finger was: at the foot of the window, under a card longer than the screen, a line behind its words is out of sight.
+            sent !== null ? (
+              <p className="m-0 min-w-0 break-words text-ui text-muted" data-right-question-sent="" role="status">
+                {sentWords(sent)}
+              </p>
+            ) : notice === null ? null : (
               <p className="m-0 min-w-0 break-words text-ui text-err" data-right-question-notice="" role="alert">
                 {notice}
               </p>
             )
           }
         >
-          <ul aria-label="Your answers" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
-            {mergeAct === undefined ? null : (
-              <li className="min-w-0">
-                <Button
-                  className="min-h-[44px] w-full justify-start text-left"
-                  data-right-question-merge-act=""
-                  disabled={mergeAct.held}
-                  onClick={mergeAct.press}
-                  type="button"
-                  variant="primary"
-                >
-                  {mergeAct.label}
-                </Button>
-              </li>
-            )}
-            {answers.map(answer => {
-              const gives = NO_LABELS.includes(answer.label);
-              const tone = answerTone(right, answer.label);
-              const says = yesSays(ask, answer.label, beside?.yes);
-              return (
-                <li className="min-w-0" key={answer.key}>
+          {sent !== null ? null : (
+            <ul aria-label="Your answers" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
+              {mergeAct === undefined ? null : (
+                <li className="min-w-0">
                   <Button
-                    busy={sending === answer.key}
-                    busyLabel="Sending…"
                     className="min-h-[44px] w-full justify-start text-left"
-                    data-right-question-answer={answer.label}
-                    data-right-question-strong={answer === strong && tone !== 'danger' ? '' : undefined}
-                    data-right-question-tone={tone}
-                    disabled={sending !== null || (!gives && !allowed) || (merge.yesWaits && answer.label === 'Yes')}
-                    onClick={() => void press(answer.key, says, () => give(ask, answer.body('')))}
+                    data-right-question-merge-act=""
+                    disabled={mergeAct.held}
+                    onClick={mergeAct.press}
                     type="button"
-                    variant={tone === 'danger' ? 'destructive' : answer === strong ? 'primary' : 'secondary'}
+                    variant="primary"
                   >
-                    {says}
+                    {mergeAct.label}
                   </Button>
-                  {details.get(answer.label) === undefined ? null : (
-                    <p
-                      className="m-0 mt-1 min-w-0 break-words text-cell leading-base text-muted"
-                      data-right-question-reach=""
-                    >
-                      {details.get(answer.label)}
-                    </p>
-                  )}
                 </li>
-              );
-            })}
-          </ul>
+              )}
+              {answers.map(answer => {
+                const gives = NO_LABELS.includes(answer.label);
+                const tone = answerTone(right, answer.label);
+                const says = yesSays(ask, answer.label, beside?.yes);
+                return (
+                  <li className="min-w-0" key={answer.key}>
+                    <Button
+                      busy={sending === answer.key}
+                      busyLabel="Sending…"
+                      className="min-h-[44px] w-full justify-start text-left"
+                      data-right-question-answer={answer.label}
+                      data-right-question-strong={answer === strong && tone !== 'danger' ? '' : undefined}
+                      data-right-question-tone={tone}
+                      disabled={sending !== null || (!gives && !allowed) || (merge.yesWaits && answer.label === 'Yes')}
+                      onClick={() => void press(answer.key, says, () => give(ask, answer.body('')))}
+                      type="button"
+                      variant={tone === 'danger' ? 'destructive' : answer === strong ? 'primary' : 'secondary'}
+                    >
+                      {says}
+                    </Button>
+                    {details.get(answer.label) === undefined ? null : (
+                      <p
+                        className="m-0 mt-1 min-w-0 break-words text-cell leading-base text-muted"
+                        data-right-question-reach=""
+                      >
+                        {details.get(answer.label)}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </RequestButtons>
       )}
     </div>
