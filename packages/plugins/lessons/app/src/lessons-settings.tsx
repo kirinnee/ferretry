@@ -8,12 +8,13 @@
  * which re-instructs it.
  */
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { SettingGroup, SettingRow, useAction } from '@ferretry/app';
 import { cn, WaitsForYourOk } from '@ferretry/app/ui';
 import { type LessonsConnection, lessonsErrorMessage, useLessonsRead } from './api.ts';
 import { Badge, Button, Loading } from '@ferretry/app/ui';
 import { sessionName } from './model.ts';
+import type { FerretLessons } from '../../contract/index.ts';
 import { usePassiveLessons } from './passive.tsx';
 import { GlobalLessonsEditor } from './global-lessons.tsx';
 
@@ -21,10 +22,108 @@ export interface LessonsSettingsSurfaceProps {
   readonly connection: LessonsConnection;
 }
 
+const NOBODY: readonly FerretLessons[] = [];
+
+/** One ferret's switch each, by name. */
+function FerretSwitches({
+  entries,
+  switchFerret,
+}: {
+  readonly entries: readonly FerretLessons[];
+  readonly switchFerret: {
+    readonly busy: boolean;
+    readonly pending?: readonly unknown[] | undefined;
+    readonly run: (ferretId: string, passive: boolean) => unknown;
+  };
+}) {
+  const byId = useMemo(() => new Map(entries.map(entry => [entry.ferretId, entry])), [entries]);
+  return entries.map(entry => (
+    <SettingRow
+      key={entry.ferretId}
+      name={sessionName(entry.ferretId, byId)}
+      dataAttributes={{ 'data-lessons-ferret': entry.ferretId }}
+      control={() => (
+        <span className="flex flex-wrap items-center gap-1.5">
+          {/* Fixed widths: "On"/"Off" and "Turn on"/"Turn off" differ, so without them each row's button sits at its own x. */}
+          <Badge className="w-[50px] justify-center" tone={entry.passive ? 'ok' : 'pend'}>
+            {entry.passive ? 'On' : 'Off'}
+          </Badge>
+          <Button
+            size="sm"
+            className="min-h-[44px] w-[70px] justify-center"
+            // While it saves only the spinner shows (an empty busy label), so the button keeps its 70px and the row its line.
+            aria-label={entry.passive ? 'Turn off' : 'Turn on'}
+            busy={switchFerret.pending?.[0] === entry.ferretId}
+            busyLabel=""
+            disabled={switchFerret.busy}
+            onClick={() => void switchFerret.run(entry.ferretId, !entry.passive)}
+          >
+            {entry.passive ? 'Turn off' : 'Turn on'}
+          </Button>
+        </span>
+      )}
+    />
+  ));
+}
+
+/** What a person reads of a switch that was pressed: the machine's own note, or why it was refused. */
+function SwitchNote({ note }: { readonly note: string | undefined }) {
+  return note === undefined ? null : (
+    <li className="py-2 pl-panel pr-1">
+      <p role="status" className="m-0 rounded-control bg-surface-2 px-3 py-2 text-meta text-fg-soft">
+        {note}
+      </p>
+    </li>
+  );
+}
+
+/**
+ * The ferrets that do not run. There may be thousands, so the machine is asked for them only when a person presses for them
+ * (`docs/lessons.md`).
+ */
+function EndedFerrets({
+  connection,
+  running,
+}: {
+  readonly connection: LessonsConnection;
+  readonly running: readonly FerretLessons[];
+}) {
+  const lessons = usePassiveLessons(connection, { which: 'all' });
+  const switchFerret = useAction(lessons.set);
+  const entries = useMemo(() => {
+    const above = new Set(running.map(entry => entry.ferretId));
+    return (lessons.records ?? NOBODY).filter(entry => !above.has(entry.ferretId));
+  }, [lessons.records, running]);
+  if (lessons.records === null)
+    return (
+      <li className="py-3 pl-panel pr-1">
+        {lessons.unavailable ? (
+          <p className="m-0 text-meta text-muted">The ferrets that ended could not be read.</p>
+        ) : (
+          <Loading kind="panel" compact label="Reading the ferrets that ended…" />
+        )}
+      </li>
+    );
+  return (
+    <>
+      <SwitchNote
+        note={switchFerret.error === undefined ? switchFerret.answer?.note : lessonsErrorMessage(switchFerret.error)}
+      />
+      {entries.length === 0 ? (
+        <li className="py-3 pl-panel pr-1">
+          <p className="m-0 text-meta text-muted">No ferret has ended on this machine.</p>
+        </li>
+      ) : (
+        <FerretSwitches entries={entries} switchFerret={switchFerret} />
+      )}
+    </>
+  );
+}
+
 export function LessonsSettingsSurface({ connection }: LessonsSettingsSurfaceProps) {
   const { api } = connection;
-  const lessons = usePassiveLessons(connection);
-  const byId = useMemo(() => new Map((lessons.records ?? []).map(view => [view.ferretId, view])), [lessons.records]);
+  const lessons = usePassiveLessons(connection, { which: 'running' });
+  const [isEndedShown, setEndedShown] = useState(false);
   // The default is read when the tab opens; a save answers the settings then in effect, and what waits for the owner.
   const { value: config, error: unread, set, refresh } = useLessonsRead(connection, (from, call) => from.config(call));
   const saveDefault = useAction(async (passiveDefault: boolean) => {
@@ -36,10 +135,9 @@ export function LessonsSettingsSurface({ connection }: LessonsSettingsSurfacePro
   const problem = saveDefault.error ?? unread;
   const switchFerret = useAction(lessons.set);
   const note = switchFerret.error === undefined ? switchFerret.answer?.note : lessonsErrorMessage(switchFerret.error);
-  const switching = switchFerret.pending?.[0];
 
   const on = config?.passiveDefault === true;
-  const rows = lessons.records ?? [];
+  const rows = lessons.records ?? NOBODY;
 
   return (
     <div className="flex min-w-0 flex-col" data-lessons-settings="">
@@ -105,13 +203,7 @@ export function LessonsSettingsSurface({ connection }: LessonsSettingsSurfacePro
         </SettingRow>
       </SettingGroup>
       <SettingGroup label="Ferrets right now">
-        {note === undefined ? null : (
-          <li className="py-2 pl-panel pr-1">
-            <p role="status" className="m-0 rounded-control bg-surface-2 px-3 py-2 text-meta text-fg-soft">
-              {note}
-            </p>
-          </li>
-        )}
+        <SwitchNote note={note} />
         {lessons.records === null ? (
           <li className="py-3 pl-panel pr-1">
             {lessons.unavailable ? (
@@ -124,36 +216,21 @@ export function LessonsSettingsSurface({ connection }: LessonsSettingsSurfacePro
           </li>
         ) : rows.length === 0 ? (
           <li className="py-3 pl-panel pr-1">
-            <p className="m-0 text-meta text-muted">No ferrets on this machine yet.</p>
+            <p className="m-0 text-meta text-muted">No ferret runs on this machine now.</p>
           </li>
         ) : (
-          rows.map(entry => (
-            <SettingRow
-              key={entry.ferretId}
-              name={sessionName(entry.ferretId, byId)}
-              dataAttributes={{ 'data-lessons-ferret': entry.ferretId }}
-              control={() => (
-                <span className="flex flex-wrap items-center gap-1.5">
-                  {/* Fixed widths: "On"/"Off" and "Turn on"/"Turn off" differ, so without them each row's button sits at its own x. */}
-                  <Badge className="w-[50px] justify-center" tone={entry.passive ? 'ok' : 'pend'}>
-                    {entry.passive ? 'On' : 'Off'}
-                  </Badge>
-                  <Button
-                    size="sm"
-                    className="min-h-[44px] w-[70px] justify-center"
-                    // While it saves only the spinner shows (an empty busy label), so the button keeps its 70px and the row its line.
-                    aria-label={entry.passive ? 'Turn off' : 'Turn on'}
-                    busy={switching === entry.ferretId}
-                    busyLabel=""
-                    disabled={switchFerret.busy}
-                    onClick={() => void switchFerret.run(entry.ferretId, !entry.passive)}
-                  >
-                    {entry.passive ? 'Turn off' : 'Turn on'}
-                  </Button>
-                </span>
-              )}
-            />
-          ))
+          <FerretSwitches entries={rows} switchFerret={switchFerret} />
+        )}
+      </SettingGroup>
+      <SettingGroup label="Ferrets that ended">
+        {isEndedShown ? (
+          <EndedFerrets connection={connection} running={rows} />
+        ) : (
+          <li className="py-2 pl-panel pr-1">
+            <Button size="sm" className="min-h-[44px]" onClick={() => setEndedShown(true)}>
+              Show them
+            </Button>
+          </li>
         )}
       </SettingGroup>
       <GlobalLessonsEditor connection={connection} />
