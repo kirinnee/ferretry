@@ -4,7 +4,7 @@
  *
  * It decides nothing and reads nothing: the text, the version and where it stands come from outside, and so do its buttons (`actions`: beside
  * the version where the view is wide, at the foot where it is narrow). A document of one page is just its text. One of several gets the list of
- * its pages (`page-list.tsx`), a column at the left where the view is wide; where it is narrow, a row that stays in sight with a menu button,
+ * its pages (`page-list.tsx`), a column at the left where the text keeps its full width next to it; where it does not, a row that stays in sight with a menu button,
  * the page's name and "4 of 9", and the list as a panel from the left. Previous and Next stand at the end of each page. Wide and narrow are the
  * VIEW's own width, never the screen's. The root says which task, page and version is drawn (`data-doc-*`), so words taken from it can say
  * where they stand.
@@ -323,6 +323,7 @@ export function WorkDocument({
   return (
     <div
       className="fy-work-doc"
+      data-comments={beside === undefined || beside === null ? undefined : ''}
       data-doc-page={shown?.id}
       data-doc-task={task}
       data-doc-version={version ?? undefined}
