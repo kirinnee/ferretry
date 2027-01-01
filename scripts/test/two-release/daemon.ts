@@ -272,19 +272,21 @@ const METER_KEEP = 20_000;
 /** Wraps the host's dispatcher (the one object the session layer and the listener both call) so each carried request is metered. */
 function meterRoutes(host: RunningHost): RouteMeter {
   let entries: RouteEntry[] = [];
-  const dispatcher = host.dispatcher as { dispatch(request: ApiRequest): Promise<ApiResponse> };
+  // Whatever else the host hands on with a request goes along: a yes of the owner is one such thing, and without it a press runs the plain call.
+  const dispatcher = host.dispatcher as { dispatch(request: ApiRequest, ...more: unknown[]): Promise<ApiResponse> };
   const dispatch = dispatcher.dispatch.bind(dispatcher);
-  dispatcher.dispatch = async request => {
-    if (request.arrival.kind === 'local') return await dispatch(request);
+  dispatcher.dispatch = async (request, ...more) => {
+    if (request.arrival.kind === 'local') return await dispatch(request, ...more);
     let matched: string | undefined;
     const startedAt = Date.now();
-    const response = await dispatch({
+    const metered: ApiRequest = {
       ...request,
       onRoute: route => {
         matched = route;
         request.onRoute?.(route);
       },
-    });
+    };
+    const response = await dispatch(metered, ...more);
     const answer = finalised(response);
     entries.push({
       route: matched ?? `${request.method} ${request.path}`,
