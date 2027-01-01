@@ -1,0 +1,118 @@
+/**
+ * WHAT WOULD HOLD THE PAGE WAITS FOR A PRESS (`app/hypermedia/heavy.ts`): a chart or an animation past what its text draws by itself is a line that
+ * says how big it is, and a press draws it. It is never code, and nothing else of the text waits for it.
+ */
+import { describe, expect, it } from 'bun:test';
+import { ReferenceSurfaceProvider } from '@ferretry/app';
+import { interact, mount, settleUntil } from '@ferretry/app/testing';
+import type { Block } from 'durian-markdown';
+import type { ReactNode } from 'react';
+import { heavyOf } from '../../../../app/hypermedia/heavy.ts';
+import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
+import { mustRead } from './must-read.ts';
+import { drawAtOnce } from './near-screen.ts';
+import { fixture, inShell } from './surface-fixture.tsx';
+
+drawAtOnce();
+
+const FENCE = '`'.repeat(3);
+const fence = (info: string, ...body: readonly string[]): string => [`${FENCE}${info}`, ...body, FENCE].join('\n');
+/** A chart of `values` values in lines of `per` each, with `steps` steps. */
+const chart = (values: number, steps = 0, per = values): string =>
+  fence(
+    'chart',
+    'kind: line',
+    'let:',
+    `  a: range(1,${String(per)})`,
+    'x: a',
+    'series:',
+    ...Array.from({ length: values / per }, (_, at) => `  - { name: s${String(at)}, data: a }`),
+    ...(steps === 0 ? [] : ['steps:', ...Array.from({ length: steps }, (_, at) => `  - title: Step ${String(at)}.`)]),
+  );
+/** An animation of `things` boxes and `steps` steps. */
+const animation = (things: number, steps: number): string =>
+  fence(
+    'animation',
+    ...Array.from({ length: things }, (_, at) => `box b${String(at)} "b"`),
+    '@start Still.',
+    ...Array.from({ length: steps }, () => '@step On.\nhighlight b0'),
+  );
+
+const inside = (blocks: readonly Block[]): readonly Block[] =>
+  blocks.flatMap(block => {
+    const { body, items = [] } = block as { body?: unknown; items?: readonly { body: readonly Block[] }[] };
+    return [block, ...(Array.isArray(body) ? inside(body as Block[]) : []), ...items.flatMap(item => inside(item.body))];
+  });
+/** For each chart and animation of the text, in its order: how big it is when it waits, or `drawn`. */
+const read = (...parts: readonly string[]): readonly unknown[] =>
+  inside(mustRead(parts.join('\n\n'), 'p-').doc.blocks)
+    .filter(block => block.type === 'chart' || block.type === 'animation')
+    .map(block => heavyOf(block) ?? 'drawn');
+
+describe('what is drawn by itself', () => {
+  it('a chart of 1,000 values, and not one of more; a round one of 250', () => {
+    expect(read(chart(1_000), chart(1_002, 0, 501))).toEqual(['drawn', { holds: 1_002, steps: 0 }]);
+    for (const kind of ['pie', 'doughnut', 'polar', 'radar'])
+      expect(read(chart(250).replace('kind: line', `kind: ${kind}`), chart(251).replace('kind: line', `kind: ${kind}`))).toEqual([
+        'drawn',
+        { holds: 251, steps: 0 },
+      ]);
+  });
+
+  it('each step of a chart counts as a quarter more', () => {
+    expect(read(chart(200, 16), chart(201, 16))).toEqual(['drawn', { holds: 201, steps: 16 }]);
+  });
+
+  it('an animation of 900 things times steps: a big short one and a small long one alike', () => {
+    expect(read(animation(9, 100), animation(10, 100), animation(100, 9), animation(100, 10))).toEqual([
+      'drawn',
+      { holds: 10, steps: 100 },
+      'drawn',
+      { holds: 100, steps: 10 },
+    ]);
+  });
+
+  it('counts the values of a list as things, as Durian does, and no empty line and no remark', () => {
+    const list = (values: number): string =>
+      fence('animation', '# a remark', '', `array a: [${Array.from({ length: values }, (_, at) => String(at)).join(', ')}]`, '@start Still.', ...Array.from({ length: 9 }, () => '@step On.\nhighlight a.0'));
+    expect(read(list(100), list(101))).toEqual(['drawn', { holds: 101, steps: 9 }]);
+  });
+
+  it('no count stands over a whole text: twelve charts just under it are all drawn by themselves', () => {
+    expect(read(...Array.from({ length: 12 }, () => chart(1_000)))).toEqual(Array.from({ length: 12 }, () => 'drawn'));
+  });
+});
+
+describe('a drawing that waits for a press', () => {
+  const show = async (text: string) => {
+    const mounted = await mount(
+      inShell(
+        <ReferenceSurfaceProvider surface={fixture().surface}>
+          <HypermediaProse text={text} />
+        </ReferenceSurfaceProvider>,
+      ) as ReactNode as never,
+    );
+    await interact(() => Promise.resolve());
+    const line = () => mounted.container.querySelector('[data-fy-heavy]');
+    await settleUntil(() => line() !== null, 'the line', interact);
+    return { ...mounted, line };
+  };
+
+  it('a chart says how many points it has, is no code, and a press draws it; the chart beside it did not wait', async () => {
+    const { container, line, unmount } = await show(`${chart(1_002, 0, 501)}\n\n${chart(3)}`);
+    await settleUntil(() => container.querySelectorAll('.chart[data-dh-part="chart"]').length === 1, 'the other', interact);
+    expect(line()?.textContent).toBe('This chart has 1,002 points and may take a while.Draw it');
+    expect(container.querySelector('.code-block')).toBeNull();
+    await interact(() => line()?.querySelector('button')?.click());
+    await settleUntil(() => container.querySelectorAll('.chart[data-dh-part="chart"]').length === 2, 'the chart', interact);
+    expect(line()).toBeNull();
+    await unmount();
+  });
+
+  it('an animation says its things and its steps', async () => {
+    const { container, line, unmount } = await show(animation(37, 200));
+    expect(line()?.textContent).toBe('This animation has 37 things in 200 steps and may take a while.Draw it');
+    expect(container.querySelector('.eng-stage, .code-block')).toBeNull();
+    await unmount();
+  });
+});

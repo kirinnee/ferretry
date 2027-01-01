@@ -193,9 +193,9 @@ reads (`cardEmbed`). A surface that lends no door leaves every block an ordinary
 | **Every other `<Markdown>`** — the composer, a system line of the chat                                                                                       | The shell's `Markdown` (`packages/app/src/prose/markdown.tsx`)                                                                                                                      | **Code.** `Markdown` has no way to draw an illustration: the capability, its opt-in and the fence plumbing are gone from it                                |
 
 A Durian ` ```chart ` fence is drawn by Durian in every text (`packages/plugins/conversation/app/hypermedia/late-chart.tsx`), through no door: its
-formulas are read in the Durian worker, which is ended after its time, and what a text may draw is bounded (`chart-limits.ts`). It is a different
+formulas are read in the Durian worker, which is ended after its time, and how much it may hold is Durian’s own to say. It is a different
 language from the `chart` **type** of a `fy-render` block below, which is our own reader. An ` ```animation ` fence is
-drawn the same way (`late-animation.tsx`), near the screen and while the page has time for it. A `codewalk` is **held as code** on
+drawn the same way (`late-animation.tsx`). A `codewalk` is **held as code** on
 every surface, before Durian reads it (`held-fences.tsx`). A ` ```mermaid ` fence is ours, not Durian's (`mermaid-slot.tsx`), and goes through the
 same door as a `fy-render` block of that type.
 
