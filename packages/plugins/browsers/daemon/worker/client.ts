@@ -41,6 +41,7 @@ import type {
 import { CastPace } from '../stream/cast-pace.ts';
 import { BrowserFrameGovernor } from '../stream/frame-governor.ts';
 import { type IconMemory, withRememberedIcons } from './icon-memory.ts';
+import type { WorkerMethod } from './elsewhere.ts';
 import {
   BrowserTransportError,
   boundedReadText,
@@ -482,7 +483,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
   }
 
   private async staged(
-    method: string,
+    method: 'download' | 'pdf',
     params: Readonly<Record<string, unknown>>,
   ): Promise<BrowserPageActed & { readonly staged: WorkerStagedFile }> {
     const raw = await this.request(method, params);
@@ -791,11 +792,11 @@ export class BrowserWorkerClient implements BrowserAutomation {
     return { ...acted(raw), lifecycle: normalizeLifecycleReply(raw) };
   }
 
-  private async action(method: string, params: Readonly<Record<string, unknown>>): Promise<BrowserPageActed> {
+  private async action(method: WorkerMethod, params: Readonly<Record<string, unknown>>): Promise<BrowserPageActed> {
     return acted(await this.request(method, params));
   }
 
-  private async request(method: string, params: Readonly<Record<string, unknown>>): Promise<unknown> {
+  private async request(method: WorkerMethod, params: Readonly<Record<string, unknown>>): Promise<unknown> {
     if (this.closed) throw new BrowserTransportError('not_running', 'browser worker is closed', 409);
     const id = this.nextId;
     this.nextId += 1;

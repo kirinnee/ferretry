@@ -246,11 +246,22 @@ export const hostPorts = (): HostPorts => ({
   pass: text => void process.stdout.write(text),
 });
 
-export async function runBrowserHost(protect = secretMemoryRefusal): Promise<void> {
+export async function runBrowserHost(
+  protect = secretMemoryRefusal,
+  /** What stands after `--host`. */
+  word?: string,
+): Promise<void> {
   // Before constructing a reader: even a rejected first line can carry a complete sign-in.
   const refusal = protect();
   if (refusal !== undefined) {
     process.stdout.write(JSON.stringify({ type: 'fatal', error: refusal }) + '\n');
+    process.exitCode = 2;
+    return;
+  }
+  // `--host` with nothing after it is all a worker says today. A word this program does not know starts nothing.
+  if (word !== undefined) {
+    const error = 'The browser program on this computer is older than its worker. Update Ferretry there.';
+    process.stdout.write(JSON.stringify({ type: 'fatal', error }) + '\n');
     process.exitCode = 2;
     return;
   }
