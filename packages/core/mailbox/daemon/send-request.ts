@@ -33,7 +33,7 @@ export type TypedSend = UnwiredSend & {
   readonly liveLead?: true;
   /** Agenda's turn-end check is speaking (`ConversationCaller` `agenda`): typed bare, recorded as the daemon's own. */
   readonly agenda?: true;
-  /** Agenda's note for the next message (`delivery: 'with-next'`): kept, never typed on its own. */
+  /** A note for the next message (`delivery: 'with-next'`, Agenda's or Git accounts'): kept, never typed on its own. */
   readonly withNext?: true;
   /** The loops runner is speaking (`ConversationCaller` `loops`): typed bare, recorded as the daemon's own, never reviving. */
   readonly loops?: true;
@@ -46,6 +46,8 @@ export type TypedSend = UnwiredSend & {
   readonly notice?: true;
   /** The terminals plugin's notice (also a `notice`): its sender chip reads Terminals, not Delivery. */
   readonly terminals?: true;
+  /** Git accounts' notice (also a `notice`): its sender chip reads Git accounts. */
+  readonly gitAccounts?: true;
   /** The session monitor is waking a ferret whose declared wait ended: Ferretry · Monitor, never reviving a stopped one. */
   readonly monitor?: true;
   /** The queue's own entry under `sendId` is what is delivered, so it is not an earlier send of that id. */

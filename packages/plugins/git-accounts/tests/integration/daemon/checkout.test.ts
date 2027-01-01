@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import type { SpawnPort } from '@ferretry/kernel/contract';
 import { bunSpawn } from '@ferretry/kernel/host';
 import { checkoutCommonDirectory } from '../../../daemon/adapters/checkout.ts';
+import { CHECKOUT_UNREAD } from '../../../daemon/lib/account-for-folder.ts';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -82,10 +83,13 @@ describe('the checkout identity over real git', () => {
     expect(await identity(join(app, 'src'))).toBe(common);
   });
 
-  test('a folder that is not a checkout, and one that does not exist, answer nothing', async () => {
+  test('a folder that is not a checkout answers nothing', async () => {
     const root = scratch();
     expect(await identity(root)).toBeUndefined();
-    expect(await identity(join(root, 'missing'))).toBeUndefined();
+    // Inside a repository's own folder there is no work tree.
+    const app = join(root, 'app');
+    repository(app);
+    expect(await identity(join(app, '.git'))).toBeUndefined();
   });
 
   test('a planted .git file that points at a real repository is not one of its checkouts', async () => {
@@ -98,8 +102,13 @@ describe('the checkout identity over real git', () => {
     expect(await identity(planted)).toBeUndefined();
   });
 
-  test('git that cannot be located answers nothing, and so does a path that cannot be made canonical', async () => {
+  test('"could not be asked" is an answer of its own: no git, a folder that is gone, a broken work tree, a path that cannot be made canonical', async () => {
     const root = scratch();
+    expect(await identity(join(root, 'missing'))).toBe(CHECKOUT_UNREAD);
+    const broken = join(root, 'broken');
+    mkdirSync(broken);
+    writeFileSync(join(broken, '.git'), `gitdir: ${join(root, 'gone')}\n`);
+    expect(await identity(broken)).toBe(CHECKOUT_UNREAD);
     const app = join(root, 'app');
     repository(app);
     const missing = checkoutCommonDirectory(
@@ -109,18 +118,18 @@ describe('the checkout identity over real git', () => {
       },
       canonical,
     );
-    expect(await missing(app)).toBeUndefined();
+    expect(await missing(app)).toBe(CHECKOUT_UNREAD);
     const noCommon = checkoutCommonDirectory(spawn, trusted, async path =>
       path.endsWith('.git') ? undefined : canonical(path),
     );
-    expect(await noCommon(app)).toBeUndefined();
+    expect(await noCommon(app)).toBe(CHECKOUT_UNREAD);
     const noTop = checkoutCommonDirectory(spawn, trusted, async path =>
       path.endsWith('.git') ? canonical(path) : undefined,
     );
-    expect(await noTop(app)).toBeUndefined();
+    expect(await noTop(app)).toBe(CHECKOUT_UNREAD);
   });
 
-  test('a malformed answer, a failing answer and a failing inventory are each refused', async () => {
+  test('a malformed answer is no checkout; a failing answer, one cut off in time and a failing inventory could not be asked', async () => {
     const root = scratch();
     const app = join(root, 'app');
     repository(app);
@@ -135,13 +144,14 @@ describe('the checkout identity over real git', () => {
       )(app),
     ).toBeUndefined();
     // The identity call itself failing.
-    expect(
-      await identify(wrapped((args, real) => (args.includes('rev-parse') ? 128 : real.exitCode)))(app),
-    ).toBeUndefined();
+    for (const code of [128, null])
+      expect(await identify(wrapped((args, real) => (args.includes('rev-parse') ? code : real.exitCode)))(app)).toBe(
+        CHECKOUT_UNREAD,
+      );
     // Identity answers, but git's own work tree inventory fails.
-    expect(
-      await identify(wrapped((args, real) => (args.includes('worktree') ? 128 : real.exitCode)))(app),
-    ).toBeUndefined();
+    expect(await identify(wrapped((args, real) => (args.includes('worktree') ? 128 : real.exitCode)))(app)).toBe(
+      CHECKOUT_UNREAD,
+    );
     // And an inventory that names other folders only.
     expect(
       await identify(

@@ -39,7 +39,9 @@ import { asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-r
 import {
   AGENDA_NOTES,
   DRAWING_NOTES,
+  GIT_ACCOUNT_NOTES,
   carriedNoteId,
+  isCarriedNoteSend,
   parseHandoffPointer,
   queuedPayloadInstruction,
   turnInstruction,
@@ -47,7 +49,7 @@ import {
 import { parseSessionId } from '../../../daemon/seams/ferret-id.ts';
 import { callOf } from '../../support/mount-call.ts';
 import { memoryStatePort } from '../../support/state.ts';
-import { agendaStandIn, wardenStandIn } from '../../support/warden-plugin.ts';
+import { agendaStandIn, gitAccountsStandIn, wardenStandIn } from '../../support/warden-plugin.ts';
 
 /**
  * The #45 send path through the real daemon half: the turn document a send goes by (BG-051), the send tracker that
@@ -274,7 +276,7 @@ async function conversation(
     },
   } as typeof mailboxDaemon;
   const host = await testHost({
-    plugins: [mailbox, implementation, wardenStandIn, agendaStandIn],
+    plugins: [mailbox, implementation, wardenStandIn, agendaStandIn, gitAccountsStandIn],
     fakes: { ferrets, asks: new StubAsksV2() },
     clock,
     secrets,
@@ -285,6 +287,8 @@ async function conversation(
   const warden = () => host.provided(ConversationPort, 'warden');
   /** The port as Ferretry's Agenda holds it: the only consumer that may leave a note for the next message. */
   const agenda = () => host.provided(ConversationPort, 'agenda');
+  /** The port as Git accounts holds it. */
+  const gitAccounts = () => host.provided(ConversationPort, 'git-accounts');
   const row = async (sendId: string) => (await api().sends(F1)).sends.find(entry => entry.sendId === sendId);
   /**
    * The row as the ledger holds it, read WITHOUT asking the tracker for a look (a read through the API does ask for one).
@@ -301,7 +305,7 @@ async function conversation(
       await settle();
     }
   };
-  return { host, ferrets, api, warden, agenda, state, clock, built, row, stored, advance };
+  return { host, ferrets, api, warden, agenda, gitAccounts, state, clock, built, row, stored, advance };
 }
 
 const long = (length: number): string => 'x'.repeat(length);
@@ -417,6 +421,55 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
       await started().look(F1);
       await w.api().send(F1, { kind: 'owner' }, { message: 'one more', sendId: 'more' });
       expect(typed().split(DRAWING_NOTES.old)).toHaveLength(2);
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('ten ferrets at rest lose their Git account: no turn starts; each next message carries it once, beside a switch; back before that, it is never read', async () => {
+    const ten = Array.from({ length: 10 }, (_, n) => ferretId(`t${String(n)}`));
+    const w = await conversation(ferrets => {
+      for (const id of ten) ferrets.add({ id, state: 'idle' });
+    });
+    try {
+      const note = async (ferret: FerretId, message: string) =>
+        expect(
+          await w
+            .gitAccounts()
+            .send(ferret, { kind: 'git-accounts', delivery: 'with-next' }, { message, label: 'fyi' }),
+        ).toMatchObject({ ok: true, value: { fate: 'delivered' } });
+      for (const ferret of ten) await note(ferret, GIT_ACCOUNT_NOTES.gone);
+      await w.advance(120_000, 30_000);
+      expect([w.ferrets.typed, w.ferrets.documents]).toEqual([[], []]);
+      const next = async (ferret: FerretId | undefined) => {
+        if (ferret === undefined) throw new Error('setup');
+        const before = w.ferrets.documents.length;
+        await w.api().send(ferret, { kind: 'owner' }, { message: 'the next one' });
+        return w.ferrets.documents
+          .slice(before)
+          .map(entry => entry.document)
+          .join('\n');
+      };
+      await w
+        .agenda()
+        .send(
+          ten[0] as FerretId,
+          { kind: 'agenda', delivery: 'with-next' },
+          { message: AGENDA_NOTES.off, sendId: 'm1' },
+        );
+      const first = await next(ten[0]);
+      expect(first.split(GIT_ACCOUNT_NOTES.gone)).toHaveLength(2);
+      expect(first).toContain(AGENDA_NOTES.off);
+      expect(await next(ten[0])).not.toContain('From Ferretry');
+      // In the chat it is no message of its own.
+      expect((await w.api().sends(ten[1] as FerretId)).sends.every(isCarriedNoteSend)).toBe(true);
+      await note(ten[1] as FerretId, GIT_ACCOUNT_NOTES.back);
+      const second = await next(ten[1]);
+      expect(second).toContain(GIT_ACCOUNT_NOTES.back);
+      expect(second).not.toContain(GIT_ACCOUNT_NOTES.gone);
+      // A second time is told again.
+      await note(ten[1] as FerretId, GIT_ACCOUNT_NOTES.gone);
+      expect(await next(ten[1])).toContain(GIT_ACCOUNT_NOTES.gone);
     } finally {
       await w.host.stop();
     }

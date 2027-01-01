@@ -7,6 +7,17 @@ import type { GitAccountId } from '../../contract/index.ts';
 
 export type CommonDirectory = (folder: string) => Promise<string | undefined>;
 
+/** Git could not be asked about a folder (it did not answer in time, or not in a way that says anything): not the same as no repository. */
+export const CHECKOUT_UNREAD: unique symbol = Symbol('checkout unread');
+export type CheckoutLook = (folder: string) => Promise<string | undefined | typeof CHECKOUT_UNREAD>;
+/** For a reader that decides one command, now: what could not be read is no repository there, and the next command asks again. */
+export const readOnce =
+  (look: CheckoutLook): CommonDirectory =>
+  async folder => {
+    const common = await look(folder);
+    return common === CHECKOUT_UNREAD ? undefined : common;
+  };
+
 export interface FolderAccount {
   readonly account: GitAccountId;
   readonly project: string;

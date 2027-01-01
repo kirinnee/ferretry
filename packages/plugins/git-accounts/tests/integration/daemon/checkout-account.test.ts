@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import { checkoutCommonDirectory } from '../../../daemon/adapters/checkout.ts';
+import { readOnce } from '../../../daemon/lib/account-for-folder.ts';
 import { accountForFolder } from '../../support/account-for-folder.ts';
 
 const roots: string[] = [];
@@ -24,20 +25,22 @@ const run = (...args: string[]) => {
   });
   if (answer.exitCode !== 0) throw new Error(new TextDecoder().decode(answer.stderr));
 };
-const identity = checkoutCommonDirectory(
-  {
-    run: async (program, args, options) => {
-      const answer = Bun.spawnSync([program, ...args], { env: options?.env as Record<string, string> });
-      return {
-        exitCode: answer.exitCode,
-        signal: null,
-        stdout: new TextDecoder().decode(answer.stdout),
-        stderr: new TextDecoder().decode(answer.stderr),
-      };
+const identity = readOnce(
+  checkoutCommonDirectory(
+    {
+      run: async (program, args, options) => {
+        const answer = Bun.spawnSync([program, ...args], { env: options?.env as Record<string, string> });
+        return {
+          exitCode: answer.exitCode,
+          signal: null,
+          stdout: new TextDecoder().decode(answer.stdout),
+          stderr: new TextDecoder().decode(answer.stderr),
+        };
+      },
     },
-  },
-  async () => ({ program: git, path: process.env.PATH ?? '' }),
-  async path => realpath(path).catch(() => undefined),
+    async () => ({ program: git, path: process.env.PATH ?? '' }),
+    async path => realpath(path).catch(() => undefined),
+  ),
 );
 const project = (id: string, path: string, account: string, repos?: ProjectInfo['repos']): ProjectInfo => ({
   id: id as ProjectInfo['id'],

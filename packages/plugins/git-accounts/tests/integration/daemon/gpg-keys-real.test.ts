@@ -283,7 +283,7 @@ afterAll(() => {
 
 /** The ferret's launch: what the account's `launch.parts` source says for a folder, as a pane would receive it. */
 async function paneEnvFor(world: World, folder: string): Promise<Record<string, string>> {
-  const parts = (await world.held.source?.parts({ folder })) ?? [];
+  const parts = (await world.held.source?.parts({ folder, harness: 'claude-code' })) ?? [];
   return Object.assign({}, ...parts.flatMap(part => (part.kind === 'pane-env' ? [part.env] : [])));
 }
 
