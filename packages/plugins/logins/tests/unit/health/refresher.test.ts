@@ -587,6 +587,19 @@ describe('an idle Claude login that holds its renewal token is resting, not due 
     should((await h.health.needsYouSoon()).map(login => login.id)).eql(['cl']);
   });
 
+  it('one the provider refused while its file still holds the token is listed again, until it is signed in again', async () => {
+    const h = build(CLAUDE);
+    h.readings.set('cl', resting(h, 2 * HOUR));
+    await h.pass();
+    should(await h.health.needsYouSoon()).eql([]);
+    h.readings.set('cl', { observation: { kind: 'unknown' }, refused: true, expiresAt: h.clock.nowMs() + 2 * HOUR });
+    await h.pass();
+    should((await h.health.needsYouSoon()).map(login => login.id)).eql(['cl']);
+    h.readings.set('cl', resting(h, 8 * HOUR));
+    await h.pass();
+    should(await h.health.needsYouSoon()).eql([]);
+  });
+
   it('a mark written before this rule (nothing was tried) falls away by itself on the next pass', async () => {
     const h = build(CLAUDE);
     // the old rule: a due Claude login with no live ferret was marked without trying anything

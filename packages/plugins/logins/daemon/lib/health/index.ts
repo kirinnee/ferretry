@@ -108,10 +108,14 @@ export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): 
               ? ({ kind: 'unknown' } as const)
               : ({ kind: 'alive' } as const);
         // Claude: its file still holds a renewal token (the harness renews it itself on next use). The flag only; never the token.
-        const renewable = codex === undefined && local?.shape.kind === 'tokens' ? local.shape.hasRefresh : undefined;
+        const holdsRenewal = codex === undefined && local?.shape.kind === 'tokens' && local.shape.hasRefresh;
+        // A sign-in the provider refused is not "renews itself", whatever its file holds.
+        const refused = holdsRenewal && status.word === 'needs_sign_in' && status.ended === undefined;
+        const renewable = holdsRenewal && status.word !== 'needs_sign_in';
         return {
           observation,
-          ...(renewable === true ? { renewable } : {}),
+          ...(renewable ? { renewable } : {}),
+          ...(refused ? { refused } : {}),
           ...(lastRefreshAt === undefined ? {} : { lastRefreshAt }),
           ...(expiresAt === undefined ? {} : { expiresAt }),
         };
