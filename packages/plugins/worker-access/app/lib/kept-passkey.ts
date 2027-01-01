@@ -1,12 +1,12 @@
 import { type CredentialsPort, localKey } from '@ferretry/app';
 
-/**
- * THE PASSKEY FOR WORKER COMPUTERS, as this page remembers it. Nothing of it is ever sent: its id must not reach a daemon, for an app that
- * was not updated still signs a challenge of any length, and a daemon that knew the id could have a yes signed as an "unlock".
- */
+/** THE PASSKEY FOR WORKER COMPUTERS, as this page remembers it. Nothing of it is ever sent: its id stays on the page. */
 export interface KeptPasskey {
+  /** The one the prompt offers: the last a worker took. */
   readonly id: string;
-  /** The word for the worker and its short form. Absent where another device made it and this one only signed with it. */
+  /** A worker refused it: the next prompt offers every passkey again, for that worker may know another one of the person's. */
+  readonly offerAll?: boolean;
+  /** The word for the worker and its short form, of the passkey THIS device made. Absent where another device made it. */
   readonly key?: { readonly text: string; readonly mark: string };
 }
 
@@ -26,9 +26,11 @@ const keptPasskey: YesPasskeyPorts['store'] = {
       const kept = JSON.parse(globalThis.localStorage.getItem(KEY) ?? 'null') as Partial<KeptPasskey> | null;
       if (typeof kept?.id !== 'string') return undefined;
       const { text, mark } = kept.key ?? {};
-      return typeof text === 'string' && typeof mark === 'string'
-        ? { id: kept.id, key: { text, mark } }
-        : { id: kept.id };
+      return {
+        id: kept.id,
+        ...(kept.offerAll === true ? { offerAll: true } : {}),
+        ...(typeof text === 'string' && typeof mark === 'string' ? { key: { text, mark } } : {}),
+      };
     } catch {
       return undefined;
     }

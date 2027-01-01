@@ -9,6 +9,7 @@ import { YES_MAX_MINUTES } from '@ferretry/plugin-remotes/contract';
 import {
   askTold,
   clockTime,
+  comingBackTold,
   DEFAULT_MINUTES,
   FerretEndpoints,
   type MineAnswer,
@@ -27,6 +28,8 @@ const READ_TRIES = 5;
 
 /** The file a run's output goes to, as it came. */
 export interface OutFile {
+  /** Empties it: from here on it is this run's. */
+  begin(): Promise<void>;
   write(bytes: Uint8Array): Promise<void>;
   close(): Promise<void>;
 }
@@ -84,10 +87,15 @@ export function remoteVerbs(ports: RemoteVerbPorts): Record<RemoteVerb, VerbHand
   };
 
   /** Reads a run to its end. An interrupt ends the run there too, unless it was started to be kept. */
-  const follow = async (invocation: VerbInvocation, run: string, computer: string, keep: boolean): Promise<number> => {
+  const follow = async (
+    invocation: VerbInvocation,
+    run: string,
+    computer: string,
+    keep: boolean,
+    file: OutFile | undefined,
+  ): Promise<number> => {
     const json = invocation.options['json'] === true;
     const path = text(invocation, 'out');
-    const file = path === undefined ? undefined : await ports.openOutFile(path);
     const printed = { stdout: [] as Uint8Array[], stderr: [] as Uint8Array[] };
     const marked = new MarkedOutput(computer, (fd, line) => (fd === 1 ? io.out(line) : io.err(line)));
     let stopped = false;
@@ -97,6 +105,7 @@ export function remoteVerbs(ports: RemoteVerbPorts): Record<RemoteVerb, VerbHand
       void api.stop({ params: { run } }).catch(() => undefined);
     });
     try {
+      await file?.begin();
       let end: RunEnd | undefined;
       for (let at = { out: 0, err: 0 }; end === undefined; ) {
         const answer = await read(run, at.out, at.err);
@@ -129,7 +138,28 @@ export function remoteVerbs(ports: RemoteVerbPorts): Record<RemoteVerb, VerbHand
       return NOT_KNOWN;
     } finally {
       deaf();
-      await file?.close();
+    }
+  };
+  /** The file is opened before anything is asked: a command that ran and has nowhere to put its output would be sent again. */
+  const withFile = async (
+    invocation: VerbInvocation,
+    work: (file: OutFile | undefined) => Promise<number>,
+  ): Promise<number> => {
+    const path = text(invocation, 'out');
+    if (path === undefined) return await work(undefined);
+    let file: OutFile;
+    try {
+      file = await ports.openOutFile(path);
+    } catch (error) {
+      io.err(
+        `[fy] Nothing was sent: ${path} can not be written. ${error instanceof Error ? error.message : String(error)}\n`,
+      );
+      return FAILED;
+    }
+    try {
+      return await work(file);
+    } finally {
+      await file.close();
     }
   };
 
@@ -137,8 +167,10 @@ export function remoteVerbs(ports: RemoteVerbPorts): Record<RemoteVerb, VerbHand
     'remote mine': async invocation => {
       const [mine, { runs }] = await Promise.all([api.mine(), api.runs()]);
       if (invocation.options['json'] === true) io.out(`${JSON.stringify({ ...mine, runs })}\n`);
-      else if (mine.workers.length === 0) io.out('No worker computer that takes commands is connected.\n');
       else {
+        for (const name of mine.comingBack) io.out(`${comingBackTold(name)}\n`);
+        if (mine.workers.length === 0 && mine.comingBack.length === 0)
+          io.out('No worker computer that takes commands is connected.\n');
         for (const worker of mine.workers)
           io.out(
             `${worker.name}  (${worker.id})\n  reaches: ${worker.reaches === '' ? 'the owner has not written it' : worker.reaches}\n  as the user: ${worker.user}\n  you: ${stands(worker)}\n`,
@@ -178,27 +210,29 @@ export function remoteVerbs(ports: RemoteVerbPorts): Record<RemoteVerb, VerbHand
         ...(dir === undefined ? {} : { dir }),
         ...(keep ? { keep: true as const } : {}),
       };
-      // The run names itself, so a second try after an answer that got lost is the same run and never a second one.
-      const started = await api.run({ body }).catch(async (error: unknown) => {
-        if ((error as { readonly status?: unknown }).status !== undefined) throw error;
-        return await api.run({ body });
+      return await withFile(invocation, async file => {
+        // The run names itself, so a second try after an answer that got lost is the same run and never a second one.
+        const started = await api.run({ body }).catch(async (error: unknown) => {
+          if ((error as { readonly status?: unknown }).status !== undefined) throw error;
+          return await api.run({ body });
+        });
+        if (started.kind === 'refused') {
+          const told = endTold(worker, started);
+          if (invocation.options['json'] === true)
+            io.out(`${JSON.stringify({ computer: worker, end: started, code: told.code, codeIs: told.whose })}\n`);
+          else io.err(`${told.line}\n`);
+          return NOTHING_RAN;
+        }
+        if (keep && invocation.options['json'] !== true)
+          io.err(`[fy] The run is ${started.run}. To go on reading it: fy remote read ${started.run}\n`);
+        return await follow(invocation, started.run, started.worker, keep, file);
       });
-      if (started.kind === 'refused') {
-        const told = endTold(worker, started);
-        if (invocation.options['json'] === true)
-          io.out(`${JSON.stringify({ computer: worker, end: started, code: told.code, codeIs: told.whose })}\n`);
-        else io.err(`${told.line}\n`);
-        return NOTHING_RAN;
-      }
-      if (keep && invocation.options['json'] !== true)
-        io.err(`[fy] The run is ${started.run}. To go on reading it: fy remote read ${started.run}\n`);
-      return await follow(invocation, started.run, started.worker, keep);
     },
     'remote read': async invocation => {
       const [run] = invocation.args;
       if (run === undefined) return usage('name the run: fy remote read <run>');
       const { worker } = await api.read({ params: { run }, query: { wait: '0' } });
-      return await follow(invocation, run, worker, true);
+      return await withFile(invocation, async file => await follow(invocation, run, worker, true, file));
     },
     'remote stop': async invocation => {
       const [run] = invocation.args;

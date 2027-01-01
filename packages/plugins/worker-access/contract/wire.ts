@@ -35,6 +35,8 @@ export const WorkerCardSchema = z.strictObject({
   name: z.string(),
   user: z.string(),
   reaches: z.string(),
+  /** The end of its id, when another connected computer bears the same name. */
+  sign: z.string().max(8).optional(),
 });
 export type WorkerCard = z.infer<typeof WorkerCardSchema>;
 
@@ -59,6 +61,8 @@ export const AskAnswerSchema = z.discriminatedUnion('kind', [
 export type AskAnswer = z.infer<typeof AskAnswerSchema>;
 
 export const MineAnswerSchema = z.strictObject({
+  /** Names of computers whose link ended a moment ago: they come back by themselves. */
+  comingBack: z.array(z.string()),
   workers: z.array(
     WorkerCardSchema.extend({
       /** How it stands for the ferret that asks. */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { NO_LASTS_MS } from '../../contract/index.ts';
+import { askTold, NO_LASTS_MS, type WorkerCard } from '../../contract/index.ts';
 import {
   HELPER,
   HOUR,
@@ -70,6 +70,36 @@ describe('a ferret asks', () => {
       kind: 'refused',
       sentence: expect.stringContaining('No worker computer'),
     });
+  });
+
+  test('a computer whose link ended a moment ago is said to come back, not to be missing', async () => {
+    const { access, comingBack, linked } = await started();
+    linked.length = 0;
+    comingBack.push({ id: OFFICE, name: 'office-box' });
+    for (const worker of ['Office-Box', OFFICE])
+      expect(await access.ask(WILLOW, { ...ask, worker })).toEqual({
+        kind: 'refused',
+        sentence: expect.stringContaining('The link to office-box ended a moment ago. It links again by itself'),
+      });
+    expect(access.mine(WILLOW)).toEqual({ comingBack: ['office-box'], workers: [] });
+    expect(await access.ask(WILLOW, { ...ask, worker: 'lab' })).toMatchObject({
+      sentence: 'No worker computer that takes commands is connected.',
+    });
+  });
+
+  test('two computers of one name: the question, the card and the ferret’s line tell them apart', async () => {
+    const { access, linked, raised } = await started();
+    const signOf = async () => (await access.view()).workers.map(({ sign }) => sign);
+    expect(await signOf()).toEqual([undefined, undefined]);
+    linked[1] = { ...(linked[1] as (typeof linked)[number]), name: 'Office-Box', relay: false };
+    expect(await signOf()).toEqual(['AAAAAA']);
+    const asked = await access.ask(WILLOW, { ...ask, worker: OFFICE });
+    expect(asked).toMatchObject({ kind: 'asked', worker: { name: 'office-box', sign: 'AAAAAA' } });
+    expect(raised.at(-1)?.title).toContain('office-box (…AAAAAA)');
+    expect(askTold(asked)).toContain('office-box (…AAAAAA)');
+    expect(askTold({ kind: 'may', worker: (asked as { worker: WorkerCard }).worker, until: 0 })).toContain(
+      `fy remote run ${OFFICE} --`,
+    );
   });
 
   test('a No is told at once, and the owner is not asked again for ten minutes, by its helpers neither', async () => {
@@ -299,6 +329,57 @@ describe('what ends it', () => {
     await settle();
     expect(given.access.runs.all()[0]?.end).toMatchObject({ because: 'The owner ended it.' });
     expect(await given.access.endFor(OFFICE, WILLOW, given.host)).toBe(false);
+  });
+
+  /** A yes to this ferret that the worker is still looking at. */
+  const slowYes = async (given: Awaited<ReturnType<typeof started>>, ferret = WILLOW) => {
+    const minutes = 300;
+    given.linked[0] = { ...(given.linked[0] as (typeof given.linked)[number]) };
+    const asked = await given.access.ask(ferret, { ...ask, minutes: 1_440 });
+    if (asked.kind !== 'asked') throw new Error(JSON.stringify(asked));
+    let say = (): void => undefined;
+    given.state.yesWaits = new Promise<void>(done => {
+      say = done;
+    });
+    given.state.yes = { kind: 'ok', leftMs: minutes * 60_000 };
+    const answered = given.access.answer(asked.ask, { say: 'yes', press: PRESS, minutes, proof }, given.phone);
+    await settle();
+    return { say, answered };
+  };
+
+  test('the owner’s End does not wait behind another yes: what runs ends at once', async () => {
+    const given = await started();
+    await given.allow();
+    const { say, answered } = await slowYes(given, OTHER);
+    const ending = given.access.endFor(OFFICE, WILLOW, given.host);
+    expect(given.over).toEqual([`${OFFICE} ${WILLOW}`]);
+    say();
+    expect(await ending).toBe(true);
+    expect(await answered).toMatchObject({ kind: 'allowed' });
+    expect(given.over).toEqual([`${OFFICE} ${WILLOW}`]);
+    expect((await given.run(OTHER)).answer).toMatchObject({ kind: 'running' });
+  });
+
+  test('End, pressed while a second yes for the same ferret is on its way, ends that one too', async () => {
+    const given = await started();
+    await given.allow();
+    const { say, answered } = await slowYes(given);
+    const ending = given.access.endFor(OFFICE, WILLOW, given.host);
+    say();
+    await Promise.all([ending, answered]);
+    expect(given.over).toHaveLength(2);
+    expect((await given.run()).answer).toMatchObject({ kind: 'refused' });
+  });
+
+  test('the worker’s word about the old yes does not end the new one', async () => {
+    const given = await started();
+    await given.allow();
+    const { say, answered } = await slowYes(given);
+    await given.workerOver(OFFICE, WILLOW);
+    say();
+    expect(await answered).toMatchObject({ kind: 'allowed' });
+    await settle();
+    expect((await given.run()).answer).toMatchObject({ kind: 'running' });
   });
 
   test.each(['both', 'wall', 'forward'] as const)('its time, by the clock that says so first (%s)', async which => {

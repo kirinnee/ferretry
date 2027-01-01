@@ -124,6 +124,8 @@ export interface RemoteYes {
  */
 export interface RemoteCommandsApi {
   workers(): readonly CommandWorker[];
+  /** Workers that took commands until their link ended a moment ago, and that link again by themselves while they run. */
+  comingBack(): readonly Pick<CommandWorker, 'id' | 'name'>[];
   /** By DEVICE ID only, never by a name. */
   run(worker: string, spec: RemoteCommandSpec, events: RemoteCommandEvents, allowed: () => boolean): RemoteCommand;
   /** Whose grants still run on this worker: asked at every new link, and the worker ends every other one. */
