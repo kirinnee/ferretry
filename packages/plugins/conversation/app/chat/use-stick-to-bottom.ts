@@ -265,7 +265,9 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable === true) return;
       // Enter on something in the chat is a press like a finger's: where it leads, the reader went.
       const isPress = event.key === 'Enter' && target !== null && element.contains(target);
-      if (isPress || TRANSCRIPT_SCROLL_KEYS.has(event.key)) mark(TRANSCRIPT_UP_KEYS.has(event.key));
+      // Up in a menu or in another list of the page is no way up in the chat.
+      const ours = !(target instanceof Node) || target === document.body || element.contains(target);
+      if (isPress || TRANSCRIPT_SCROLL_KEYS.has(event.key)) mark(ours && TRANSCRIPT_UP_KEYS.has(event.key));
     };
     // A screen reader and a voice press by a click alone, with no finger and no key before it: where it leads, the reader went too.
     const click = (event: Event): void => {
