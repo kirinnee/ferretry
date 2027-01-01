@@ -71,12 +71,23 @@ const DRAWING = [
   'wet -> dry "a day of sun"',
   '```',
 ];
+/** Text side by side: a part that begins with words up to its edge. */
+const BESIDE = [
+  ':::columns',
+  'The left side tells of the bed in words that go on to the end of their line, so that one stands in the corner.',
+  '',
+  '---',
+  '',
+  'The right side is short.',
+  ':::',
+];
 const texts = Array.from({ length: PAGES }, (_, index) => {
   const number = index + 1;
   return [
     `# Bed ${number}`,
     '',
     ...(number === 1 ? ['![The plan of the bed](pictures/plan.svg)', '', ...DRAWING, ''] : []),
+    ...(number === 30 ? [...BESIDE, ''] : []),
     ...(number > 1 && number <= PICTURES ? [`![Bed ${number}](pictures/bed-${number}.png)`, ''] : []),
     ...Array.from(
       { length: 30 },
@@ -311,6 +322,24 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   await page.locator('[role="dialog"] .fy-doc-hit').first().click();
   await page.locator('[data-doc-page="bed-40"]').getByText('Only this bed has a lantern.').waitFor();
   await shot(page, 'found-390');
+});
+
+test('the sign of a source lies over no word of a text side by side', async () => {
+  const phone = windows[0]?.page;
+  if (phone === undefined) throw new Error('no phone');
+  await phone.goto(`${taskUrl()}?tab=design&page=bed-30`);
+  const beside = phone.locator('[data-doc-page="bed-30"] [data-page-drawing]');
+  await beside.locator('.columns').waitFor({ timeout: 90_000 });
+  const under = await beside.evaluate(part => {
+    const sign = part.querySelector('.fy-page-source__sign')?.getBoundingClientRect();
+    const words = part.querySelector('.columns p');
+    if (sign === undefined || words === null) throw new Error('no sign or no words');
+    const range = document.createRange();
+    range.selectNodeContents(words);
+    return [...range.getClientRects()].filter(line => line.top < sign.bottom && line.bottom > sign.top).length;
+  });
+  await shot(phone, 'beside-390');
+  expect(under).toBe(0);
 });
 
 test('two quick taps on Next page before the last page approve nothing', async () => {

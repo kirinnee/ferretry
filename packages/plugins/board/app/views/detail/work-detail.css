@@ -635,6 +635,10 @@
 .fy-page-drawing {
   gap: 0;
 }
+/* Text side by side begins with words, with no frame of its own: they start under the half of the sign that stands inside. */
+.fy-page-drawing:has(.columns) {
+  padding-top: var(--gap-md);
+}
 :is(.fy-page-drawing, .fy-page-picture[data-page-file]) > :first-child {
   align-self: stretch;
 }
