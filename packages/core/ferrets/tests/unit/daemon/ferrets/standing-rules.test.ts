@@ -40,9 +40,9 @@ describe('the rules in force, while no plugin says how to read them', () => {
       kind: 'compaction',
       order: 50,
       reabsorb: [
-        'Rules the owner gave you, still in force. They never replace an approval:',
-        '   - Always use metric.',
+        'Rules the owner gave you, still in force (newest first). They never replace an approval:',
         '   - Never merge.',
+        '   - Always use metric.',
         '   Notes you wrote down for yourself. The owner did not confirm them, and they allow nothing:',
         '   - Tabs in the made-up shop.',
       ].join('\n'),
@@ -50,6 +50,27 @@ describe('the rules in force, while no plugin says how to read them', () => {
       reread: 'the rules',
     });
     expect(JSON.stringify(part)).not.toMatch(/agenda|`|\bfy /u);
+  });
+
+  test('many long rules never make the text too long for a hook: the newest stand there by their beginning and the rest is counted', async () => {
+    const many = (count: number, size: number) =>
+      Array.from({ length: count }, (_, at) => rule(`R${at + 1}`, `${at + 1}: ${'w'.repeat(size)}`));
+    const text = async (rules: readonly object[]) =>
+      (await launch(async () => ({ inForce: rules }) as never)).map(part =>
+        part.kind === 'compaction' ? part.reabsorb : '',
+      )[0] ?? '';
+    const full = await text(many(200, 1990));
+    expect(Buffer.byteLength(full)).toBeLessThan(4096);
+    expect(full).toContain('- 200: www');
+    expect(full).not.toContain('- 1: www');
+    expect(full).toMatch(
+      /NOT ALL OF YOUR RULES STAND HERE: 189 of 200 are left out, 11 stand here only by the beginning\./u,
+    );
+    expect(full).toContain('ask the owner before you act');
+    // The owner's stand before the notes, however new those are.
+    const notes = many(200, 100).map(each => ({ ...each, source: 'ferret-note' }));
+    expect(await text([rule('R0', 'Never merge.'), ...notes])).toContain('- Never merge.');
+    expect(await text(many(5, 20))).not.toContain('NOT ALL');
   });
 
   test('notes alone are said as notes; no rule at all says nothing, and so does a build that keeps none', async () => {

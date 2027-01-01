@@ -191,11 +191,73 @@ describe('a watch that finds something at every check, once a minute for an hour
   test('what comes while the lead works on the last message is kept and told as one, never at each check', async () => {
     const unsteady = await hour('exit-nonzero', 10, n => (n % 2 === 0 ? 'error' : { text: 'ok' }));
     const changed = await hour('changed', 10, n => ({ text: String(n) }));
-    for (const { woke } of [unsteady, changed]) {
-      expect(woke.length).toBeGreaterThan(3);
-      expect(woke.length).toBeLessThanOrEqual(6);
-      expect(woke[1]?.message).toMatch(/\d+ earlier checks also found something/u);
+    expect(unsteady.woke).toHaveLength(1);
+    expect(changed.woke.length).toBeGreaterThan(3);
+    expect(changed.woke.length).toBeLessThanOrEqual(6);
+    expect(changed.woke[1]?.message).toMatch(/\d+ earlier checks also found something/u);
+  });
+
+  test('another exit code at each check while the lead works for half an hour: one message when it is done, with what else was found', async () => {
+    const many = await hour('exit-nonzero', 30, n => ({ exitCode: n, text: String(n) }));
+    expect(many.woke).toHaveLength(2);
+    expect(many.woke[1]?.message).toMatch(/This one: exit code 3\d\. /u);
+    expect(many.woke[1]?.message).toMatch(
+      /at least 19 earlier checks also found something and could not be sent to you then\. Other findings among them: exit code \d+; exit code \d+; exit code \d+; 16 more\.$/u,
+    );
+  });
+
+  test('a check that goes red and green in turn is one message an hour, and then it says how often it came back', async () => {
+    for (const turn of [0, 2, 10]) {
+      const r = await hour('exit-nonzero', turn, n => ({ exitCode: n % 2, text: String(n) }));
+      expect(r.woke).toHaveLength(1);
+      await r.fire();
+      expect(r.woke).toHaveLength(2);
+      expect(r.woke[1]?.message).toContain('It came back 30 times since you were last told of it.');
     }
+  });
+
+  test('two exit codes in turn are each told once, and not at every check', async () => {
+    const quick = await hour('exit-nonzero', 0, n => ({ exitCode: 1 + (n % 2), text: String(n) }));
+    expect(quick.woke).toHaveLength(2);
+    // The second is kept while the lead works on the first, and comes when it is done.
+    const busy = await hour('exit-nonzero', 10, n => ({ exitCode: 1 + (n % 2), text: String(n) }));
+    expect(busy.woke).toHaveLength(2);
+  });
+
+  test('a lead that said "heard", also after a good check, hears at once that it came back; one that came back and stays is told after the hour', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60, rules: [{ kind: 'exit-nonzero' }] }), true);
+    let exitCode = 1;
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, { exitCode }) }));
+    const minutes = async (code: number, count: number): Promise<number> => {
+      exitCode = code;
+      for (let i = 0; i < count; i += 1) {
+        await r.fire();
+        r.time.advance(60_000);
+      }
+      return r.woke.length;
+    };
+    expect([await minutes(1, 2), await minutes(0, 2), await minutes(1, 2), await minutes(0, 1)]).toEqual([1, 1, 1, 1]);
+    await heard(r, 'heard-green');
+    expect(await minutes(1, 1)).toBe(2);
+    expect(r.woke[1]?.message).not.toContain('came back');
+    // Told at minute 7, away at 8, back from 9 on and still there: not silence until the next day.
+    expect([await minutes(0, 1), await minutes(1, 57)]).toEqual([2, 2]);
+    expect(await minutes(1, 3)).toBe(3);
+    expect(r.woke[2]?.message).toContain('It came back once since you were last told of it.');
+    expect(await minutes(1, 60)).toBe(3);
+  });
+
+  test('a probe that breaks, works and breaks again within the hour is told again when the hour is over and it is still broken', async () => {
+    const r = await hour('exit-nonzero', 0, n => (n <= 4 || n >= 8 ? 'error' : { text: 'ok' }));
+    const broken = () => r.woke.filter(({ message }) => message.includes('probe broken'));
+    expect(broken()).toHaveLength(1);
+    for (let i = 0; i < 10; i += 1) {
+      await r.fire();
+      r.time.advance(60_000);
+    }
+    expect(broken()).toHaveLength(2);
+    expect(broken()[1]?.message).toContain('It came back once since you were last told of it.');
   });
 
   test('a lead that never ends its turn hears what was kept after an hour, as one message', async () => {

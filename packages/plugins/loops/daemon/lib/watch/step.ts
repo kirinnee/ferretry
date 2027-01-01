@@ -8,7 +8,7 @@
  *  - a tick the counter already holds is not run again (a retried step is a no-op);
  *  - a check counts for the tick it started on only if the probe finished within its own timeout (plus the kill grace);
  *  - "probe broken" wakes once per episode: the flag is set by the first, cleared by the next good check;
- *  - one thing that happened wakes ONCE, however many checks still see it ({@link sameThing}).
+ *  - one thing that happened wakes ONCE, however many checks still see it ({@link sameThing}), and once an hour while it comes and goes ({@link comesAndGoes}).
  */
 import { epochMs, type Instant } from '@ferretry/std';
 import {
@@ -19,11 +19,13 @@ import {
   type Observation,
   recordCheck,
   type TimeFormatter,
+  type WatchCheckRow,
   type WatchSpec,
   type WatchStats,
   wakeLine,
 } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
+import { CHANGED } from '../../../contract/watch/rules.ts';
 import type { Verdicts } from './filters.ts';
 import { KILL_GRACE_MS } from './probes.ts';
 
@@ -71,7 +73,7 @@ const TOLD_HEARD = ' (told, heard)';
 export const FOLDED = ' (told with a later one)';
 /** The lead must know that silence does not mean it is over, and how to hear of it at once after a cure. */
 export const once = (task: string): string =>
-  `While the checks find only this, you hear of it once a day. Cured? \`${SHOWN_COMMANDS.watchHeard(task)}\`: then you hear at once if it comes back.`;
+  `While the checks find only this, you hear of it once a day; if it comes and goes, once an hour. Cured? \`${SHOWN_COMMANDS.watchHeard(task)}\`: then you hear at once if it comes back.`;
 const SEEN = ' (already reported)';
 /** Heard, on a line that was no message. */
 const HEARD = ' (heard)';
@@ -85,6 +87,16 @@ export const heardReason = (reason: string): string => {
   const quietly = [SEEN, FOLDED].some(end => reason.endsWith(end));
   return `${without(reason, [SEEN, FOLDED, TOLD])}${quietly ? HEARD : TOLD_HEARD}`;
 };
+/** One line of the Log, as the rules for what is told read it. */
+export type LogLine = Pick<WatchCheckRow, 'tickAt' | 'reason'>;
+const HOUR_MS = 60 * 60 * 1000;
+/** Which finding a Log line is about: how often a broken probe failed in a row makes no new one. */
+const findingOf = (reason: string): string =>
+  reason.startsWith('probe-broken: ') ? 'probe-broken' : without(reason, [SEEN, FOLDED, TOLD, TOLD_HEARD, HEARD]);
+/** What the lead is told of a finding that came back. */
+const cameBack = (times: number): string =>
+  ` It came back ${times === 1 ? 'once' : `${String(times)} times`} since you were last told of it.`;
+
 const reasonOf = ({ reason }: Decision): string => `${reason.code}: ${reason.detail}`.slice(0, 300 - FOLDED.length);
 
 /**
@@ -100,10 +112,11 @@ const sameThing = (
     observation,
     tick,
     owed,
-    last,
-  }: Pick<SettleInput, 'spec' | 'stats' | 'observation' | 'tick' | 'owed' | 'last'>,
+    log,
+  }: Pick<SettleInput, 'spec' | 'stats' | 'observation' | 'tick' | 'owed' | 'log'>,
   decision: Decision,
 ): boolean => {
+  const last = log?.[0]?.reason;
   if (owed === true || last === undefined || without(last, [SEEN, FOLDED, TOLD]) !== reasonOf(decision)) return false;
   if (decision.reason.code !== 'rule-hit' || stats.checks === 0 || stats.quietRun > 0 || stats.failuresInARow > 0)
     return false;
@@ -111,6 +124,36 @@ const sameThing = (
   if (stats.lastTickAt === undefined || day(tick) > day(stats.lastTickAt)) return false;
   if (!spec.rules.some(rule => rule.kind === 'changed')) return true;
   return observation.fingerprint !== undefined && observation.fingerprint === stats.lastFingerprint;
+};
+
+/**
+ * A finding that was told and then CAME BACK (a good check or another finding stood between): `hush` while the hour since it was told runs, then the times it
+ * came back. A lead that said "heard" since then works on it and wants to know: told at once. Never told, or never away: `undefined`, and the other rules say.
+ * An answer that CHANGED is new each time, and a doubt is no finding.
+ */
+const comesAndGoes = (
+  log: readonly LogLine[],
+  decision: Decision,
+  tick: Instant,
+): { readonly hush: boolean; readonly times: number } | undefined => {
+  const { code, detail } = decision.reason;
+  if (code !== 'probe-error' && code !== 'probe-broken' && (code !== 'rule-hit' || detail.includes(CHANGED)))
+    return undefined;
+  const finding = findingOf(reasonOf(decision));
+  let times = 0;
+  let away = false;
+  for (const { reason, tickAt } of log) {
+    if (reason.endsWith(HEARD) || reason.endsWith(TOLD_HEARD)) return undefined;
+    if (findingOf(reason) !== finding) {
+      away = true;
+      continue;
+    }
+    if (away) times += 1;
+    away = false;
+    if (reason.endsWith(TOLD) || reason.endsWith(FOLDED))
+      return times === 0 ? undefined : { hush: epochMs(tick) - epochMs(tickAt) < HOUR_MS, times };
+  }
+  return undefined;
 };
 
 export interface SettleInput {
@@ -123,8 +166,8 @@ export interface SettleInput {
   readonly brokenAfter: number;
   /** A wake of this watch still waits to be sent. */
   readonly owed?: boolean;
-  /** What the Log says of the check before: the rules that hit then are read from it. */
-  readonly last?: string | undefined;
+  /** The Log, newest first: what was told, when, and what the lead heard is read from it. */
+  readonly log?: readonly LogLine[];
   readonly format: TimeFormatter;
   /** What the decision API and the cheap model said (E13); absent is doubt. Part D's chain decides how far each is believed. */
   readonly verdicts?: Verdicts;
@@ -137,10 +180,12 @@ export const settle = (input: SettleInput): Settled => {
   // A verdict the watch did not switch on, or a doubtful one, is ignored by Part D's chain: doubt wakes.
   const decision = decideWatch(spec, observation, stats, input.verdicts?.api, input.verdicts?.model, brokenAfter);
   const broken = decision.reason.code === 'probe-broken';
-  const repeat = (broken && input.brokenReported) || sameThing(input, decision);
+  // While a wake is owed nothing was told yet: each finding is kept, and the lead gets them as one message.
+  const back = input.owed === true ? undefined : comesAndGoes(input.log ?? [], decision, input.tick);
+  const repeat = (broken && input.brokenReported) || (back === undefined ? sameThing(input, decision) : back.hush);
   const outcome = decision.outcome;
-  const stillBroken = observation.status === 'ok' ? false : input.brokenReported || broken;
-  const told = wakeLine(stats, observation, decision, input.format);
+  const stillBroken = observation.status === 'ok' ? false : input.brokenReported || (broken && !repeat);
+  const told = `${wakeLine(stats, observation, decision, input.format)}${back === undefined ? '' : cameBack(back.times)}`;
   const line =
     outcome !== 'wake' || repeat
       ? undefined
