@@ -262,12 +262,25 @@ describe('the session archive: nothing is lost, and only a write brings a sessio
   });
 
   test('its model list, which an open chat asks by itself, is read from its record on disk; changing the model brings it back', async () => {
-    const { h, harness } = await archiveWorld({ afterHours: 24 });
-    const id = await startFerret(h, 'aniya');
+    const asked: string[] = [];
+    const { h, harness } = await archiveWorld({
+      afterHours: 24,
+      runtimes: {
+        login: async () => ({ ok: true }),
+        resolve: async runtime => ({ ok: true, harness: 'claude-code', runtime }),
+        catalog: async runtime => {
+          asked.push(runtime);
+          const choices = [{ value: 'sonnet', label: 'Sonnet', reasoningEfforts: [] }];
+          return { harness: 'claude', source: 'wrapper-inventory', choices };
+        },
+      },
+    });
+    const id = await startFerret(h, 'aniya', { runtime: 'quick' });
     await finishFerret(h, id);
     await pass(h, 25 * HOUR_MS);
     await tickArchive(h);
     expect(await archivedIds(h)).toEqual([id]);
+    asked.length = 0;
     const panes: RuntimeSwitchPane[] = [];
     Object.assign(harness, {
       runtimeSwitch: (pane: RuntimeSwitchPane): HarnessRuntimeSwitch => {
@@ -279,21 +292,22 @@ describe('the session archive: nothing is lost, and only a write brings a sessio
             report: () => '',
           },
           catalogs: {
-            claudeRuntimeCatalog: () => ({
+            claudeRuntimeCatalog: account => ({
               harness: 'claude',
               source: 'wrapper-inventory',
-              choices: [{ value: 'sonnet', label: 'Sonnet', reasoningEfforts: [] }],
+              choices: account.models.map(model => ({ value: model.id, label: model.id, reasoningEfforts: [] })),
             }),
           },
-        } as unknown as HarnessRuntimeSwitch;
+        };
       },
     });
     const control = h.provided(FerretsPort).runtimeControl!;
-    const listed = await control.models(undefined, id).catch((error: unknown) => error);
+    const listed = await control.models(undefined, id);
     await settle(h);
     expect(await archivedIds(h)).toEqual([id]);
-    // This host has no Runtimes to say what the login serves, so the list ends there: in words, over the harness its record names.
-    expect(listed).toMatchObject({ failure: 'catalog_unavailable' });
+    // By the harness and the runtime its record names, over a pane nothing can be read from or typed into.
+    expect(listed.choices.map(choice => choice.value)).toEqual(['sonnet']);
+    expect(asked).toEqual(['quick']);
     expect(panes).toHaveLength(1);
     await expect(panes[0]!.observe()).rejects.toThrow('terminal is off');
     await expect(panes[0]!.command('/model')).rejects.toThrow('no_pane');
