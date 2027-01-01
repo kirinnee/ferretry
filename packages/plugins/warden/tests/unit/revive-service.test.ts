@@ -89,6 +89,8 @@ const harness = (
     focusCard?: (id: string) => Promise<WardenFocusTask | undefined>;
     /** Absent: the service has no mover. Present: what asking for another login answers. */
     moveLogin?: (id: string, from: string) => WardenMoveAttempt | Error;
+    /** Absent: no "go on" step. Present: what the mover answers for a ferret that died on a login struck off. */
+    goOn?: (id: string) => { readonly kind: 'moved' | 'not_struck' } | { readonly kind: 'held'; readonly reason: string };
     /** What the journal says from the SECOND read of a ferret's end on (the read right before the resume): a change after the plan. */
     afterPlan?: (id: string) => readonly ReviveEvent[];
     /** The machine's boot id now and each ferret's cause lines; a function that throws is a read that failed. */
@@ -201,6 +203,7 @@ const harness = (
           openWork: async (id: string) =>
             typeof options.openWork === 'function' ? options.openWork(id) : ('none' as const),
         }),
+    ...(options.goOn === undefined ? {} : { goOn: async (seen: WardenSessionView) => options.goOn?.(seen.config.id) as never }),
     ...(options.moveLogin === undefined
       ? {}
       : {
@@ -529,6 +532,51 @@ describe('auto-revive of a session that died', () => {
       should(Object.keys(result.revive.refused)).have.length(1);
       should(h.emitted.map(entry => entry.type)).deepEqual(['warden.revive_planned', 'warden.revive_move_proposed']);
       should(h.journal.map(entry => entry.type)).containEql('fleet.warden_revive_move_proposed');
+    });
+
+    describe('a ferret that died on a login the Warden struck off', () => {
+      it('should be moved on by itself: not started there, no question, no notice of its death, the death not asked about again', async () => {
+        // Arrange
+        const h = harness({ a: [gone()] }, { goOn: () => ({ kind: 'moved' }), moveLogin: proposed });
+
+        // Act
+        const result = await run(h, [view('a', { agent: 'work' })], third());
+
+        // Assert
+        should(h.resumed).deepEqual([]);
+        should(h.moved).deepEqual([]);
+        should(h.leads).deepEqual([]);
+        should(result.actions.map(action => [action.action, action.outcome])).deepEqual([['revive', 'done']]);
+        should(result.actions[0]?.detail).containEql('moved on to another login instead');
+        should(Object.keys(result.revive.refused)).have.length(1);
+      });
+
+      it('should NOT be started there while nothing moved it, say nothing of its own, and be asked about again on the next sweep', async () => {
+        // Arrange
+        const h = harness({ a: [gone()] }, { goOn: () => ({ kind: 'held', reason: 'no login could take it' }) });
+
+        // Act
+        const first = await run(h, [view('a', { agent: 'work' })]);
+
+        // Assert
+        should(h.resumed).deepEqual([]);
+        should(h.leads).deepEqual([]);
+        should(first.actions.map(action => action.outcome)).deepEqual(['held']);
+        should(first.actions[0]?.detail).containEql('no login could take it');
+        should(Object.keys(first.revive.refused)).have.length(0);
+      });
+
+      it('should be started again as ever once its login is free again (not struck off any more)', async () => {
+        // Arrange
+        const h = harness({ a: [gone()] }, { goOn: () => ({ kind: 'not_struck' }) });
+
+        // Act
+        const result = await run(h, [view('a', { agent: 'work' })]);
+
+        // Assert
+        should(h.resumed.map(entry => entry.id)).deepEqual(['a']);
+        should(result.revived.has('a')).equal(true);
+      });
     });
 
     it('should not ask again for the same death on the next sweep', async () => {
