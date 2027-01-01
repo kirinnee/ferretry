@@ -37,6 +37,7 @@ import { dismissNotCounted, type NotCounted, tellNotCounted } from '../shell.ts'
 import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
 import { closedItems } from './closed-items.ts';
+import { MovingCards, pickedMove } from './moving-cards.ts';
 import type { DaemonId } from './machine.ts';
 import { type RoundAsRead, toldOfAnswer, toldOfItemAct, toldOfMore } from './told-reply.ts';
 import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
@@ -90,6 +91,8 @@ export class AgendaAnswers {
   readonly outbox: AgendaOutbox;
   /** The same answers as their ferrets' chats draw them, from the press on. */
   readonly replies: DeviceReplies;
+  /** The moves he picked, which stay in their list until the machine has made them. */
+  readonly moving: MovingCards;
   /** The rows hidden by a posted answer: what goes back into the lists when the machine says no. */
   readonly #rows = new Map<string, AskRow>();
   /** The items whose last answer was taken back: their words are drafts again. */
@@ -114,7 +117,10 @@ export class AgendaAnswers {
       resolve: () => ({
         send: (entry, signal) => this.#send(entry, signal),
       }),
-      onOver: (entry, answer, sure) => this.replies.over(entry, answer, sure),
+      onOver: (entry, answer, sure) => {
+        this.moving.over(entry, sure);
+        this.replies.over(entry, answer, sure);
+      },
       // An answer queued before a reload reaches the daemon with nobody waiting: the lists are read again.
       onAcknowledged: entry => this.#taken(entry.daemonId as DaemonId, entry.itemId, entry.drafts),
       onRefused: entry => this.#putBack(entry),
@@ -124,6 +130,7 @@ export class AgendaAnswers {
       },
     });
     const { now, setTimer, clearTimer } = options;
+    this.moving = new MovingCards(this.outbox, setTimer);
     this.replies = new DeviceReplies(
       this.outbox,
       {
@@ -366,6 +373,7 @@ export class AgendaAnswers {
       ...(ask.title === undefined ? {} : { title: ask.title }),
       ...(drafts === undefined ? {} : { drafts }),
       request,
+      ...(isRow(ask) && pickedMove(ask, request) !== undefined ? { stays: rowOf(ask) } : {}),
       ...this.#told(daemon, ask, request, told),
       leaves: true,
       ...(holdMs === undefined ? {} : { holdMs }),
@@ -497,5 +505,12 @@ const inWords = async (
   if (facts !== undefined) told?.(facts);
   return new DaemonResponseError(failure.status, closedSentence(now), failure.code);
 };
+
+/** The row alone: a page hands over the whole item, and its text has no place on this device. */
+const rowOf = ({ id, ref, type, state, title, urgency, waiting, about, from, raisedBy, raiser, at }: AskRow): AskRow => ({
+  ...{ id, ref, type, state, title, urgency, waiting, about, raisedBy, at },
+  ...(from === undefined ? {} : { from }),
+  ...(raiser === undefined ? {} : { raiser }),
+});
 
 const isRow = (ask: Partial<AskRow>): ask is AskRow => ask.title !== undefined && ask.type !== undefined;
