@@ -21,6 +21,7 @@ import {
   WORKS_WITH_SLOT,
 } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
+import { isResting, RESTING_WORDS } from '../../contract/resting.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
@@ -157,7 +158,7 @@ function Quota({
   const said = keyRefused(login) && login.usage.provider?.via === 'unknown';
   const quota = said ? null : login.usage.provider !== undefined ? (
     <ProviderQuota reading={login.usage.provider} now={now} />
-  ) : login.status.word === 'ready' ? (
+  ) : shownStatus(login).word === 'ready' ? (
     <UsageBars login={login} now={now} />
   ) : null;
   return (
@@ -170,13 +171,15 @@ function Quota({
 
 /** The refresher's status under a login's status: when it renews next and what the last attempt did (a due Claude login says it needs you). */
 function RenewalLine({ login, now }: { readonly login: LoginView; readonly now: number }) {
-  const words = renewalWords(login.renewal, now);
+  const resting = isResting(login);
+  const words = resting ? RESTING_WORDS : renewalWords(login.renewal, now);
   if (words === undefined) return null;
-  const needsYou = login.renewal?.last?.result === 'needs_you' || login.renewal?.last?.result === 'failed';
+  const needsYou =
+    !resting && (login.renewal?.last?.result === 'needs_you' || login.renewal?.last?.result === 'failed');
   return (
     <span
       className={cn('text-meta', needsYou ? 'text-warn' : 'text-muted')}
-      data-login-renewal={login.renewal?.last?.result ?? 'next'}
+      data-login-renewal={resting ? 'resting' : (login.renewal?.last?.result ?? 'next')}
     >
       {words}
     </span>

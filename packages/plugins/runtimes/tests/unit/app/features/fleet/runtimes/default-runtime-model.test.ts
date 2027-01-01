@@ -21,6 +21,13 @@ describe('runtimeStateWords', () => {
         runtime({ name: 'a', credential: { id: 'x', store: 'host', status: 'refresh_due' } }),
         machine(),
       ),
+    ).toBe('resting');
+    // Codex keeps its own words for a due login
+    expect(
+      runtimeStateWords(
+        runtime({ name: 'a', harness: 'codex', credential: { id: 'x', store: 'ferretry', status: 'refresh_due' } }),
+        machine(),
+      ),
     ).toBe('refresh due');
     expect(runtimeStateWords(runtime({ name: 'a', credential: { id: 'x', store: 'host' } }), machine())).toBe(
       'checking',
