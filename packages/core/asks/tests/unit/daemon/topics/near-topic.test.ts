@@ -138,7 +138,9 @@ describe('while a ferret’s topics or its agenda are off, nothing is compared',
       body: JSON.stringify(body),
     });
   };
-  const compared = (): boolean => read.some(sql => sql === OWN_TOPICS_SQL || sql.includes('LIMIT 50'));
+  /** The look at the own items alone orders so. */
+  const items = (): boolean => read.some(sql => sql.includes("ORDER BY a.state = 'open' DESC"));
+  const compared = (): boolean => read.includes(OWN_TOPICS_SQL) || items();
   const topic = { topic: { title: 'Orchard gate hinges', premise: 'Why it exists.', tabs: [] } };
   const item = {
     item: {
@@ -159,6 +161,7 @@ describe('while a ferret’s topics or its agenda are off, nothing is compared',
     expect(compared()).toBe(false);
     expect((await add('/v1/agendas', item)).status).toBe(200);
     expect(read).not.toContain(OWN_TOPICS_SQL);
+    expect(items()).toBe(true);
     PLACES.topics = true;
     expect(hintOf(await add('/v1/topics', topic))).toContain('«Hinges of the orchard gate» of yours looks like it');
     expect(read).toContain(OWN_TOPICS_SQL);
