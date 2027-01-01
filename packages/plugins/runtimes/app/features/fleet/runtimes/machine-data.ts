@@ -22,6 +22,7 @@ import {
   loginWayOf,
   ProviderPresetCatalogSchema,
 } from '@ferretry/plugin-logins/contract';
+import { isNotKept, keptFirst, sameAnswer } from '@ferretry/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentCatalog, LayeredProfileCatalog, RuntimeCatalog } from '../../../../contract/index.ts';
 import { useMachineChanges } from '../../../hooks/use-machine-changes.ts';
@@ -70,14 +71,22 @@ const readTakes = async (client: RuntimesClient): Promise<ReadonlyMap<string, To
   );
 };
 
+/** A part the page does without when the machine cannot answer it. What is only not kept here is not such a part: it is on its way. */
+const without =
+  <Value>(nothing: () => Value) =>
+  (failure: unknown): Value => {
+    if (isNotKept(failure)) throw failure;
+    return nothing();
+  };
+
 /** The reads, together. Throws what the first failing read threw. */
 export const readMachineData = async (client: RuntimesClient): Promise<MachineData> => {
   const [credentials, runtimes, profiles, components, takes] = await Promise.all([
     readLogins(client),
     readRuntimeCatalog(client),
     readProfiles(client),
-    readComponents(client).catch(() => null),
-    readTakes(client).catch(() => new Map<string, ToolWay>()),
+    readComponents(client).catch(without(() => null)),
+    readTakes(client).catch(without(() => new Map<string, ToolWay>())),
   ]);
   return { credentials, runtimes, profiles, components, takes };
 };
@@ -99,10 +108,14 @@ export function useMachineData(client: LiveRuntimesClient): UseMachineData {
     generation.current += 1;
     const mine = generation.current;
     try {
-      const data = await readMachineData(client);
+      const data = await keptFirst(client, readMachineData, kept => {
+        if (mine !== generation.current) return;
+        last.current ??= kept;
+        setState(drawn => (drawn.kind === 'loading' ? { kind: 'ready', data: kept } : drawn));
+      });
       if (mine !== generation.current) return data;
       last.current = data;
-      setState({ kind: 'ready', data });
+      setState(drawn => (drawn.kind === 'ready' && sameAnswer(drawn.data, data) ? drawn : { kind: 'ready', data }));
       return data;
     } catch (error) {
       if (mine === generation.current)

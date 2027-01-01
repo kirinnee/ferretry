@@ -27,8 +27,15 @@ export const usePageReads = (
   design: DesignView,
   /** The open page's id. */
   open: string | undefined,
+  /** The design is as this device read it before: what was read elsewhere since is not in it yet. */
+  early = false,
 ): PageReads => {
   const [held, setHeld] = useState(design);
+  const [wasEarly, setWasEarly] = useState(early);
+  if (wasEarly && !early) {
+    setWasEarly(false);
+    setHeld(design);
+  }
   /** What was read on this screen, which the version that came meanwhile does not know. */
   const [own, setOwn] = useState<ReadonlyMap<string, DesignRead>>(new Map());
   // Another version on screen: what is new is said against what was read until now.
