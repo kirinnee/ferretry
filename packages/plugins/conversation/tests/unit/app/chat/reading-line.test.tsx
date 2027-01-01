@@ -160,6 +160,55 @@ test('a chat opened again stands at its line, though the mouse rests on the mess
   expect(topOf(3)).toBe(200);
 });
 
+const pressOn = (index: number) =>
+  interact(() => {
+    must(messages()[index], 'the message').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+
+test('what a press opens in a message that begins above the edge grows where the person looks', async () => {
+  await readsAt(700);
+  expect(topOf(2)).toBe(-100);
+  await pressOn(2);
+  await becomes(2, 900);
+  expect(topOf(2)).toBe(-100);
+  // More of it comes later, and a message above gets another height too.
+  await becomes(2, 1_100);
+  expect(topOf(2)).toBe(-100);
+  await becomes(0, 365);
+  expect(topOf(2)).toBe(-100);
+  // Closed again: its top stays where it is.
+  await pressOn(2);
+  await becomes(2, 300);
+  expect(topOf(2)).toBe(-100);
+  // From the next scroll on the first message in view is the line again.
+  await readsAt(765);
+  expect(topOf(3)).toBe(200);
+  await becomes(2, 900);
+  expect(topOf(3)).toBe(200);
+});
+
+test('a press beside the messages leaves the line as it was', async () => {
+  await readsAt(700);
+  await interact(() => {
+    log().dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+  await becomes(2, 900);
+  expect(topOf(3)).toBe(200);
+});
+
+test('a chat in which words are marked is not written to: some browsers would let go of them', async () => {
+  await readsAt(700);
+  const marked = document.createRange();
+  marked.selectNodeContents(must(messages()[3], 'the line'));
+  try {
+    await interact(() => window.getSelection()?.addRange(marked));
+    await becomes(0, 365);
+    expect(log().scrollTop).toBe(700);
+  } finally {
+    window.getSelection()?.removeAllRanges();
+  }
+});
+
 test('what changes below the line moves nobody', async () => {
   await readsAt(700);
   await becomes(4, 900);
