@@ -280,9 +280,19 @@ describe('fy render check: a .dh.md file', () => {
         'series:',
         ...Array.from({ length: count }, (_, at) => `  - { name: s${String(at)}, data: a }`),
       ]);
-    // The places along its foot count as values too.
-    expect(checkMessage(lines(UNTRUSTED_LIMITS.maxChartPoints / 1_000 - 1))).toEqual([]);
+    // The places along its foot count as values too. One just below is drawn, after a press.
+    expect(checkMessage(lines(UNTRUSTED_LIMITS.maxChartPoints / 1_000 - 1)).map(each => each.level)).toEqual(['warn']);
     expect(checkMessage(lines(UNTRUSTED_LIMITS.maxChartPoints / 1_000))[0]?.message).toContain('the limit is 5,000');
+  });
+
+  test('a chart so big that a reader has to press for it is a warning with its line, in a fold too, and one below that is none', () => {
+    const chart = (values: number): string => `${FENCE}chart\nkind: pie\nlet:\n  a: range(1,${String(values)})\nx: a\nseries:\n  - { name: s, data: a }\n${FENCE}`;
+    expect(checkMessage(chart(250))).toEqual([]);
+    const told =
+      'This chart has 251 points and may take a while. A reader has to press "Draw it" to see it; make it smaller, and it is drawn by itself';
+    expect(checkMessage(`Words.\n\n${chart(251)}`)).toEqual([{ line: 3, level: 'warn', message: told }]);
+    expect(checkMessage(`:::human llm=none\n${chart(251)}\n:::`).map(each => each.message)).toEqual([told]);
+    expect(checkMessage(`:::tabs\n#### One\n${chart(251)}\n#### Two\nWords.\n:::`).map(each => each.message)).toEqual([told]);
   });
 
   test('past the cap it says it was not checked, not that the file is shown as text', async () => {
