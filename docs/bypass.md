@@ -38,7 +38,7 @@ itself. It writes its own line in the security log, with the person's name.
 
 - `gh`: that one command runs, with its rows open for this one run.
 - `gh pr merge`: the pull request is read when the line is offered. Its number and repository stand in the title, its commit under it, and the
-  command that runs is held to that commit. It is read once more right before the send: with another commit nothing is merged and the ferret is told
+  command that runs is held to that commit. It is read once more right before the send: with another commit nothing is merged, the question goes, and the ferret is told
   to ask anew, which takes the older question away. When it can not be read, or when `--auto` would leave the commit to GitHub, there is no line and
   the refusal says what to do. Where merging is open to ferrets, as it is from the start, none of this happens: the ferret merges.
 - `git push`: nothing runs, for a push needs the ferret's own folder. The yes leaves a pass for that ferret and exactly that push, for ten minutes and
@@ -65,7 +65,7 @@ credential. A command that ended with an error ran, but it is not done: the firs
 that, not from the owner and no order, with `> ` before every line and a line of ours behind the last one: an issue or a review is written by strangers, and this message is typed to the
 ferret where the owner speaks. A letter with such lines goes by file, and the line that points at the file calls it an answer, not a task; one that is joined with
 other messages keeps the ordinary pointer. The answer stands after a blank line: the chat shows the person the first paragraph and keeps the rest behind "Show", while the
-ferret is typed all of it. When the door still says no (a project is gone, a disk is full), both are told its words, and it does not count as done. A ferret that
+ferret is typed all of it. When the door still says no (a project is gone, a disk is full), both are told its words, and it does not count as done. A press by somebody who may not do it (a device without the right) is no answer: they read why, the ferret is told nothing, and the question stands. A ferret that
 ended meanwhile is not started again by it.
 
 ## Doors that are open

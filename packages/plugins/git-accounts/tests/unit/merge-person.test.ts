@@ -51,7 +51,7 @@ describe('a person merging through fy gh holds the same configure authority and 
   ])('use-only devices cannot merge: %j', async ({ argv }) => {
     const w = setup(false, true, argv);
     expect((await w.route(w.call)).status).toBe(403);
-    expect(w.demands).toEqual([{ capability: 'secrets', axis: 'configure' }]);
+    expect(w.demands).toEqual([{ capability: 'secrets', axis: 'configure', noun: 'Git accounts' }]);
     expect(w.sent).toEqual([]);
   });
   test.each([
