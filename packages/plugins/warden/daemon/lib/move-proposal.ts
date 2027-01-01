@@ -74,6 +74,8 @@ export interface LoginChoice {
   readonly mostRoom?: true;
   /** The login the ferret came from, when a move landed and then failed: "put it back" is a pick of it, and stands where "Leave it here" would leave a dead ferret. */
   readonly back?: true;
+  /** On the "put it back" line: the ferret stands on a login whose program LIVES (it was only not handed its turn): nothing is struck off. */
+  readonly standsAlive?: true;
 }
 
 /** The last option of a move card: the ferret stays where it is (a No). */
@@ -347,7 +349,9 @@ const optionsOf = (
       label: LEAVE_HERE,
       description:
         backs.length > 0 && stands !== undefined
-          ? `It stays on ${stands.slice(0, 100)}, which did not start (just failed).`
+          ? backs.some(login => login.standsAlive === true)
+            ? `It stays on ${stands.slice(0, 100)}; a word to it lets it go on.`
+            : `It stays on ${stands.slice(0, 100)}, which did not start (just failed).`
           : `It stays on ${from.slice(0, 120)}.`,
     },
   ];

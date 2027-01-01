@@ -240,6 +240,8 @@ function subject(
     /** The clock's "later" actions are kept in `recorded.afters` and run by the test. */
     readonly holdAfter?: boolean;
     readonly readLedger?: () => unknown;
+    /** The owner answers Yes in the very moment the question is taken back: Asks keeps the answer and closes nothing. */
+    readonly answerAtWithdraw?: boolean;
     /** The file cannot be written while this says so (a write that is refused leaves the ledger as it was). */
     readonly writeRefused?: (memory: AutoMoveMemory) => boolean;
     /** The time (epoch ms) of an owner No, once there is one: the approvals read it as a closed rejected ask. */
@@ -408,6 +410,12 @@ function subject(
           withdraw: async (sessionId: string, from: string, askId?: string) => {
             recorded.withdrawn.push({ sessionId, from, askId, standing: raised.length });
             const at = raised.findIndex(row => (askId === undefined ? row.from === from : row.askId === askId));
+            const last = recorded.proposed.at(-1);
+            if (options.answerAtWithdraw === true && at >= 0 && last !== undefined) {
+              const id = raised[at]?.askId ?? 'A1';
+              answered.set(id, { askId: id, proposal: last, at: new Date(NOW).toISOString() });
+              return;
+            }
             if (at >= 0) raised.splice(at, 1);
           },
         }
@@ -8315,6 +8323,7 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
       holdAfter: true,
       facts: async () => logins(60, 40, false),
       landsThenFails: 'the claude of the login ended at its start',
+      landsCode: 'ended_at_start',
     });
     r.recorded.agents.set('s2', 'claude-a-wrapper');
     await r.sweep();
@@ -8614,6 +8623,83 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
     should(failed).have.length(1);
     should(card.at(-1)?.mark).equal('just failed');
     should(card.find(login => login.best === true)?.wrapper).equal('claude-c-wrapper');
+  });
+
+  it('should not call a login that LIVES dead: no login struck off, words that are true, a word to it lets it go on, and the lead told it was not handed its turn', async () => {
+    const r = await pickFails({}, { landsThenFails: 'the ferret was relaunched, but its new turn could not be typed into its pane' });
+
+    should((r.recorded.ledger as AutoMoveMemory).loginFailed).equal(undefined);
+    should(r.recorded.ranOut.at(-1)).equal('It stands on claude-b-wrapper now and was not handed its turn.');
+    should(r.recorded.brokenRaised).have.length(0);
+    const words = proposalWords(
+      { sessionId: 's1', from: 'claude-b-wrapper', to: 'claude-c-wrapper', trigger: 'rate_limited', episode: 'r1-soft-f1' },
+      'Willow',
+      'claude-a-wrapper hit its usage limit',
+      undefined,
+      0,
+      r.recorded.ranOut.at(-1),
+      undefined,
+      r.recorded.logins.at(-1),
+      'claude-a-wrapper',
+    );
+    should(words.why).equal('It stands on claude-b-wrapper now and was not handed its turn.');
+    should(words.options?.at(-1)?.description).equal('It stays on claude-b-wrapper; a word to it lets it go on.');
+    const told = r.recorded.leads.filter(lead => lead.cause.kind === 'cannot_move').at(-1)?.cause;
+    should((told as { why?: { landed?: string } }).why?.landed).equal('unfed');
+  });
+
+  it('should tell the lead that the ferret ended at its start there when the login is proved dead', async () => {
+    const r = await pickFails({}, { landsThenFails: 'the claude of the login ended at its start', landsCode: 'ended_at_start' });
+
+    const told = r.recorded.leads.filter(lead => lead.cause.kind === 'cannot_move').at(-1)?.cause;
+    should((told as { why?: { landed?: string } }).why?.landed).equal('ended');
+    should(Object.keys((r.recorded.ledger as AutoMoveMemory).loginFailed ?? {})).deepEqual(['claude-b-login']);
+  });
+
+  const nearlyFull = () =>
+    facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b')],
+      credentials: ['claude-a-login', 'claude-b-login'].map(id =>
+        credential(id, {
+          allowAutoMove: true,
+          ...(id === 'claude-a-login' ? {} : { usage: { fiveHour: { usedPercent: 92 }, weekly: {} } }),
+        }),
+      ),
+      tools: [tool('claude', true)],
+    });
+
+  it('should ask nothing of a ferret first seen after its limit has reset, and resume it', async () => {
+    const r = subject({ withdraws: true, holdAfter: true, facts: async () => nearlyFull() });
+
+    await r.sweep(NOW, config({ minHeadroomPercent: 20 }), [limited('s1', 'rate_limited', 'claude-a-wrapper', NOW - 5 * MINUTE)]);
+
+    should(r.recorded.proposed).have.length(0);
+    should(r.recorded.resumed).have.length(1);
+  });
+
+  it('should take back the question about a limit once its ferret works again, and only that one', async () => {
+    const r = subject({ withdraws: true, holdAfter: true, facts: async () => nearlyFull() });
+    const set = config({ minHeadroomPercent: 20 });
+    const reset = NOW + 10 * MINUTE;
+    await r.sweep(NOW, set, [limited('s1', 'rate_limited', 'claude-a-wrapper', reset)]);
+    should(r.recorded.proposed).have.length(1);
+
+    await r.sweep(reset + MINUTE, set, [limited('s1', 'running', 'claude-a-wrapper')]);
+
+    should(r.recorded.withdrawn.map(each => each.sessionId)).deepEqual(['s1']);
+    should((r.recorded.ledger as AutoMoveMemory).sessions.s1?.proposed).equal(undefined);
+  });
+
+  it('should keep the answer an owner gives in the very moment the question is taken back', async () => {
+    const r = subject({ withdraws: true, holdAfter: true, answerAtWithdraw: true, facts: async () => nearlyFull() });
+    const set = config({ minHeadroomPercent: 20 });
+    const reset = NOW + 10 * MINUTE;
+    await r.sweep(NOW, set, [limited('s1', 'rate_limited', 'claude-a-wrapper', reset)]);
+
+    await r.sweep(reset + MINUTE, set, [limited('s1', 'running', 'claude-a-wrapper')]);
+
+    should(r.recorded.withdrawn).have.length(1);
+    should((r.recorded.ledger as AutoMoveMemory).sessions.s1?.proposed?.askId).not.equal(undefined);
   });
 
   it('should count a card that Asks did not take as a miss, not as drawn', async () => {
