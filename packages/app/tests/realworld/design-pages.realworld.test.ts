@@ -378,8 +378,11 @@ const itemAddress = async (title = 'Approve the design: Water the garden'): Prom
   return `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${LEAD_FERRET}/${id}`;
 };
 
-/** Wide, the list of pages stands at the left of the text, and nothing lies over its search box. */
+/** With room for the comments too, the list of pages stands at the left of the text, and nothing lies over its search box. */
 const listAtLeft = async (page: Page, what: string): Promise<void> => {
+  const was = page.viewportSize() ?? { width: 1280, height: 844 };
+  // At 1280 the comments stand beside the page and the list is behind its button.
+  await page.setViewportSize({ width: 1700, height: was.height });
   const list = page.locator('nav.fy-work-doc__pages');
   await list.waitFor();
   const [names, text] = [await list.boundingBox(), await page.locator('.fy-work-doc__main').boundingBox()];
@@ -391,6 +394,7 @@ const listAtLeft = async (page: Page, what: string): Promise<void> => {
     return box.contains(document.elementFromPoint(x + width / 2, y + height / 2));
   });
   expect(free, `its search box is free, ${what}`).toBe(true);
+  await page.setViewportSize(was);
 };
 
 test('in its item the answers stay in sight while the pages are read', async () => {
