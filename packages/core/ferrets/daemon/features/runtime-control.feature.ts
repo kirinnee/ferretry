@@ -16,6 +16,7 @@ import { parseSessionId } from '../lib/session-id.ts';
 import { createSessionDirectory } from '../lib/session/directory/index.ts';
 import { FerretRuntimeControl, runtimeQuarantineState } from '../lib/session/runtime-control/index.ts';
 import { launchFacts } from '../lib/ferrets/launch-facts.ts';
+import { archivedRecordReader } from '../lib/registry/ferret-disk.ts';
 import { PickKeeper } from '../lib/session/runtime-control/pick-keeper.ts';
 import { restartWords } from '../lib/session/runtime-control/restart-words.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
@@ -42,11 +43,17 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     ended: () => true,
     yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
   });
+  // An archived ferret is not in memory: a read of it takes its record from disk and holds nothing.
+  const archivedRecord = archivedRecordReader(kernel.state, registry);
   const served = async (ferret: FerretId): Promise<RuntimeModelCatalog | undefined> => {
-    const runtime = registry.get(ferret)?.runtime;
+    const runtime = (registry.get(ferret) ?? (await archivedRecord(ferret)))?.runtime;
     if (runtime === undefined) return undefined;
     const source = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
     return source === 'unavailable' ? undefined : await source.catalog?.(runtime);
+  };
+  const switchOf = (key: string | undefined) => {
+    const found = key === undefined ? undefined : harnessFrom(hooks, key);
+    return found?.runtimeSwitch?.bind(found);
   };
   const say = (what: string) => (ferret: FerretId, error: unknown) =>
     f.log.warn(what, { ferret, error: error instanceof Error ? error.message : String(error) });
@@ -75,15 +82,16 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       return resolveFerret(reference);
     },
     seam: async (ferret: FerretId, caller) => await service.harness(ferret, caller),
+    archived: async (ferret, caller) => {
+      if (registry.get(ferret) !== undefined || (await service.reading(ferret, caller)) === undefined) return undefined;
+      const record = await archivedRecord(ferret);
+      return record === undefined ? undefined : { build: switchOf(record.harness) };
+    },
     currentHandleOf: ferret => {
       const record = registry.get(ferret);
       return record?.state === 'stopped' ? undefined : record?.handle;
     },
-    runtimeSwitchOf: ferret => {
-      const key = registry.get(ferret)?.harness;
-      const found = key === undefined ? undefined : harnessFrom(hooks, key);
-      return found?.runtimeSwitch?.bind(found);
-    },
+    runtimeSwitchOf: ferret => switchOf(registry.get(ferret)?.harness),
     view: async id => await directory.get(id),
     journal: async (id, event, data) => {
       await sessionStore.append(id, event, data);
