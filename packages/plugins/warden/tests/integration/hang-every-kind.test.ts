@@ -127,6 +127,30 @@ describe('a ferret that hangs, in whatever way', () => {
     should(await w.buzzes()).equal(alerts);
   });
 
+  it('should tell of a silent command under a running clock as a command, and never of one that prints', async () => {
+    const under = (second: number, says: string) => {
+      const pane = `${says}\n✢ Running… (${clock(second)} · ↓ 1.2k tokens · esc to interrupt)`;
+      return { ...SCREENS.command(), pane, paneHash: pane };
+    };
+    const run = async (says: (second: number) => string) => {
+      const w = world({ chats: true, config: quiet, refuseWords: true });
+      for (let second = 0; second < 50 * 60; second += 30) {
+        w.panes.samples.f1 = under(second, says(second));
+        await w.pass(30);
+        if ((second + 30) % 300 === 0) await w.sweep();
+      }
+      return (await w.typedTo('boss')).join('\n');
+    };
+    const silent = await run(() => 'building');
+    should(silent).containEql(SAYS.command);
+    should(silent).not.containEql(SAYS.thinking);
+    const prints = await run(
+      second => `compiled file ${'abcdefghij'[(second / 30) % 10] ?? ''} of the ${String(second)} parts`,
+    );
+    should(prints).not.containEql(SAYS.command);
+    should(prints).not.containEql(SAYS.thinking);
+  });
+
   it.each(['command', 'thinking'] as const)(
     'should go to the owner at once, as ONE item, where nobody leads it: %s',
     async kind => {

@@ -1012,6 +1012,10 @@ screen change once the harness's own spinner, elapsed clocks and status line are
 fired on any child process alive for 15 min, so it needed the slack; requiring every progress signal to be
 flat is what makes the shorter time safe — a build that prints, a watch loop that refreshes, a ferret
 writing about what it is doing all count as moving. Climbing tokens still exempt a long think.
+While such a command is seen running, no long think (`sus_thinking`, `susThinkingSeconds`, default **900**) is raised: a build that writes
+nothing for 16 minutes is no thought, and under a running work clock the command may be quiet twice as long (20 min) before it counts as
+stuck. Only where the command's own clock cannot tell, because it starts anew all the time, is a ferret quiet for that long called a long
+think after all; a shell at rest that only the harness's footer names changes nothing.
 
 **Leftover browsers are closed by rule.** A ferret whose turn is over (or whose done marker is written),
 with no command of its own running, whose pane has had a browser it launched for 10 minutes since the turn
