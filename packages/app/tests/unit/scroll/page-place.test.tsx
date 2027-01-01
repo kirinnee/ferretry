@@ -20,8 +20,14 @@ const storage = () => {
 };
 
 /** How tall the main area's content is: what a page holds, by `data-tall` on anything in it. */
-const sizes = ['scrollHeight', 'clientHeight'] as const;
-let before: readonly (readonly [string, PropertyDescriptor | undefined])[] = [];
+let before: readonly (readonly [object, string, PropertyDescriptor | undefined])[] = [];
+/** Lays a measure over the one the page's elements have, until the row is over. */
+const measures = (name: string, own: PropertyDescriptor): void => {
+  for (const on of [Element.prototype, HTMLElement.prototype]) {
+    before = [[on, name, Object.getOwnPropertyDescriptor(on, name)], ...before];
+    Object.defineProperty(on, name, { configurable: true, ...own });
+  }
+};
 let mounted: Mounted | undefined;
 beforeEach(() => {
   before = [];
@@ -29,15 +35,13 @@ beforeEach(() => {
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
-  for (const [name, own] of before)
-    if (own === undefined) Reflect.deleteProperty(Element.prototype, name);
-    else Object.defineProperty(Element.prototype, name, own);
+  for (const [on, name, own] of before)
+    if (own === undefined) Reflect.deleteProperty(on, name);
+    else Object.defineProperty(on, name, own);
 });
 const measured = (): void => {
-  before = sizes.map(name => [name, Object.getOwnPropertyDescriptor(Element.prototype, name)] as const);
-  Object.defineProperty(Element.prototype, 'clientHeight', { configurable: true, get: () => 800 });
-  Object.defineProperty(Element.prototype, 'scrollHeight', {
-    configurable: true,
+  measures('clientHeight', { get: () => 800 });
+  measures('scrollHeight', {
     get(this: Element) {
       const tall = this.getAttribute('data-tall') ?? this.querySelector('[data-tall]')?.getAttribute('data-tall');
       return Number(tall ?? 800);
@@ -66,32 +70,65 @@ describe('a page the main area scrolls', () => {
     mounted = await mount(shown(memory, 'design', 6000));
     measured();
     await interact(() => moves(2000));
-    await wait(40);
+    await wait(300);
     await mounted.render(shown(memory, 'short', 800));
     await interact(() => moves(0));
-    await wait(40);
+    await wait(300);
     expect(memory.page('short')).toEqual({ around: 0 });
     await mounted.render(shown(memory, 'design', 6000));
     expect(box().scrollTop).toBe(2000);
   });
 
-  test('keeps the place it had when the next page takes the box before the frame', async () => {
+  test('keeps the place it had when it is left before the box has come to rest', async () => {
     const memory = new ScrollMemory(storage());
-    const frames: FrameRequestCallback[] = [];
-    const real = globalThis.requestAnimationFrame;
-    globalThis.requestAnimationFrame = callback => frames.push(callback);
-    try {
-      mounted = await mount(shown(memory, 'design', 6000));
-      measured();
-      await interact(() => moves(2000));
-      await mounted.render(shown(memory, 'short', 800));
-      await interact(() => moves(0));
-      for (const frame of frames) frame(0);
-    } finally {
-      globalThis.requestAnimationFrame = real;
-    }
+    mounted = await mount(shown(memory, 'design', 6000));
+    measured();
+    await interact(() => moves(2000));
+    await mounted.render(shown(memory, 'short', 800));
+    expect(memory.page('design')).toEqual({ around: 2000 });
+    await interact(() => moves(0));
+    await wait(300);
     expect(memory.page('design')).toEqual({ around: 2000 });
     expect(memory.page('short')).toEqual({ around: 0 });
+  });
+
+  test('is written once the box rests, not at each step of a scroll', async () => {
+    const kept = storage();
+    let writes = 0;
+    const setItem = (key: string, value: string): void => {
+      writes += 1;
+      kept.setItem(key, value);
+    };
+    const memory = new ScrollMemory({ ...kept, setItem });
+    mounted = await mount(shown(memory, 'design', 6000));
+    measured();
+    for (let step = 1; step <= 10; step += 1) {
+      await interact(() => moves(step * 100));
+      await wait(40);
+    }
+    expect(writes).toBe(0);
+    await wait(300);
+    expect(writes).toBe(1);
+    expect(memory.page('design')).toEqual({ around: 1000 });
+  });
+
+  test('keeps its old place when it was only slow, until the reader moves', async () => {
+    const kept = storage();
+    new ScrollMemory(kept).rememberPage('design', 'around', 2000);
+    const memory = new ScrollMemory(kept);
+    measured();
+    mounted = await mount(shown(memory, 'design', 1300));
+    await wait(10_100);
+    expect(box().scrollTop).toBe(500);
+    await interact(() => void box().dispatchEvent(new Event('scroll')));
+    await wait(300);
+    expect(memory.page('design')).toEqual({ around: 2000 });
+    await interact(() => {
+      box().dispatchEvent(new Event('wheel', { bubbles: true }));
+      moves(400);
+    });
+    await wait(300);
+    expect(memory.page('design')).toEqual({ around: 400 });
   });
 
   test('is found after a reload, as soon as its text is there', async () => {
@@ -128,12 +165,8 @@ describe('a page the main area scrolls', () => {
  */
 const laidOut = (): void => {
   measured();
-  const rect = Object.getOwnPropertyDescriptor(Element.prototype, 'getBoundingClientRect');
-  const rects = Object.getOwnPropertyDescriptor(Element.prototype, 'getClientRects');
-  before = [...before, ['getBoundingClientRect', rect], ['getClientRects', rects]];
   const high = (each: Element): number => Number(each.getAttribute('data-high') ?? 0);
-  Object.defineProperty(Element.prototype, 'getBoundingClientRect', {
-    configurable: true,
+  measures('getBoundingClientRect', {
     value(this: Element) {
       if (this.matches('.fy-main')) return { top: 0, bottom: 800, height: 800, width: 400 };
       if (this.matches('[data-tall]')) {
@@ -146,18 +179,17 @@ const laidOut = (): void => {
       return { top, bottom: top + high(this), height: high(this), width: 400 };
     },
   });
-  Object.defineProperty(Element.prototype, 'getClientRects', {
-    configurable: true,
+  measures('getClientRects', {
     value(this: Element) {
       return this.hasAttribute('data-high') ? [{}] : [];
     },
   });
 };
 const WORDS = ['one', 'two', 'three', 'four', 'five'];
-const design = (memory: ScrollMemory, chart: number, words: readonly string[] = WORDS, entry = 'design') => (
+const design = (memory: ScrollMemory, chart: number, words: readonly string[] = WORDS, tall = 6000) => (
   <main className="fy-main">
-    <PageScrollRegion entryKey={entry} memory={memory}>
-      <article data-tall={6000}>
+    <PageScrollRegion entryKey="design" memory={memory}>
+      <article data-tall={tall}>
         <figure data-high={chart} />
         {words.map(word => (
           <p data-high={600} key={word}>
@@ -248,7 +280,7 @@ describe('a page whose chart above the reader is drawn later', () => {
     await mounted?.render(design(memory, 100, ['one', 'two', 'three, written anew', 'four', 'five']));
     expect(under('four')).toBe(stood);
     await mounted?.render(shown(memory, 'short', 800));
-    await mounted?.render(design(memory, 100, ['a', 'whole', 'different', 'text!!', 'is here now'], 'design'));
+    await mounted?.render(design(memory, 100, ['a', 'whole', 'different', 'text!!', 'is here now']));
     expect(box().scrollTop).toBe(2000);
   });
 
@@ -300,8 +332,102 @@ describe('a page whose chart above the reader is drawn later', () => {
     await readTo(memory, 2000);
     expect(memory.page('design')).toEqual({ around: 2000, 'line:0.3:5': 100, 'line:0.4:4': 700 });
     await interact(() => moves(0));
-    await wait(40);
-    expect(memory.page('design')).toEqual({ around: 0 });
+    await wait(300);
+    expect(memory.page('design')).toEqual({ around: 0, 'line:0.1:3': 900 });
+  });
+
+  /** A part across the top edge is drawn, or opens: what stands under it moves down and the box does not move. */
+  const grows = (): void => must([...document.querySelectorAll('p')][1], 'two').setAttribute('data-high', '682');
+
+  test('stands where the line was when it was left, not where it stood before a part in view was drawn', async () => {
+    const memory = new ScrollMemory(storage());
+    await readTo(memory, 2000);
+    await interact(() => {
+      grows();
+      must(document.querySelector('figure'), 'the chart').append(document.createElement('svg'));
+    });
+    await wait(300);
+    expect(memory.page('design')).toEqual({ around: 2000, 'line:0.3:5': 182, 'line:0.4:4': 782 });
+    await mounted?.render(shown(memory, 'short', 800));
+    await mounted?.render(design(memory, 100));
+    expect(under('three')).toBe(182);
+  });
+
+  test('notes the lines anew also when something only has another size, and while the page changes all the time', async () => {
+    const real = globalThis.ResizeObserver;
+    const heard: (() => void)[] = [];
+    globalThis.ResizeObserver = class {
+      constructor(changed: () => void) {
+        heard.push(changed);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    } as never;
+    try {
+      const memory = new ScrollMemory(storage());
+      await readTo(memory, 2000);
+      grows();
+      for (let step = 0; step < 6; step += 1) {
+        for (const changed of heard) changed();
+        await wait(50);
+      }
+      expect(memory.page('design')).toMatchObject({ 'line:0.3:5': 182 });
+    } finally {
+      globalThis.ResizeObserver = real;
+    }
+  });
+
+  /** The box stops at the end of its page, as a real one does. */
+  const stopsAtItsEnd = (): void => {
+    let top = box().scrollTop;
+    Object.defineProperty(box(), 'scrollTop', {
+      configurable: true,
+      get: () => top,
+      set: (to: number) => {
+        top = Math.max(0, Math.min(to, box().scrollHeight - box().clientHeight));
+      },
+    });
+  };
+  const comesInParts = async (): Promise<ScrollMemory> => {
+    const memory = new ScrollMemory(storage());
+    mounted = await mount(design(memory, 900, WORDS, 3900));
+    laidOut();
+    stopsAtItsEnd();
+    await interact(() => moves(2000));
+    await wait(300);
+    await mounted.render(shown(memory, 'short', 800));
+    await interact(() => moves(0));
+    await mounted.render(design(memory, 900, WORDS.slice(0, 3), 2700));
+    expect(under('three')).toBe(200);
+    return memory;
+  };
+
+  test('waits for the text under the line: a page too short to stand there has not come back yet', async () => {
+    const memory = await comesInParts();
+    await wait(1_000);
+    await mounted?.render(design(memory, 900, WORDS, 3900));
+    await wait(600);
+    expect(under('three')).toBe(100);
+    expect(memory.page('design')).toEqual({ around: 2000, 'line:0.3:5': 100, 'line:0.4:4': 700 });
+  });
+
+  test('stands at its end when the rest never comes, and keeps the place it was left at', async () => {
+    const memory = await comesInParts();
+    await wait(10_500);
+    expect(under('three')).toBe(200);
+    expect(memory.page('design')).toEqual({ around: 2000, 'line:0.3:5': 100, 'line:0.4:4': 700 });
+  });
+
+  test('measures nothing while it is unloaded, and writes the offset that was not written yet', async () => {
+    const memory = new ScrollMemory(storage());
+    await readTo(memory, 2000);
+    grows();
+    window.dispatchEvent(new Event('pagehide'));
+    expect(memory.page('design')).toEqual({ around: 2000, 'line:0.3:5': 100, 'line:0.4:4': 700 });
+    await interact(() => moves(2050));
+    window.dispatchEvent(new Event('pagehide'));
+    expect(memory.page('design')).toEqual({ around: 2050 });
   });
 });
 
