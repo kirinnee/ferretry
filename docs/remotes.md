@@ -255,7 +255,7 @@ the worker checks:
   page's ordinary passkey prompt signs nothing but exactly 32: that guards every page with this rule. A page from before the rule signs any length, but
   only with a passkey the daemon can name, and the id of this one never leaves the page: that guards the older pages.
 - **Where the key stands.** `fyw yes-from` with `sudo` puts it in `/etc/fyw/yes-from`, which only root can change, and that file then
-  counts alone. Without `sudo` it stands beside the worker's own key, and a command that ran there once could add another.
+  counts alone, also when it is empty: `sudo fyw yes-from --remove` leaves it there with no key, and nobody's yes counts. Without `sudo` it stands beside the worker's own key, and a command that ran there once could add another.
 - The signature counter of a passkey is not kept: the number, used once, does that work.
 - Another phone is never added by a yes: it needs a line of its own at the worker.
 - A key belongs to the address of the app it was made at. When that address changes, each worker needs a new line.
