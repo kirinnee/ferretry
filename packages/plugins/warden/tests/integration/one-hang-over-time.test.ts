@@ -118,6 +118,7 @@ describe('one hang over a longer time', () => {
     await freezes(w);
     await watch(w, 40);
     const before = (await w.typedTo('boss')).length;
+    should(await w.items()).have.length(1);
     w.modelWrote('f1', new Date(w.clock.nowMs()).toISOString());
     let look = 0;
     const runs = async (looks: number): Promise<void> => {
@@ -129,7 +130,10 @@ describe('one hang over a longer time', () => {
         if (look % 2 === 0) await w.sweep();
       }
     };
-    await runs(20);
+    // The item that stands goes within five minutes, with the command still running.
+    await runs(10);
+    should(await w.items()).eql([]);
+    await runs(10);
     should((await w.typedTo('boss')).slice(before)).eql([]);
     should(await w.items()).eql([]);
     if (prints(1) !== '') return;
