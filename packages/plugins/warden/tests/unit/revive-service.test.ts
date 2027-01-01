@@ -97,6 +97,8 @@ const harness = (
     ) => { readonly kind: 'moved' | 'not_struck' } | { readonly kind: 'held'; readonly reason: string };
     /** Absent: no wait is counted. Present: whether the login the ferret died on is struck off right now. */
     loginStruck?: () => boolean;
+    /** Absent: no login is struck. Present: whether the login the ferret stands on is struck off (automatic moves on or off). */
+    loginBroken?: () => boolean;
     /** What the journal says from the SECOND read of a ferret's end on (the read right before the resume): a change after the plan. */
     afterPlan?: (id: string) => readonly ReviveEvent[];
     /** The machine's boot id now and each ferret's cause lines; a function that throws is a read that failed. */
@@ -216,6 +218,7 @@ const harness = (
             options.goOn?.(seen.config.id, nowMs) as never,
         }),
     ...(options.loginStruck === undefined ? {} : { loginStruck: async () => options.loginStruck?.() === true }),
+    ...(options.loginBroken === undefined ? {} : { loginBroken: async () => options.loginBroken?.() === true }),
     ...(options.moveLogin === undefined
       ? {}
       : {
@@ -558,7 +561,19 @@ describe('auto-revive of a session that died', () => {
       await run(h, [view('a', { agent: 'work' })], third());
 
       // Assert: the lead hears of it; nothing is left for the owner's list
-      should(h.leads.map(lead => lead.ownerFallback)).deepEqual([false]);
+      // BOTH flags: the teller writes an owner item for a ferret nobody leads unless it is told ownerFallback false AND leadOnly
+      should(h.leads.map(lead => [lead.ownerFallback, lead.leadOnly])).deepEqual([[false, true]]);
+    });
+
+    it('should tell only the lead of the deaths of a ferret on a login that did not start, and the owner of the others as before', async () => {
+      const broken = harness({ a: [gone()] }, { loginBroken: () => true });
+      const fine = harness({ a: [gone()] }, { loginBroken: () => false });
+
+      await run(broken, [view('a', { agent: 'work' })]);
+      await run(fine, [view('a', { agent: 'work' })]);
+
+      should(broken.leads.map(lead => [lead.ownerFallback, lead.leadOnly])).deepEqual([[false, true]]);
+      should(fine.leads.map(lead => [lead.ownerFallback, lead.leadOnly])).deepEqual([[undefined, undefined]]);
     });
 
     it('should still tell the owner of the death when the question could not be asked', async () => {
@@ -566,7 +581,7 @@ describe('auto-revive of a session that died', () => {
 
       await run(h, [view('a', { agent: 'work' })], third());
 
-      should(h.leads.map(lead => lead.ownerFallback)).deepEqual([undefined]);
+      should(h.leads.map(lead => [lead.ownerFallback, lead.leadOnly])).deepEqual([[undefined, undefined]]);
     });
 
     describe('a ferret that died on a login the Warden struck off', () => {
