@@ -4,11 +4,10 @@ import {
   DIAGRAM_WORDS,
   DRAWN_PART_WORDS,
   holdsRenamed,
-  PART_LIMITS,
   writtenBack,
 } from '../../contract/durian-fences.ts';
 import { MEDIA_PREFIXES } from '../../contract/media-addresses.ts';
-import { undrawnCharts } from './chart-limits.ts';
+import { undrawnChart } from './chart-limits.ts';
 import { configureDurian } from './durian.ts';
 import { type SettledFences, settleFences } from './fence-boundaries.ts';
 import type { DrawableFyRenderBodiesMap } from './fy-render-data.ts';
@@ -138,16 +137,16 @@ const mayBeMisread = (word: string): boolean =>
   word === 'chart' || word === 'animation' || DIAGRAM_WORDS.has(word) || DRAWN_PART_WORDS.has(word);
 
 /** The lines (counted from 0) of the drawn parts Durian refused, read with a mistake, or read as no such part (a `diff` with no hunk), and of the charts that are not drawn. */
-function misreadParts(blocks: readonly Read[], undrawn: (block: Block) => boolean): readonly number[] {
+function misreadParts(blocks: readonly Read[]): readonly number[] {
   return blocks.flatMap(block => {
-    if (block.type === 'human') return misreadParts(block.body as readonly Read[], undrawn);
+    if (block.type === 'human') return misreadParts(block.body as readonly Read[]);
     if (block.type === 'tabs' || block.type === 'accordion')
-      return (block.items ?? []).flatMap(item => misreadParts(item.body, undrawn));
+      return (block.items ?? []).flatMap(item => misreadParts(item.body));
     const refused = block.type === 'error' && mayBeMisread(block.part ?? '');
     const wrong =
       (DRAWN_PART_WORDS.has(block.type) && readWrong(block.data ?? {})) ||
       (DIAGRAM_WORDS.has(block.type) && (block.refused ?? []).length > 0);
-    return refused || wrong || undrawn(block as Block) ? [block.line - 1] : [];
+    return refused || wrong || undrawnChart(block as Block) ? [block.line - 1] : [];
   });
 }
 
@@ -158,7 +157,7 @@ function misreadParts(blocks: readonly Read[], undrawn: (block: Block) => boolea
 function withoutMisread(text: string, doc: Document): string | null {
   const [first] = doc.blocks;
   if (first?.type === 'error' && first.part === null) return wordContainer(text, first.line);
-  const misread = misreadParts(doc.blocks as readonly unknown[] as readonly Read[], undrawnCharts());
+  const misread = misreadParts(doc.blocks as readonly unknown[] as readonly Read[]);
   if (misread.length === 0) return null;
   const again = asCodeFences(text, new Set(misread));
   return again === text ? null : again;
@@ -184,7 +183,7 @@ function readDocument(
     idPrefix,
     // A MESSAGE IS TEXT NOBODY REVIEWED: Durian's `UNTRUSTED_LIMITS` (smaller YAML and animation caps), never its default `LIMITS`,
     // which is sized for authored pages. Our fixed input budget and the caps of what only we can hand it are laid over them.
-    limits: { ...UNTRUSTED_LIMITS, ...READ_LIMITS, ...PART_LIMITS, ...WORD_LIMITS },
+    limits: { ...UNTRUSTED_LIMITS, ...READ_LIMITS, ...WORD_LIMITS },
     urlPolicy: file ? fileUrlPolicy : hypermediaUrlPolicy,
     // A file of the ferret's keeps its address, and only the surface's own reader is ever asked for it (`use-media.ts`).
     mediaPrefixes: MEDIA_PREFIXES,

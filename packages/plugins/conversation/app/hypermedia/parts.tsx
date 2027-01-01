@@ -30,18 +30,16 @@ import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
  *   tabs, accordion                                   Durian's own containers over the SAME renderer (`Blocks`), not
  *                                                     the legacy `Tabs` of `ui/parts`, which writes author HTML.
  *   human                                             ours (`llm-text.tsx`): the body is drawn whatever `llm=` says.
- *   chart                                             Durian's own, in a chunk of its own (`late-chart.tsx`): drawn near the screen and
- *                                                     while the page has time for it (`drawing-room.ts`); a chart past `chart-limits.ts`, or one that does not read as a
- *                                                     chart, is the code it is.
- *   animation                                         Durian's own, in a chunk of its own (`late-animation.tsx`), drawn near the screen and
- *                                                     while the page has time for it (`drawing-room.ts`); one its engine refuses is
+ *   chart                                             Durian's own, in a chunk of its own (`late-chart.tsx`); one that does not read as a chart
+ *                                                     (`chart-limits.ts`) is the code it is.
+ *   animation                                         Durian's own, in a chunk of its own (`late-animation.tsx`); one its engine refuses is
  *                                                     the code it is.
  *   mermaid                                           OURS, a host block (`mermaid-slot.tsx`): Durian has no such part since 0.7.0.
  *   references                                        Durian's own list, only where the text cites it (`contract/cited-references.ts`).
  *   the words of `DRAWN_PART_WORDS`                   Durian's own, in a chunk they share (`late-part.tsx`), where the fence reads as
  *   (`contract/durian-fences.ts`)                     the part with no mistake; else the code block it is.
- *   state, class, er                                  Durian's own, in a chunk of their own (`late-diagram.tsx`), drawn near the screen and while
- *                                                     the page has time for it; one that cannot be laid out is the code it is.
+ *   state, class, er                                  Durian's own, in a chunk of their own (`late-diagram.tsx`);
+ *                                                     one that cannot be laid out is the code it is.
  *   codewalk                                          NOT drawn: its notes are set as HTML (`src/ui/parts.tsx`), which a
  *                                                     Trusted Types page refuses. Held as code
  *                                                     (`held-fences.tsx`): its source and notes are drawn, and its `:::llm`
