@@ -10,8 +10,8 @@
  *   that an opened chat does not keep: the same copy, under the same bounds, wiped by the same wipe.
  * - From a quiet moment on, and never for somebody who asked their browser to save data.
  * - Only while the page is seen. Each new row of a followed chat is a message on the way here, which a relay counts, and a page left open behind
- *   another would bring six ferrets at work all night. What came stays and is shown at once; seen again, the same chats are followed again at once
- *   and bring only what is new.
+ *   another would bring six ferrets at work all night. What came stays and is shown at once; seen again, the same chats are followed again from
+ *   that moment on and bring only what is new. One after the other there too: a chat pressed then has at most one other before it on the line.
  */
 import {
   type BackgroundViewProps,
@@ -84,8 +84,12 @@ export function keepChatsReady(sync: DeviceSync, opened: () => readonly string[]
   const release = sync.acquire();
   const leaveFleet = store.follow(FLEET);
 
-  /** An answer has come for every chat asked for so far (its rows, or that there are none). */
-  const standing = (): boolean => [...ready.keys()].every(id => store.get(`conversation:${id}`)?.status !== 'loading');
+  /**
+   * Every chat asked for so far has its answer: what is new in it, or that there is nothing. Rows this device held before are none. The chat on
+   * screen counts too, also one that is never kept ready (a ferret that works by itself): its page asks for it, and nothing goes beside it.
+   */
+  const standing = (): boolean =>
+    [...before.slice(0, 1), ...ready.keys()].every(id => !store.awaited(`conversation:${id}`));
 
   const letGo = (id: string | undefined): void => {
     if (id === undefined) return;
@@ -105,7 +109,7 @@ export function keepChatsReady(sync: DeviceSync, opened: () => readonly string[]
       const waits = before.some(id => order.includes(id) && !ready.has(id));
       if (waits && ready.size >= READY_CHATS) letGo(order.filter(id => ready.has(id)).at(-1));
     }
-    // One at a time: what a person presses meanwhile does not wait behind six pages. A chat whose rows this device still holds makes nobody wait.
+    // One at a time: what a person presses meanwhile does not wait behind six pages, and as the one opened last it is the next one here.
     while (ready.size < READY_CHATS && store.connection() === 'live' && standing()) {
       const id = order.slice(0, READY_CHATS).find(each => !ready.has(each));
       if (id === undefined) return;
