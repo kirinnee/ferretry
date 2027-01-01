@@ -472,6 +472,27 @@ describe('a gap between whole looks does not make the service forget the command
   });
 });
 
+describe('a command the judge hears of late, because it began behind another one', () => {
+  it.each([
+    ['unknown: from when it is heard of', undefined, 15],
+    ['a minute and a half ago', 1.5, 13.5],
+    ['half an hour ago: two minutes, no more', 30, 13],
+  ] as const)('should be looked at counted from its true start: %s', async (_what, began, first) => {
+    const looked: number[] = [];
+    let minute = 0;
+    const service = new LongProcessService({ tell: async () => true, note: () => void looked.push(minute) });
+    const since = began === undefined ? {} : { commandSinceMs: T0 - began * MIN };
+    for (; minute <= 20; minute += 0.5)
+      await service.look(
+        { id: 'a', mode: 'auto', ...since },
+        { subprocessKey: 'pid:9', pane: 'sleeping', treeCpuMs: 1000, subprocessName: 'sleep' },
+        T0 + minute * MIN,
+        false,
+      );
+    expect(looked).toEqual([first]);
+  });
+});
+
 describe('a command that is not the youngest at every look keeps its looks', () => {
   // Terminals names the YOUNGEST running command: every short one Claude starts (a status line, a hook) is the youngest for one look.
   const sleeping = { subprocessKey: 'pid:9', pane: 'sleeping', treeCpuMs: 1000, subprocessName: 'sleep' };
