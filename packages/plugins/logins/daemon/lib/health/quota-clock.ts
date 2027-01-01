@@ -10,7 +10,8 @@
  *   until a ferret uses it, and the pages are told once when a new number is there. Codex logins are renewed by the first group.
  * - Not the terminal's own sign-in (`store: host`) and not a login that is switched off: `logins` leaves both out.
  * - A login that cannot be read at all (its file, its maker, a fault of ours) is left alone for a round, so it never keeps the others waiting.
- * - A maker that says "too often" (429) is left alone for as long as it says, else 15, 30, then 60 minutes, and the pass ends there.
+ * - A maker that says "too often" (429) is left alone 15, 30, then 60 minutes, longer when it names a longer time, and the pass ends there.
+ *   Never shorter than that: its login still has the oldest number, so a wait over by the next pass would end every pass at the same login.
  *
  * What it knows is in memory: after a restart the kept numbers (`state/logins/record.json`) say which login is due.
  */
@@ -22,7 +23,7 @@ const MINUTE_MS = 60_000;
 /** How old a number may be before the clock reads it again. */
 export const QUOTA_ROUND_MS = 15 * MINUTE_MS;
 
-/** How long a maker that said "too often" and no time is left alone: the first time, the second, and every one after. */
+/** How long a maker that said "too often" is left alone at least: the first time, the second, and every one after. */
 const TOO_OFTEN_WAITS_MS = [15 * MINUTE_MS, 30 * MINUTE_MS, 60 * MINUTE_MS] as const;
 
 /** No answer of a maker holds a login longer than this. */
@@ -111,7 +112,7 @@ export class QuotaClock implements RenewalGroup {
     const before = this.#tooOften.get(id) ?? 0;
     this.#tooOften.set(id, before + 1);
     const step = TOO_OFTEN_WAITS_MS[Math.min(before, TOO_OFTEN_WAITS_MS.length - 1)] as number;
-    return Math.min(answer.retryAfterMs ?? step, LONGEST_WAIT_MS);
+    return Math.min(Math.max(answer.retryAfterMs ?? 0, step), LONGEST_WAIT_MS);
   }
 
   #hold(id: string, waitMs: number): void {

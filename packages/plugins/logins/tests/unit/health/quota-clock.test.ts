@@ -106,12 +106,28 @@ describe('the quota clock', () => {
     expect(await w.minutesUntilAsked('ada')).toBe(15);
   });
 
-  it('waits as long as the maker says, never longer than a day, and asks nobody else in that pass', async () => {
+  it('a maker that names a short time keeps nobody else waiting: the others are read on time, and it is asked after 15, 30 and 60 minutes', async () => {
+    for (const seconds of [0, 5, 59, 420]) {
+      const w = world({ ada: undefined, bo: undefined, cy: undefined });
+      w.answers.set('ada', { kind: 'too-often', retryAfterMs: seconds * 1_000 });
+      const at: Record<string, number[]> = { ada: [], bo: [], cy: [] };
+      for (let minute = 0; minute < 120; minute += 1)
+        for (const id of minute === 0 ? await w.pass() : await w.minute()) at[id]?.push(minute);
+      expect(at['ada']).toEqual([0, 15, 45, 105]);
+      for (const id of ['bo', 'cy']) {
+        expect(at[id]).toHaveLength(8);
+        const gaps = (at[id] ?? []).slice(1).map((minute, index) => minute - (at[id]?.[index] ?? 0));
+        expect(Math.max(...gaps)).toBeLessThanOrEqual(17);
+      }
+    }
+  });
+
+  it('waits as long as the maker says when that is longer, never longer than a day, and asks nobody else in that pass', async () => {
     const w = world({ ada: undefined, bo: QUOTA_ROUND_MS });
-    w.answers.set('ada', { kind: 'too-often', retryAfterMs: 7 * MIN });
+    w.answers.set('ada', { kind: 'too-often', retryAfterMs: 40 * MIN });
     expect(await w.pass()).toEqual(['ada']);
     expect(await w.minute()).toEqual(['bo']);
-    expect(await w.minutesUntilAsked('ada')).toBe(6);
+    expect(await w.minutesUntilAsked('ada')).toBe(39);
     w.answers.set('ada', { kind: 'too-often', retryAfterMs: 90 * 24 * 60 * MIN });
     await w.minutesUntilAsked('ada');
     expect(await w.minutesUntilAsked('ada')).toBe(24 * 60);

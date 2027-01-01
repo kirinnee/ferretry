@@ -8,6 +8,7 @@ import { act, type ReactTestRenderer } from 'react-test-renderer';
 import manifest from '../../../../manifest.ts';
 import {
   LIST_OLD_MS,
+  TRY_AGAIN_MS,
   StatusSection,
   type StatusSectionProps,
 } from '../../../../app/features/status/status-section.tsx';
@@ -277,6 +278,11 @@ describe('a number is never shown without its time', () => {
   });
 });
 
+/** Lets every read that is under way land. */
+const settle = async () => {
+  for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+};
+
 describe('an open page follows the computer', () => {
   const rests = {
     word: 'refresh_due',
@@ -285,10 +291,6 @@ describe('an open page follows the computer', () => {
     explanation: 'x',
     lastCheckInconclusive: false,
   } as const;
-  const settle = async () => {
-    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
-  };
-
   it('a key renewed by a ferret while the page is open: the sentence goes and Check now is back by itself', async () => {
     let listener: (() => void) | undefined;
     let now = claude('ada', 60, { status: rests }, NOW - 26 * HOUR);
@@ -322,7 +324,7 @@ describe('an open page follows the computer', () => {
     expect(textOf(renderer.toJSON())).toContain('Check now');
   });
 
-  it('a list that is 15 minutes old is read again without a press, once, and a failed read keeps the old one', async () => {
+  it('a list that is 15 minutes old is read again without a press, once; a failed read keeps the old one and is tried again a minute later', async () => {
     let clock = NOW;
     let reads = 0;
     const ticks: (() => void)[] = [];
@@ -339,7 +341,7 @@ describe('an open page follows the computer', () => {
           now={() => new Date(clock)}
           request={async () => {
             reads += 1;
-            if (reads === 3) throw new Error('down');
+            if (reads === 3 || reads === 4) throw new Error('down');
             return list(claude('ada', reads === 1 ? 60 : 20, {}, clock));
           }}
           timeZone="UTC"
@@ -361,6 +363,56 @@ describe('an open page follows the computer', () => {
       expect(textOf(renderer.toJSON())).toContain('80%');
       expect(await after(LIST_OLD_MS)).toBe(3);
       expect(await after(30_000)).toBe(3);
+      expect(textOf(renderer.toJSON())).toContain('80%');
+      expect(await after(30_000)).toBe(4);
+      expect(await after(30_000)).toBe(4);
+      expect(await after(30_000)).toBe(5);
+      expect(textOf(renderer.toJSON())).toContain('Read just now');
+      expect(await after(60_000)).toBe(5);
+    } finally {
+      globalThis.setInterval = real;
+    }
+  });
+});
+
+describe('a Status page whose very first read failed', () => {
+  it('tries again by itself a minute later and then shows the logins', async () => {
+    let clock = NOW;
+    let reads = 0;
+    const ticks: (() => void)[] = [];
+    const real = globalThis.setInterval;
+    globalThis.setInterval = ((fn: () => void) => {
+      ticks.push(fn);
+      return 0;
+    }) as never;
+    try {
+      const renderer = render(
+        <StatusSection
+          checkLogin={async () => Promise.reject(new Error('no check here'))}
+          connection={connection}
+          now={() => new Date(clock)}
+          request={async () => {
+            reads += 1;
+            if (reads === 1) throw new Error('down');
+            return list(claude('ada', 20, {}, clock));
+          }}
+          timeZone="UTC"
+        />,
+      );
+      renderers.push(renderer);
+      await settle();
+      const after = async (ms: number) => {
+        clock += ms;
+        await runAsync(async () => {
+          ticks.at(-1)?.();
+          await Promise.resolve();
+        });
+        await settle();
+        return reads;
+      };
+      expect(textOf(renderer.toJSON())).toContain('Could not read your logins');
+      expect(await after(TRY_AGAIN_MS - 1)).toBe(1);
+      expect(await after(1)).toBe(2);
       expect(textOf(renderer.toJSON())).toContain('80%');
     } finally {
       globalThis.setInterval = real;

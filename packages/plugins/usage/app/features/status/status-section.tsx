@@ -54,6 +54,9 @@ const POINTS_PER_CREDIT = 10;
 /** An open page reads its list again when it is this old: the computer reads each login's number about as often. */
 export const LIST_OLD_MS = 15 * 60_000;
 
+/** An open page whose read failed tries again by itself after this long. */
+export const TRY_AGAIN_MS = 60_000;
+
 /** A page with no event feed hears nothing. */
 const NO_EVENTS: RereadClient = {};
 
@@ -176,6 +179,8 @@ export interface StatusSectionProps {
 export function StatusSection(props: StatusSectionProps) {
   const { connection, request, checkLogin, readBurn, now, timeZone } = props;
   const [read, setRead] = useState<Read>({ status: 'reading' });
+  /** When the page's last read by itself failed; `undefined` after one that answered. */
+  const [failedAt, setFailedAt] = useState<number | undefined>(undefined);
   const [burn, setBurn] = useState<LoginBurn | undefined>(undefined);
   const [said, setSaid] = useState<ReactNode>(undefined);
   const daemonId = connection.daemonId;
@@ -183,10 +188,15 @@ export function StatusSection(props: StatusSectionProps) {
   useEffect(() => {
     let live = true;
     setRead({ status: 'reading' });
+    setFailedAt(undefined);
     const leftAt = now().getTime();
     request(connection).then(
       list => live && setRead({ status: 'answered', list, leftAt }),
-      () => live && setRead({ status: 'failed' }),
+      () => {
+        if (!live) return;
+        setRead({ status: 'failed' });
+        setFailedAt(now().getTime());
+      },
     );
     return () => {
       live = false;
@@ -216,23 +226,30 @@ export function StatusSection(props: StatusSectionProps) {
   }, [now]);
 
   // An app left open does not keep an old number: when the tab is shown again, when the computer comes back, and when the list itself is
-  // old, it is read again. The old list stays on screen meanwhile, with its time on it.
+  // old, it is read again. The old list stays on screen meanwhile, with its time on it. A read that failed is tried again a minute later.
   const since = useAnswersSince(() => now().getTime());
   const answeredAt = read.status === 'answered' ? read.leftAt : undefined;
   const old = answeredAt !== undefined && tick - answeredAt >= LIST_OLD_MS;
+  const failed = read.status === 'failed';
+  const again = failedAt !== undefined && tick - failedAt >= TRY_AGAIN_MS;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a read that is not of now is asked for once more
   useEffect(() => {
-    if (answeredAt === undefined || (isOfNow(answeredAt, since) && !old)) return;
+    if (failedAt !== undefined && !again) return;
+    if (answeredAt === undefined ? !failed : isOfNow(answeredAt, since) && !old) return;
     let live = true;
     const leftAt = now().getTime();
     request(connection).then(
-      list => live && setRead({ status: 'answered', list, leftAt }),
-      () => undefined,
+      list => {
+        if (!live) return;
+        setRead({ status: 'answered', list, leftAt });
+        setFailedAt(undefined);
+      },
+      () => live && setFailedAt(now().getTime()),
     );
     return () => {
       live = false;
     };
-  }, [since, answeredAt, old]);
+  }, [since, answeredAt, old, failed, again]);
 
   // A login signed in, renewed or switched somewhere else is drawn as it is now. A read that left earlier never replaces a later one.
   useReread(props.events ?? NO_EVENTS, [whenEvent(LoginChanged)], async call => {

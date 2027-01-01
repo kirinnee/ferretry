@@ -53,9 +53,10 @@ When somebody is watching, when a login is new, and on one steady round. Never i
   ferret works on it and hourly while none does. It asks nothing for a Claude or Codex sign-in: those have the round below.
 - **The quota clock** (the last group of `logins.health`, every minute): every Claude and Codex sign-in Ferretry holds is read again when its
   number is **15 minutes** old, also while nobody works on it. The oldest number goes first, one login at a time, one free read each, through the
-  same door as Check now and the Warden (one request in half a minute for each login, whoever asks). A ferret at work brings its
+  same door as Check now and the Warden (one request in half a minute for each login, whoever asks; only a Check now or a move
+  right after a read that brought nothing is let through). A ferret at work brings its
   login's number itself, so that login is not asked. Not the terminal's own sign-in and not a login that is switched off. A maker that
-  answers "too often" (429) is left alone as long as its `Retry-After` says in seconds, else 15, 30, then 60 minutes.
+  answers "too often" (429) is left alone as long as its `Retry-After` says in seconds, and at least 15, 30, then 60 minutes.
   **It never renews a key**, so it never starts a harness: a **Claude** login nobody has used since its access key ran out is not asked about,
   its last number stays with its time, and a read comes back by itself once a ferret has used it. Codex is renewed ahead by the
   refresher, so a resting Codex login stays fresh. GAP: how long a Claude access key lives is the maker's to say; Ferretry knows only when the one
@@ -63,7 +64,7 @@ When somebody is watching, when a login is new, and on one steady round. Never i
 - **Status says an old number's age on its own row** once it is over an hour old (`Read 3 h ago`), and offers Check now for it. Where the
   key has run out it offers none, since a press could bring nothing: the row says `Read 1 day ago, read again when a ferret uses it`. A login
   that is used up says `Used up, refills …`, and its age is not the page's "Read … ago". An open page reads its list again when a login
-  changes and when the list is 15 minutes old.
+  changes and when the list is 15 minutes old; a read that fails is tried again a minute later.
 - A quota, balance or key-info endpoint answers about the account. Nothing here sends a prompt.
 
 ## In which order
