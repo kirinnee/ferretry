@@ -35,6 +35,8 @@ export const WorkerCardSchema = z.strictObject({
   name: z.string(),
   user: z.string(),
   reaches: z.string(),
+  /** The end of its id, when another connected computer bears the same name. */
+  sign: z.string().max(8).optional(),
 });
 export type WorkerCard = z.infer<typeof WorkerCardSchema>;
 

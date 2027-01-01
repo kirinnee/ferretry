@@ -1,10 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkYes } from '../../../agent/commands/check.ts';
 import { addYesKey, OwnersYes, reachesFile, removeYesKeys, yesKeys } from '../../../agent/commands/owner.ts';
-import type { SignedWords, YesKey } from '../../../contract/index.ts';
+import {
+  isReachesLine,
+  parseHello,
+  REACHES_REFUSED,
+  REMOTES_PROTOCOL,
+  type SignedWords,
+  type YesKey,
+  yesKeyText,
+} from '../../../contract/index.ts';
 import { ownerPasskey, type ProofChanges } from '../../support/owner-passkey.ts';
 
 let root = '';
@@ -151,6 +159,36 @@ describe('the line of what it reaches', () => {
     expect(await world.owner.reaches()).toBe('');
   });
 
+  // One shape for the page, this worker and its hello: a line the hello refuses would keep the worker out for ever.
+  test.each([
+    ['office network, staging database', true],
+    ['caf\u00e9 \u{1F4BB} 日本', true],
+    ['', true],
+    ['x'.repeat(160), true],
+    ['x'.repeat(161), false],
+    ['office \u{1F469}\u200D\u{1F4BB} laptop', false],
+    ['data\u00ADbase', false],
+    ['two\nlines', false],
+    ['half \uD83D', false],
+  ])('%j: kept %p, and a hello says just what is kept', async (next, kept) => {
+    const world = await worker();
+    expect(await write(world, next)).toEqual(kept ? { ok: true } : { ok: false, sentence: REACHES_REFUSED });
+    expect(isReachesLine(next)).toBe(kept);
+    const says = (reaches: string) =>
+      parseHello(
+        JSON.stringify({
+          t: 'hello',
+          protocol: REMOTES_PROTOCOL,
+          name: SELF.name,
+          capabilities: ['browser', 'terminal'],
+          commands: { user: SELF.user, reaches, can: ['run'] },
+        }),
+      ).ok;
+    expect(says(next)).toBe(kept);
+    expect(await world.make().reaches()).toBe(kept ? next : '');
+    expect(says(await world.make().reaches())).toBe(true);
+  });
+
   test('a yes to run is no change of the line', async () => {
     const { owner, passkey } = await worker();
     const own = await owner.number(PRESS);
@@ -173,9 +211,48 @@ describe('the file of keys', () => {
     expect(statSync(path).mode & 0o777).toBe(0o600);
     for (const key of keys.slice(1, 8)) addYesKey(key, places());
     expect(() => addYesKey(keys[8] as YesKey, places())).toThrow('--remove');
-    expect(removeYesKeys(places())).toBe(path);
+    expect(removeYesKeys(places())).toBe(`Taken back: ${path} is gone, and what ran on such a yes ends now.`);
     expect(yesKeys(places())).toEqual([]);
-    expect(removeYesKeys(places())).toBeUndefined();
+    expect(removeYesKeys(places())).toBe('Nobody could say yes here.');
+  });
+
+  // Root is played by this test's own user, and the worker's user by another number.
+  const asRoot = () => ({ ...places(), root: uid as number });
+  const besideRoot = () => ({ ...asRoot(), uid: (uid as number) + 1 });
+
+  test('root’s file counts alone, also when it is empty', async () => {
+    const [left, owners] = [(await ownerPasskey()).key, (await ownerPasskey()).key];
+    addYesKey(left, { ...places(), root: -1 });
+    expect(yesKeys({ ...places(), root: -1 })).toEqual([left]);
+    const path = addYesKey(owners, asRoot());
+    expect(path).toBe(join(root, 'system', 'yes-from'));
+    expect(statSync(path).mode & 0o777).toBe(0o644);
+    expect(yesKeys(asRoot())).toEqual([owners]);
+    const told = removeYesKeys(asRoot());
+    expect(told).toContain("Nobody's yes counts on this computer now");
+    expect(told).toContain(`sudo rm ${path}`);
+    expect(yesKeys(asRoot())).toEqual([]);
+    expect(readFileSync(join(root, 'own', 'yes-from'), 'utf8')).toContain(yesKeyText(left));
+  });
+
+  test('root closes it also where there was no file of root’s', async () => {
+    addYesKey((await ownerPasskey()).key, { ...places(), root: -1 });
+    removeYesKeys(asRoot());
+    expect(yesKeys(asRoot())).toEqual([]);
+  });
+
+  test('beside root’s file, empty or not, no other user changes anything: told so, with the line to run', async () => {
+    const { key, text } = await ownerPasskey();
+    for (const make of [() => addYesKey(key, asRoot()), () => removeYesKeys(asRoot())]) {
+      make();
+      const before = readFileSync(join(root, 'system', 'yes-from'), 'utf8');
+      expect(() => addYesKey(key, besideRoot())).toThrow(
+        `Nothing was changed. Run it with sudo: sudo fyw yes-from ${text}`,
+      );
+      expect(() => removeYesKeys(besideRoot())).toThrow('sudo fyw yes-from --remove');
+      expect(readFileSync(join(root, 'system', 'yes-from'), 'utf8')).toBe(before);
+      expect(existsSync(join(root, 'own', 'yes-from'))).toBe(false);
+    }
   });
 
   test('a file somebody else could have written is refused, not read', async () => {

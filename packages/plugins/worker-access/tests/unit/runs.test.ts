@@ -95,6 +95,17 @@ describe('reading a run', () => {
 });
 
 describe('a run nobody reads', () => {
+  test('a stop that came while the command was being written down is not lost', async () => {
+    const given = world();
+    await given.access.start();
+    await given.allow();
+    const id = 'run0000000000009';
+    const going = given.access.run(WILLOW, { id, worker: 'office-box', argv: ['make'], keep: true });
+    given.access.runOf(WILLOW, id)?.stop('The ferret stopped it.');
+    await going;
+    expect(given.sent.map(({ stopped }) => stopped)).toEqual([1]);
+  });
+
   test('is stopped after 30 seconds and says why', async () => {
     const { run, sent, pass } = await running();
     await pass(UNREAD_ENDS_MS - 1);
