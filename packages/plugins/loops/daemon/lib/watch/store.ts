@@ -111,7 +111,7 @@ export interface CheckWrite {
 }
 
 /** The wakes one watch may hold unsent: the newest are kept. */
-const MAX_UNSENT_WAKES = 20;
+export const MAX_UNSENT_WAKES = 20;
 const CountSchema = z.object({ n: z.number().int() });
 
 /** The text a compare-and-set reads back from `stats_json`: an absent last tick is the empty text. */
@@ -355,7 +355,7 @@ export class WatchStore {
   }
 
   /**
-   * Forgets what the lead was told, and nothing else: the newest Log line (when it woke) is marked as heard, and a broken probe counts as
+   * Forgets what the lead was told, and nothing else: the newest Log line that woke is marked as heard (a good check may stand after it), and a broken probe counts as
    * not reported. The spec, the approval, the counter and the place on the grid stay. `stale`: the watch is gone, stopped or another start now.
    */
   async heard(
@@ -364,7 +364,7 @@ export class WatchStore {
     before: Pick<WatchRecord, 'task' | 'generation'>,
   ): Promise<'heard' | 'stale'> {
     const { task, generation } = before;
-    const [last] = await this.recent(task, 1);
+    const last = (await this.recent(task, MAX_WATCH_LOG)).find(line => line.outcome === 'wake');
     const answer = await this.stamped(
       caller,
       requestId,
@@ -375,7 +375,7 @@ export class WatchStore {
           params: [task, generation],
           expectChanges: 1,
         },
-        ...(last?.outcome === 'wake'
+        ...(last !== undefined
           ? [
               {
                 sql: 'UPDATE checks SET reason = ? WHERE task = ? AND tick_at = ?',

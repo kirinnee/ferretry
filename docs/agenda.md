@@ -2452,7 +2452,7 @@ them ended since, nothing is approved (409 `rule_moved`) and the page shows the 
   "Rules the owner approved…", then "Written down by you, WAITING for the owner's yes…".
 - **With the Agenda off the rules stay in force.** The verbs are the agenda's and go with it, so no rule is added then (what the owner orders is filed
   as a lesson). After a compaction or a `/clear` a ferret reads the rules themselves, in the owner's words and as they were at its launch, with no
-  command named; what waits for their yes stands apart, and rules that cannot be read are said, never taken for none
+  command named; what waits for their yes stands apart (3 KB at most, what is in force first, the newest first, a long one by its beginning, the rest counted), and rules that cannot be read are said, never taken for none
   (`core-ferrets` `standing-rules.ts`).
 - **A helper** may write rules and reads them back too (`fy agenda all` prints them before it says a helper raises nothing). A rule notice for the ferret never starts a stopped ferret: it is held (the outbox row says `hold: true`, so the drainer sends it with `mayStart: false`) and typed once the ferret runs.
 - **Who is told:** the owner approves, removes or changes a rule: the ferret is told at once, in the daemon's own quoted words (held until it

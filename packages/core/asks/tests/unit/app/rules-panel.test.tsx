@@ -228,7 +228,9 @@ describe('Rules you gave', () => {
     expect(root.querySelector('[data-rules-in-force] [data-rule="R3"]')).not.toBeNull();
     expect(root.querySelector('[data-rules-waiting]')).toBeNull();
     expect(acts('R3')).toEqual(['Change', 'Remove']);
-    expect(document.activeElement, 'the keyboard goes along with the rule').toBe(must(actOf(root, 'R3', 'Change')));
+    expect(document.activeElement, 'the keyboard goes along with the rule').toBe(
+      must(actOf(root, 'R3', 'Change'), 'its Change'),
+    );
   });
 
   it('Approve all takes only the rules that were on the screen; one that is gone approves none and shows the list as it is now', async () => {

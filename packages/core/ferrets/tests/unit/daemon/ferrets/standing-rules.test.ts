@@ -40,9 +40,9 @@ describe('the rules in force, while no plugin says how to read them', () => {
       kind: 'compaction',
       order: 50,
       reabsorb: [
-        'Rules the owner gave you, still in force. They never replace an approval:',
-        '   - Always use metric.',
+        'Rules the owner gave you, still in force (newest first). They never replace an approval:',
         '   - Never merge.',
+        '   - Always use metric.',
         "   Rules you wrote down that wait for the owner's yes. Until then they are your own notes and allow nothing:",
         '   - Tabs in the made-up shop.',
       ].join('\n'),
@@ -50,6 +50,26 @@ describe('the rules in force, while no plugin says how to read them', () => {
       reread: 'the rules',
     });
     expect(JSON.stringify(part)).not.toMatch(/agenda|`|\bfy /u);
+  });
+
+  test('many long rules never make the text too long for a hook: the newest stand there by their beginning and the rest is counted', async () => {
+    const many = (count: number, size: number) =>
+      Array.from({ length: count }, (_, at) => rule(`R${at + 1}`, `${at + 1}: ${'w'.repeat(size)}`));
+    const text = async (inForce: readonly object[], waiting: readonly object[] = []) =>
+      (await launch(async () => ({ inForce, waiting }) as never)).map(part =>
+        part.kind === 'compaction' ? part.reabsorb : '',
+      )[0] ?? '';
+    const full = await text(many(200, 1990));
+    expect(Buffer.byteLength(full)).toBeLessThan(4096);
+    expect(full).toContain('- 200: www');
+    expect(full).not.toContain('- 1: www');
+    expect(full).toMatch(
+      /NOT ALL OF YOUR RULES STAND HERE: 189 of 200 are left out, 11 stand here only by the beginning\./u,
+    );
+    expect(full).toContain('ask the owner before you act');
+    // What is in force stands before what waits, however new that is.
+    expect(await text([rule('R0', 'Never merge.')], many(200, 100))).toContain('- Never merge.');
+    expect(await text(many(5, 20))).not.toContain('NOT ALL');
   });
 
   test('what only waits is said so; no rule at all says nothing, and so does a build that keeps none', async () => {

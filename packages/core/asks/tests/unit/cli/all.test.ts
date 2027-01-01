@@ -1019,7 +1019,7 @@ describe('what the daemon really gives, and what is left out', () => {
       withRules(client, [{ id: 'R1', words: 'tidy the shelf', at: AT, source: 'ferret-note', writtenBy: 'ferret' }]),
       options(),
     );
-    expect(page).toContain('Your own notes, NOT confirmed by the owner (you wrote them down; they allow nothing):');
+    expect(page).toContain("WAITING for the owner's yes");
     expect(page).toContain('"tidy the shelf"');
     expect(page).not.toContain('Rules the owner approved');
   });

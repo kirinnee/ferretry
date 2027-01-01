@@ -91,16 +91,23 @@ export const leadWallsOf =
 /**
  * The walls a watch runs behind: those of the ferret it wakes AND of the ferret that started it. The starter typed the command, so the check of the one it wakes
  * never saw it: a starter with walls would else run outside them through a ferret below it.
+ *
+ * `runs`: the watch started already, which it did only because the starter's walls were known to be open. From then on only walls that are SURE count of the
+ * starter: it may be deleted or its runtime renamed, and a watch that waits for an answer nobody can give would stand active and never look again.
  */
 export const wallsOfBoth = async (
   walled: ((ferret: FerretId) => Promise<Walls>) | undefined,
   lead: FerretId,
   starter: string,
-): Promise<Walls> => {
-  if (walled === undefined) return 'open';
-  const ferrets = starter === 'owner' || starter === lead ? [lead] : [lead, starter as FerretId];
-  const all = await Promise.all(ferrets.map(async each => await walled(each).catch(() => 'unknown' as const)));
-  return all.find(walls => walls === 'walls') ?? all.find(walls => walls === 'unknown') ?? 'open';
+  runs = false,
+): Promise<{ readonly walls: Walls; readonly of: 'woken' | 'starter' }> => {
+  const ask = async (ferret: FerretId): Promise<Walls> =>
+    walled === undefined ? 'open' : await walled(ferret).catch(() => 'unknown' as const);
+  const alone = starter === 'owner' || starter === lead;
+  const [woken, started] = await Promise.all([ask(lead), alone ? 'open' : ask(starter as FerretId)]);
+  if (woken !== 'walls' && (started === 'walls' || (started === 'unknown' && woken === 'open' && !runs)))
+    return { walls: started, of: 'starter' };
+  return { walls: woken, of: 'woken' };
 };
 
 /** How many steps up the lineage of a ferret are followed: a chain longer than this is no lineage. */

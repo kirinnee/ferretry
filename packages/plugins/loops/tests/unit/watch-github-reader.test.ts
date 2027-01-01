@@ -79,7 +79,7 @@ describe('the checks of a pull request, read through Pulls', () => {
     expect(await refusal(rig({ project: 'unfiled' }))).toContain('no project');
     expect(
       await refusal(rig({ runs: { kind: 'unknown', why: 'that project, repository or account cannot be resolved' } })),
-    ).toContain("acme/oak is not one of this ferret's");
+    ).toContain("acme/oak is not one of this ferret's project, or no GitHub account is linked to it");
     expect(await refusal(rig({ runs: { kind: 'unknown', why: 'the read did not answer' } }))).toBeUndefined();
     expect(await refusal(rig())).toBeUndefined();
   });

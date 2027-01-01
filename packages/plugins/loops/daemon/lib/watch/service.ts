@@ -153,7 +153,8 @@ export class WatchService {
       // A runtime with walls keeps the question of today (stored waiting, the owner asked) until the check runs inside the same walls, EXCEPT a look: a file in its own
       // folder without a secret, or a public page (five new addresses a day), as in the round before. A look at GitHub goes through Ferretry's account: no walls either.
       // The walls of the starter count as those of the one it wakes: it typed the command.
-      const walls = spec.probe.kind === 'github' ? 'open' : await wallsOfBoth(this.deps.walled, lead.id, caller.ferret);
+      const walls =
+        spec.probe.kind === 'github' ? 'open' : (await wallsOfBoth(this.deps.walled, lead.id, caller.ferret)).walls;
       const look =
         walls !== 'open' &&
         isLook(spec, folder) &&

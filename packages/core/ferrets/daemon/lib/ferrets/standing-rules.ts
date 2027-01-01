@@ -9,19 +9,58 @@ type Rules = NonNullable<AsksApiV2['rulesOf']>;
 type Read = Awaited<ReturnType<Rules>>;
 type Rule = Read['inForce'][number];
 
-const listed = (rules: readonly Rule[]): string => rules.map(rule => `\n   - ${rule.words}`).join('');
+/**
+ * The most the rules may weigh (bytes of UTF-8), and how much of a long one stands here: as on the page that prints them while the agenda is on. The text
+ * stands in the command of a hook: past 10,000 letters Claude Code hands it on as a file, and past 131,072 Linux does not start the command at all.
+ */
+const RULES_MAX_BYTES = 3 * 1024;
+const RULE_SHOWN = 260;
+
+const isLong = (rule: Rule): boolean => rule.words.length > RULE_SHOWN;
+const line = (rule: Rule): string =>
+  `\n   - ${isLong(rule) ? `${[...rule.words].slice(0, RULE_SHOWN - 1).join('')}…` : rule.words}`;
+const listed = (rules: readonly Rule[]): string => rules.map(line).join('');
+
+/** What has room: what is in force before what waits, the newest first. The first that does not fit ends the list, so none older stands there without a newer one. */
+const withRoom = (inForce: readonly Rule[], waiting: readonly Rule[]): readonly Rule[] => {
+  const ordered = [...inForce.toReversed(), ...waiting.toReversed()];
+  let bytes = 0;
+  const end = ordered.findIndex(rule => {
+    bytes += Buffer.byteLength(line(rule));
+    return bytes > RULES_MAX_BYTES;
+  });
+  return end < 0 ? ordered : ordered.slice(0, end);
+};
+
+/** What is not here whole, in numbers. No command reads the rules while the agenda is off, and the file they are in is closed to a ferret: the owner is who can say. */
+const missing = (all: number, shown: readonly Rule[]): readonly string[] => {
+  const leftOut = all - shown.length;
+  const cut = shown.filter(isLong).length;
+  if (leftOut + cut === 0) return [];
+  const counts = [
+    ...(leftOut === 0 ? [] : [`${leftOut} of ${all} are left out`]),
+    ...(cut === 0 ? [] : [`${cut} ${cut === 1 ? 'stands' : 'stand'} here only by the beginning`]),
+  ];
+  return [
+    `NOT ALL OF YOUR RULES STAND HERE: ${counts.join(', ')}. What is in force holds all the same: when you are not sure what the owner ordered, ask the owner before you act.`,
+  ];
+};
 
 /** The rules as one thing to read again: what the owner approved apart from what still waits for their yes. `undefined` while there are none. */
 const rulesExtra = ({ inForce, waiting }: Read): CompactionExtras | undefined => {
+  const shown = withRoom(inForce, waiting);
+  const holds = shown.filter(rule => inForce.includes(rule));
+  const waits = shown.filter(rule => !inForce.includes(rule));
   const texts = [
-    ...(inForce.length === 0
+    ...(holds.length === 0
       ? []
-      : [`Rules the owner gave you, still in force. They never replace an approval:${listed(inForce)}`]),
-    ...(waiting.length === 0
+      : [`Rules the owner gave you, still in force (newest first). They never replace an approval:${listed(holds)}`]),
+    ...(waits.length === 0
       ? []
       : [
-          `Rules you wrote down that wait for the owner's yes. Until then they are your own notes and allow nothing:${listed(waiting)}`,
+          `Rules you wrote down that wait for the owner's yes. Until then they are your own notes and allow nothing:${listed(waits)}`,
         ]),
+    ...missing(inForce.length + waiting.length, shown),
   ];
   if (texts.length === 0) return undefined;
   return {
