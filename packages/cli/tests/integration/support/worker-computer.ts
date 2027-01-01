@@ -10,6 +10,8 @@ import { ownerPasskey } from '../../../../plugins/remotes/tests/support/owner-pa
 import { pairedDevice } from './paired-device.ts';
 import { bootRealDaemon, FY_COMMAND } from './real-daemon.ts';
 
+export { runs } from '../../../../plugins/remotes/tests/support/real-command-worker.ts';
+
 /**
  * A WORKER COMPUTER, WHOLE: the real daemon with every plugin, a relay on loopback it dials, the worker's own program as a process, and a
  * person's paired device with a passkey in software. Every name is made up.
