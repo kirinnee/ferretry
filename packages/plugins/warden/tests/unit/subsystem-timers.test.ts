@@ -34,7 +34,10 @@ test('the feature timers preserve their order, including the wait list, each can
   // The clean-up of old notices (every two minutes) arms before the way up for stuck work (every five minutes).
   // The look at pull requests nobody took (every minute) arms last.
   // The stop ladder's look (every 10 s) arms right after the first 10.
-  const order = [15, 30, 15, 5, 10, 10, 60, 120, 60, 30, 30, 30, 30, 15, 3600, 3600, 15, 600, 15, 10, 30, 120, 300, 60];
+  // The words that wait for a lead (every 10 s) arm after the first 30 that follows the second 60.
+  const order = [
+    15, 30, 15, 5, 10, 10, 60, 120, 60, 30, 10, 30, 30, 30, 15, 3600, 3600, 15, 600, 15, 10, 30, 120, 300, 60,
+  ];
   expect(trace).toEqual(order.map(seconds => `set ${seconds}`));
   trace.length = 0;
   const settled = disarm();

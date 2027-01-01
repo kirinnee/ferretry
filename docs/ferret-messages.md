@@ -161,6 +161,11 @@ relaunch turn's author kept beside its document (`turns/turn-NNN.by.json`, `Sess
 the owner's bubble. Older history that still opens with `[ferretry] ` (`agent-messages.ts`) is stripped for
 display. A contract test (`tests/unit/no-prepend-notices.test.ts`) holds every notice to this.
 
+**In the chat the first paragraph of a notice stands whole and wraps.** Its sentences are never cut. Behind Show stands what is no sentence (a list of steps, a command, printed output), and
+**everything after the first blank line, sentences too**: that part is for the ferret. So all a person has to know belongs in the first paragraph. A notice that tells the FERRET what to do and the person nothing has one short sentence in its place, written by hand in
+`packages/plugins/conversation/app/chat/notice-words.ts`, and its own words behind Show. A notice that is not on that list stands with its own first
+paragraph, so what a newer daemon tells the person is never replaced or cut. What the ferret reads is the same either way.
+
 A **restart or same-harness migrate** resumes the same conversation, so it sends a notice only when the
 session was mid-turn AND the in-flight inventory held something not classified safe (re-armable,
 destructive or unknown, or a blind spot), OR the agent had a command running that the restart stopped — a read-only one

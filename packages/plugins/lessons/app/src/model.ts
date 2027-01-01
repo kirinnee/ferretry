@@ -13,7 +13,6 @@ import type {
   ProposalState,
   ProposalView,
 } from '../../contract/index.ts';
-import type { LessonsFerret } from '../../contract/index.ts';
 
 /** A name the way a reader sees it: `ms-98` is `Ms-98`. */
 const displayName = (raw: string | null | undefined): string =>
@@ -22,6 +21,9 @@ const displayName = (raw: string | null | undefined): string =>
     .split('-')
     .map(segment => (segment === '' ? segment : `${segment[0]?.toUpperCase() ?? ''}${segment.slice(1)}`))
     .join('-');
+
+/** What the ferrets are called, by id. */
+export type FerretNames = ReadonlyMap<string, { readonly name?: string | undefined }>;
 
 /** Ids are long and readers only use their head to tell two apart. */
 const shortId = (id: string): string => (id.length > 8 ? `${id.slice(0, 8)}…` : id);
@@ -79,14 +81,14 @@ export const typeLabel = (category: ProposalCategory, project: string | undefine
   category === 'global' ? 'Global' : project === undefined ? 'Repo' : `Repo · ${basename(project)}`;
 
 /** How the hub names a session: its ferret's name, else the name the evidence carries, else a short id. */
-export const sessionName = (ferretId: string, ferrets: ReadonlyMap<string, LessonsFerret>, teammate?: string): string =>
+export const sessionName = (ferretId: string, ferrets: FerretNames, teammate?: string): string =>
   displayName(ferrets.get(ferretId)?.name) || displayName(teammate) || shortId(ferretId);
 
 /** The evidence the lesson was first filed with: the ferret that suggested it. */
 const firstEvidence = (proposal: ProposalView): EvidenceView | undefined =>
   proposal.evidence.toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
 
-export const lessonSourceLabel = (proposal: ProposalView, ferrets: ReadonlyMap<string, LessonsFerret>): string => {
+export const lessonSourceLabel = (proposal: ProposalView, ferrets: FerretNames): string => {
   if (proposal.source === 'scan') return 'scan';
   const first = firstEvidence(proposal);
   return first === undefined ? 'passive' : `passive · ${sessionName(first.ferretId, ferrets, first.teammate)}`;

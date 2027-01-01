@@ -19,6 +19,8 @@ import {
   supportedHarnessKeys,
 } from '../../contract/harness-words.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
+import { usageReadAgo } from '../../contract/read-ago.ts';
+import { isResting, REFILLED_WORDS, refilledSince, RESTING_LABEL, RESTING_WORDS } from '../../contract/resting.ts';
 import { budgetResetWords } from '../../contract/budget-words.ts';
 import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor } from '../../contract/wire.ts';
 
@@ -47,6 +49,14 @@ const disabledWords = (disabled: LoginDisabled | undefined): string | undefined 
 
 const window = (name: string, usage: LoginUsageWindow): string =>
   usage.usedPercent === undefined ? `${name} not measured yet` : `${name} ${Math.round(usage.usedPercent)}% used`;
+
+/** A login's two windows; a resting one's with their age, and no old number for one that refilled since it was read. */
+function usageLine(login: LoginView, now: number): string {
+  const shown = (name: string, key: 'fiveHour' | 'weekly'): string =>
+    refilledSince(login, key, now) ? `${name} ${REFILLED_WORDS}` : window(name, login.usage[key]);
+  const ago = isResting(login) ? usageReadAgo(login.usage.at, now) : null;
+  return `Usage: ${shown('5-hour', 'fiveHour')} · ${shown('weekly', 'weekly')}${ago === null ? '' : ` (${ago.toLowerCase()})`}`;
+}
 
 /** "today $12.40 of $40.00 trigger, $60.00 hard" — one period of a budget. */
 function periodWords(name: string, period: LoginBudgetPeriodView, floor: boolean): string {
@@ -133,17 +143,17 @@ function usedByLine(login: LoginView): string {
 }
 
 export function renderLoginRow(login: LoginView, binaryName: string, now: number): string[] {
-  const renewal = renewalWords(login.renewal, now);
+  const renewal = isResting(login) ? RESTING_WORDS : renewalWords(login.renewal, now);
   const who = [login.email, login.label].filter(Boolean).join(' · ');
   const off = disabledWords(login.disabled);
-  const head = `${login.id}  ${harnessName(login.harness)}${who ? `  ${who}` : ''}  — ${off ?? login.status.label}`;
+  const head = `${login.id}  ${harnessName(login.harness)}${who ? `  ${who}` : ''}  — ${off ?? (isResting(login) ? RESTING_LABEL : login.status.label)}`;
   return [
     head,
     ...indent([
       ...(off === undefined ? [] : [`Nothing new starts on it. Turn it back on with \`login enable ${login.id}\`.`]),
       login.status.explanation,
       ...(renewal === undefined ? [] : [`Renewal: ${renewal}`]),
-      `Usage: ${window('5-hour', login.usage.fiveHour)} · ${window('weekly', login.usage.weekly)}`,
+      usageLine(login, now),
       ...budgetLines(login.budget, binaryName),
       usedByLine(login),
       `Login: ${whereKept(login)}`,

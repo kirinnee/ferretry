@@ -1311,7 +1311,6 @@ export function AskPage({
     open && shown !== undefined ? (
       <AskTools
         disabled={!sendable}
-        ferret={ferret}
         laterAt={usualLater}
         laterTitle={deckHead?.laterTitle}
         onChanges={hasChanges ? () => setChangesOpen(true) : undefined}
@@ -1350,7 +1349,6 @@ export function AskPage({
       // (Inbox, Done) keeps its Menu, its place and the way to the next and the previous one, and the ferret's rules.
       <AskTools
         disabled
-        ferret={ferret}
         laterAt={usualLater}
         laterTitle={deckHead?.laterTitle}
         onChanges={hasChanges ? () => setChangesOpen(true) : undefined}

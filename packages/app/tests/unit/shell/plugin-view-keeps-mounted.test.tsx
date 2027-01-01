@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { useEffect, useState } from 'react';
 import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
 import { PluginView } from '../../../src/shell/views.tsx';
+import { installManualClock } from '../../../src/testing/manual-clock.ts';
 import { interact, type Mounted, mount, must } from '../../support/dom.ts';
 
 /**
@@ -141,6 +142,39 @@ describe('PluginView keeps a drawn view mounted while its daemon is only quiet',
     expect(fallbackShown()).toBe(true);
     expect(composerShown()).toBe(false);
     expect(mounts).toBe(0);
+  });
+});
+
+describe('a page stands the moment its machine has said what it offers', () => {
+  const loaders = (): number => mounted?.container.querySelectorAll('[data-loading]').length ?? -1;
+
+  test.each([
+    ['before its loader was seen', 100],
+    ['just after its loader was seen', 350],
+    ['long after', 5_000],
+  ])('%s, and the loader goes with the wait', async (_name, waited) => {
+    const clock = installManualClock();
+    try {
+      const world = fakeShell(RECONNECTING);
+      mounted = await mount(view(world.shell, false));
+      const loader = must(mounted.container.querySelector<HTMLElement>('[data-loading="page"]'), 'the loader');
+      // Invisible until a wait is worth a loader: an answer before that shows none.
+      expect(loader.style.getPropertyValue('--loading-delay')).toBe('300ms');
+      await interact(() => clock.advance(waited));
+      await interact(() => world.set(READY));
+      expect([composerShown(), loaders()]).toEqual([true, 0]);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test('a wait that ends and begins again has one loader', async () => {
+    const world = fakeShell(RECONNECTING);
+    mounted = await mount(view(world.shell, false));
+    await interact(() => world.set(OFF));
+    expect(loaders()).toBe(0);
+    await interact(() => world.set(RECONNECTING));
+    expect(loaders()).toBe(1);
   });
 });
 

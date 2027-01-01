@@ -21,7 +21,9 @@ export interface RenameInPlaceProps {
 
 export function RenameInPlace({ stored, words, changes, onClose, onRenamed }: RenameInPlaceProps) {
   const now = words.get(stored)?.name ?? stored;
-  const [name, setName] = useState(now);
+  // The name as it is now until the person types one.
+  const [typedName, setName] = useState<string>();
+  const name = typedName ?? now;
   const field = useRef<HTMLInputElement | null>(null);
   const id = useId();
   const typed = name.trim();

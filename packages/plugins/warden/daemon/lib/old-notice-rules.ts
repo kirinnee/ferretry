@@ -68,6 +68,8 @@ export interface OldNoticeFacts {
    * THROWS when the Warden's memory cannot be read.
    */
   breakerUntilMs(): Promise<number | null>;
+  /** Whether what the notice of a ferret that hangs (its key) told still holds. THROWS when the Warden's memory cannot be read. */
+  stillHangs(ferret: string, key: string): Promise<boolean>;
   /** Whether the ferret runs again (it is not stopped); `undefined` when that cannot be read. */
   ferretRuns(ferret: string): Promise<boolean | undefined>;
 }
@@ -148,11 +150,21 @@ const diedRule = (facts: OldNoticeFacts): OldNoticeRule => ({
   isOver: async notice => (notice.ferret === undefined ? undefined : await facts.ferretRuns(notice.ferret)),
 });
 
+const HANGS_KEY = /^f\.[A-Za-z0-9_-]+\.warden-lead-report\.unanswered\./u;
+
+/** The one notice of a ferret that hangs is over once the Warden READ that it shows life or was started again. Unread stays. */
+const hangsRule = (facts: OldNoticeFacts): OldNoticeRule => ({
+  matches: notice => notice.ferret !== undefined && HANGS_KEY.test(notice.key),
+  isOver: async notice =>
+    notice.ferret === undefined ? undefined : !(await facts.stillHangs(notice.ferret, notice.key)),
+});
+
 /** Every rule the clean-up knows. */
 export const oldNoticeRules = (facts: OldNoticeFacts): readonly OldNoticeRule[] => [
   movedRule(facts),
   stoppedRule(facts),
   diedRule(facts),
+  hangsRule(facts),
   OWN_HOOKS_ASKED,
   ...RULES_BY_DAY,
   ...reviveRules(facts),

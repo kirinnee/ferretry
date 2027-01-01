@@ -102,7 +102,7 @@ export const preview = (overrides: Partial<LessonsApplyPreview> = {}): LessonsAp
   ...overrides,
 });
 
-export const directory: readonly LessonsFerret[] = [
+const directory: readonly LessonsFerret[] = [
   { ferretId: 'ferret-hadi', name: 'hadi', folder: '/work/ferretry' },
   { ferretId: 'ferret-kofi', name: 'kofi', folder: '/work/other' },
 ];
@@ -153,7 +153,12 @@ export const fakeLessonsDaemon = (lessons: readonly ProposalView[] = [lesson()])
     global: { text: '', etag: 'absent' },
     directory,
   };
-  const fallback = (route: string, params: Record<string, string>, body: Record<string, unknown>): Answer => {
+  const fallback = (
+    route: string,
+    params: Record<string, string>,
+    body: Record<string, unknown>,
+    query: Readonly<Record<string, string>>,
+  ): Answer => {
     switch (route) {
       case 'GET /v1/lessons/proposals':
         return { body: state.lessons };
@@ -171,7 +176,7 @@ export const fakeLessonsDaemon = (lessons: readonly ProposalView[] = [lesson()])
         return { body: { name: GLOBAL_LESSONS_DOCUMENT, ...state.global, notes: [] } };
       }
       case 'GET /v1/lessons/ferrets':
-        return { body: state.ferrets };
+        return { body: state.ferrets.filter(entry => query.ferret === undefined || entry.ferretId === query.ferret) };
       case 'GET /v1/lessons/directory':
         return { body: state.directory };
       case 'POST /v1/lessons/scan/estimate':
@@ -233,7 +238,7 @@ export const fakeLessonsDaemon = (lessons: readonly ProposalView[] = [lesson()])
           ? typeof queuedAnswer === 'function'
             ? await queuedAnswer()
             : queuedAnswer
-          : fallback(route, { ...init.params }, (init.body ?? {}) as Record<string, unknown>);
+          : fallback(route, { ...init.params }, (init.body ?? {}) as Record<string, unknown>, init.query ?? {});
       if ('refuse' in answer)
         throw new DaemonCallError(answer.refuse.status, answer.refuse.code, answer.refuse.message);
       return answer.body as Value;

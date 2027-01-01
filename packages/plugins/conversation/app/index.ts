@@ -178,6 +178,10 @@ export default provideToShell(
       'durian-warmup': lazyComponent<BackgroundViewProps>(
         async () => (await import('./hypermedia/durian-warmup-host.ts')).DurianWarmupHost,
       ) as NonNullable<ShellProvides['background']>[string],
+      // The chats a person talks in, followed before they are opened, so that their last words stand at the press.
+      'ready-chats': lazyComponent<BackgroundViewProps>(
+        async () => (await import('./chat/ready-chats.ts')).ReadyChatsHost,
+      ) as NonNullable<ShellProvides['background']>[string],
     },
     // How a ferret's text is drawn for a surface that is not the chat's (the agenda): Durian hypermedia, loaded on
     // first draw so this file still holds no view code. The shell shows its Markdown until it arrives.

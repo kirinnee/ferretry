@@ -62,11 +62,12 @@ export const MAX_SESSIONS_PER_RENDEZVOUS = 8 as const;
 /**
  * Concurrent client sessions one rendezvous really carries. Beyond this it refuses rather than evicts.
  *
- * SIXTEEN: a device on a chat holds five (requests, event feed, live chat, shared draft, sync), so eight was full with
- * the second device: it got three of its five and its refused redials then spent the arrival budget below. The hosted
- * relay's ceiling per daemon (`DEFAULT_HOSTED_RELAY_LIMITS`) must stay above this plus the daemon's own sockets.
+ * FORTY: a device or tab on a chat holds five (requests, event feed, live chat, shared draft, sync), so this is eight of
+ * them; sixteen was full with the fourth. It is more than {@link CONNECTION_RATE_LIMIT} lets in within one minute, so
+ * after a restart of a full rendezvous the last ones come back with the next minute's arrivals. The hosted relay's
+ * ceiling per daemon (`DEFAULT_HOSTED_RELAY_LIMITS`) must stay above this plus the daemon's own sockets.
  */
-export const ADMITTED_SESSIONS_PER_RENDEZVOUS = 16 as const;
+export const ADMITTED_SESSIONS_PER_RENDEZVOUS = 40 as const;
 
 /** How often each socket must be heard from, and how long the rendezvous waits before evicting it. */
 export const HEARTBEAT_SECONDS = 30 as const;

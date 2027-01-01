@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { MovePage } from '../../../../app/features/move/move-page.tsx';
 import { type Call, scripted } from '../support/client.ts';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
+import { keepsAnswers } from '@ferretry/app/testing';
 import { chosenAccount, fakeSlot } from './slot.tsx';
 import { summaryOf } from './support.ts';
 
@@ -35,11 +36,13 @@ const click = async (node: HTMLElement): Promise<void> => {
   await settle();
 };
 
-const show = async (routes: Parameters<typeof scripted>[0], calls: Call[] = []) => {
+const show = async (routes: Parameters<typeof scripted>[0], calls: Call[] = [], kept?: object) => {
   let closes = 0;
+  const client = scripted(routes, calls);
+  if (kept !== undefined) await keepsAnswers(client)('GET /v1/ferrets/:ferretId', { ferretId: 'f-1' }, kept);
   live = await mount(
     <MovePage
-      client={scripted(routes, calls)}
+      client={client}
       ferret="f-1"
       onClose={() => {
         closes += 1;
@@ -60,6 +63,90 @@ describe('MovePage', () => {
     expect(root.querySelector('form')).not.toBeNull();
     expect(root.querySelector('[data-move-mode]')).toBeNull();
     expect(text(root)).not.toContain('Move to Codex');
+  });
+
+  /** Presses Move for claude-b. */
+  const pressMove = async (root: HTMLElement): Promise<void> => {
+    await click(must(root.querySelector<HTMLElement>('[data-account="claude-b"]'), 'account'));
+    await interact(() =>
+      must(root.querySelector('form'), 'form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+    );
+    await settle();
+  };
+  const moves = (calls: readonly Call[]): number => calls.filter(call => call.route.startsWith('POST')).length;
+
+  it('stands on what this device kept before the machine answers, and a move waits for that answer', async () => {
+    const calls: Call[] = [];
+    const answer = Promise.withResolvers<object>();
+    const { root } = await show(
+      { 'GET /v1/ferrets/:ferretId': () => answer.promise, 'POST /v1/ferrets/:ferretId/move': FERRET },
+      calls,
+      FERRET,
+    );
+    expect(text(root)).toContain('Move Hadi to another login');
+    await pressMove(root);
+    expect(moves(calls)).toBe(0);
+    answer.resolve(FERRET);
+    await settle();
+    expect(moves(calls)).toBe(1);
+  });
+
+  it('sends no move read off what was kept when the ferret is on another login by now', async () => {
+    const calls: Call[] = [];
+    const answer = Promise.withResolvers<object>();
+    const { root } = await show(
+      { 'GET /v1/ferrets/:ferretId': () => answer.promise, 'POST /v1/ferrets/:ferretId/move': FERRET },
+      calls,
+      { ...FERRET, model: 'claude-old' },
+    );
+    await pressMove(root);
+    answer.resolve(FERRET);
+    await settle();
+    expect(moves(calls)).toBe(0);
+    expect(text(root)).toContain('This ferret has changed meanwhile.');
+  });
+
+  it('begins the form again with the model the ferret has now, and sends that one when only the login was chosen', async () => {
+    const calls: Call[] = [];
+    const answer = Promise.withResolvers<object>();
+    const { root } = await show(
+      { 'GET /v1/ferrets/:ferretId': () => answer.promise, 'POST /v1/ferrets/:ferretId/move': FERRET },
+      calls,
+      { ...FERRET, model: 'claude-old' },
+    );
+    answer.resolve(FERRET);
+    await settle();
+    expect(root.querySelector('[data-move-changed]')).not.toBeNull();
+    await pressMove(root);
+    const sent = calls.find(call => call.route.startsWith('POST'));
+    expect(JSON.stringify(sent?.body)).not.toContain('claude-old');
+    expect(moves(calls)).toBe(1);
+  });
+
+  it('keeps what stood when the machine cannot be asked again, and says so; a device refused sees nothing of it', async () => {
+    const lost = await show(
+      {
+        'GET /v1/ferrets/:ferretId': () => {
+          throw new Error('the daemon is unreachable');
+        },
+      },
+      [],
+      FERRET,
+    );
+    expect(text(must(lost.root.querySelector('[data-move-old]'), 'the note'))).toContain('the daemon is unreachable');
+    expect(text(lost.root)).toContain('Move Hadi to another login');
+    await live?.unmount();
+    const refused = await show(
+      {
+        'GET /v1/ferrets/:ferretId': () => {
+          throw Object.assign(new Error('not for this device'), { status: 403, code: 'grant_not_granted' });
+        },
+      },
+      [],
+      FERRET,
+    );
+    expect(refused.root.querySelector('[data-move-failed]')).not.toBeNull();
+    expect(text(refused.root)).not.toContain('Hadi');
   });
 
   it('says a failed read, and reads again on Try again', async () => {

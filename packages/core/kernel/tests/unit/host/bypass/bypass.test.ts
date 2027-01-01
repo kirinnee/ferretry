@@ -92,7 +92,9 @@ describe('the refusal', () => {
   test('only the newest calls of a ferret are kept, and never one that was asked for goes', async () => {
     const w = await asked();
     for (let n = 0; n < PER_FERRET + 5; n += 1) await w.refused(call('POST', `/v1/projects/p${String(n)}/archive`, {}));
-    expect(await w.way.ask({ code: w.code, why: 'again' }, FERRET, OWN)).toContain('asked already');
+    expect(await w.way.ask({ code: w.code, why: 'again' }, FERRET, OWN)).toContain(
+      'asked already. It stands on their agenda: make no item',
+    );
     const first = await world().refused(call('POST', '/v1/projects/p0/archive', {}));
     await expect(w.way.ask({ code: `${String(first.bypass)}`, why: 'x' }, 'other' as FerretId, OWN)).rejects.toThrow(
       'no refused call',
@@ -136,7 +138,7 @@ describe('the card', () => {
       about: { kind: 'ferret', ref: FERRET },
     });
     expect(w.shelf.rows[0]?.raiseKey).toBe(`bypass:${FERRET}:${w.code}`);
-    expect(w.says).toContain('Go on with other work');
+    expect(w.says).toContain('make no item of yours for it, and go on with other work.');
   });
 
   test.each([
@@ -157,7 +159,7 @@ describe('the card', () => {
       'POST /v1/daemon/restart',
       '/v1/daemon/restart',
       'Wren asks for “daemon restart”',
-      'The owner is asked for “daemon restart”.',
+      'The owner is asked for “daemon restart”. It stands on their agenda: make no item of yours for it,',
     ],
     ['PUT /v1/ferrets/:ferretId/tags', '/v1/ferrets/f-2/tags', 'Wren asks for “set tags” on otis', 'on :otis.'],
     [
@@ -292,6 +294,19 @@ describe('Allow', () => {
     expect(await w.press('A1', ALLOW)).toBe('applied');
   });
 
+  test('a press from a device without the right is no answer: the presser reads why, the ferret hears nothing, and the question stands', async () => {
+    let may = false;
+    const w = await asked({
+      answer: () =>
+        may ? jsonResponse({}) : errorResponse(403, 'this device has not been given it', 'grant_device_not_granted'),
+    });
+    expect(await w.press('A1', ALLOW)).toEqual({ refused: 'Not done: this device has not been given it' });
+    expect(w.told).toEqual([]);
+    may = true;
+    expect(await w.press('A1', ALLOW)).toBe('applied');
+    expect(w.told).toHaveLength(1);
+  });
+
   test('a call that throws is no yes', async () => {
     const w = await asked({ answer: () => Promise.reject(new Error('x')) });
     expect(await w.press('A1', ALLOW)).toEqual({ refused: 'Not done: the call failed' });
@@ -301,6 +316,10 @@ describe('Allow', () => {
     for (const [end, words] of [
       [jsonResponse({ ok: true }), 'It is done.'],
       [errorResponse(500, 'the disk is full'), 'did not go through: the disk is full.'],
+      [
+        errorResponse(403, 'this device has not been given it', 'grant_device_not_granted'),
+        'did not go through: this device has not been given it.',
+      ],
       [
         errorResponse(403, 'confirm', 'grant_step_up_required'),
         'it needed the passkey of the owner. Run the command again',

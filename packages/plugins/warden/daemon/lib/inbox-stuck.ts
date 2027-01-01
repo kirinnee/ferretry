@@ -32,6 +32,9 @@
  * which clears itself as each drains, and the flag is handed to ONE investigation per episode — never in place of the
  * ferret's own — whose verdict can only run the same safe unstick again.
  *
+ * THE WARDEN'S OWN LETTERS NEVER COUNT for that notice. What waits in a ferret that hangs is most often the Warden's own check and nudge,
+ * and its lead has the one word about that hang already (`hang-case.ts`). A queue that holds nothing else gets the safe unstick and no more.
+ *
  * Pure: the fleet, the queues, the ledgers and the memory arrive through the arguments.
  */
 import type { QueuedMessage } from './protocol.ts';
@@ -117,6 +120,8 @@ export interface InboxStuckFlag extends WardenAnomaly {
   readonly blockingSendId?: string;
   /** The ferret is one the owner drives: its stuck queue is re-checked, never handed to an investigation. */
   readonly driven?: true;
+  /** Only the Warden's own letters are overdue in it: it is re-checked, and nobody is told. */
+  readonly own?: true;
 }
 
 /**
@@ -172,6 +177,10 @@ function waitsForTurn(
   if (message.state !== 'queued' || message.waitReason !== 'busy' || view.state.turnState !== 'working') return false;
   return !turnNeverEnds(view, message, nowMs, limits);
 }
+
+/** Whether the Warden itself wrote a message. */
+const isWardens = (message: QueuedMessage): boolean =>
+  message.by?.kind === 'ferretry' && message.by.feature === 'Warden';
 
 /** Messages the queue has not delivered, in the order they were accepted. */
 function undelivered(messages: readonly QueuedMessage[]): readonly QueuedMessage[] {
@@ -257,14 +266,22 @@ export function inboxStuckOf(
   const open = undelivered(messages).filter(
     message => !intendedHold(message, view) && !waitsForTurn(message, view, nowMs, limits),
   );
-  let oldest: QueuedMessage | undefined;
-  for (const message of open) {
-    const due = inboxDueMs(message);
-    const overdue = nowMs - due;
-    if (!Number.isFinite(due) || overdue < limits[inboxUrgency(message)] || overdue > INBOX_STUCK_HORIZON_MS) continue;
-    if (oldest === undefined || due < inboxDueMs(oldest)) oldest = message;
-  }
+  const oldestOverdue = (among: readonly QueuedMessage[]): QueuedMessage | undefined => {
+    let found: QueuedMessage | undefined;
+    for (const message of among) {
+      const due = inboxDueMs(message);
+      const overdue = nowMs - due;
+      if (!Number.isFinite(due) || overdue < limits[inboxUrgency(message)] || overdue > INBOX_STUCK_HORIZON_MS)
+        continue;
+      if (found === undefined || due < inboxDueMs(found)) found = message;
+    }
+    return found;
+  };
+  const others = open.filter(message => !isWardens(message));
+  const oldestOther = oldestOverdue(others);
+  const oldest = oldestOther ?? oldestOverdue(open);
   if (oldest === undefined) return undefined;
+  const waiting = oldestOther === undefined ? open.length : others.length;
   const { cause, blockingSendId } = inboxStuckCause(
     messages,
     sends,
@@ -281,7 +298,7 @@ export function inboxStuckOf(
         : oldest.fromName === undefined
           ? 'from a ferret'
           : `from ${oldest.fromName}`;
-  const count = open.length === 1 ? '1 message' : `${open.length} messages`;
+  const count = waiting === 1 ? '1 message' : `${waiting} messages`;
   return {
     kind: 'inbox_stuck',
     sessionId: view.config.id,
@@ -294,9 +311,10 @@ export function inboxStuckOf(
     subject: inboxStuckEpisode(view.config.id, oldest.id),
     messageId: oldest.id,
     cause,
-    waiting: open.length,
+    waiting,
     ...(blockingSendId === undefined ? {} : { blockingSendId }),
     ...(view.config.mode === 'auto' ? {} : { driven: true as const }),
+    ...(oldestOther === undefined ? { own: true as const } : {}),
   };
 }
 
@@ -340,6 +358,7 @@ export function inboxStuckAnomaly(flag: InboxStuckFlag): WardenAnomaly {
     waiting: _waiting,
     blockingSendId: _send,
     driven: _driven,
+    own: _own,
     ...anomaly
   } = flag;
   return anomaly;
@@ -410,11 +429,12 @@ export type InboxStuckStep =
 /**
  * What to do this sweep: the safe unstick once for a new episode; the notice once that episode outlives it (a
  * sweep later, still flagged); and every ferret no longer flagged taken off — except one whose queue or ledger
- * could not be read this sweep (`unread`), which proves nothing and is left as it stands. Nothing is done while
+ * could not be read this sweep (`unread`), which proves nothing and is left as it stands. One that holds only the
+ * Warden's own letters gets the unstick and no notice, and one that stood is taken off. Nothing is done while
  * the Warden is off; recoveries are cleared either way.
  */
 export function planInboxStuck(input: {
-  readonly stuck: readonly Pick<InboxStuckFlag, 'sessionId' | 'messageId' | 'cause'>[];
+  readonly stuck: readonly Pick<InboxStuckFlag, 'sessionId' | 'messageId' | 'cause' | 'own'>[];
   readonly memory: InboxStuckMemory;
   readonly enabled: boolean;
   readonly unread?: ReadonlySet<string>;
@@ -422,8 +442,11 @@ export function planInboxStuck(input: {
   readonly leadGone?: (lead: string) => boolean;
 }): { readonly steps: readonly InboxStuckStep[]; readonly recovered: readonly string[] } {
   const flagged = new Set(input.stuck.map(each => each.sessionId));
-  const recovered = Object.keys(input.memory).filter(
-    sessionId => !flagged.has(sessionId) && input.unread?.has(sessionId) !== true,
+  const own = new Set(input.stuck.filter(each => each.own === true).map(each => each.sessionId));
+  const recovered = Object.keys(input.memory).filter(sessionId =>
+    flagged.has(sessionId)
+      ? own.has(sessionId) && input.memory[sessionId]?.noticedAt !== undefined
+      : input.unread?.has(sessionId) !== true,
   );
   if (!input.enabled) return { steps: [], recovered };
   const steps: InboxStuckStep[] = [];
@@ -433,6 +456,7 @@ export function planInboxStuck(input: {
       steps.push({ kind: 'unstick', sessionId, messageId, cause });
       continue;
     }
+    if (own.has(sessionId)) continue;
     const orphaned = told.noticedAt !== undefined && told.lead !== undefined && input.leadGone?.(told.lead) === true;
     if (told.noticedAt === undefined || orphaned) steps.push({ kind: 'notice', sessionId, messageId });
   }

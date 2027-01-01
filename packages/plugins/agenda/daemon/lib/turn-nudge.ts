@@ -66,6 +66,8 @@ export interface FinishedTurn {
   readonly worked: boolean;
   /** A tool call of the turn moved a task to built or done: the Board asks for that result itself when no item tells it. */
   readonly staged: boolean;
+  /** The turn did nothing but write the owner's rules down (`agenda rule add`): they stand in their own place. */
+  readonly ruled?: true;
 }
 
 /**
@@ -105,6 +107,26 @@ const handles = (event: TranscriptEvent, id: string): boolean =>
     `\\b(?:(?:attention|agenda)\\W+(?:answer|put|rest|edit|done|dismiss|surface)|topic\\W+agenda\\W+put|agenda\\W+doc\\W+put)\\b.{0,400}?\\b!?${id}\\b`,
     'u',
   ).test(JSON.stringify(event.call.input));
+
+/** A command that writes one of the owner's rules down, and the reads that go with it. Chained to another command it is more than that. */
+const RULE_COMMAND = /\bagenda["',\s]+rule["',\s]+(?:add|replace|drop)\b/u;
+const AGENDA_READ = /\bagenda["',\s]+(?:rules|all|guide|show)\b/u;
+/** Words handed to a command on its standard input (`<<EOF … EOF`), as they stand in the JSON of the call: whatever is in them is no command. */
+const HANDED_WORDS = /<<-?\s*(?:\\"|')?(\w+)(?:\\"|')?\\n.*?\\n\1/gsu;
+const isCommand = (event: TranscriptEvent, command: RegExp): boolean => {
+  if (event.kind !== 'tool-call') return false;
+  const input = JSON.stringify(event.call.input).replaceAll(HANDED_WORDS, '');
+  return command.test(input) && !/&&|[;|]|\\n/u.test(input);
+};
+
+/** Whether a turn did nothing but write the owner's rules down: one write at least went through, and every other call only read the agenda. */
+const onlyRules = (turn: readonly TranscriptEvent[], refused: ReadonlySet<string>): boolean => {
+  const calls = turn.filter(event => event.kind === 'tool-call');
+  return (
+    calls.some(event => isCommand(event, RULE_COMMAND) && !refused.has(event.call.id)) &&
+    calls.every(event => isCommand(event, RULE_COMMAND) || isCommand(event, AGENDA_READ))
+  );
+};
 
 /** A command that moves a task to built or done: the Board asks for that result itself when no item tells it, so the check leaves a silent turn of it alone. */
 const STAGING_COMMAND = /\btask\s+stage\s+\S+\s+(?:built|done)\b/u;
@@ -202,6 +224,7 @@ export function finishedTurn(
     worked,
     // A call the harness refused (no plan, no review yet) moved nothing: the Board has no result to tell, so the owner needs the reminder.
     staged: turn.some(event => stagesTask(event) && !refused.has(event.kind === 'tool-call' ? event.call.id : '')),
+    ...(onlyRules(turn, refused) ? { ruled: true as const } : {}),
   };
 }
 
@@ -381,6 +404,32 @@ const endedOnALimit = (reply: string): boolean => reply.length < 400 && ENDED_ON
 const terse = (opener: string, reply: string): boolean =>
   !opener.includes('?') && opener.trim().split(/\s+/u).length <= 2 && reply.length < 160;
 
+/** A reply that only says "I have your order": none of these tells what came of anything. */
+const RECEIPT =
+  /^(?:(?:ok(?:ay)?|got it|understood|noted|will do|(?:i am |i['’]m )?(?:on it|working on it|standing by)|starting(?: now)?|(?:done reading|i have read it))\b[\s.,!…]*)+$/iu;
+/** "Ready." is a receipt only of a turn that did nothing: after work it may be the result. */
+const READY = /^(?:ok(?:ay)?[\s.,!]+)?ready[\s.!…]*$/iu;
+/** Words that may make a question of a sentence with no question mark ("say if it is done"). One of them, and the reply may be an answer. */
+const MAY_ASK =
+  /\b(?:what|which|who|whom|whose|when|where|why|how|if|whether|is it|is there|are (?:you|we|they|there)|do (?:you|we|they)|did|does|have you|has|can|could|would|should|will you|tell|say|know|ask|check|confirm|answer|reply|report|status|progress|opinion|think)\b/iu;
+/** The one word the owner wants to hear, where their message ends on it with no condition before it: "… answer with one word, Ready." */
+const ONE_WORD =
+  /(?:^|[.!?;:\n])(?:(?!\b(?:if|whether|when|once|after|as soon as|until|unless)\b)[^.!?;:\n]){0,200}\b(?:answer|reply)(?: me)?(?: only| just)? with (?:only |just )?(?:one|a single|the) word[\s:,]+["“'‘]?(\p{L}+)["”'’]?[\s.!]*$/iu;
+
+/**
+ * Whether the reply only takes what the owner said, so there is nothing of it to keep: it is the very word they told the ferret to say, or it is
+ * nothing but words of receipt and their message can not have been a question. In doubt it is no, and the check asks as for every other reply.
+ */
+const onlyReceives = (owners: string, turn: Pick<FinishedTurn, 'reply' | 'worked' | 'ruled'>): boolean => {
+  const said = turn.reply.trim();
+  if (owners.includes('?') || said.length > 80) return false;
+  const word = ONE_WORD.exec(owners.trim())?.[1];
+  if (word !== undefined && !turn.worked && said.replaceAll(/[^\p{L}]/gu, '').toLowerCase() === word.toLowerCase())
+    return true;
+  // A rule that was written down stands in its own place, which the owner can read: a short word that it does is no answer to keep.
+  return !MAY_ASK.test(owners) && (RECEIPT.test(said) || turn.ruled === true || (!turn.worked && READY.test(said)));
+};
+
 /**
  * Words that ask nothing and order nothing: "Wait for work, please", "stand by", "hold on". The check is for a question of the owner's
  * that has no item, so a message that only tells the ferret to wait gets none, whatever the ferret answers.
@@ -414,7 +463,7 @@ export const askedSomething = (words: string): boolean => {
 /** The words for an answer that stands only in the chat. */
 /** The sentence about a topic stands only while topics are on: with the plugin off nobody holds one to send a ferret to. */
 export const answerNudgeMessage = (binary: string, topics = true): string =>
-  `${AGENDA_NUDGE_MARK} Your answer to the owner stands only in this chat, which may never be read. Only what stands on the agenda is guaranteed to reach them. Put it there now: \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to (one they answered goes on sleeping), or \`${binary} agenda add --file f\`. ${topics ? 'A decision or an order of theirs goes on its topic. ' : ''}If your reply holds no answer, result or question, or only names items that are open already, do nothing.`;
+  `${AGENDA_NUDGE_MARK} Your answer to the owner stands only in this chat, which may never be read. Only what stands on the agenda is guaranteed to reach them. Put it there now: \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to (one they answered goes on sleeping), or \`${binary} agenda add --file f\`. ${topics ? 'A decision of theirs goes on its topic. ' : ''}Never write their own order back to them as an item. If your reply holds no answer, result or question, only takes an order, or only names items that are open already, do nothing.`;
 
 /** The words for a turn that did its work and ended with no word and nothing on the agenda: the owner learns nothing of it. */
 export const silentNudgeMessage = (binary: string): string =>
@@ -731,10 +780,10 @@ export class AgendaTurnNudge {
     const named = pointer?.kind === 'turn' && sends.some(send => !send.agenda && send.turn === pointer.turn);
     const documents = pointer?.kind === 'turn' && !named ? ((await this.ports.turnDocuments?.(ferret)) ?? []) : [];
     const typedOn = this.ports.typedOn;
+    const words = turnWords(finished.opener, sends, documents);
     const byOwner =
       openedByOwner(finished.opener, sends, subject.mode, documents) ||
-      (typedOn !== undefined &&
-        (await answeredWithTypedWords(turnWords(finished.opener, sends, documents), item => typedOn(ferret, item))));
+      (typedOn !== undefined && (await answeredWithTypedWords(words, item => typedOn(ferret, item))));
     const nudge = attentionNudge(
       finished,
       subject,
@@ -742,7 +791,7 @@ export class AgendaTurnNudge {
       own.newest,
       byOwner,
       this.ports.topicsLive?.() ?? true,
-      askedSomething(turnWords(finished.opener, sends, documents)),
+      askedSomething(words) && !onlyReceives(words, finished),
     );
     if (nudge === undefined) return false;
     const sendId = agendaNudgeSendId(ferret, finished.reply, own.count);

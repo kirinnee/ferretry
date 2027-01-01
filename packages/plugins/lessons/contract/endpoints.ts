@@ -70,7 +70,7 @@ export const LessonsEndpoints = endpoints({
   }),
   /** Mines now; `spawn` also starts the miner ferrets. */
   run: endpoint('POST /v1/lessons/run', { ...body(LessonsRunRequestSchema), response: RunManifestSchema }),
-  /** Which ferrets are instructed to file lessons. */
+  /** Which ferrets are instructed to file lessons, or with `?ferret=` that one's record alone. */
   ferrets: endpoint('GET /v1/lessons/ferrets', { response: FerretLessonsSchema.array() }),
   /** Switches one ferret; a running one is re-instructed with a queued message that costs it a turn. */
   setPassive: endpoint('PATCH /v1/ferrets/:ferretId/lessons', {

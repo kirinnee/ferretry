@@ -403,6 +403,49 @@ describe('what a lead is told about a ferret that cannot be moved', () => {
     should(leadMessage(report)).containEql('`fy ferret move wren-1 -a claude-b`');
   });
 
+  it.each(['ended', 'unfed'] as const)(
+    'should tell a lead whose ferret LANDED on a login (%s) where it stands, and offer neither the move to that login nor the reset of the login it left',
+    landed => {
+      const report = buildLeadReport(WREN, {
+        kind: 'cannot_move',
+        from: 'claude-a',
+        because: 'claude-a hit its usage limit',
+        resetAt: Date.parse('2026-11-01T18:00:00.000Z'),
+        why: { code: 'move_refused', to: 'claude-b', reason: 'the new turn could not be typed', landed },
+      });
+
+      should(report.happened).not.containEql('could not be moved');
+      should(report.happened).containEql(
+        landed === 'ended' ? 'ended at its start' : 'was moved to claude-b and was not handed its turn',
+      );
+      const message = leadMessage(report);
+      should(message).not.containEql('-a claude-b');
+      should(message).not.containEql('Try the move again');
+      should(message).not.containEql('limit resets');
+    },
+  );
+
+  it('should not send the lead back to the login that does not start: no "stop and resume it" for an ended start, the reason kept for a turn not handed over', () => {
+    const reason =
+      'the ferret was relaunched, but its new turn could not be typed into its pane; stop and resume it to hand it a turn again';
+    const letter = (landed: 'ended' | 'unfed') =>
+      leadMessage(
+        buildLeadReport(WREN, {
+          kind: 'cannot_move',
+          from: 'claude-a',
+          because: 'claude-a hit its usage limit',
+          why: { code: 'move_refused', to: 'claude-b', reason, landed },
+        }),
+      );
+
+    should(letter('ended')).containEql('ended at its start');
+    should(letter('ended')).not.containEql('resume');
+    should(letter('unfed')).containEql('stop and resume it');
+    // A real command the lead can run, never "(no command: just wait)".
+    should(letter('unfed')).containEql('fy send');
+    should(letter('unfed')).not.containEql('fy resume');
+  });
+
   it('should offer no move and no retry for a move refused for good, and keep the reason whole and a new conversation as the way out', () => {
     const sentence =
       "this conversation ran a subagent whose separate transcript cannot be copied to the other Claude account, so Claude Code would stop at its 'belongs to another account' screen; start a new conversation on this login instead";
@@ -437,6 +480,9 @@ describe('what a lead is told about a ferret that cannot be moved', () => {
   });
 });
 
+/** What a lead can do about one that hangs and was not stopped: end it, or leave it and say so to it. */
+const TOUCHED_NOT = ['fy stop wren-1', 'fy send wren-1 "take your time"'];
+
 describe('what a lead is told about a ferret that did not answer', () => {
   it('should say the Warden stopped it, why, and offer to start it again', () => {
     const report = buildLeadReport(WREN, { kind: 'unanswered', stopped: true });
@@ -450,7 +496,7 @@ describe('what a lead is told about a ferret that did not answer', () => {
     const report = buildLeadReport(WREN, { kind: 'unanswered', stopped: false });
     should(report.happened).containEql('The Warden did not stop it.');
     should(report.why).containEql('mayActAlone.kill');
-    should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+    should(report.options.flatMap(option => option.commands)).eql(TOUCHED_NOT);
   });
 });
 
@@ -470,7 +516,7 @@ describe('what a lead is told when Escape could not be confirmed', () => {
       'wren does not answer, and the Warden could not press Escape for it. The Warden did not stop it.',
     );
     should(report.why).containEql('Escape could not be confirmed pressed');
-    should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+    should(report.options.flatMap(option => option.commands)).eql(TOUCHED_NOT);
   });
 });
 
@@ -480,7 +526,7 @@ describe('what a lead is told when the words after Escape never arrived', () => 
     should(report.happened).containEql('words to resume never reached it');
     should(report.happened).containEql('The Warden did not stop it.');
     should(report.why).containEql('could not be confirmed delivered');
-    should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+    should(report.options.flatMap(option => option.commands)).eql(TOUCHED_NOT);
   });
 });
 
@@ -604,6 +650,7 @@ describe('the commands a lead is offered', () => {
   const source = declared(
     'core/ferrets/manifest/actions',
     'plugins/logins/manifest/actions',
+    'plugins/conversation/manifest/actions',
     'plugins/packs/manifest.ts',
   );
 

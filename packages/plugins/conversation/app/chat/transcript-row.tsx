@@ -16,7 +16,7 @@ import { OwnText } from '../hypermedia/own-text.tsx';
 import { stripFraming } from './message-framing.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import type { SendReceipt } from './send-receipt-model.ts';
-import type { AgentRunMark, TranscriptEntry } from './transcript-entries.ts';
+import { type AgentRunMark, screenIdOf, type TranscriptEntry } from './transcript-entries.ts';
 import {
   BoardNudgeRow,
   FerretryMessageRow,
@@ -679,6 +679,8 @@ function transcriptRhythm(
     'data-transcript-turn': speakerChanged ? 'true' : undefined,
     // The log records the row stands for (space-joined ids), so a search hit can be scrolled to (`chat-search-model.ts`).
     'data-transcript-records': entry.records === undefined ? undefined : entry.records.join(' '),
+    // The row's own name, the same at every opening: the place a chat is left at is kept by it (`rows-in-view.ts`).
+    'data-transcript-row': screenIdOf(entry),
   };
 }
 

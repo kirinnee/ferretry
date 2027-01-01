@@ -45,6 +45,60 @@ function launchedAtMsOf(facts: Pick<TurnFacts, 'launchedAt' | 'startedAt'>): num
   return times.length === 0 ? undefined : Math.max(...times);
 }
 
+/** When the newest turn the transcript shows began, and the newest one the agent FINISHED: when it began and, where that is written, was over (epoch ms). */
+interface TurnBeginnings {
+  readonly newest?: number;
+  readonly finished?: { readonly began: number; readonly over: number | undefined };
+}
+
+/** When the transcript wrote this event, epoch ms, or nothing when it does not say. */
+const writtenAt = (event: TranscriptEvent): number | undefined => {
+  const at = event.timestamp === undefined ? Number.NaN : Date.parse(event.timestamp);
+  return Number.isFinite(at) ? at : undefined;
+};
+
+/**
+ * A turn is named by when it BEGAN: a message to the agent (a person's, or the harness's own, as for a background task that is done), or the
+ * boundary Codex writes. Its end is no name: Claude can close one reply with more than one record. Finished is a turn with a completed boundary
+ * after something the agent said or did, so an interrupted one, a compaction and a cleared chat are none.
+ */
+function turnBeginnings(events: readonly TranscriptEvent[]): TurnBeginnings {
+  let newest: number | undefined;
+  let closed = false;
+  let worked = false;
+  let over: number | undefined;
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index] as TranscriptEvent;
+    if (event.kind === 'turn' && event.state !== 'started') {
+      // A boundary further back with work between it and the newer one is the same turn's: Claude closed its reply twice.
+      over = closed ? over : writtenAt(event);
+      closed = event.state === 'completed';
+      if (!closed) worked = false;
+      continue;
+    }
+    const opens =
+      event.kind === 'turn' || (event.kind === 'message' && event.role === 'user' && event.compactSummary !== true);
+    if (!opens) {
+      if (event.role === 'assistant') worked = true;
+      continue;
+    }
+    const began = writtenAt(event);
+    if (began !== undefined) {
+      newest ??= began;
+      if (closed && worked) return { newest, finished: { began, over } };
+    }
+    closed = false;
+    worked = false;
+  }
+  return newest === undefined ? {} : { newest };
+}
+
+/** The latest of these instants, or nothing when none is known. */
+const latest = (...instants: readonly (number | undefined)[]): number | undefined => {
+  const known = instants.filter(each => each !== undefined);
+  return known.length === 0 ? undefined : Math.max(...known);
+};
+
 /** The limit the transcript's end shows, when it is one of NOW: not the leftover of an earlier login, not one whose reset has passed. */
 function limitOfNow(
   facts: Pick<TurnFacts, 'launchedAt' | 'startedAt'>,
@@ -113,6 +167,37 @@ export interface TurnLook {
 export interface TurnStep {
   readonly observation: TurnObservation | undefined;
   readonly change: TurnStateChange | undefined;
+  /**
+   * A turn began and ended since the look before this one and no look saw it at work: it changed no recorded turn, so it is told by this alone.
+   * The instant it was over, epoch ms (this look's, where the transcript does not say).
+   */
+  readonly passed?: number | undefined;
+}
+
+/**
+ * Up to which turn everything is accounted for after this look, and whether one {@link TurnStep.passed} unseen.
+ *
+ * The first look only remembers, and a turn from before the newest launch is never news: what ended before this watch, a move or a restart is
+ * nobody's to hear of now. A ferret seen (or recorded) at work accounts for its newest turn, which is told by the change that ends it.
+ */
+function accountForTurns(
+  facts: TurnFacts,
+  previous: TurnObservation | undefined,
+  observation: TurnObservation,
+  look: TurnLook,
+): Pick<TurnObservation, 'turnsUpTo'> & Pick<TurnStep, 'passed'> {
+  const { newest, finished } = look.transcript === undefined ? {} : turnBeginnings(look.transcript);
+  const before = previous?.turnsUpTo;
+  if (before === undefined) return { turnsUpTo: look.nowMs ?? newest };
+  const known = latest(before, launchedAtMsOf(facts)) as number;
+  // With no transcript to name that turn (a new ferret's is not proved to be its own yet), all up to this look is accounted for: read later, the
+  // turn the change has told would be news a second time. With one, its newest beginning is the bound, so a message that waits is not lost.
+  if (observation.state === 'working' || facts.turnState === 'working')
+    return { turnsUpTo: latest(known, look.transcript === undefined ? look.nowMs : newest) };
+  // At its prompt by the rule that RECORDS a turn's end: a confirmed look, or two in a row. Otherwise the next look says.
+  const atRest = observation.state === 'your-turn' && (observation.confirmed || previous?.state === observation.state);
+  if (!atRest || finished === undefined || finished.began <= known) return { turnsUpTo: known };
+  return { turnsUpTo: finished.began, passed: finished.over ?? look.nowMs ?? finished.began };
 }
 
 /**
@@ -150,7 +235,12 @@ export function stepTurn(
   // passed). It rides on the OBSERVATION like the sign-in hint, so it is edge-triggered: a turn that begins and ends between two
   // looks (your-turn to your-turn, the login already full) changes no turn state and still records the limit, once.
   const limit = live && look?.transcript !== undefined ? limitOfNow(facts, look.transcript, look.nowMs) : undefined;
-  const observation = hinted !== undefined && limit !== undefined ? { ...hinted, limitKey: limitKeyOf(limit) } : hinted;
+  const limited = hinted !== undefined && limit !== undefined ? { ...hinted, limitKey: limitKeyOf(limit) } : hinted;
+  const turns =
+    limited === undefined || look === undefined ? undefined : accountForTurns(facts, previous, limited, look);
+  const observation =
+    limited === undefined || turns?.turnsUpTo === undefined ? limited : { ...limited, turnsUpTo: turns.turnsUpTo };
+  const passed = turns?.passed === undefined ? {} : { passed: turns.passed };
   const next = settleTurnState(facts.turnState, observation, previous, live);
   // A turn recorded as WORKING proves no limit (the provider took it), so the edge changes nothing there: the change that ends
   // the turn carries the limit itself, once the look after has confirmed the turn ended.
@@ -169,9 +259,10 @@ export function stepTurn(
     request?.id === facts.permissionRequest?.id &&
     dialog?.id === facts.harnessDialog?.id
   )
-    return { observation, change: undefined };
+    return { observation, change: undefined, ...passed };
   return {
     observation,
+    ...passed,
     change: {
       from: facts.turnState,
       to: next,

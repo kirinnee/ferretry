@@ -1,9 +1,16 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { leadGoneFrom, leadNoticeMessage, leadOf, type WardenSessionView } from '../../daemon/lib/index.ts';
+import {
+  leadGoneFrom,
+  leadNoticeMessage,
+  leadOf,
+  leadsAbove,
+  lineIsCut,
+  type WardenSessionView,
+} from '../../daemon/lib/index.ts';
 import { session } from './sweep-harness.ts';
 
-/** Who is told instead of the owner: the first live autonomous ancestor, one level at a time. */
+/** Who is told instead of the owner: the first live ancestor, one level at a time. */
 
 type Spec = {
   readonly id: string;
@@ -64,9 +71,9 @@ describe('leadOf', () => {
     should(leadOf('child', fleet)).be.undefined();
   });
 
-  it('should never type into the owner’s own chat: an interactive lead is the owner', () => {
+  it('should be a lead the owner chats with, like any other', () => {
     const fleet = fleetOf({ id: 'child', parent: 'chat' }, { id: 'chat', mode: 'interactive' });
-    should(leadOf('child', fleet)).be.undefined();
+    should(leadOf('child', fleet)).equal('chat');
   });
 
   it('should stop at a loop in the records instead of spinning', () => {
@@ -83,6 +90,37 @@ describe('leadOf', () => {
     for (let index = 1; index <= 20; index += 1)
       specs.push({ id: `g${String(index)}`, parent: `g${String(index + 1)}`, status: 'stopped' });
     should(leadOf('g0', fleetOf(...specs))).be.undefined();
+  });
+});
+
+describe('lineIsCut', () => {
+  it('should say whether the line ends at a ferret nobody leads, or at a record that is not there', () => {
+    const fleet = fleetOf(
+      { id: 'child', parent: 'a' },
+      { id: 'a', parent: 'gone' },
+      { id: 'kid', parent: 'top' },
+      { id: 'top' },
+    );
+    should(['child', 'gone', 'kid', 'top'].map(id => lineIsCut(id, fleet))).eql([true, true, false, false]);
+  });
+});
+
+describe('leadsAbove', () => {
+  it('should be every live lead, nearest first, without the finished ones', () => {
+    const fleet = fleetOf(
+      { id: 'child', parent: 'a' },
+      { id: 'a', parent: 'b', mode: 'interactive' },
+      { id: 'b', parent: 'c', status: 'completed' },
+      { id: 'c' },
+    );
+    should(leadsAbove('child', fleet)).eql(['a', 'c']);
+    should(leadsAbove('c', fleet)).eql([]);
+  });
+
+  it('should name each once and never the ferret itself in a loop of the records', () => {
+    const fleet = fleetOf({ id: 'a', parent: 'b' }, { id: 'b', parent: 'a' }, { id: 'under', parent: 'a' });
+    should(leadsAbove('a', fleet)).eql(['b']);
+    should(leadsAbove('under', fleet)).eql(['a', 'b']);
   });
 });
 

@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import { ApiError } from '@ferretry/kernel/contract';
+import { carriesPrinted } from '@ferretry/kernel/contract/bypass';
 import { err, ok, type Result } from '@ferretry/std';
 import {
   runnerDeliveryFailure,
@@ -395,7 +396,7 @@ export async function openHarness(
         // A file that could not be written typed nothing: answered as a refusal, so the message may go again.
         const file = await write(ferret, text, options?.sendId).catch(() => undefined);
         if (file === undefined) return err({ refused: 'plugin_unavailable' });
-        typed = queuedMessageInstruction(file);
+        typed = queuedMessageInstruction(file, options?.sendId !== undefined && carriesPrinted(options.sendId));
       }
       // As `deliver`: the runner acts on this pane for each write it makes, so it is NOT wrapped in a second act here.
       // A harness that names a send-now chord is sent to with it, once, in place of Enter. A runner is told which send it is given.

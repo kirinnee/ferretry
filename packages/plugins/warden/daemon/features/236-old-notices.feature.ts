@@ -6,6 +6,7 @@ import { AUTO_MOVE_FAILED_REF } from '../lib/auto-move-failures.ts';
 import { oldNoticeRules } from '../lib/old-notice-rules.ts';
 import { ReviveStateSchema } from '../lib/state.ts';
 import { instantMs } from '../lib/time.ts';
+import { hangsNow } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
 /** How often the clean-up looks again. Closing costs nobody a message, and a "died" notice of a ferret that runs again must not stand for long. */
@@ -21,7 +22,7 @@ const FIRST_LOOK_MS = 20_000;
  */
 export default {
   id: 'old-notices',
-  register: ({ kernel, ferrets, agenda }) => {
+  register: ({ late, kernel, ferrets, agenda }) => {
     let running: Promise<void> | undefined;
     const memory = new StateWardenStateStore(kernel.state);
     const receipt = new StateListedNotices(kernel.state);
@@ -65,6 +66,7 @@ export default {
         const until = parsed.data.breaker?.until;
         return until === undefined ? null : (instantMs(until) ?? Number.POSITIVE_INFINITY);
       },
+      stillHangs: hangsNow(memory, ferrets, async ferret => await late.hangsTold.stands(ferret)),
       ferretRuns: async ferret => {
         const view = await ferrets.get(ferret as FerretId).catch(() => undefined);
         return view === undefined ? undefined : view.state !== 'stopped';

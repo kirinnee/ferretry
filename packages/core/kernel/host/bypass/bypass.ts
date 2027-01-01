@@ -10,12 +10,13 @@
  * - WHAT A FERRET IS TOLD of the answer: that it is done, and the answer itself only for a read or a piece of ordinary work, never when it
  *   holds something like a credential.
  */
-import { BYPASS_KEY_PREFIX } from '../../contract/bypass.ts';
+import { BYPASS_KEY_PREFIX, PRINTED_LETTER } from '../../contract/bypass.ts';
 import type { AgentControlReader } from '../../contract/bound.ts';
 import { ApiError, type ApiRequest, type ApiResponse, finalised, type PlainApiResponse } from '../../contract/http.ts';
 import type { FerretId } from '../../contract/ids.ts';
 import { REQUEST_ID_HEADER } from '../../contract/once.ts';
 import type { Log } from '../../contract/ports.ts';
+import type { PersonWouldPass } from '../../contract/route.ts';
 import { currentRequest } from '../call-scope.ts';
 import type { ApplyingBypass, BypassQuestion, HeldRequestAsks } from '../config/held-requests.ts';
 import { publishResponse } from '../responses.ts';
@@ -31,6 +32,8 @@ const IN_ALL = 200;
 export const PRESS_WAIT_MS = 15_000;
 /** How often a card is looked at: the owner put it away, or its ferret is gone. */
 export const LOOK_MS = 30_000;
+/** A question that no yes can answer any more goes this soon after the press that showed it: the press itself has to end first. */
+export const GONE_MS = 2_000;
 
 /** The button that runs it. */
 const YES = 'Allow';
@@ -43,6 +46,9 @@ const CALL_TAB = 'What Allow runs';
 /** Where the names of projects stand (a door every ferret may read). */
 const PROJECTS = '/v1/projects';
 
+/** One question of the owner for one call: a ferret that made an item beside its Request asked them twice. */
+const ASKED_ONCE =
+  'It stands on their agenda: make no item of yours for it, and go on with other work. You are told what came of it.';
 /** Cut at a word where there is one near the end. */
 const cut = (text: string, most: number): string =>
   text.length <= most ? text : `${text.slice(0, most - 1).replace(/(?<=.{12})\s\S*$/u, '')}…`;
@@ -58,6 +64,8 @@ const FILE_CODES: ReadonlySet<string> = new Set([
 ]);
 /** A helper at a door that is open to leads alone: its lead does it, the owner is not asked. */
 export const ASK_LEAD_CODE = 'ask_lead';
+/** The codes of a press that was refused for what the presser may do (`grantRefusalCode` of the gate). */
+const RIGHT_MISSING = /^grants?_/u;
 /** A no that a person would hear too, or that asks for the ferret's own credential: a card would change nothing. */
 const SAME_FOR_ALL: ReadonlySet<string> = new Set([
   ASK_LEAD_CODE,
@@ -92,6 +100,8 @@ interface RefusedCall {
   readonly key: string;
   /** The title of the plugin that owns it. */
   readonly owner: string;
+  /** Said by a door that answers `{refused}` with a 200: a person's own call would go through. */
+  readonly yes?: PersonWouldPass;
 }
 
 interface Kept {
@@ -101,6 +111,8 @@ interface Kept {
   readonly owner: string;
   readonly kind: DoorKind | undefined;
   readonly words?: string;
+  /** Its no was a plain answer: what the door said a person's yes would run, in place of the call as it was refused. */
+  readonly yes?: PersonWouldPass;
   readonly method: string;
   readonly path: string;
   readonly query: ApiRequest['query'];
@@ -115,20 +127,29 @@ interface Kept {
   running?: Promise<Outcome>;
   /** The press did not wait for its end: the card is answered, whatever comes of it. */
   left?: true;
+  /** Why no yes can do it any more: its question is taken away with these words at the next look. */
+  gone?: string;
 }
 
-type Call = Omit<Kept, 'code' | 'tries' | 'act' | 'item' | 'running' | 'left'>;
+type Call = Omit<Kept, 'code' | 'tries' | 'act' | 'item' | 'running' | 'left' | 'gone'>;
 
 type Outcome =
-  | { readonly kind: 'done'; readonly answer?: string }
+  | { readonly kind: 'done'; readonly says?: string; readonly answer?: string; readonly printed?: true }
   | { readonly kind: 'passkey'; readonly error: ApiError }
-  | { readonly kind: 'no'; readonly says: string };
+  | {
+      readonly kind: 'no';
+      readonly says: string;
+      /** The one who pressed may not do this: nobody allowed anything, and the question stands as before. */
+      readonly notTheirs?: true;
+      /** No later yes can do it either. */
+      readonly gone?: true;
+    };
 
 export interface BypassSources {
   asks(): HeldRequestAsks | undefined;
   ferrets(): Pick<AgentControlReader, 'callsignOf' | 'standingOf' | 'leadOf'> | undefined;
-  /** Sends a call through the one table every call goes through. */
-  dispatch(request: ApiRequest): Promise<ApiResponse>;
+  /** Sends a call through the one table every call goes through; `yes` runs in place of the door's handler, behind the question it names. */
+  dispatch(request: ApiRequest, yes?: PersonWouldPass): Promise<ApiResponse>;
   readonly binary: string;
   random(): string;
   after(ms: number, fn: () => void): () => void;
@@ -219,13 +240,16 @@ export function bypass(sources: BypassSources): Bypass {
     }
   };
 
-  const same = (one: Kept, call: Call): boolean =>
+  const sameCall = (one: Kept, call: Call): boolean =>
     one.ferret === call.ferret &&
     one.method === call.method &&
     one.path === call.path &&
     one.body === call.body &&
     JSON.stringify([...one.query]) === JSON.stringify([...call.query]) &&
     ACT_HEADERS.every(name => one.headers.get(name) === call.headers.get(name));
+  /** The same call, and a yes to it would still be to the same thing: a merge holds a commit, and the next one is another act. */
+  const same = (one: Kept, call: Call): boolean =>
+    sameCall(one, call) && one.yes?.act === call.yes?.act && one.yes?.words === call.yes?.words;
 
   /** Keeps a refused call, or finds the one that already stands for it. The oldest that nobody asked for makes room. */
   const keep = (call: Call): Kept => {
@@ -249,10 +273,12 @@ export function bypass(sources: BypassSources): Bypass {
   };
 
   const offer: Bypass['offer'] = async (call, ferret, response) => {
-    if (response.status !== 403) return response;
+    const { yes } = call;
+    if (response.status !== 403 && (yes === undefined || response.status !== 200)) return response;
     const refused = bodyOf(response);
+    const field = response.status === 403 ? 'error' : 'refused';
     const code = typeof refused.code === 'string' ? refused.code : '';
-    if (typeof refused.error !== 'string' || FILE_CODES.has(code) || SAME_FOR_ALL.has(code)) return response;
+    if (typeof refused[field] !== 'string' || FILE_CODES.has(code) || SAME_FOR_ALL.has(code)) return response;
     const door = doorOf(call.key);
     const own = OWN_PROMPT.has(call.key) && call.request.path.split('/')[3] === ferret;
     const kind = own ? 'answer' : door?.kind;
@@ -271,8 +297,10 @@ export function bypass(sources: BypassSources): Bypass {
         ferret,
         key: call.key,
         owner: call.owner,
-        kind,
+        kind: yes === undefined ? kind : 'work',
         ...(door?.words === undefined ? {} : { words: door.words }),
+        ...(yes === undefined ? {} : { yes }),
+        ...(yes?.words === undefined ? {} : { words: yes.words }),
         method,
         path,
         query,
@@ -282,21 +310,24 @@ export function bypass(sources: BypassSources): Bypass {
         body,
       });
       line = askLine(sources.binary, row.code);
-      extra = { bypass: row.code };
+      // An answer has a shape of its own that its client checks: the line stands in its sentence alone.
+      if (yes === undefined) extra = { bypass: row.code };
     }
     const said = (from: ApiResponse): PlainApiResponse => {
-      const { error, ...rest } = bodyOf(from);
-      const text = String(error).trimEnd();
+      const { [field]: sentence, ...rest } = bodyOf(from);
+      const whole = String(sentence).trimEnd();
+      // The refusal gives way, never the line: one letter too many and the client of the door reads nothing at all.
+      const text = yes === undefined ? whole : cut(whole, yes.longest - line.length - 2);
       return {
         status: from.status,
         headers: from.headers,
-        body: JSON.stringify({ ...rest, ...extra, error: `${text}${/[.!?]$/u.test(text) ? '' : '.'} ${line}` }),
+        body: JSON.stringify({ ...rest, ...extra, [field]: `${text}${/[.!?…]$/u.test(text) ? '' : '.'} ${line}` }),
       };
     };
     // The final check stays the door's own: when it says something else at the end, that is what goes.
     const last = (): ReturnType<NonNullable<ApiResponse['late']>> => {
       const now = finalised(response);
-      return now.status === 403 ? publishResponse(said(now)) : (now as PlainApiResponse);
+      return now.status === response.status ? publishResponse(said(now)) : (now as PlainApiResponse);
     };
     return response.late === undefined ? said(response) : { ...last(), late: last };
   };
@@ -322,22 +353,23 @@ export function bypass(sources: BypassSources): Bypass {
     row.tries += 1;
     let response: ApiResponse;
     try {
-      response = finalised(await sources.dispatch(asPresser(row, presser)));
+      response = finalised(await sources.dispatch(asPresser(row, presser), row.yes));
     } catch {
       return { kind: 'no', says: 'the call failed' };
     }
     const said = bodyOf(response);
     if (response.status < 400) {
-      const tells = row.method === 'GET' || row.kind === 'work';
-      const answer = tells ? answerTold(response.body) : undefined;
-      return answer === undefined ? { kind: 'done' } : { kind: 'done', answer };
+      if (row.yes !== undefined && typeof said.refused === 'string')
+        return { kind: 'no', says: said.refused, ...(said.gone === true ? { gone: true } : {}) };
+      if (row.yes !== undefined && typeof said.told === 'string') return { kind: 'done', says: said.told };
+      return { kind: 'done', ...(row.method === 'GET' || row.kind === 'work' ? answerTold(response.body) : {}) };
     }
     const { error, code, ...rest } = said;
     const says = typeof error === 'string' ? error : `the call was answered with ${String(response.status)}`;
     // What the app itself answers with a passkey: it asks, and sends the same press again.
     if (code === 'grant_step_up_required' || code === 'unlock_required')
       return { kind: 'passkey', error: new ApiError(response.status, says, code, undefined, rest) };
-    return { kind: 'no', says };
+    return { kind: 'no', says, ...(typeof code === 'string' && RIGHT_MISSING.test(code) ? { notTheirs: true } : {}) };
   };
 
   const over = (row: Kept): void => void kept.delete(row.code);
@@ -352,21 +384,27 @@ export function bypass(sources: BypassSources): Bypass {
   const settle = async (row: Kept, outcome: Outcome, answer: ApplyingBypass['answer']): Promise<void> => {
     // The press that still waits gets the passkey's question itself. One that did not wait is over: its ferret hears why nothing was done.
     if (outcome.kind === 'passkey' && row.left !== true) return;
+    // A press without the right is no answer: the one who pressed reads why, and the ferret waits on. One that did not wait read nothing and closed the question.
+    if (outcome.kind === 'no' && outcome.notTheirs === true && row.left !== true) return;
     const says =
       outcome.kind === 'no' ? outcome.says : 'it needed the passkey of the owner. Run the command again and ask anew';
     const act = `“${actWordsOf(row)}”`;
     if (outcome.kind === 'done') {
       over(row);
       // The first paragraph is what the chat shows; the answer stands after a blank line, which the chat keeps behind its "Show" control.
-      const first = `The owner allowed ${act}. It is done.${words(answer)}`;
+      const first = `The owner allowed ${act}. ${outcome.says ?? 'It is done.'}${words(answer)}`;
       await tell(
         row.ferret,
-        outcome.answer === undefined ? first : `${first}\n\nThe answer: ${outcome.answer}`,
-        `${String(row.item)}:done`,
+        outcome.answer === undefined ? first : `${first}\n\n${outcome.answer}`,
+        `${String(row.item)}:done${outcome.printed === true ? PRINTED_LETTER : ''}`,
       );
       return;
     }
     if (row.left === true) over(row);
+    else if (outcome.kind === 'no' && outcome.gone === true) {
+      row.gone = outcome.says;
+      look(GONE_MS);
+    }
     await tell(
       row.ferret,
       `The owner allowed ${act}, but it did not go through: ${says.replace(/[.!?]$/u, '')}.${words(answer)}`,
@@ -458,12 +496,11 @@ export function bypass(sources: BypassSources): Bypass {
         'There is no refused call under that code any more. Run the command again: its refusal carries a new one.',
         'not_found',
       );
-    if (row.item !== undefined)
-      return 'The owner is asked already. Go on with other work: you are told what came of it.';
+    if (row.item !== undefined) return `The owner is asked already. ${ASKED_ONCE}`;
     const asks = sources.asks();
     if (asks?.raise === undefined)
       throw new ApiError(503, 'The owner cannot be asked right now. Try again in a moment.', 'unavailable');
-    const act = actOf(row.key, row.path, await names(row, call));
+    const act = row.yes?.act ?? actOf(row.key, row.path, await names(row, call));
     row.act = act;
     row.item = String(
       await asks.raise(questionOf(row, act, input.why), {
@@ -471,8 +508,14 @@ export function bypass(sources: BypassSources): Bypass {
         raiseKey: `${BYPASS_KEY_PREFIX}${row.ferret}:${row.code}`,
       }),
     );
+    for (const old of own)
+      if (old !== row && old.item !== undefined && old.running === undefined && sameCall(old, row)) {
+        // The older question is about what the call would have done then: a yes to it could only be refused.
+        over(old);
+        await asks.close?.(old.item, { reason: 'withdrawn' }, { requestId: `kernel.bypass-moved:${old.item}` });
+      }
     look();
-    return `The owner is asked ${act}. Go on with other work: you are told what came of it.`;
+    return `The owner is asked ${act}. ${ASKED_ONCE}`;
   };
 
   /** The cards this daemon did not raise itself: it started again, so what they would run is gone. */
@@ -502,13 +545,18 @@ export function bypass(sources: BypassSources): Bypass {
     } while (cursor !== undefined);
   };
 
-  /** A card the owner put away is a no; the card of a ferret that is gone goes. */
+  /** A card the owner put away is a no; the card of a ferret that is gone goes, and one whose thing is gone. */
   const closed = async (asks: HeldRequestAsks): Promise<void> => {
     for (const row of [...kept.values()]) {
       if (row.item === undefined || row.running !== undefined) continue;
-      if (sources.ferrets()?.standingOf?.(row.ferret) === 'gone') {
+      if (row.gone !== undefined || sources.ferrets()?.standingOf?.(row.ferret) === 'gone') {
+        await asks.close?.(
+          row.item,
+          row.gone === undefined ? { reason: 'withdrawn' } : { reason: 'source-gone', note: row.gone },
+          { requestId: `kernel.bypass-gone:${row.item}` },
+        );
+        // Only now: a close that failed is tried again at the next look.
         over(row);
-        await asks.close?.(row.item, { reason: 'withdrawn' }, { requestId: `kernel.bypass-gone:${row.item}` });
       } else if ((await asks.show(row.item))?.closeReason !== undefined && kept.has(row.code)) {
         over(row);
         await tell(
@@ -537,9 +585,10 @@ export function bypass(sources: BypassSources): Bypass {
     }
     await closed(asks);
   };
-  const look = (): void => {
-    if (!running || cancelLook !== undefined) return;
-    cancelLook = sources.after(LOOK_MS, () => {
+  const look = (ms = LOOK_MS): void => {
+    if (!running || (cancelLook !== undefined && ms === LOOK_MS)) return;
+    cancelLook?.();
+    cancelLook = sources.after(ms, () => {
       cancelLook = undefined;
       void again();
     });

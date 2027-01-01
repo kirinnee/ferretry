@@ -139,6 +139,15 @@ describe('"Open task" in an item over a chat', () => {
     expect(here()).toBe(ITEM);
   });
 
+  it('is an icon that says its words to a screen reader and under the mouse', async () => {
+    await press({});
+    const button = mounted?.container.querySelector('[data-open-task]');
+    expect(button?.textContent).toBe('');
+    expect(button?.querySelector('svg')).not.toBeNull();
+    expect(button?.getAttribute('aria-label')).toBe('Open task');
+    expect(button?.getAttribute('title')).toBe('Open task');
+  });
+
   it('goes to the chat with the task open, one step on, on a phone, so Back is the item', async () => {
     expect((await press({ width: 390 })).went).toEqual(inTheChat);
   });

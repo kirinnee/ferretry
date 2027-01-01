@@ -501,6 +501,36 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
       await w.host.stop();
     }
   });
+  test('what a command printed is pointed at as an answer, idle or busy; with a notice under it, or any other letter, as before', async () => {
+    const letter = `[ferretry] The owner allowed “run gh issue view 7”. It is done.\n\n${long(700)}`;
+    const printed = 'tell:kernel:kernel.bypass:A1:done:printed';
+    for (const busy of [false, true]) {
+      const pointed = async (sendId: string, notice = false) => {
+        const w = await conversation(f => {
+          f.add({ id: F1, state: busy ? 'working' : 'idle', mode: 'auto' });
+          f.busy = busy;
+        });
+        if (notice)
+          await w
+            .warden()
+            .send(F1, { kind: 'warden', delivery: 'live-lead' }, { message: 'Look at your helper.', sendId: 'n1' });
+        await w.api().send(F1, { kind: 'owner', feature: 'Asks' }, { message: letter, sendId });
+        const typed = busy ? w.ferrets.queued.map(entry => entry.text) : w.ferrets.typed;
+        const pointer = (answer: boolean): string =>
+          busy
+            ? queuedPayloadInstruction(w.ferrets.fileOf(sendId), answer)
+            : turnInstruction(w.ferrets.turnFileOf(2), answer);
+        await w.host.stop();
+        expect(typed).toHaveLength(1);
+        return typed[0] === pointer(true) ? 'answer' : typed[0] === pointer(false) ? 'task' : typed[0];
+      };
+      expect(await pointed(printed)).toBe('answer');
+      expect(await pointed(`${printed}~2`)).toBe('answer');
+      expect(await pointed('tell:kernel:kernel.bypass:A1:done')).toBe('task');
+      expect(await pointed('deliver:an_a8e93694')).toBe('task');
+      expect(await pointed(printed, true)).toBe('task');
+    }
+  });
   test('a person takes over after the initial read: no keys or deferred submit exist', async () => {
     const w = await conversation();
     const harness = w.ferrets.harness.bind(w.ferrets);

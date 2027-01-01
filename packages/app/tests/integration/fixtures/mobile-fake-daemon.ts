@@ -1034,24 +1034,31 @@ const GH_WHILE = {
     { label: 'For today', description: 'The same, until midnight on its computer.' },
   ],
 };
-/** `?rules=1`: the ferret has one rule from the owner ("1 rule you gave" above its message box). */
-const RULES_ON = new URLSearchParams(globalThis.location?.search ?? '').get('rules') === '1';
+/** `?rules=1`: the ferret has one rule from the owner; `rules=20`: twenty, one of them as long as a rule may be, the last eight its own notes; `rules=damaged`: a file that cannot be read. */
+const RULES = new URLSearchParams(globalThis.location?.search ?? '').get('rules') ?? '';
+const LONG_RULE =
+  'When you change a page that somebody reads on a phone, look at it at the narrow width first, then at the wide one, and send me both pictures together with one line that says what is different now and what you have deliberately left as it was.';
+const ruleRow = (index: number) => ({
+  id: `R${String(index + 1)}`,
+  words:
+    index === 0
+      ? 'Never push to main without asking me first.'
+      : index === 1
+        ? LONG_RULE
+        : `Made-up rule number ${String(index + 1)}: keep the notes of this part short.`,
+  at: ago(300 - index),
+  writtenBy: index === 0 ? 'owner' : 'ferret',
+  source: index < 12 ? 'owner-message' : 'ferret-note',
+});
 const ruleRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
-  RULES_ON
-    ? {
-        'GET /v1/ferrets/zoe/agenda-rules': () => ({
-          inForce: [
-            {
-              id: 'R1',
-              words: 'Never push to main without asking me first.',
-              at: ago(300),
-              writtenBy: 'owner',
-              source: 'owner-message',
-            },
-          ],
-        }),
-      }
-    : {};
+  RULES === ''
+    ? {}
+    : {
+        'GET /v1/ferrets/zoe/agenda-rules': () =>
+          RULES === 'damaged'
+            ? { inForce: [], damaged: 'the rules file could not be read' }
+            : { inForce: Array.from({ length: Number(RULES) }, (_, index) => ruleRow(index)) },
+      };
 const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> => {
   if (CARD_KIND === '') return ruleRoutes();
   if (CARD_KIND.startsWith('tonight')) return tonightRoutes();

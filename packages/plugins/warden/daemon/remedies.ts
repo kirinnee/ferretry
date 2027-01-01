@@ -6,6 +6,7 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { hasOpenQuestion } from './fleet.ts';
 import { leftAloneUnproved, type NudgeReceipt, type WardenRemedyPort, type WardenResumeOutcome } from './lib/index.ts';
 import { authorizeWardenResume, WardenResumeRefused } from './resume-guard.ts';
+import type { LeadWord } from './lib/chat-leads.ts';
 import { nudgeStatusOf } from './lib/fix-ladder-nudge.ts';
 import { type ActGate, gated, OfflineRefusedError } from './lib/offline-guard.ts';
 
@@ -37,6 +38,8 @@ export interface WardenRemedyHost {
   readonly noticeUndelivered?: (ferret: string, reason: string) => void;
   /** A lead's owner-held surface, checked before a courtesy send. Unknown is held. */
   readonly leadHeld?: (ferret: string) => boolean;
+  /** Keeps a word for a lead the owner chats with (`lib/chat-leads.ts`); `false`: it is not one of these. Absent: none is. */
+  readonly chatLead?: (word: LeadWord) => Promise<boolean>;
   /**
    * The outage gate, read when an act is made (the verdict is bound after the remedies are built). Every outward call below — a
    * send, a resume, a stop, a key, a leftover close — goes through `gated`, so no caller can reach a ferret while the internet is
@@ -102,16 +105,20 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   const say = async (
     ferret: string,
     message: string,
-    delivery?: 'live-lead',
+    delivery?: 'live-lead' | 'lead' | 'lead-only',
     sendId?: string,
   ): Promise<NudgeReceipt> => {
+    // 'lead-only': these words have a way up of their own, so one that no lead takes is never the owner's notice.
+    const leadOnly = delivery === 'lead-only' ? true : undefined;
+    if (delivery !== undefined && (await host.chatLead?.({ lead: ferret, message, id: sendId, leadOnly })) === true)
+      return { delivered: true };
     if (delivery === 'live-lead' && host.leadHeld?.(ferret) !== false)
       throw new Error('lead surface held or hold check unavailable');
     const sent = await outward(
       async () =>
         await conversation.send(
           ferret as FerretId,
-          { kind: 'warden', ...(delivery === undefined ? {} : { delivery }) },
+          { kind: 'warden', ...(delivery === 'live-lead' ? { delivery } : {}) },
           { message, label: 'action', ...(sendId === undefined ? {} : { sendId }) },
         ),
     );

@@ -1,6 +1,7 @@
 /** The way past a no with a pretend Requests service: what is raised, told and ended stands in lists a row reads. */
 import { headersFrom, jsonResponse, queryFrom, type ApiRequest, type ApiResponse } from '../../../../contract/http.ts';
 import type { FerretId } from '../../../../contract/ids.ts';
+import type { CallContext } from '../../../../contract/route.ts';
 import { bypass } from '../../../../host/bypass/bypass.ts';
 import { runInCall } from '../../../../host/call-scope.ts';
 import type { ApplyingBypass, BypassQuestion, HeldRequestAsks } from '../../../../host/config/held-requests.ts';
@@ -26,7 +27,7 @@ export const call = (
 export const refusal = (code = 'owner_only', error = 'only a person does this'): ApiResponse =>
   jsonResponse({ error, code }, 403);
 
-type Row = { id: string; raiseKey: string; closeReason?: string; open: boolean };
+type Row = { id: string; raiseKey: string; closeReason?: string; note?: string; open: boolean };
 
 /** Requests that outlive a restart: give the same ones to a second world. */
 export interface Shelf {
@@ -56,9 +57,10 @@ export function world(
       shelf.rows.push({ id, raiseKey, open: true });
       return id;
     },
-    close: async (id, { reason }) => {
+    close: async (id, { reason, note }) => {
       const row = shelf.rows.find(each => each.id === id);
-      if (row !== undefined) Object.assign(row, { open: false, closeReason: reason });
+      if (row !== undefined)
+        Object.assign(row, { open: false, closeReason: reason, ...(note === undefined ? {} : { note }) });
     },
     tell: async (ferret, text, id) => {
       if (told.some(each => each.id === id)) return 'known';
@@ -81,7 +83,7 @@ export function world(
       standingOf: () => state.standing,
       leadOf: () => options.lead,
     }),
-    dispatch: async request => {
+    dispatch: async (request, yes) => {
       // The names on a card are read with the ferret's own call; that is no act, and stands in no list.
       if (request.path === '/v1/projects')
         return jsonResponse([
@@ -89,6 +91,8 @@ export function world(
           { id: 'odd', name: '[x](http://y) z' },
         ]);
       ran.push(request);
+      // What the door gave for a yes runs in place of its handler, as the dispatcher does it.
+      if (yes !== undefined) return await yes.run({ request, params: new Map() } as unknown as CallContext);
       return (await options.answer?.(request)) ?? jsonResponse({ ok: true });
     },
     binary: 'fy',

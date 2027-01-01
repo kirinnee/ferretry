@@ -122,6 +122,8 @@ export interface TurnObservation {
   readonly loginEndedHint?: true;
   /** The usage limit of now this look saw at the transcript's end (its own time and reset): the look after it is not a new one. */
   readonly limitKey?: string | undefined;
+  /** Every turn that began up to here (epoch ms) is accounted for: seen at work, told afterwards, or older than this watch. */
+  readonly turnsUpTo?: number | undefined;
   /** The harness dialog behind a `needs-input`, when that is what it is. */
   readonly prompt?: string | undefined;
   /** The tool-permission prompt behind a `needs-input`, when that is what it is. */

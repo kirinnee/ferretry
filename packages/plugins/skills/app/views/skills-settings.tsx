@@ -5,7 +5,7 @@
  * It is the machine's inventory (`GET /v1/skills`, docs/skills-inventory.md), not one ferret's: a skill another one of the
  * same name hides (`shadowedBy`) is still listed here, because a person may open it on purpose.
  */
-import { type ReadCall, SettingGroup, useRead } from '@ferretry/app';
+import { type ReadCall, SettingGroup, useKeptRead } from '@ferretry/app';
 import { Button, ContextFailure, Loading, loadFailureReason } from '@ferretry/app/ui';
 import { endpointsClient, type AppComponent, type PluginClient, type SettingsProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useState } from 'react';
@@ -72,7 +72,11 @@ function Group({
 export function createSkillsSettings(client: Pick<PluginClient, 'call'>): AppComponent<SettingsProps> {
   const api = endpointsClient(SkillsEndpoints, client);
   return function SkillsSettings(): ReactNode {
-    const { value: inventory, error, reload } = useRead(call => api.inventory(call), []);
+    const {
+      value: inventory,
+      error,
+      reload,
+    } = useKeptRead(client, (from, call) => endpointsClient(SkillsEndpoints, from).inventory(call), []);
     const [opened, setOpened] = useState<SkillEntry | null>(null);
     const loadFile = useCallback((path: string, call: ReadCall) => api.file({ ...call, query: { path } }), []);
     if (error !== undefined)

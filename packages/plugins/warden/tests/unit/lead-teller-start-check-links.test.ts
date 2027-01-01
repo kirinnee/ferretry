@@ -17,7 +17,10 @@ function world(o: any = {}) {
     ferret: { state: 'starting', stateAt },
     ...o,
   };
-  const late: any = { outage: { offlineNow: async () => !w.link, offlineKnown: () => !w.link } };
+  const late: any = {
+    outage: { offlineNow: async () => !w.link, offlineKnown: () => !w.link },
+    chatLeads: { take: async () => false },
+  };
   const { kernel } = fakeKernel({ config: wardenConfig() });
   feature.register({
     host: { accounts: () => ({ ownerHold: () => w.held }), pulls: () => ({ ciRuns: async () => w.runs?.() }) },

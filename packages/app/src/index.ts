@@ -118,7 +118,6 @@ export {
   usePageCovered,
 } from './shell/overlay-layers.tsx';
 export { PageStripPlace, usePageStripPlace } from './shell/page-strip.tsx';
-export { publishRulesEntry, type RulesEntry, useRulesEntry } from './shell/rules-entry.ts';
 export {
   type OpenedBy,
   type TabMenuGesture,
@@ -221,6 +220,10 @@ export {
 // ─── what a screen reads and does (one read hook, one action hook) ────────────────────────────────────────────────
 export { type Action, useAction } from './hooks/use-action.ts';
 export { type Read, type ReadCall, useRead } from './hooks/use-read.ts';
+export { useKeptRead } from './kept/use-kept-read.ts';
+export { andKeep, fromKept, isNotKept, isOver, type KeptClient, keptFirst } from './kept/kept-client.ts';
+export { ReadAhead, useAhead, useQuietMoment } from './kept/read-ahead.tsx';
+export { sameAnswer } from './kept/same-answer.ts';
 export { type ReadTickets, readTickets, useReadTickets } from './hooks/read-tickets.ts';
 export { type BackgroundRead, type RereadClient, type RereadSource, useReread, whenEvent } from './hooks/use-reread.ts';
 
@@ -287,7 +290,11 @@ export {
 } from './shell/views.tsx';
 /** @public The ferret page's body: the chat beside the `ferret.side` panels, or on a phone one at a time behind chips and "+" (§5.2). */
 export { FerretWorkspace } from './shell/ferret-workspace.tsx';
-export { useWorkspaceInstanceList, useWorkspaceInstances } from './shell/workspace-instances-context.tsx';
+export {
+  useWorkspaceInstanceList,
+  useWorkspaceInstances,
+  useWorkspaceTabMark,
+} from './shell/workspace-instances-context.tsx';
 export { useVisitState } from './shell/visit-memory.ts';
 export { hasSidePanelListener, requestSidePanel } from './shell/side-panel-request.ts';
 /** @public The small button in a ferret chat's header bar that opens and closes the side column; Conversation draws it (§5.2). */
