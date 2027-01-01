@@ -14,8 +14,7 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import { epochMs, type Instant } from '@ferretry/std';
-import { MAX_WATCH_MESSAGES, stopWatch, type WatchSpec } from '../../../contract/index.ts';
-import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
+import { MAX_WATCH_LOG, stopWatch, type WatchSpec } from '../../../contract/index.ts';
 import type { LeadStanding } from '../lead-standing.ts';
 import { type ApprovedWatch, approvedWatch } from './approval.ts';
 import { isLook, type LeadMode } from './look.ts';
@@ -23,8 +22,9 @@ import type { ProbeRunner } from './probes.ts';
 import type { WatchFilters } from './filters.ts';
 import { endFacts } from './window-end.ts';
 import type { WindowEnds } from './window-ends.ts';
-import { countsForTick, DAY_MS, once, plan, settle } from './step.ts';
-import type { UnsentWake, WatchRecord, WatchStore } from './store.ts';
+import { countsForTick, plan, settle } from './step.ts';
+import { wallsOfBoth } from './lead-state.ts';
+import { MAX_UNSENT_WAKES, type UnsentWake, type WatchRecord, type WatchStore } from './store.ts';
 import { pacificTime, restartLine, type WakeSender, wakeMessage, wakeSendId } from './wake.ts';
 
 const WATCH_LIST_LIMIT = 200;
@@ -61,8 +61,13 @@ export interface TimerDeps {
   readonly leadAlive: (lead: FerretId) => Promise<'alive' | 'ended' | 'waiting' | 'unknown'>;
   /** The lead's own mode NOW (`LeadMode`). Read before every check of a watch it started alone. */
   readonly leadMode: (lead: FerretId, spec: WatchSpec) => Promise<LeadMode>;
-  /** The walls of the lead's runtime (see `leadWallsOf`). Absent: none. */
-  readonly walled?: (lead: FerretId) => Promise<'walls' | 'open' | 'unknown'>;
+  /**
+   * Whether the lead still has this message before it: it waits to be typed, or the turn it came in is not over. Until then what the checks find is kept and goes
+   * out as one message. What cannot be read is no.
+   */
+  readonly hearing: (lead: FerretId, sendId: string) => Promise<boolean>;
+  /** The walls of a ferret's runtime (see `leadWallsOf`). Absent: none. */
+  readonly walled?: (ferret: FerretId) => Promise<'walls' | 'open' | 'unknown'>;
   /**
    * How the watch's task ended on the Board, when the Board SAYS it did for certain: dropped, done or superseded. `undefined` is "not
    * ended" and also "cannot tell" (the Board is off or unreadable): nothing ends then and the watch does what it did before.
@@ -76,42 +81,64 @@ export interface TimerDeps {
 }
 
 /**
- * The finding of an owed wake: what follows "This one:" in the wake line WITHOUT the measured value ("p99 820 ms, over 500" and "p99 831 ms, over 500" are one
+ * The finding of an owed wake, as the message names it beside a newer one: what follows "This one:" in the wake line, to the end of that sentence, WITHOUT the measured value ("p99 820 ms, over 500" and "p99 831 ms, over 500" are one
  * finding: the rule that was passed). An exit code is the finding itself and has no comma behind it, so it stays. A text that starts with "probe" (a probe that did not run) stays whole. The line does not say WHAT a text rule found,
  * so two phrases look alike: the sentence on the message therefore claims no more than that they found something.
  */
-const findingOf = ({ task, message }: Pick<UnsentWake, 'task' | 'message'>): string => {
+const findingOf = (message: string): string => {
   const marker = ' This one: ';
-  // The sentence kept behind a rule's finding says nothing of it, and has a comma of its own: "exit code 1" and "exit code 2" would be cut to the same words.
-  const line = message.replace(` ${once(task)}`, '');
-  const at = line.indexOf(marker);
-  if (at < 0) return line;
-  const tail = line.slice(at + marker.length);
+  const at = message.indexOf(marker);
+  if (at < 0) return 'something';
+  // What stands behind the finding says nothing of it, and has a comma of its own: "exit code 1" and "exit code 2" would be cut to the same words.
+  const tail = message
+    .slice(at + marker.length)
+    .split('. ', 1)
+    .join('')
+    .replace(/\.$/u, '');
   if (tail.startsWith('probe')) return tail;
   const comma = tail.indexOf(', ');
   return comma < 0 ? tail : tail.slice(comma + 2);
 };
 
-/** True in every case: also for a wake kept because the plan rested (the lead was never away). */
-const earlierSentence = (earlier: number): string =>
-  `${earlier === 1 ? '1 earlier check' : `${earlier} earlier checks`} also found something and could not be sent to you then.`;
+/** How many other findings a message names before it only counts them. */
+const NAMED = 3;
+/**
+ * True in every case: also for a wake kept because the plan rested or the lead still worked on the last one. What the earlier checks found is named once
+ * each where it is not what the message itself is about.
+ */
+const earlierSentence = (earlier: readonly UnsentWake[], newest: UnsentWake): string => {
+  const others = [...new Set(earlier.toReversed().map(wake => findingOf(wake.message)))].filter(
+    finding => finding !== findingOf(newest.message),
+  );
+  const more = others.length - NAMED;
+  const named = [...others.slice(0, NAMED), ...(more > 0 ? [`${String(more)} more`] : [])];
+  // Only the newest are kept: a full store may have lost some.
+  const least = earlier.length + 1 >= MAX_UNSENT_WAKES ? 'at least ' : '';
+  const count = earlier.length === 1 ? '1 earlier check' : `${least}${String(earlier.length)} earlier checks`;
+  return `${count} also found something and could not be sent to you then${named.length === 0 ? '' : `. Other findings among them: ${named.join('; ')}`}.`;
+};
 
-const waitingSentence = (task: string, count: number, more: boolean): string =>
-  `${String(count)}${more ? ' or more' : ''} ${count === 1 && !more ? 'finding' : 'findings'} since the last message ${count === 1 && !more ? 'is' : 'are'} in the Log: \`${SHOWN_COMMANDS.watchShow(task)}\`.`;
-
-/** Not "fy watch heard": the lead types that itself, and would lift its own limit. A new task: the Board finishes the one of a watch that was stopped. */
-const LAST_TODAY = `This is message ${String(MAX_WATCH_MESSAGES)} of ${String(MAX_WATCH_MESSAGES)} for today: what the checks find next waits in the Log. To hear more today, stop this watch and start one on a new task; it rests until the owner's yes.`;
+/** A lead that works on and on hears what was kept after this long all the same: nothing is held for a whole night. */
+const HEARING_MAX_MS = 60 * 60_000;
 
 export class WatchTimer {
   readonly #flying = new Map<string, AbortController>();
   readonly #settling = new Set<Promise<void>>();
   /** The watches whose rest was already said in the log: once for each rest, not on every pass. */
   readonly #resting = new Set<string>();
+  /** The watches whose last message their lead has not finished with, by the id of that message. In memory: after a restart one message more may go out. */
+  readonly #hearing = new Map<string, { readonly lead: FerretId; readonly sendId: string; readonly atMs: number }>();
 
   constructor(private readonly deps: TimerDeps) {}
 
   /** Starts every probe that is due and returns; `settled()` waits for them. */
   async tick(): Promise<void> {
+    for (const [task, { lead, sendId, atMs }] of this.#hearing)
+      if (
+        this.deps.clock.nowMs() - atMs >= HEARING_MAX_MS ||
+        !(await this.deps.hearing(lead, sendId).catch(() => false))
+      )
+        this.#hearing.delete(task);
     await this.retryWakes();
     await this.deps.ends.deliver();
     const now = this.deps.clock.now();
@@ -216,17 +243,16 @@ export class WatchTimer {
   /** Sends again the wakes an earlier fire could not send. The probe is not run: the check is already recorded. */
   private async retryWakes(): Promise<void> {
     const waiting = await this.deps.store.unsent(WATCH_LIST_LIMIT, this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS);
-    // What is owed, per watch and per finding, oldest first: a lead that was away is told the newest ONCE. Grouped FIRST, so the Board is asked once
+    // What is owed, per watch, oldest first: a lead that was away gets ONE message, the newest finding and the others named in it. Grouped FIRST, so the Board is asked once
     // for a group, directly before its send (not once for every wake, long before the sends).
     const owed = new Map<string, UnsentWake[]>();
     for (const wake of waiting) {
-      const key = `${wake.task}\u0000${findingOf(wake)}`;
-      owed.set(key, [...(owed.get(key) ?? []), wake]);
+      owed.set(wake.task, [...(owed.get(wake.task) ?? []), wake]);
     }
     for (const same of owed.values()) {
       const newest = same[same.length - 1];
       if (newest === undefined) continue;
-      // A watch stopped by an earlier group of this very list (its owed wakes are deleted with it, but this list was read before): nothing goes out.
+      // A watch stopped since this list was read: nothing goes out.
       const row = await this.deps.store.get(newest.task);
       if (row === undefined || row.state === 'stopped') continue;
       // A wake already owed by an ACTIVE watch whose task was dropped or superseded is never sent: the watch ends, which deletes what it owed. A watch whose window
@@ -250,31 +276,15 @@ export class WatchTimer {
         }
       }
       if (await this.deps.topicClosed(newest.task)) continue;
+      if (this.#hearing.has(newest.task)) continue;
       // A watch the lead started alone never wakes a lead that is stopped or ended: the wake stays owed, and a lead that lives again hears it.
       if (row.approvedBy === 'self' && (await this.deps.leadAlive(newest.lead as FerretId)) !== 'alive') continue;
-      const earlier = same.length - 1;
-      const text = earlier === 0 ? newest.message : `${newest.message} ${earlierSentence(earlier)}`;
-      const ticks = same.map(wake => wake.tickAt);
-      const message = await this.counted(newest.task, text, this.deps.clock.nowMs(), ticks);
+      const earlier = same.slice(0, -1);
+      const message = earlier.length === 0 ? newest.message : `${newest.message} ${earlierSentence(earlier, newest)}`;
       // The older ones are marked only after the newest was sent (a failed send loses none), and the newest last: a daemon that ends in between repeats at most one.
-      if (!(await this.send(newest.lead as FerretId, newest.sendId, message))) continue;
+      if (!(await this.send(newest.task, newest.lead as FerretId, newest.sendId, message))) continue;
       for (const wake of same) await this.deps.store.sent(wake.task, wake.tickAt, wake !== newest);
     }
-  }
-
-  /**
-   * The message as it goes out now: what waited in the Log since the last one, and at the last one of the day that nothing more comes. Said at the send
-   * and never kept with a wake that is owed, for the count is another one when that goes out.
-   */
-  private async counted(task: string, message: string, nowMs: number, but: readonly number[] = []): Promise<string> {
-    const { told, waiting, more } = await this.deps.store.messages(task, nowMs - DAY_MS, but);
-    const last = told + 1 >= MAX_WATCH_MESSAGES;
-    return [
-      // On the last one "you hear at once" would not be true.
-      last ? message.replace(` ${once(task)}`, '') : message,
-      ...(waiting === 0 ? [] : [waitingSentence(task, waiting, more)]),
-      ...(last ? [LAST_TODAY] : []),
-    ].join(' ');
   }
 
   /** The Board's answer, or `undefined` when it cannot be read: an unreadable Board ends nothing. */
@@ -336,9 +346,11 @@ export class WatchTimer {
   }
 
   /** A send that throws is a send that did not happen: the wake is kept, never lost and never the reason a probe runs twice. */
-  private async send(lead: FerretId, sendId: string, message: string): Promise<boolean> {
+  private async send(task: string, lead: FerretId, sendId: string, message: string): Promise<boolean> {
     try {
-      return await this.deps.wake.send(lead, sendId, message);
+      const sent = await this.deps.wake.send(lead, sendId, message);
+      if (sent) this.#hearing.set(task, { lead, sendId, atMs: this.deps.clock.nowMs() });
+      return sent;
     } catch (error) {
       this.deps.warn('a watch wake could not be sent', { error: String(error) });
       return false;
@@ -359,7 +371,7 @@ export class WatchTimer {
       if ((await this.deps.leadAlive(row.lead as FerretId)) !== 'alive' || !(await this.readsAllowed(row)))
         return false;
       // A runtime with walls runs only the bounded look: a command is never spawned for it outside them. What cannot be read now is no check this time.
-      if ((await this.wallsOf(row)) !== 'open') {
+      if ((await this.wallsOf(row, folder)).walls !== 'open') {
         if (!isLook(row.spec, folder)) return false;
         stands = 'look';
       }
@@ -374,10 +386,10 @@ export class WatchTimer {
     return same && stands;
   }
 
-  /** The walls of the lead's runtime for this watch: a look at GitHub goes through Ferretry's account, never a shell, so it has none. */
-  private async wallsOf(row: WatchRecord): Promise<'walls' | 'open' | 'unknown'> {
-    if (row.spec.probe.kind === 'github') return 'open';
-    return (await this.deps.walled?.(row.lead as FerretId).catch(() => 'unknown' as const)) ?? 'open';
+  /** The walls this watch runs behind: a look at GitHub goes through Ferretry's account, never a shell, so it has none. Only a command goes on with a starter nobody can read. */
+  private async wallsOf(row: WatchRecord, folder: string): Promise<Awaited<ReturnType<typeof wallsOfBoth>>> {
+    if (row.spec.probe.kind === 'github') return { walls: 'open', of: 'woken' };
+    return await wallsOfBoth(this.deps.walled, row.lead as FerretId, row.creator, !isLook(row.spec, folder));
   }
 
   /** Can this approved row run now? A lead that is gone stops its watch here (nothing to wake); everything else that stops it is silent. */
@@ -442,13 +454,13 @@ export class WatchTimer {
         return false;
       }
     }
-    const walls = await this.wallsOf(row);
+    const { walls, of } = await this.wallsOf(row, folder);
     // What cannot be read now is no check this time for a command, and nothing is written; a look needs no shell and goes on.
     if (walls === 'unknown' && !isLook(row.spec, folder)) return false;
     if (walls === 'walls' && !isLook(row.spec, folder)) {
       await this.endStanding(
         row,
-        'your runtime asks inside walls now, so this command can no longer run unasked, and it is ended. Start it again if you still need it; the owner is asked:',
+        `${of === 'starter' ? 'the runtime of the ferret that started it' : 'your runtime'} asks inside walls now, so this command can no longer run unasked, and it is ended. Start it again if you still need it; the owner is asked:`,
       );
       return false;
     }
@@ -526,15 +538,8 @@ export class WatchTimer {
       verdicts,
       tick,
       brokenAfter: this.deps.settings().brokenAfter,
-      told:
-        row.approvedBy === 'self'
-          ? Math.max(
-              (await this.deps.store.messages(row.task, epochMs(tick) - DAY_MS)).told,
-              await this.deps.store.toldBySelf(row.lead, epochMs(tick) - DAY_MS),
-            )
-          : (await this.deps.store.messages(row.task, epochMs(tick) - DAY_MS)).told,
       owed: await this.deps.store.owes(row.task, this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS),
-      last: (await this.deps.store.recent(row.task, 1))[0]?.reason,
+      log: await this.deps.store.recent(row.task, MAX_WATCH_LOG),
       format: pacificTime,
     });
     let unsent: { readonly sendId: string; readonly message: string } | undefined;
@@ -554,10 +559,11 @@ export class WatchTimer {
       const message =
         wakeMessage(row.task, settled.wake) + (done && run.observation.status !== 'ok' ? LAST_CHECK_NOTE : '');
       // A plan replaced while the check ran: the finding is not sent now, it is kept as owed and the check is recorded, so the lead hears it after
-      // the yes and the window cannot count it as quiet.
+      // the yes and the window cannot count it as quiet. So is one that comes while the lead still works on the last: a watch that speaks at each check is no flood.
       if (
         taskAtSend === 'rest' ||
-        !(await this.send(approved.lead, sendId, await this.counted(row.task, message, epochMs(tick))))
+        this.#hearing.has(row.task) ||
+        !(await this.send(row.task, approved.lead, sendId, message))
       )
         unsent = { sendId, message };
     }

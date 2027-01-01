@@ -278,13 +278,13 @@ describe('Rules you gave', () => {
     expect([...root.querySelectorAll('[data-rule]')].map(row => row.getAttribute('data-rule'))).toEqual(['R2', 'R3']);
   });
 
-  it('the box holds 240 characters, and Save waits for words that are new and not empty', async () => {
+  it('the box holds 2,000 characters, and Save waits for words that are new and not empty', async () => {
     const { client } = scripted(() => ({ inForce: [RULE_1] }));
     const root = await show(client);
     await interact(() => must(actOf(root, 'R1', 'Change'), 'Change').click());
     await settle();
     const box = must(root.querySelector<HTMLTextAreaElement>('textarea'), 'the box');
-    expect(box.maxLength).toBe(240);
+    expect(box.maxLength).toBe(2000);
     // The old words live in the box only: the card does not print them a second time above it.
     expect(root.querySelector('[data-rule="R1"] [data-rule-words]')).toBeNull();
     expect(root.querySelector('[data-rule="R1"]')?.textContent).not.toContain('Stop asking me before small fixes.R1');
@@ -334,7 +334,7 @@ describe('Rules you gave', () => {
   });
 
   it('draws a refusal as the daemon wrote it, with the rule it is about, and keeps the list', async () => {
-    const sentence = 'A rule is one sentence, 240 characters at most: only the part that is the rule.';
+    const sentence = 'A rule is one plain line, 2000 characters at most: only the part that is the rule.';
     const { client } = scripted(
       () => ({ inForce: [RULE_1, RULE_2] }),
       () => {
@@ -421,17 +421,17 @@ describe('Rules you gave', () => {
   it('words a refusal for the owner by its CODE, never by the daemon’s words: words over the limit say how long a rule may be, every other refusal is drawn as the daemon wrote it', async () => {
     const coded = (code: string, message: string): Error => Object.assign(new Error(message), { code });
     expect(
-      refusalText(coded('rule_too_long', 'a rule is one sentence, 240 characters at most: the owner’s own words')),
-    ).toBe('Not saved. Write one sentence of at most 240 characters.');
+      refusalText(coded('rule_too_long', 'a rule is one plain line, 2000 characters at most: the owner’s own words')),
+    ).toBe('Not saved. Write one plain line of at most 2000 characters.');
     // the same words under another code are NOT reworded: the page chooses by the code
-    expect(refusalText(coded('refused', 'a rule is one sentence, 240 characters at most: the owner’s own words'))).toBe(
-      'a rule is one sentence, 240 characters at most: the owner’s own words',
-    );
+    expect(
+      refusalText(coded('refused', 'a rule is one plain line, 2000 characters at most: the owner’s own words')),
+    ).toBe('a rule is one plain line, 2000 characters at most: the owner’s own words');
     expect(refusalText(new Error('plain'))).toBe('plain');
     const { client } = scripted(
       () => ({ inForce: [RULE_1, RULE_2] }),
       () => {
-        throw coded('rule_too_long', 'a rule is one sentence, 240 characters at most');
+        throw coded('rule_too_long', 'a rule is one plain line, 2000 characters at most');
       },
     );
     const root = await show(client);
@@ -440,7 +440,7 @@ describe('Rules you gave', () => {
     await type(root, 'New words for rule R1', 'Something else.');
     await press(root, 'Save');
     expect(root.querySelector('[data-rule="R1"] [data-rule-refused]')?.textContent).toBe(
-      'Not saved. Write one sentence of at most 240 characters.',
+      'Not saved. Write one plain line of at most 2000 characters.',
     );
   });
 });
