@@ -3,7 +3,7 @@
  * on a wide window over the relay (`bad-network/world.ts` starts all of it).
  *
  * - three questions of the board are ONE row; the item lists them, each has its own Approve in its own tab, and the list ticks itself;
- * - the button is off until the whole spec stood on the screen with what to look at before it; words typed to the item press nothing;
+ * - the button can be pressed from the start, and no words stand over the document; words typed to the item press nothing;
  * - each yes is for its own task and version, on the board's own word; the last one gives the item back to its ferret;
  * - an item with one spec has the button at its bottom: first the way to the spec, then the yes;
  * - "Open task" and "Open topic" open the original beside the item, which stays; a yes pressed on either is given on both at once;
@@ -249,9 +249,7 @@ test('three specs: one row, each its own yes in its own tab, and a list that tic
       await page.locator('[data-item-tab]').filter({ hasText: 'To do' }).click();
     await page.locator(`[data-act-row="${id}"] button`).click();
     const yes = page.locator(`[data-act="${id}"] [data-act-yes]`);
-    await page.locator(`[data-act-note="${id}"]`).waitFor({ timeout: 90_000 });
     await canBePressed(page, yes, `3-spec-${at + 1}`);
-    expect(await page.locator(`[data-act-note="${id}"]`).innerText()).toContain('a grey box stands there first');
     const box = await yes.boundingBox();
     expect((box?.y ?? 9_999) + (box?.height ?? 0), 'the yes is in sight').toBeLessThanOrEqual(844);
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(43);
@@ -293,7 +291,7 @@ test('one spec: the bottom button is the yes from the start and stays after he w
     // It opens on "Now", and the yes stands there already.
     await canBePressed(page, page.locator('[data-answer="act:yes"]'), '6-one');
     await page.locator('[data-item-tab]').filter({ hasText: 'Empty the cache' }).first().click();
-    await page.locator(`[data-act-note="${id}"]`).waitFor({ timeout: 90_000 });
+    await page.locator('.fy-work-doc').filter({ visible: true }).waitFor({ timeout: 90_000 });
     await shot(page, '7-one-read');
     if (page === phone) {
       await page.emulateMedia({ colorScheme: 'dark' });
