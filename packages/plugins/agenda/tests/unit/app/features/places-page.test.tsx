@@ -51,10 +51,12 @@ const draw = async (
   lists: PlacesLists,
   setup: (world: ReturnType<typeof placesWorld>) => void = () => undefined,
   existing?: ReturnType<typeof placesWorld>,
+  ferrets: readonly { readonly id: string; readonly name: string }[] = [],
 ) => {
   const world = existing ?? placesWorld(lists);
   setup(world);
   const table = tableOf(world, DAEMON);
+  table.ferrets = [...ferrets];
   const opened: Opened = { asks: [], cards: [] };
   mounted = await mountShell(
     <PlacesPage
@@ -186,6 +188,28 @@ describe('the one list', () => {
     await skipTheOnlyCard(root);
     expect(root.querySelector('[data-deck-done] h2')?.textContent).toBe('You skipped 1. Look at it again?');
     expect(root.querySelector('[data-deck-elsewhere]')?.textContent).toBe('Still open: 1 request and 1 update.');
+  });
+
+  it('the end of its deck says that a move the owner picked is still being made, never that nothing is left', async () => {
+    const world = deckWorld([QUESTION]);
+    world.daemon.routes = {
+      ...world.daemon.routes,
+      'POST /v1/ferrets/:ferretId/agenda': () => new Promise(() => undefined),
+    };
+    const { root, table } = await draw({}, () => undefined, world);
+    const where = row(4, {
+      title: 'Where should Fern go?',
+      type: 'choice',
+      raisedBy: 'daemon',
+      raiser: 'warden',
+      from: undefined,
+      about: { kind: 'ferret', ref: 'f1' },
+    });
+    const response = { kind: 'multiple-choice', choice: 'spare-login' } as const;
+    await table.answers.post(DAEMON as never, where, { route: 'act', body: { action: 'resolve', id: 'A4', response } });
+    await spin();
+    await skipTheOnlyCard(root);
+    expect(root.querySelector('[data-deck-elsewhere]')?.textContent).toBe('1 move is still being made.');
   });
 
   it('with nothing open outside the deck and a whole read the end says nothing about other lists', async () => {
@@ -604,6 +628,139 @@ describe('the Inbox', () => {
     expect(waiting.root.querySelector('[data-empty-ferret]')).toBeNull();
     // And it does not say "All done" either: only that the agenda holds nothing more.
     expect(waiting.root.querySelector('[data-asks-empty]')?.textContent).toBe('Nothing else needs an answer.');
+  });
+
+  describe('a move the owner picked', () => {
+    const ACT = 'POST /v1/ferrets/:ferretId/agenda';
+    const card = (n: number, over: Partial<AskRow> = {}) =>
+      row(n, {
+        title: 'Where should Fern go?',
+        type: 'choice',
+        raisedBy: 'daemon',
+        raiser: 'warden',
+        from: undefined,
+        about: { kind: 'ferret', ref: 'f1' },
+        urgency: 2,
+        ...over,
+      });
+    const pick = (choice: string) =>
+      ({
+        route: 'act',
+        body: { action: 'resolve', id: 'A4', response: { kind: 'multiple-choice', choice } },
+      }) as const;
+    /** The question among two others, picked; the machine answers when the test says so. */
+    const picked = async (
+      choice: string,
+      lists: PlacesLists = { open: [row(6, { urgency: 2 }), card(4), row(3)] },
+      over: Partial<AskRow> = {},
+      ferrets = [{ id: 'f1', name: 'fern' }],
+    ) => {
+      let yes: (answer: unknown) => void = () => undefined;
+      let no: (failure: unknown) => void = () => undefined;
+      const setup = (world: ReturnType<typeof placesWorld>) => {
+        world.daemon.routes = {
+          ...world.daemon.routes,
+          [ACT]: () =>
+            new Promise((resolve, reject) => {
+              yes = resolve;
+              no = reject;
+            }),
+        };
+      };
+      const drawn = await draw(lists, setup, undefined, ferrets);
+      await drawn.table.answers.post(DAEMON as never, card(4, over), pick(choice));
+      await spin();
+      const ended = async (end: () => void) => {
+        await interact(end);
+        await spin();
+      };
+      return {
+        ...drawn,
+        lists,
+        yes: async () => await ended(() => yes({ ok: true })),
+        no: async (message: string) =>
+          await ended(() => no(Object.assign(new Error(message), { status: 409, code: 'source_refused' }))),
+      };
+    };
+    const moving = (root: ParentNode) => root.querySelector('[data-moving]');
+    const empty = (root: ParentNode) => root.querySelector('[data-asks-empty]')?.textContent;
+
+    it('stays in the place of its question with nothing to press, in no count, until the computer has answered', async () => {
+      const { root, yes } = await picked('spare-login');
+      expect(titles(root, 'inbox')).toEqual(['Ask 6', 'Moving Fern to spare-login…', 'Ask 3']);
+      expect(moving(root)?.querySelector('button')).toBeNull();
+      expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs you 2');
+      await yes();
+      expect(titles(root, 'inbox')[1]).toBe('Your pick is taken: Fern goes to spare-login.');
+    });
+
+    it('never says an id for the name: while the list of ferrets has not named it, it is this ferret', async () => {
+      const { root, yes } = await picked('spare-login', { open: [card(4)] }, {}, []);
+      expect(titles(root, 'inbox')).toEqual(['Moving this ferret to spare-login…']);
+      await yes();
+      expect(titles(root, 'inbox')).toEqual(['Your pick is taken: this ferret goes to spare-login.']);
+    });
+
+    it('never stands under “All done”: not while it is made, and not when it was just made', async () => {
+      const lists: PlacesLists = { open: [card(4)] };
+      const { root, yes } = await picked('spare-login', lists);
+      expect(moving(root)).not.toBeNull();
+      expect(empty(root)).toBeUndefined();
+      lists.open = [];
+      await yes();
+      expect(moving(root)).not.toBeNull();
+      expect(empty(root)).toBeUndefined();
+    });
+
+    it('goes at once for a new question about the same ferret, and comes back as its question with the reason when it is refused', async () => {
+      const lists: PlacesLists = { open: [card(4)] };
+      const { root, yes, world } = await picked('spare-login', lists);
+      lists.open = [card(7, { title: 'Fern did not start there. Where now?' })];
+      await yes();
+      await interact(() => world.changed());
+      await interact(() => clock.advance(1_000));
+      await spin();
+      expect(titles(root, 'inbox')).toEqual(['Fern did not start there. Where now?']);
+      await mounted?.unmount();
+      const refused = await picked('spare-login');
+      await refused.no('That login is full.');
+      expect(moving(refused.root)).toBeNull();
+      expect(titles(refused.root, 'inbox')).toContain('Where should Fern go?');
+      expect(refused.root.textContent).toContain('That login is full.');
+    });
+
+    it('stands there too when the question was put off and is answered from Later', async () => {
+      const later = { waiting: 'snoozed', snoozedUntil: '2099-01-01T10:00:00.000Z' } as const;
+      const { root } = await picked('spare-login', { open: [card(4, later)] }, later);
+      expect(titles(root, 'inbox')).toEqual([expect.stringMatching(/^Moving .+ to spare-login…$/u)]);
+      expect(empty(root)).toBeUndefined();
+    });
+
+    it('picked on two devices, the later one is told what counted', async () => {
+      const lists: PlacesLists = { open: [card(4)] };
+      const { root, no, world } = await picked('spare-login', lists);
+      lists.open = [];
+      world.daemon.asks.A4 = full(4, {
+        ...card(4),
+        state: 'answered',
+        answer: { effect: 'choose', choice: 'third-login' },
+        answeredBy: 'device:phone',
+      } as never);
+      await no('that ask is closed');
+      await interact(() => world.changed());
+      await interact(() => clock.advance(1_000));
+      await spin();
+      expect(root.querySelector('[data-refused-answer="A4"]')?.textContent).toContain(
+        'Your answer to “Where should Fern go?” was not taken. Fern goes to third-login, picked on another device.',
+      );
+      expect(moving(root)).toBeNull();
+    });
+
+    it('a pick that moves nothing leaves at the press, as every other answer does', async () => {
+      const { root } = await picked('Leave it here');
+      expect(moving(root)).toBeNull();
+      expect(titles(root, 'inbox')).toEqual(['Ask 6', 'Ask 3']);
+    });
   });
 
   it('says under “All done” what is put off, with the press that shows it', async () => {
