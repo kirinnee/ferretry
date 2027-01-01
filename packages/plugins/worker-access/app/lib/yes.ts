@@ -1,7 +1,7 @@
 import { PasskeyCeremonyError, passkeySentence } from '@ferretry/app';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { isReachesLine, REACHES_REFUSED } from '@ferretry/plugin-remotes/contract';
-import { type OpenAsk, PersonEndpoints, type WorkerCard, wordsSeen } from '../../contract/index.ts';
+import { type OpenAsk, PersonEndpoints, type WorkerCard, type WorkerSays, wordsSeen } from '../../contract/index.ts';
 import type { YesPasskeyPorts } from './kept-passkey.ts';
 import { type SignedYes, signYes } from './sign-yes.ts';
 
@@ -17,10 +17,10 @@ export type Pressed =
 
 const press = (): string => crypto.randomUUID().replaceAll('-', '');
 
-/** The same words, as they are shown. */
-const same = (shown: WorkerCard, now: WorkerCard): boolean =>
+/** The same words, as they are shown. What is signed is what it calls ITSELF: the name it was added under is this machine's word. */
+const same = (shown: WorkerCard, now: WorkerSays): boolean =>
   shown.id === now.id &&
-  shown.name === wordsSeen(now.name) &&
+  shown.itself === wordsSeen(now.name) &&
   shown.user === wordsSeen(now.user) &&
   shown.reaches === wordsSeen(now.reaches);
 

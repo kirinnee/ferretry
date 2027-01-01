@@ -34,7 +34,7 @@ export default definePlugin({
   kinds: ['view', 'command'],
 
   needs: { remotes: RemotesPort, ferrets: FerretsPort, asks: AsksPortV2, gate: GatePort },
-  /** A device that was taken away takes its grants along; Access's passkey check is the worker's own. */
+  /** The name each computer was added under. Without Access none was added. A device that was taken away takes its grants along. */
   uses: { access: AccessPort },
 
   actions: {

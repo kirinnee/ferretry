@@ -1,7 +1,6 @@
 import { clipAtWord, ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import type { AuditActor } from '@ferretry/core-gate/contract';
 import type { Cancel, FerretId } from '@ferretry/kernel/contract';
-import type { CommandWorker } from '@ferretry/plugin-remotes/contract';
 import {
   type Answered,
   type AnswerRequest,
@@ -21,11 +20,13 @@ import {
   clockTime,
   comingBackTold,
   commandLine,
+  itselfTold,
   spanWords,
   typedFor,
   type ViewAnswer,
   WORKER_AUDIT,
   type WorkerCard,
+  type WorkerSays,
   wordsSeen,
 } from '../../contract/index.ts';
 import type { CommandLog } from './log.ts';
@@ -105,13 +106,12 @@ export class WorkerAccess {
 
   mine(ferret: FerretId): MineAnswer {
     return {
-      comingBack: this.ports.commands.comingBack().map(({ name }) => line(name)),
-      workers: this.#linked().map(worker => {
-        const card = this.#card(worker);
-        const grant = this.#grantFor(ferret, worker.id);
+      comingBack: this.#comingBack().map(({ name }) => name),
+      workers: this.#linked().map(card => {
+        const grant = this.#grantFor(ferret, card.id);
         if (grant !== undefined) return { ...card, stands: 'may' as const, at: grant.until };
-        if (this.#waiting(ferret, worker.id) !== undefined) return { ...card, stands: 'asked' as const };
-        const no = this.#noFor(ferret, worker.id);
+        if (this.#waiting(ferret, card.id) !== undefined) return { ...card, stands: 'asked' as const };
+        const no = this.#noFor(ferret, card.id);
         return no === undefined
           ? { ...card, stands: 'not-asked' as const }
           : { ...card, stands: 'no' as const, at: no.at };
@@ -121,16 +121,15 @@ export class WorkerAccess {
 
   async ask(ferret: FerretId, request: AskRequest): Promise<AskAnswer> {
     return await this.#inTurn(async () => {
-      const worker = this.#find(request.worker);
-      if ('sentence' in worker) return worker;
-      const card = this.#card(worker);
-      const grant = this.#grantFor(ferret, worker.id);
+      const card = this.#find(request.worker);
+      if ('sentence' in card) return card;
+      const grant = this.#grantFor(ferret, card.id);
       // Enough is left of it. A ferret that needs much longer asks, and a yes then sets the new end.
       if (grant !== undefined && this.#leftMs(grant) * 2 >= request.minutes * 60_000)
         return { kind: 'may', worker: card, until: grant.until };
-      const open = this.#waiting(ferret, worker.id);
+      const open = this.#waiting(ferret, card.id);
       if (open !== undefined) return { kind: 'asked', worker: card, ask: open.ask };
-      const no = this.#noFor(ferret, worker.id);
+      const no = this.#noFor(ferret, card.id);
       if (no !== undefined)
         return refused(
           `The owner said no to commands on ${card.name} at ${clockTime(no.at)}. Do it another way, or ask again after ${clockTime(no.at + NO_LASTS_MS)}.`,
@@ -147,7 +146,9 @@ export class WorkerAccess {
           160,
         ),
         context: [
-          `The computer: ${calledOf(card)}, where commands run as the user ${card.user}.`,
+          [`The computer: ${calledOf(card)}, where commands run as the user ${card.user}.`, itselfTold(card)]
+            .filter(each => each !== undefined)
+            .join(' '),
           card.reaches === ''
             ? 'You have not written what it reaches.'
             : `What it reaches, in your words: ${card.reaches}`,
@@ -177,7 +178,7 @@ export class WorkerAccess {
         : refused('That run belongs to another ferret.');
     const worker = this.#find(request.worker);
     if ('sentence' in worker) return worker;
-    const { name } = this.#card(worker);
+    const { name } = worker;
     const grant = this.#grantFor(ferret, worker.id);
     if (grant === undefined) return refused(this.#noGrant(ferret, worker.id, name));
     const command = writtenWords(request.argv);
@@ -279,13 +280,13 @@ export class WorkerAccess {
     for (const { ferret } of [...this.#ledger.asks, ...this.#ledger.grants])
       if (!names.has(ferret)) names.set(ferret, await this.ports.ferrets.name(ferret));
     return {
-      workers: workers.map(worker => this.#card(worker)),
+      workers,
       asks: this.#ledger.asks.map(({ worker, ...ask }) => {
         const now = workers.find(({ id }) => id === worker.id);
         return {
           ...ask,
           ferretName: names.get(ask.ferret) as string,
-          worker: now === undefined ? worker : this.#card(now),
+          worker: now ?? worker,
           connected: now !== undefined,
         };
       }),
@@ -313,7 +314,7 @@ export class WorkerAccess {
     if (said.kind !== 'ok') return refused(said.sentence);
     const { number, name, user, reaches } = said;
     // As the worker says them, sign for sign: these are the words the page shows and has signed.
-    return { kind: 'number', number, worker: { id: worker, name, user, reaches } as WorkerCard };
+    return { kind: 'number', number, worker: { id: worker, name, user, reaches } as WorkerSays };
   }
 
   async answer(ask: string, answer: AnswerRequest, actor: AuditActor): Promise<Answered> {
@@ -569,44 +570,61 @@ export class WorkerAccess {
     return `You may not run commands on ${name}. Ask the owner: fy remote ask ${name} --for 4h --why "<what you need it for>"`;
   }
 
-  #linked(): readonly CommandWorker[] {
-    return this.ports.commands.workers().filter(worker => worker.relay);
+  /**
+   * The connected computers, each under the name it was ADDED with. A name is text a worker chooses, so by what one calls itself today nobody
+   * finds it: one in wrong hands would be asked under the name of another. One that was not added is none.
+   */
+  #known(): readonly { readonly card: WorkerCard; readonly relay: boolean }[] {
+    const known = this.ports.commands.workers().flatMap(({ id, name: itself, user, reaches, relay }) => {
+      const name = this.ports.addedAs(id);
+      return name === undefined
+        ? []
+        : [{ id, name: line(name), itself: line(itself), user: line(user), reaches: line(reaches), relay }];
+    });
+    const names = ({ name, itself }: Pick<WorkerCard, 'name' | 'itself'>) => [name.toLowerCase(), itself.toLowerCase()];
+    return known.map(({ relay, ...worker }) => {
+      const twin = known.some(
+        other => other.id !== worker.id && names(other).some(name => names(worker).includes(name)),
+      );
+      const id = worker.id as WorkerCard['id'];
+      return { relay, card: { ...worker, id, ...(twin ? { sign: id.slice(-SIGN_LENGTH) } : {}) } };
+    });
   }
 
-  readonly #card = ({ id, name, user, reaches }: CommandWorker): WorkerCard => {
-    const bears = (other: string): string => line(other).toLowerCase();
-    const twin = this.ports.commands.workers().some(other => other.id !== id && bears(other.name) === bears(name));
-    return {
-      id: id as WorkerCard['id'],
-      name: line(name),
-      user: line(user),
-      reaches: line(reaches),
-      ...(twin ? { sign: id.slice(-SIGN_LENGTH) } : {}),
-    };
-  };
+  #linked(): WorkerCard[] {
+    return this.#known()
+      .filter(({ relay }) => relay)
+      .map(({ card }) => card);
+  }
 
-  /** A linked worker by its device id, or by its name when exactly one has it. */
-  #find(reference: string): CommandWorker | ReturnType<typeof refused> {
+  #comingBack(): readonly { readonly id: string; readonly name: string }[] {
+    return this.ports.commands.comingBack().flatMap(({ id }) => {
+      const name = this.ports.addedAs(id);
+      return name === undefined ? [] : [{ id, name: line(name) }];
+    });
+  }
+
+  /** A linked worker by its device id, or by the name it was added under when exactly one has it. */
+  #find(reference: string): WorkerCard | ReturnType<typeof refused> {
     const linked = this.#linked();
     const wanted = reference.trim().toLowerCase();
-    const found = linked.filter(({ id, name }) => id === reference || line(name).toLowerCase() === wanted);
-    if (found.length === 1) return found[0] as CommandWorker;
-    if (found.length > 1)
+    const meant = ({ id, name }: { readonly id: string; readonly name: string }): boolean =>
+      id === reference || name.toLowerCase() === wanted;
+    const [found, ...more] = linked.filter(meant);
+    if (found !== undefined && more.length === 0) return found;
+    if (found !== undefined)
       return refused(
-        `More than one computer is called ${reference}. Name it by its id: ${found.map(({ id }) => id).join(', ')}.`,
+        `More than one computer is called ${reference}. Name it by its id: ${[found, ...more].map(({ id }) => id).join(', ')}.`,
       );
-    const direct = this.ports.commands
-      .workers()
-      .some(({ id, name, relay }) => !relay && (id === reference || line(name).toLowerCase() === wanted));
-    if (direct) return refused(`${reference} did not come through the relay, and commands are sent on no other link.`);
-    const back = this.ports.commands
-      .comingBack()
-      .find(({ id, name }) => id === reference || line(name).toLowerCase() === wanted);
-    if (back !== undefined) return refused(comingBackTold(line(back.name)));
+    if (this.#known().some(({ card, relay }) => !relay && meant(card)))
+      return refused(`${reference} did not come through the relay, and commands are sent on no other link.`);
+    const back = this.#comingBack().find(meant);
+    if (back !== undefined) return refused(comingBackTold(back.name));
+    if (linked.length === 0) return refused('No worker computer that takes commands is connected.');
+    // Said by name, or the ferret guesses: the one it has in mind may be this one or another.
+    const only = linked.filter(({ itself }) => itself.toLowerCase() === wanted).map(({ name }) => name);
     return refused(
-      linked.length === 0
-        ? 'No worker computer that takes commands is connected.'
-        : `No worker computer called ${reference} is connected. Connected: ${linked.map(({ name }) => line(name)).join(', ')}.`,
+      `No worker computer called ${reference} is connected.${only.length === 0 ? '' : ` ${only.join(', ')} only calls itself so today.`} Connected: ${linked.map(({ name }) => name).join(', ')}.`,
     );
   }
 
