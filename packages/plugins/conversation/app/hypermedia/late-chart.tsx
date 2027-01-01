@@ -12,7 +12,7 @@ import { useSameBlock } from './same-block.ts';
 export default function LateChart({ block: given }: { readonly block: ChartBlock }) {
   const block = useSameBlock(given, ({ chart, initial, llm }) => [chart, initial, llm]);
   return (
-    <DrawnUnlessHeavy block={block} what="chart">
+    <DrawnUnlessHeavy block={block}>
       <ChartPart block={block} />
     </DrawnUnlessHeavy>
   );
