@@ -1,13 +1,19 @@
 import type { Instant } from '@ferretry/std';
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { readAgoWords } from '@ferretry/app/ui';
-import { ensureDom, render, runAsync } from '@ferretry/app/testing';
-import type { LoginList, LoginView } from '@ferretry/plugin-logins/contract';
+import type { ViewPlace } from '@ferretry/app';
+import { ensureDom, render, runAsync, WithViewPlace } from '@ferretry/app/testing';
+import { LoginChanged, type LoginList, type LoginView } from '@ferretry/plugin-logins/contract';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
+import { useState } from 'react';
 import { act, type ReactTestRenderer } from 'react-test-renderer';
 import manifest from '../../../../manifest.ts';
 import { StatusSection, type StatusSectionProps } from '../../../../app/features/status/status-section.tsx';
 import { daemonConnection } from '../support/shell.ts';
+
+/** How old an open page lets its list grow, and how long it waits after a read that failed. */
+const LIST_OLD_MS = 15 * 60_000;
+const TRY_AGAIN_MS = 60_000;
 
 /** Invented computers and logins only. */
 const NOW = Date.parse('2026-11-01T18:00:00.000Z');
@@ -270,6 +276,234 @@ describe('a number is never shown without its time', () => {
     for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
     expect(reads).toBe(2);
     expect(textOf(renderer.toJSON())).toContain('80%');
+  });
+});
+
+/** Lets every read that is under way land. */
+const settle = async () => {
+  for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+};
+
+describe('an open page follows the computer', () => {
+  const rests = {
+    word: 'refresh_due',
+    label: 'Refresh due',
+    reason: 'access_expired_refreshable',
+    explanation: 'x',
+    lastCheckInconclusive: false,
+  } as const;
+  it('a key renewed by a ferret while the page is open: the sentence goes and Check now is back by itself', async () => {
+    let listener: (() => void) | undefined;
+    let now = claude('ada', 60, { status: rests }, NOW - 26 * HOUR);
+    const renderer = render(
+      <StatusSection
+        checkLogin={async () => Promise.reject(new Error('no check here'))}
+        connection={connection}
+        events={{
+          subscribe: (event, heard) => {
+            expect(event.name as string).toBe(LoginChanged.name);
+            listener = () => heard({ loginId: 'ada', change: 'status' } as never);
+            return () => undefined;
+          },
+        }}
+        now={() => new Date(NOW)}
+        request={async () => list(now)}
+        timeZone="UTC"
+      />,
+    );
+    renderers.push(renderer);
+    await settle();
+    expect(textOf(renderer.toJSON())).toContain('Read 1 day ago, read again when a ferret uses it');
+    expect(textOf(renderer.toJSON())).not.toContain('Check now');
+    now = claude('ada', 60, {}, NOW - 2 * HOUR);
+    await runAsync(async () => {
+      listener?.();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(textOf(renderer.toJSON())).not.toContain('when a ferret uses it');
+    expect(textOf(renderer.toJSON())).toContain('Check now');
+  });
+
+  it('a list that is 15 minutes old is read again without a press, once; a failed read keeps the old one and is tried again a minute later', async () => {
+    let clock = NOW;
+    let reads = 0;
+    const ticks: (() => void)[] = [];
+    const real = globalThis.setInterval;
+    globalThis.setInterval = ((fn: () => void) => {
+      ticks.push(fn);
+      return 0;
+    }) as never;
+    try {
+      const renderer = render(
+        <StatusSection
+          checkLogin={async () => Promise.reject(new Error('no check here'))}
+          connection={connection}
+          now={() => new Date(clock)}
+          request={async () => {
+            reads += 1;
+            if (reads === 3 || reads === 4) throw new Error('down');
+            return list(claude('ada', reads === 1 ? 60 : 20, {}, clock));
+          }}
+          timeZone="UTC"
+        />,
+      );
+      renderers.push(renderer);
+      await settle();
+      const after = async (ms: number) => {
+        clock += ms;
+        await runAsync(async () => {
+          ticks.at(-1)?.();
+          await Promise.resolve();
+        });
+        await settle();
+        return reads;
+      };
+      expect(await after(LIST_OLD_MS - 1)).toBe(1);
+      expect(await after(1)).toBe(2);
+      expect(textOf(renderer.toJSON())).toContain('80%');
+      expect(await after(LIST_OLD_MS)).toBe(3);
+      expect(await after(30_000)).toBe(3);
+      expect(textOf(renderer.toJSON())).toContain('80%');
+      expect(await after(30_000)).toBe(4);
+      expect(await after(30_000)).toBe(4);
+      expect(await after(30_000)).toBe(5);
+      expect(textOf(renderer.toJSON())).toContain('Read just now');
+      expect(await after(60_000)).toBe(5);
+    } finally {
+      globalThis.setInterval = real;
+    }
+  });
+});
+
+describe('a Status page whose very first read failed', () => {
+  it('tries again by itself a minute later and then shows the logins', async () => {
+    let clock = NOW;
+    let reads = 0;
+    const ticks: (() => void)[] = [];
+    const real = globalThis.setInterval;
+    globalThis.setInterval = ((fn: () => void) => {
+      ticks.push(fn);
+      return 0;
+    }) as never;
+    try {
+      const renderer = render(
+        <StatusSection
+          checkLogin={async () => Promise.reject(new Error('no check here'))}
+          connection={connection}
+          now={() => new Date(clock)}
+          request={async () => {
+            reads += 1;
+            if (reads === 1) throw new Error('down');
+            return list(claude('ada', 20, {}, clock));
+          }}
+          timeZone="UTC"
+        />,
+      );
+      renderers.push(renderer);
+      await settle();
+      const after = async (ms: number) => {
+        clock += ms;
+        await runAsync(async () => {
+          ticks.at(-1)?.();
+          await Promise.resolve();
+        });
+        await settle();
+        return reads;
+      };
+      expect(textOf(renderer.toJSON())).toContain('Could not read your logins');
+      expect(await after(TRY_AGAIN_MS - 1)).toBe(1);
+      expect(await after(1)).toBe(2);
+      expect(textOf(renderer.toJSON())).toContain('80%');
+    } finally {
+      globalThis.setInterval = real;
+    }
+  });
+});
+
+describe('a read that failed on a line that then came back', () => {
+  /** A page whose reads fail while `down`, with its clock and its computer's link in the test's hand; its own timer never runs. */
+  const open = async (startsDown: boolean) => {
+    const at = { clock: NOW, reads: 0, down: startsDown };
+    let link: (online: boolean) => void = () => undefined;
+    const now = () => new Date(at.clock);
+    const request = async () => {
+      at.reads += 1;
+      if (at.down) throw new Error('down');
+      return list(claude('ada', 20, {}, at.clock));
+    };
+    const checkLogin = async () => Promise.reject(new Error('no check here'));
+    function Page() {
+      const [online, setOnline] = useState(true);
+      link = setOnline;
+      const place: ViewPlace = {
+        daemon: 'daemon-a',
+        machine: 'laptop',
+        online,
+        authority: () => ({ kind: 'open' }),
+        authorityOf: () => ({ kind: 'open' }),
+        press: run => run(),
+      };
+      return (
+        <WithViewPlace place={place}>
+          <StatusSection checkLogin={checkLogin} connection={connection} now={now} request={request} timeZone="UTC" />
+        </WithViewPlace>
+      );
+    }
+    const renderer = render(<Page />);
+    renderers.push(renderer);
+    await settle();
+    const then = async (happens: () => void) => {
+      await runAsync(async () => {
+        happens();
+        await Promise.resolve();
+      });
+      await settle();
+      return at.reads;
+    };
+    return {
+      at,
+      text: () => textOf(renderer.toJSON()),
+      link: async (online: boolean) => await then(() => link(online)),
+      showTab: async () => await then(() => void document.dispatchEvent(new Event('visibilitychange'))),
+    };
+  };
+
+  it('is made again at once when the tab is shown again, not a minute later', async () => {
+    const page = await open(false);
+    page.at.clock += 10 * 60_000;
+    page.at.down = true;
+    expect(await page.showTab()).toBe(2);
+    page.at.clock += 20_000;
+    page.at.down = false;
+    expect(await page.showTab()).toBe(3);
+    expect(page.text()).toContain('Read just now');
+  });
+
+  it('so is the first read of the page', async () => {
+    const page = await open(true);
+    expect(page.at.reads).toBe(1);
+    expect(page.text()).toContain('Could not read your logins');
+    page.at.clock += 20_000;
+    page.at.down = false;
+    expect(await page.showTab()).toBe(2);
+    expect(page.text()).toContain('80%');
+  });
+
+  it('the moment the computer is back the list is there, and a line that is still down is not asked in a circle', async () => {
+    const page = await open(true);
+    page.at.clock += 1_000;
+    await page.link(false);
+    page.at.clock += 1_000;
+    // Two askers hear that the computer is back: the page's event feed and its own look at how old the list is.
+    expect(await page.link(true)).toBeLessThanOrEqual(3);
+    expect(page.text()).toContain('Could not read your logins');
+    page.at.clock += 1_000;
+    await page.link(false);
+    page.at.clock += 1_000;
+    page.at.down = false;
+    await page.link(true);
+    expect(page.text()).toContain('80%');
   });
 });
 
