@@ -29,6 +29,7 @@ import { isCarrierGone } from '../../../src/client/transport.ts';
 import {
   decodeTunnelDaemonMessage,
   encodeTunnelClientMessage,
+  KEPT_PLACES,
   MAX_QUEUED_REQUESTS,
   MAX_TUNNEL_REQUEST_ID,
   REQUEST_QUEUE_WAIT_MS,
@@ -606,6 +607,92 @@ describe('a serving relay session', () => {
       await session.receiveBinary(await daemon.record({ t: 'res', id, status: 200, body: '[]' }));
     should((await Promise.all(answers)).every(answer => answer.status === 200)).be.true();
     should(session.live()).be.true();
+  });
+});
+
+describe('a request somebody waits for on the page', () => {
+  const ofPage = { first: (path: string) => path.startsWith('/v1/ferrets/f1/') };
+  const others = (session: RelayClientSession, many: number): Promise<unknown>[] =>
+    Array.from({ length: many }, (_, index) =>
+      rejection(session.request({ method: 'GET', path: `/v1/other/${index}` })),
+    );
+  /** The paths that left, in the order they left: behind the hello and the credential. */
+  const left = async ({ socket, daemon }: Harness, read: { count: number; paths: string[] }): Promise<string[]> => {
+    for (const frame of socket.sent.slice(1 + read.count)) {
+      const record = (await daemon.receive(frame as Uint8Array)) as { readonly t: string; readonly path?: string };
+      read.count += 1;
+      if (record.t.startsWith('req')) read.paths.push(record.path ?? record.t);
+    }
+    return read.paths;
+  };
+  const other = (from: number, to: number): string[] =>
+    Array.from({ length: to - from }, (_, index) => `/v1/other/${from + index}`);
+  /** The hello and the credential take two places of the window. */
+  const OTHERS_LEAVE = CREDIT_WINDOW_FRAMES - 2 - KEPT_PLACES;
+
+  it('should leave at once although the app has asked for more than a window of other things', async () => {
+    const harness = await serving(ofPage);
+    const asked = others(harness.session, 40);
+    const read = { count: 0, paths: [] };
+    await drain(() => harness.socket.sent.length >= 2 + OTHERS_LEAVE);
+    should(await left(harness, read)).eql(other(0, OTHERS_LEAVE));
+    asked.push(rejection(harness.session.request({ method: 'GET', path: '/v1/ferrets/f1/conversation-rows' })));
+    await drain(() => harness.socket.sent.length >= 3 + OTHERS_LEAVE);
+    should((await left(harness, read)).slice(OTHERS_LEAVE)).eql(['/v1/ferrets/f1/conversation-rows']);
+    // Half a window of credit is what a daemon returns first: the others go on, in the order they were asked.
+    await harness.session.receiveBinary(creditFrame(sessionId, encodeCreditPayload(CREDIT_WINDOW_FRAMES / 2)));
+    await drain(() => harness.socket.sent.length >= 3 + OTHERS_LEAVE + 15);
+    should((await left(harness, read)).slice(OTHERS_LEAVE + 1)).eql(other(OTHERS_LEAVE, OTHERS_LEAVE + 15));
+    harness.session.close();
+    await Promise.all(asked);
+  });
+
+  it('should go before the others that wait, where it found no place either', async () => {
+    const harness = await serving(ofPage);
+    const asked = others(harness.session, 40);
+    await drain(() => harness.socket.sent.length >= 2 + OTHERS_LEAVE);
+    for (let index = 0; index < KEPT_PLACES + 2; index += 1)
+      asked.push(rejection(harness.session.request({ method: 'GET', path: `/v1/ferrets/f1/${index}` })));
+    await drain(() => harness.socket.sent.length >= CREDIT_WINDOW_FRAMES);
+    const read = { count: 0, paths: [] };
+    should(await left(harness, read)).have.length(CREDIT_WINDOW_FRAMES - 2);
+    await harness.session.receiveBinary(creditFrame(sessionId, encodeCreditPayload(CREDIT_WINDOW_FRAMES / 2)));
+    await drain(() => harness.socket.sent.length >= CREDIT_WINDOW_FRAMES + 8);
+    const then = (await left(harness, read)).slice(CREDIT_WINDOW_FRAMES - 2);
+    should(then.slice(0, 2)).eql([`/v1/ferrets/f1/${KEPT_PLACES}`, `/v1/ferrets/f1/${KEPT_PLACES + 1}`]);
+    should(then.slice(2).every(path => path.startsWith('/v1/other/'))).be.true();
+    harness.session.close();
+    await Promise.all(asked);
+  });
+
+  it('should not come between the parts of a body that has begun to leave', async () => {
+    const gate = gatedSeal();
+    const harness = await serving({ ...ofPage, crypto: gate.crypto });
+    const held = gate.hold();
+    const asked = [
+      rejection(
+        harness.session.request({ method: 'POST', path: '/v1/big', body: 'x'.repeat(MAX_PLAINTEXT_BYTES * 2) }),
+      ),
+      rejection(harness.session.request({ method: 'GET', path: '/v1/other/0' })),
+    ];
+    await held;
+    asked.push(rejection(harness.session.request({ method: 'GET', path: '/v1/ferrets/f1/prompt' })));
+    gate.release();
+    await drain(() => harness.socket.sent.length >= 7);
+    should(await left(harness, { count: 0, paths: [] })).eql([
+      '/v1/big',
+      'req-more',
+      'req-more',
+      '/v1/ferrets/f1/prompt',
+      '/v1/other/0',
+    ]);
+    harness.session.close();
+    await Promise.all(asked);
+  });
+
+  it('should keep fewer places than a daemon at rest returns, so that nothing waits for good', () => {
+    // Credit comes back once half a window is owed: at rest the daemon may owe one less than that.
+    should(CREDIT_WINDOW_FRAMES - (CREDIT_WINDOW_FRAMES / 2 - 1)).be.above(KEPT_PLACES);
   });
 });
 
