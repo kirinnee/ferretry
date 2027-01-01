@@ -452,13 +452,13 @@ with **no lead**. From the owner it is an ordinary start. Only an interactive fe
 (`403 ask_lead`). From a ferret nothing runs: the daemon answers `403 top_level_asks_owner`, holds the
 start, and the command raises **one Request** for it, by the same way every refused call takes ([bypass.md](bypass.md)).
 
-- **The card** says who asks (and whose helper it is), the project, the folder, the login, the model and the **rights** the new
+- **The Request** says who asks (and whose helper it is), the project, the folder, the login, the model and the **rights** the new
   ferret runs with: whether it asks before a risky step or does everything by itself. Under that stands the whole first message it will get.
   **Start** or **Not now**, each time; there is no "always". Only a paired device says Start, never the machine's own token.
 - **What starts is what stood there.** Another brief is another Request, and a ferret has one open at a time: the newest takes the place of the
   older one. When the login or the model of its runtime, or what a ferret may do by itself, was set to something else meanwhile, nothing starts
   and the ferret asks again.
-- **The login.** One the ferret named (`--runtime`) stays. With `--auto` the card names the one chosen and says "or another one with room": the
+- **The login.** One the ferret named (`--runtime`) stays. With `--auto` the Request names the one chosen and says "or another one with room": the
   model is held, and a press starts it on another login that serves it when the first one is full by then.
 - **It runs as the person who pressed**, behind the same rights, passkey and folder rules as their own start; the security log names them, and the
   ferret that asked. Two presses start it once.

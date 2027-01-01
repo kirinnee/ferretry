@@ -350,7 +350,7 @@ Said plainly, because "zero trust" sounds like more than it is:
   has the machine.
 - **A yes that gives a right comes from the app, but a program of your own user can still get round it.** Four questions take a yes
   only from a paired device, which is the app, on this computer too: may this ferret merge, may it push to the default branch, may
-  it start a ferret with no lead (an interactive one only, with the whole brief and its rights on the card: [pack-mode.md](pack-mode.md#a-start-with-the-owners-yes)), and
+  it start a ferret with no lead (an interactive one only, with the whole brief and its rights on the Request: [pack-mode.md](pack-mode.md#a-start-with-the-owners-yes)), and
   should a topic keep going on its own (its lead then merges without asking). `fy`, the MCP server, the Warden and a ferret are
   refused, and the question stays open; a no is taken from anywhere it was before. **GAP:** a ferret runs as your user, so it can use the
   machine's own token file. With it, `fy topic autonomy <topic> own`, turning Topics on for a ferret and a start with no lead still work as they do for you at

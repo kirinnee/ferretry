@@ -134,7 +134,7 @@ export const signedBrief = (brief: string, asker: string): string =>
 
 /** Said to both when the card is not true any more at the press. */
 export const CARD_MOVED =
-  'what it would run on, or what a ferret may do by itself, was changed since this was asked, so the card was not true any more. The ferret asks again with what holds now';
+  'what it would run on, or what a ferret may do by itself, was changed since this was asked, so what you read was not true any more. The ferret asks again with what holds now';
 
 /**
  * Whether the card still says what a press would start. Where nobody named the login, another one may take it: the model on the card is held. A card

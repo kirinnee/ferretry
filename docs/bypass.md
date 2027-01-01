@@ -50,14 +50,14 @@ itself. It writes its own line in the security log, with the person's name.
 
 A text that holds a kept secret, a command this `gh` has for nobody and a question that already waits carry no line.
 
-## A card of the door's own
+## A question in the door's own words
 
-A door that has more to say than an address and a body gives the whole card (`wouldPass({ card })`, `OwnCard`): its title, what a press does, and the parts
+A door that has more to say than an address and a body gives the whole question (`OwnCard`, with `wouldPass`): its title, what a press does, and the parts
 that are drawn as written, before the ferret's reason and the call itself. Its buttons are **Start** and **Not now**. A ferret has one open question of
 such a kind, the newest; it goes when its ferret has ended, and the lead of a helper is told once that it was asked. The one door so far is a
 top-level start ([pack-mode.md](pack-mode.md#a-start-with-the-owners-yes)).
 
-With the Agenda off, or in a place that draws the plain card, the parts of every such question are read beside it, and a yes waits until they stand on the screen.
+With the Agenda off, or in a place that draws the plain question, the parts of every such question are read beside it, and a yes waits until they stand on the screen.
 
 ## What is kept, and where
 
