@@ -23,7 +23,7 @@ import {
   type LoginUsageWindow,
   type LoginView,
 } from '../../contract/index.ts';
-import { isResting, RESTING_LABEL } from '../../contract/resting.ts';
+import { isResting, REFILLED_WORDS, refilledSince, RESTING_LABEL } from '../../contract/resting.ts';
 import { timeUntil } from './harness-login-model.ts';
 
 // One wording for the age of a reading, owned by the logins contract so Usage's sheet says it the same way.
@@ -155,6 +155,8 @@ export interface UsageBar {
   readonly resets: string | null;
   /** Spent enough that the bar is drawn as a warning. */
   readonly high: boolean;
+  /** A resting login's window that refilled after its last reading: its old number is not said. */
+  readonly refilled?: true;
 }
 
 const bar = (label: string, window: LoginUsageWindow, nowMs: number): UsageBar => {
@@ -166,14 +168,18 @@ const bar = (label: string, window: LoginUsageWindow, nowMs: number): UsageBar =
 
 /** The two windows, or `null` when neither was measured (then the page says so in words). */
 export const usageBars = (login: LoginView, nowMs: number): readonly UsageBar[] | null => {
-  const bars = [bar('5h', login.usage.fiveHour, nowMs), bar('Week', login.usage.weekly, nowMs)];
-  return bars.every(candidate => candidate.percent === null) ? null : bars;
+  const shown = (label: string, name: 'fiveHour' | 'weekly'): UsageBar =>
+    refilledSince(login, name, nowMs)
+      ? { label, percent: null, resets: null, high: false, refilled: true }
+      : bar(label, login.usage[name], nowMs);
+  const bars = [shown('5h', 'fiveHour'), shown('Week', 'weekly')];
+  return bars.every(candidate => candidate.percent === null && candidate.refilled !== true) ? null : bars;
 };
 
 /** One bar as a phrase whose direction cannot be misread. */
 export const usageBarText = (usage: UsageBar): string =>
   usage.percent === null
-    ? `${usage.label}: not measured yet`
+    ? `${usage.label}: ${usage.refilled === true ? REFILLED_WORDS : 'not measured yet'}`
     : `${usage.label}: ${String(usage.percent)}% used${usage.resets === null ? '' : ` · ${usage.resets}`}`;
 
 /** One group of the Sign-ins tab: the logins of one CLI, or the ones that drive both. */

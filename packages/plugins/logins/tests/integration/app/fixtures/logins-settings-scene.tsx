@@ -55,7 +55,15 @@ const glm = login({
   },
 });
 
+const agoIso = (hours: number): string => new Date(Date.now() - hours * 3_600_000).toISOString();
+const restingStatus = { word: 'refresh_due', label: 'Resting', reason: 'access_expired_refreshable', explanation: 'The access token has expired. It renews itself the next time it is used.', lastCheckInconclusive: false };
+const resting = [
+  login({ id: 'claude-rest-a', email: 'ada@example.test', label: 'five hours refilled', status: restingStatus, usage: { at: agoIso(9), fiveHour: { usedPercent: 18, resetsAt: agoIso(5) }, weekly: { usedPercent: 99, resetsAt: agoIso(-60) } } }),
+  login({ id: 'claude-rest-b', email: 'bea@example.test', label: 'both refilled', status: restingStatus, usage: { at: agoIso(200), fiveHour: { usedPercent: 18, resetsAt: agoIso(196) }, weekly: { usedPercent: 99, resetsAt: agoIso(40) } } }),
+  login({ id: 'claude-rest-c', email: 'cy@example.test', label: 'never read', status: restingStatus, usage: { fiveHour: {}, weekly: {} } }),
+];
 const logins = [
+  ...(view === 'resting' ? resting : []),
   login({ id: 'claude-personal', email: 'ada@example.test', label: 'personal', usedBy: ['main', 'review'] }),
   login({
     id: 'claude-work',

@@ -21,7 +21,7 @@ import {
   WORKS_WITH_SLOT,
 } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
-import { isResting, RESTING_WORDS } from '../../contract/resting.ts';
+import { isResting, REFILLED_WORDS, RESTING_WORDS } from '../../contract/resting.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
@@ -102,7 +102,11 @@ function UsageBars({ login, now }: { readonly login: LoginView; readonly now: nu
             />
           </span>
           <span className={METER_WORDS}>
-            {usage.percent === null ? 'not measured' : `${String(usage.percent)}% used`}
+            {usage.refilled === true
+              ? REFILLED_WORDS
+              : usage.percent === null
+                ? 'not measured'
+                : `${String(usage.percent)}% used`}
             {usage.resets === null ? '' : ` · ${usage.resets}`}
           </span>
         </div>

@@ -272,6 +272,12 @@ export const startWorld = async (options: {
               const port = providedFor(provided, needer as never) as {
                 raise(input: unknown, meta: unknown): Promise<unknown>;
               };
+              const look = input as unknown as { request?: true; endRequest?: string; title: string; premise: string; context: string; expiresAt: number };
+              const requests = port as unknown as { raiseRequest(a: unknown, m: unknown): Promise<{ id: string }>; endRequest(r: string, why: string, m: unknown): Promise<unknown> };
+              const meta = { requestId };
+              if (look.endRequest !== undefined) return JSON.stringify(await requests.endRequest(look.endRequest, 'resolved', meta) ?? 'ended');
+              if (look.request === true)
+                return (await requests.raiseRequest({ title: look.title, premise: look.premise, context: look.context, round: { action: { type: 'got-it' }, after: 'Once each sign-in is renewed this request closes by itself; nothing else changes.' }, urgency: 3, request: { place: 'request', expiresAt: new Date(look.expiresAt).toISOString(), default: 'park', problemKey: 'signin:zz:' + requestId, cause: 'other', unlocks: 'Ferrets keep working past the lapse' } }, meta)).id;
               const ref = await port.raise(
                 { about: { kind: 'machine' }, ...input, raisedBy: 'daemon' },
                 { requestId, raiseKey },
