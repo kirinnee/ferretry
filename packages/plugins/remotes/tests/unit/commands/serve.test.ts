@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { COMMAND_OUTPUT_MAX_BYTES, MAX_COMMANDS } from '../../../contract/command-wire.ts';
+import { COMMAND_OUTPUT_MAX_BYTES, type CommandWorkerFrame, MAX_COMMANDS } from '../../../contract/command-wire.ts';
 import { commandWorker, PRESS, runFrame, settle, yesFrame } from '../../support/command-worker.ts';
 
 const HOUR = 60 * 60_000;
@@ -39,7 +39,7 @@ describe('the worker’s end of the commands', () => {
     expect(link.heard).toEqual([{ t: 'granted', press: PRESS, leftMs: HOUR }]);
     link.tell(runFrame({ argv: ['sh', '-c', 'a; b'], dir: 'work' }));
     await settle();
-    expect(started[0]?.spec).toEqual({ argv: ['sh', '-c', 'a; b'], dir: 'work', mark: 'own.f1.run0000000000001' });
+    expect(started[0]?.spec).toEqual({ argv: ['sh', '-c', 'a; b'], dir: 'work', mark: 'own.f1.1.run0000000000001' });
     started[0]?.say(1, 'out');
     started[0]?.say(2, 'err');
     started[0]?.exit({ code: 3 });
@@ -76,7 +76,7 @@ describe('the worker’s end of the commands', () => {
       await settle();
       expect(started).toHaveLength(1);
       await pass(HOUR, which);
-      expect(ended.some(({ prefix }) => prefix === 'own.f1.')).toBe(true);
+      expect(ended.some(({ prefix }) => prefix === 'own.f1.1.')).toBe(true);
       expect(link.heard).toContainEqual({ t: 'over', ferret: 'f1' });
       expect(link.heard.at(-1)).toMatchObject({ t: 'ended', code: null, signal: 'SIGTERM' });
       link.tell(runFrame({ ch: 2, id: 'run0000000000002' }));
@@ -113,7 +113,7 @@ describe('the worker’s end of the commands', () => {
     await settle();
     world.link.stop();
     await settle();
-    expect(world.ended.map(({ prefix }) => prefix)).toContain('own.f1.');
+    expect(world.ended.map(({ prefix }) => prefix)).toContain('own.f1.1.');
     expect(world.server.running).toBe(0);
     expect(world.server.grantOf('f1')).toBeDefined();
   });
@@ -125,7 +125,7 @@ describe('the worker’s end of the commands', () => {
     world.server.close();
     await settle();
     expect(world.server.grantOf('f1')).toBeUndefined();
-    expect(world.ended.map(({ prefix }) => prefix)).toContain('own.f1.');
+    expect(world.ended.map(({ prefix }) => prefix)).toContain('own.f1.1.');
     // One second at most: the last output of what just ended may still come.
     await world.pass(1_000);
     expect(world.timersLeft()).toBe(0);
@@ -138,7 +138,7 @@ describe('the worker’s end of the commands', () => {
     await settle();
     link.tell({ t: 'stop', ch: 1 });
     await settle();
-    expect(ended.map(({ prefix }) => prefix)).toEqual(['own.f1.run0000000000001']);
+    expect(ended.map(({ prefix }) => prefix)).toEqual(['own.f1.1.run0000000000001']);
     expect(link.heard.filter(frame => frame.t === 'ended')).toMatchObject([{ ch: 1, signal: 'SIGTERM' }]);
   });
 
@@ -177,6 +177,50 @@ describe('the worker’s end of the commands', () => {
     await settle();
     expect(link.heard.at(-1)).toMatchObject({ t: 'refused', ch: 20, sentence: expect.stringContaining('zero byte') });
   });
+
+  const PRINTED = 1_600_000;
+  const printed = (frames: readonly CommandWorkerFrame[]): number =>
+    frames.reduce((sum, frame) => sum + (frame.t === 'out' ? Buffer.from(frame.b64, 'base64').length : 0), 0);
+
+  test('a slow link loses nothing: the end is told when all that was printed is on its way', async () => {
+    const { link, started, pass } = await allowed();
+    link.tell(runFrame());
+    await settle();
+    link.hold(true);
+    started[0]?.say(1, new Uint8Array(PRINTED));
+    started[0]?.exit({ code: 0 });
+    for (let second = 0; second < 30; second += 1) await pass(1_000);
+    expect(link.heard.some(frame => frame.t === 'ended')).toBe(false);
+    link.hold(false);
+    for (let second = 0; second < 3; second += 1) await pass(1_000);
+    expect(printed(link.heard)).toBe(PRINTED);
+    expect(link.heard.at(-1)).toMatchObject({ t: 'ended', code: 0, dropped: 0 });
+  });
+
+  test.each([
+    ['stopped', { t: 'stop', ch: 1 }],
+    ['ended with its yes', { t: 'over', ferret: 'f1' }],
+  ] as const)(
+    'a command that was %s is not waited for on a slow link: what is not sent any more is counted',
+    async (_how, told) => {
+      const { link, started, pass } = await allowed();
+      link.tell(runFrame());
+      await settle();
+      link.hold(true);
+      started[0]?.say(1, new Uint8Array(PRINTED));
+      await settle();
+      link.tell(told);
+      await settle();
+      // No second is waited for: the next look at the link is enough.
+      await pass(20);
+      link.hold(false);
+      await settle();
+      const end = link.heard.at(-1) as { t: string; dropped: number };
+      expect(end.t).toBe('ended');
+      expect(end.dropped).toBeGreaterThan(0);
+      expect(printed(link.heard) + end.dropped).toBe(PRINTED);
+    },
+  );
 
   test('bytes that are no frame of this lane end it', async () => {
     const { link, server } = await allowed();

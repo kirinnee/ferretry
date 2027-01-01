@@ -4,7 +4,7 @@
  */
 import { type BackgroundViewProps, type RequestCard, type RequestKind, useRegisterRequestKind } from '@ferretry/app';
 import { useMemo } from 'react';
-import { WorkerAccessChanged } from '../../contract/index.ts';
+import { calledOf, WorkerAccessChanged } from '../../contract/index.ts';
 import { browserPasskeys, type YesPasskeyPorts } from '../lib/kept-passkey.ts';
 import { sayYes, sentenceOf, type WorkerAccessClient, workerAccessApi } from '../lib/yes.ts';
 import { AskCard } from './ask-card.tsx';
@@ -29,7 +29,7 @@ export function workerAskKind(
           raisedAt: new Date(ask.askedAt).toISOString(),
           // Other words on the card are another thing to say yes to: its buttons wait again.
           version: JSON.stringify([ask.worker, ask.connected]),
-          title: `${ask.ferretName} wants to run commands on ${ask.worker.name}`,
+          title: `${ask.ferretName} wants to run commands on ${calledOf(ask.worker)}`,
           leaveAfterMs: ANSWERED_STAYS_MS,
           render: hooks => (
             <AskCard

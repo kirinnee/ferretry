@@ -8,7 +8,7 @@
 import { RequestButtons, type RequestCardHooks } from '@ferretry/app';
 import { ActionRow, Button, SegmentedChoice } from '@ferretry/app/ui';
 import { type ReactNode, useState } from 'react';
-import { type Answered, clockTime, OFFERED_MINUTES, type OpenAsk, spanWords } from '../../contract/index.ts';
+import { type Answered, calledOf, clockTime, OFFERED_MINUTES, type OpenAsk, spanWords } from '../../contract/index.ts';
 import type { Pressed } from '../lib/yes.ts';
 
 export interface AskCardProps {
@@ -76,7 +76,7 @@ export function AskCard({ ask, onYes, onNo, hooks }: AskCardProps) {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-worker-ask={ask.ask}>
       <dl className="m-0 flex min-w-0 flex-col gap-3">
-        <Fact name="Computer">{worker.name}</Fact>
+        <Fact name="Computer">{calledOf(worker)}</Fact>
         <Fact name="What it reaches, in your words">{worker.reaches === '' ? NO_WORDS : worker.reaches}</Fact>
         <Fact name={`${ferretName} writes`}>“{ask.why}”</Fact>
       </dl>
