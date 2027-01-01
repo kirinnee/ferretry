@@ -853,6 +853,17 @@ export class WardenAutoMoveService {
    * as ever. Anything else that is not a move says why, and the ferret is then NOT started on that login.
    */
   /** Whether the login this ferret stands on is struck off right now: the revive does not count its wait for another login as its age. */
+  /** Whether the login the ferret stands on is struck off now (the ledger says it; automatic moves on or off). Nothing is read when no login is. */
+  async brokenNow(view: WardenSessionView, nowMs: number): Promise<boolean> {
+    const made = subjectOf(view, 'rate_limited');
+    if (made === undefined) return false;
+    const stored = await this.load();
+    if (!anyStruckNow(stored, nowMs)) return false;
+    const known = await this.ports.facts().catch(() => undefined);
+    const own = known?.runtimes.find(runtime => runtimeNamed(runtime, made.agent));
+    return own !== undefined && loginFailedNow(stored, own.credential.id, nowMs);
+  }
+
   async struckNow(view: WardenSessionView, config: WardenConfig, nowMs: number): Promise<boolean> {
     if (!moveTriggers(config).has('rate_limited')) return false;
     const made = subjectOf(view, 'rate_limited');
@@ -3091,7 +3102,10 @@ export class WardenAutoMoveService {
         const leadFirst =
           landedNow && !approved ? await this.toLead(subject.id, leadKey, failure).catch(() => undefined) : undefined;
         const ledByLead = leadFirst === 'lead' || leadFirst === 'pending' || leadFirst === 'already';
-        if (!ledByLead)
+        // A login the Warden has just struck off is the owner's ONE line, whether another login can take the ferret or not: the item names the
+        // ferret and counts the others that wait. A line of the ferret beside it, standing ten seconds and ringing a phone, is one too many.
+        const itemSaysIt = struck && !approved;
+        if (!ledByLead && !itemSaysIt)
           await this.tell(subject, `Moving ${subject.id} failed`, detail, undefined, {
             kind: 'failed',
             ...(landedNow ? { landed: true as const } : {}),

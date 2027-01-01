@@ -191,6 +191,11 @@ export interface WardenRevivePorts {
   ): Promise<{ readonly kind: 'moved' | 'not_struck' } | { readonly kind: 'held'; readonly reason: string }>;
   /** Whether the login this ferret stands on is struck off right now (a move's program ended at its start there). Total. Absent: never. */
   loginStruck?(view: WardenSessionView, config: WardenConfig, nowMs: number): Promise<boolean>;
+  /**
+   * Whether the login a ferret stands on is struck off now, whether automatic moves are on or not (the wait above is counted only with them on).
+   * Absent or unreadable: no. Such a ferret's deaths are told to its lead alone: the login's own item and the question are the owner's line.
+   */
+  loginBroken?(view: WardenSessionView, nowMs: number): Promise<boolean>;
   /** One notice to the owner. Total. */
   notifyOwner(notice: WardenReviveNotice): Promise<void>;
   /**
@@ -783,14 +788,14 @@ export class WardenReviveService {
         ...(doubt === undefined ? {} : { doubt }),
       },
       // The teller verifies actual owner coverage; a successful top-level revival still gets its quiet notice.
-      ...(outcome.status === 'left' &&
-      (asked ||
-        outcome.why.code === 'hourly_cap' ||
+      ...(asked ||
+      (outcome.status === 'left' &&
+        (outcome.why.code === 'hourly_cap' ||
         // The brake's own notice ("Auto-revive is paused until …") says it once for all of them: no card of its own for each ferret.
         outcome.why.code === 'breaker_open' ||
         outcome.why.code === 'machine_busy' ||
         outcome.why.code === 'internet_down' ||
-        (listed && (outcome.why.code === 'too_old' || outcome.why.code === 'held_too_long')))
+        (listed && (outcome.why.code === 'too_old' || outcome.why.code === 'held_too_long'))))
         ? { ownerFallback: false }
         : {}),
       // After a restart nearly every lead is down too: the held word of a reboot death is for a live lead alone, never an owner
@@ -1272,7 +1277,10 @@ export class WardenReviveService {
       attempt: attempts,
       wave: planned.wave,
     });
-    await this.tellDied(planned, { status: 'revived' }, outcome.doubt);
+    // A ferret on a login that did not start: its deaths are the lead's to hear; the owner's line is the login's own item (or the question).
+    const seen = input.fleet.find(entry => entry.config.id === planned.id);
+    const broken = seen !== undefined && (await this.ports.loginBroken?.(seen, nowMs).catch(() => false)) === true;
+    await this.tellDied(planned, { status: 'revived' }, outcome.doubt, undefined, false, broken);
     return {
       state: {
         ...state,
