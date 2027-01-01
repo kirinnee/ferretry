@@ -1597,8 +1597,22 @@ export class WardenAutoMoveService {
           (subject.struck === true || cameThere) &&
           standsOn !== undefined &&
           loginFailedNow(memory, standsOn.credential.id, nowMs)
-        )
-          return this.hold(subject, memory, nowMs, 'no_target', detail);
+        ) {
+          // The owner has the login's one item; the ferret's LEAD is told, once for the episode, what is true: the login did not start and
+          // no other can take it (never that it hit a usage limit).
+          const says = `${subject.agent}${DID_NOT_START}`;
+          const quietDetail = `Not moved although ${says}: no login could take it. ${triedLine(triedAll)} ${stayPutWords(subject, config, nowMs)}`;
+          return await this.holdNoTarget(
+            subject,
+            memory,
+            nowMs,
+            quietDetail,
+            { ...cause, because: says },
+            config,
+            triedAll,
+            true,
+          );
+        }
         return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config, triedAll);
       }
       // A pause of the ASK (the minute, the hour) must never turn a move between two MARKED logins into a question for the owner:
@@ -3234,6 +3248,8 @@ export class WardenAutoMoveService {
     tried: readonly MoveTargetTried[] = [],
     /** The ladder already has this ferret as a stop (an ended login's own): no line to the lead besides. */
     stopReported = false,
+    /** The login's own item tells the owner: no stop and no notice of the ferret's own, the lead alone hears. */
+    ownerQuiet = false,
   ): Promise<AutoMoveMemory> {
     let next = memory;
     // The episode is saved when first found exhausted (its key is fixed by that write; its reset time is learned by
@@ -3250,7 +3266,7 @@ export class WardenAutoMoveService {
     // raises its one item when nobody took it. Without the ladder, or when its report fails, everything is told the old way.
     // What the Warden does at the reset is read where it is decided (`limitFacts`: automatic, resuming allowed, nobody holds it).
     const stop =
-      cause.kind === 'cannot_move' && cause.why.code === 'no_login' && subject.trigger !== 'login_ended'
+      !ownerQuiet && cause.kind === 'cannot_move' && cause.why.code === 'no_login' && subject.trigger !== 'login_ended'
         ? await reportLimitStop(
             this.ports.stops,
             {
@@ -3273,7 +3289,9 @@ export class WardenAutoMoveService {
     const failedMove = failedTargets(next, subject).length > 0;
     // The ladder has the stop: the list's own line of the same ferret (listed while moves were switched off) is said by the stop now.
     if (stop === 'reported' && !failedMove) await this.ports.unlist?.(subject.id).catch(() => undefined);
-    if (subject.trigger !== 'login_ended') {
+    if (ownerQuiet) {
+      // Nothing of the ferret's own for the owner.
+    } else if (subject.trigger !== 'login_ended') {
       if (stop !== 'reported' || failedMove)
         await this.tell(
           subject,
@@ -3300,6 +3318,8 @@ export class WardenAutoMoveService {
     cause: LeadCause,
     config: WardenConfig,
     tried: readonly MoveTargetTried[] = [],
+    /** The owner is told by the login's own item: only the lead hears of it. */
+    ownerQuiet = false,
   ): Promise<Considered> {
     const held = this.hold(subject, memory, nowMs, 'no_target', detail);
     const next = await this.reportExhausted(
@@ -3311,6 +3331,8 @@ export class WardenAutoMoveService {
       detail,
       cause,
       tried,
+      false,
+      ownerQuiet,
     );
     return { ...held, memory: next };
   }
