@@ -153,7 +153,9 @@ describe('a start', () => {
   });
   test('Git could not be asked about the folder: a file that is there stays and is used; without one the start is as it was', async () => {
     const r = rig();
-    await r.settings.start('f1', named('ann'));
+    const ann = named('ann');
+    if (ann.kind !== 'account') throw new Error('an account');
+    await r.settings.start('f1', { ...ann, settings: [...ann.settings, ['core.sshCommand', '/gh/shims/git-ssh']] });
     const before = r.text();
     expect(await r.settings.start('f1', NONE, true)).toEqual({
       env: { GIT_CONFIG_PARAMETERS: CLOSED + LINE, GIT_SSH_COMMAND: '/gh/shims/git-ssh' },
@@ -386,7 +388,7 @@ describe('the renewal over every ferret that runs', () => {
       sshHelper: async () => '/gh/shims/git-ssh',
     };
     const parts = await accountLaunchParts(deps).parts({ ferret: 'f1', folder: '/trees/x' } as never);
-    expect(parts).toEqual([{ kind: 'pane-env', env: { GIT_CONFIG_PARAMETERS: LINE } }]);
+    expect(parts).toEqual([{ kind: 'pane-env', plugin: 'git-accounts', env: { GIT_CONFIG_PARAMETERS: LINE } }]);
     expect(r.files.size).toBe(0);
     const over = renewal({ ...deps, ferrets: async () => ['f1'], workFolder: async () => '/trees/x' });
     await over.one('f1');

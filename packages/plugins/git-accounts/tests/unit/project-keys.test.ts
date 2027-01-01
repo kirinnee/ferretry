@@ -7,7 +7,7 @@ import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
-import { FerretChanged, type LaunchPart } from '@ferretry/core-ferrets/contract';
+import type { FerretChangedPayload, LaunchPart } from '@ferretry/core-ferrets/contract';
 import type { SealedDocumentDef, SealedDocumentHandle } from '@ferretry/core-vault/contract';
 import { FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
 import type { ChildHandle, SpawnOptions, SpawnResult, StatePort } from '@ferretry/kernel/contract';
@@ -184,7 +184,8 @@ async function boot(
   const runFolder = tmpRunFolder();
   folders.push(runFolder);
   const projects = { list: [...initial] as Project[], down: false };
-  const held: { source?: Source } = {};
+  /** What the daemon gives a launch, and what it does when Ferrets says that a ferret changed. */
+  const held: { source?: Source; changed?: (payload: FerretChangedPayload) => void } = {};
   /** The boot the host started for the latest build (it does not wait for it): a test that needs a quiet daemon waits for this. */
   let latestBoot: Promise<void> = Promise.resolve();
   const impl = gitAccountsDaemon({
@@ -212,9 +213,13 @@ async function boot(
     ...impl,
     build: (ctx: never) => {
       const half = (impl.build as (ctx: never) => unknown)(ctx) as {
-        hooks: { 'launch.parts': () => readonly { item: Source }[] };
+        hooks: {
+          'launch.parts': () => readonly { item: Source }[];
+          'ferret.changed': (payload: FerretChangedPayload) => void;
+        };
       };
       held.source = half.hooks['launch.parts']()[0]?.item;
+      held.changed = half.hooks['ferret.changed'];
       return half;
     },
   } as unknown as ReturnType<typeof gitAccountsDaemon>;
@@ -635,7 +640,7 @@ describe('a launch gets the project’s key', () => {
     await world.request('DELETE', `/v1/git-accounts/${A}/keys/signing`);
     expect(await says('git-refuse-to-sign')).not.toContain('.ssh-sign');
     silently([A]);
-    world.host.emit(FerretChanged, { ferret: 'f1' as never, state: 'idle', previous: 'starting', change: 'state' });
+    world.held.changed?.({ ferret: 'f1' as never, state: 'idle', previous: 'starting', change: 'state' });
     expect(await says('.ssh-sign')).not.toContain('git-refuse-to-sign');
   });
 

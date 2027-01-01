@@ -150,7 +150,9 @@ describe('one environment for life, and only the file changes', () => {
     expect(f.push()).toContain("transport 'https' not allowed");
     await settings.renew(f.id, { kind: 'none' });
     const fresh = await ferret({ kind: 'none' });
-    const words = (one: typeof f) => one.commit() + one.commit('-S').replaceAll(one.id, '') + one.push();
+    // The first -S makes gpg create its own folder, and says so.
+    const words = (one: typeof f) =>
+      (one.commit() + one.commit('-S') + one.push()).replaceAll(one.id, '').replace(/^gpg: .* created\n/gmu, '');
     const asNew = words(fresh);
     expect(words(f)).toBe(asNew);
     expect(asNew).toContain('person <person@example.com> N');
