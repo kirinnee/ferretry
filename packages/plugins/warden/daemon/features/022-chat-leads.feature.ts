@@ -59,7 +59,7 @@ export default {
         return write !== 'rejected';
       },
       ownerHang: async notice => await late.leadTeller.noteHang(notice),
-      stillHangs: hangsNow(state, ferrets),
+      stillHangs: hangsNow(state, ferrets, async ferret => await late.hangsTold.stands(ferret)),
       leadSent: leadSent(conversation),
       mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
       memory: new StateMachineMembers(kernel.state, 'chat-leads'),

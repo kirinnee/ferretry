@@ -4,7 +4,9 @@ import {
   ChatLeads,
   HangsTold,
   WardenLeadTeller,
-  hangStands,
+  hangIsOver,
+  unflaggedHangs,
+  type HangSigns,
   parseLeadToldMemory,
   type LeadOwnerNotice,
   type LeadRequest,
@@ -17,6 +19,7 @@ import { at, session } from './sweep-harness.ts';
 const marks = () => {
   let stored: Readonly<Record<string, readonly string[]>> = {};
   const stands = new Map<string, boolean | 'unread'>();
+  const turns = new Map<string, string>();
   const ports = {
     memory: {
       read: async () => stored,
@@ -24,14 +27,14 @@ const marks = () => {
         stored = told;
       },
     },
-    stands: async (ferret: string) => {
+    signs: async (ferret: string): Promise<HangSigns> => {
       const known = stands.get(ferret) ?? true;
       if (known === 'unread') throw new Error('not read');
-      return known;
+      return { onLadder: false, runs: known, atRest: false, turn: turns.get(ferret) };
     },
     nowIso: () => '2026-12-18T18:00:00.000Z',
   };
-  return { told: new HangsTold(ports), again: () => new HangsTold(ports), stands, stored: () => stored };
+  return { told: new HangsTold(ports), again: () => new HangsTold(ports), stands, turns, stored: () => stored };
 };
 
 describe('the mark of a hang that was told', () => {
@@ -49,47 +52,95 @@ describe('the mark of a hang that was told', () => {
     should([await m.told.told('kid'), await m.told.told('other')]).eql([false, true]);
   });
 
-  it('should stand for a row of the ladder, also of a ferret the Warden stopped, and for a flag of one that runs', () => {
-    const row = { recoveryEpisodes: { kid: { at: at(-9), launch: 'L', phase: 'pressed' as const, episode: at(-9) } } };
-    const seen = (kind: WardenAnomaly['kind']) => ({
-      lastAnomalies: [{ sessionId: 'kid', kind, status: 'running', detail: 'd' } as WardenAnomaly],
-    });
-    should(hangStands({}, 'kid', true)).be.false();
-    should([hangStands(row, 'kid', true), hangStands(row, 'kid', false), hangStands(row, 'other', true)]).eql([
+  it('should end only on life seen since, an end or another start, and never because nobody looked', () => {
+    const mark = { at: at(-9), launch: '%1', wroteAt: at(-30) };
+    const still: HangSigns = { onLadder: false, runs: true, atRest: false, launch: '%1', wroteAt: at(-30), turn: 'a' };
+    const over = (now: Partial<HangSigns>, turnBefore?: string, of = mark): boolean =>
+      hangIsOver(of, { ...still, ...now }, turnBefore);
+    should([over({}), over({}, 'a')]).eql([false, false]);
+    should(over({ launch: undefined, wroteAt: undefined, tokensAt: undefined, turn: undefined }, 'a')).be.false();
+    should(over({ tokensAt: at(-20) })).be.false();
+    should([over({ runs: false }), over({ atRest: true }), over({ launch: '%2' }), over({ tokensAt: at(-1) })]).eql([
       true,
       true,
-      false,
+      true,
+      true,
     ]);
-    should([hangStands(seen('agent_frozen'), 'kid', true), hangStands(seen('agent_frozen'), 'kid', false)]).eql([
-      true,
-      false,
-    ]);
-    should(hangStands(seen('unattended_question'), 'kid', true)).be.false();
+    should([over({ wroteAt: at(-29) }), over({ turn: 'b' }, 'a')]).eql([true, true]);
+    // What could not be read when it was marked is compared with the instant of the mark.
+    const blind = { ...mark, launch: '', wroteAt: '' };
+    should([over({}, undefined, blind), over({ wroteAt: at(-1) }, undefined, blind)]).eql([false, true]);
+    // The ladder's own case stands whatever its key moved, also while the Warden stopped the ferret.
+    should([over({ onLadder: true, atRest: true }), over({ onLadder: true, runs: false })]).eql([false, false]);
+  });
+
+  it('should go with another turn, which has a name only as long as Ferretry runs', async () => {
+    const m = marks();
+    m.turns.set('kid', 'a');
+    await m.told.mark('kid');
+    await m.told.look();
+    should(await m.told.stands('kid')).be.true();
+    m.turns.set('kid', 'named anew after a restart');
+    const after = m.again();
+    await after.look();
+    should(await after.stands('kid')).be.true();
+    m.turns.set('kid', 'b');
+    await after.look();
+    should(await after.stands('kid')).be.false();
+  });
+
+  it('should tell the sweep’s own item from a word somebody has, and be dropped when nobody got it', async () => {
+    const m = marks();
+    await m.told.mark('kid', 'seen');
+    should([await m.told.stands('kid'), await m.told.told('kid')]).eql([true, false]);
+    await m.told.mark('kid');
+    await m.told.mark('kid', 'seen');
+    should([await m.told.stands('kid'), await m.told.told('kid')]).eql([true, true]);
+    await m.told.drop('kid');
+    should(await m.told.stands('kid')).be.false();
+  });
+
+  it('should name the owner’s items of a hang that has no flag now, but for what the ladder tells', () => {
+    const notified = {
+      'kid|warden:ask:agent_frozen': at(-9),
+      'other|warden:ask:agent_frozen': at(-9),
+      'kid|warden:ask:unattended_question': at(-9),
+    };
+    const flag = { sessionId: 'other', kind: 'agent_frozen' } as WardenAnomaly;
+    const named = (state: object): readonly string[] =>
+      unflaggedHangs({ notified, ...state }, [flag], Date.parse(at(0))).map(each => each.subject);
+    should(named({})).eql(['kid|warden:ask:agent_frozen']);
+    const row = { at: at(-9), launch: 'L', phase: 'pressed', episode: at(-9), told: true };
+    should(named({ recoveryEpisodes: { kid: row } })).eql([]);
+    should(unflaggedHangs({}, [], 0)).eql([]);
   });
 });
 
 describe('the teller and a hang that was told', () => {
-  const rig = () => {
+  const rig = (led = true, note: () => 'created' | 'rejected' = () => 'created') => {
     const m = marks();
     let stored: unknown;
     let writeFails = false;
     const given: string[] = [];
     const latest: { notice: LeadOwnerNotice; message: string }[] = [];
     const base = session({ id: 'kid', status: 'running' as never, mode: 'auto' });
-    const fleet = [
-      session({ id: 'boss', status: 'running' as never, mode: 'auto' }),
-      { ...base, config: { ...base.config, parent: 'boss' } },
-    ];
+    const fleet = led
+      ? [
+          session({ id: 'boss', status: 'running' as never, mode: 'auto' }),
+          { ...base, config: { ...base.config, parent: 'boss' } },
+        ]
+      : [base];
     const teller = new WardenLeadTeller({
       hangs: {
         told: async ferret => await m.told.told(ferret),
         mark: async ferret => await m.told.mark(ferret),
+        drop: async ferret => await m.told.drop(ferret),
         latest: async (notice, message) => void latest.push({ notice, message }),
       },
       mask: async text => text,
       fleet: async () => fleet,
       nudge: async (_lead, message) => void given.push(message),
-      noteOwner: async () => 'created',
+      noteOwner: async () => note(),
       memory: {
         read: async () => stored,
         write: async memory => {
@@ -153,6 +204,18 @@ describe('the teller and a hang that was told', () => {
       should(r.given[1]).match(/stopped/u);
       should(r.given[1]).containEql('fy resume kid');
     }
+  });
+
+  it('should tell the next step when the owner’s agenda refused the first', async () => {
+    let refuses = true;
+    const r = rig(false, () => (refuses ? 'rejected' : 'created'));
+    await r.tell('frozen:1', { untouched: true });
+    await r.teller.reconcile();
+    should(await r.m.told.stands('kid')).be.false();
+    refuses = false;
+    should(await r.tell('unanswered:1:words', { wordsUndelivered: true })).equal('pending');
+    await r.teller.reconcile();
+    should(await r.m.told.told('kid')).be.true();
   });
 
   it('should send the words of the latest step when the letter still waits', async () => {

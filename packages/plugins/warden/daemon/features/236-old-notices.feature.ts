@@ -66,7 +66,7 @@ export default {
         const until = parsed.data.breaker?.until;
         return until === undefined ? null : (instantMs(until) ?? Number.POSITIVE_INFINITY);
       },
-      stillHangs: hangsNow(memory, ferrets),
+      stillHangs: hangsNow(memory, ferrets, async ferret => await late.hangsTold.stands(ferret)),
       ferretRuns: async ferret => {
         const view = await ferrets.get(ferret as FerretId).catch(() => undefined);
         return view === undefined ? undefined : view.state !== 'stopped';

@@ -2,43 +2,122 @@
  * ONE HANG IS ONE LETTER: which ferrets that hang somebody was already told of. Two looks find the same hang (the sweep sees it frozen,
  * the stuck ladder gets no answer), each under a key of its own, and the ladder goes on after the first letter; so the mark stands on the
  * FERRET, on disk, and the next step is no second letter. It goes when the hang is over: one that comes again is a new one.
+ *
+ * NO FLAG IS NO LIFE. What the liveness monitor saw is in memory only, so for a quarter of an hour after a restart of Ferretry nobody says
+ * that the ferret is frozen. The mark ends only on what was SEEN of the ferret since it was set, so the mark keeps what that is compared with.
  */
+import { instantMs } from './time.ts';
+
+/** What is known of a ferret that hangs, now. */
+export interface HangSigns {
+  /** The stuck ladder keeps its case: also while the Warden itself stopped it. */
+  readonly onLadder: boolean;
+  readonly runs: boolean;
+  /** Its turn is over: it waits for words, and hangs no more. */
+  readonly atRest: boolean;
+  /** The pane it runs in: another one is another start. */
+  readonly launch?: string | undefined;
+  /** When the MODEL last wrote, as its transcript dates it. A word typed to it, or a key, never moves this. */
+  readonly wroteAt?: string | undefined;
+  /** When the count of its tokens last rose on the screen. */
+  readonly tokensAt?: string | undefined;
+  /** The turn it is in, as this run of Ferretry names it. */
+  readonly turn?: string | undefined;
+}
+
+/** `told`: a lead or the owner's one notice has it. `seen`: only the sweep's own item says it. */
+type HangBy = 'told' | 'seen';
+interface HangMark {
+  readonly at: string;
+  readonly by: HangBy;
+  readonly launch: string;
+  readonly wroteAt: string;
+}
+
+type Members = Readonly<Record<string, readonly string[]>>;
+
+const readMark = ([at = '', by = '', launch = '', wroteAt = '']: readonly string[]): HangMark => ({
+  at,
+  by: by === 'seen' ? 'seen' : 'told',
+  launch,
+  wroteAt,
+});
+
+/** Whether the ferret showed life since the mark, ended, or was started again. */
+export function hangIsOver(mark: Omit<HangMark, 'by'>, now: HangSigns, turnBefore?: string): boolean {
+  if (now.onLadder) return false;
+  if (!now.runs || now.atRest) return true;
+  const since = (at: string | undefined, before: string): boolean =>
+    (instantMs(at) ?? -Infinity) > (instantMs(before) ?? Infinity);
+  return (
+    (now.launch !== undefined && mark.launch !== '' && now.launch !== mark.launch) ||
+    since(now.wroteAt, mark.wroteAt === '' ? mark.at : mark.wroteAt) ||
+    since(now.tokensAt, mark.at) ||
+    (now.turn !== undefined && turnBefore !== undefined && now.turn !== turnBefore)
+  );
+}
+
 export interface HangsToldPorts {
-  readonly memory: {
-    read(): Promise<Readonly<Record<string, readonly string[]>>>;
-    write(told: Readonly<Record<string, readonly string[]>>): Promise<void>;
-  };
-  /** Whether the case of the ferret still stands. Throws when that cannot be read: then it does. */
-  stands(ferret: string): Promise<boolean>;
+  readonly memory: { read(): Promise<Members>; write(told: Members): Promise<void> };
+  /** Throws when the ferret cannot be read: then its hang stands. */
+  signs(ferret: string): Promise<HangSigns>;
   nowIso(): string;
 }
 
 export class HangsTold {
   /** One change of the memory at a time. */
   private chain: Promise<unknown> = Promise.resolve();
+  /** The turn each marked ferret was last seen in. A turn has no name that outlives this run of Ferretry. */
+  private readonly turns = new Map<string, string>();
 
   constructor(private readonly ports: HangsToldPorts) {}
 
+  /** Whether a lead, or the owner's one notice, has this hang. */
   async told(ferret: string): Promise<boolean> {
+    const mark = (await this.ports.memory.read())[ferret];
+    return mark !== undefined && readMark(mark).by === 'told';
+  }
+
+  /** Whether a hang somebody was told of, in whatever way, is not over yet. */
+  async stands(ferret: string): Promise<boolean> {
     return Object.hasOwn(await this.ports.memory.read(), ferret);
   }
 
-  async mark(ferret: string): Promise<void> {
-    await this.change(told => (Object.hasOwn(told, ferret) ? told : { ...told, [ferret]: [this.ports.nowIso()] }));
+  async mark(ferret: string, by: HangBy = 'told'): Promise<void> {
+    const signs = await this.ports.signs(ferret).catch((): Partial<HangSigns> => ({}));
+    if (signs.turn !== undefined && !this.turns.has(ferret)) this.turns.set(ferret, signs.turn);
+    await this.change(marks => {
+      const before = marks[ferret];
+      if (before === undefined)
+        return { ...marks, [ferret]: [this.ports.nowIso(), by, signs.launch ?? '', signs.wroteAt ?? ''] };
+      const { at, by: first, launch, wroteAt } = readMark(before);
+      return first === 'told' || by === 'seen' ? marks : { ...marks, [ferret]: [at, by, launch, wroteAt] };
+    });
+  }
+
+  /** Nobody got the word after all: the next step tells of it again. */
+  async drop(ferret: string): Promise<void> {
+    await this.forget(new Set([ferret]));
   }
 
   /** Forgets every hang that is over. With none marked it is one read. */
   async look(): Promise<void> {
     const over = new Set<string>();
-    for (const ferret of Object.keys(await this.ports.memory.read()))
-      if (!(await this.ports.stands(ferret).catch(() => true))) over.add(ferret);
-    if (over.size > 0)
-      await this.change(told => Object.fromEntries(Object.entries(told).filter(([ferret]) => !over.has(ferret))));
+    for (const [ferret, mark] of Object.entries(await this.ports.memory.read())) {
+      const signs = await this.ports.signs(ferret).catch(() => undefined);
+      if (signs === undefined) continue;
+      if (hangIsOver(readMark(mark), signs, this.turns.get(ferret))) over.add(ferret);
+      else if (signs.turn !== undefined) this.turns.set(ferret, signs.turn);
+    }
+    if (over.size > 0) await this.forget(over);
   }
 
-  private async change(
-    edit: (told: Readonly<Record<string, readonly string[]>>) => Readonly<Record<string, readonly string[]>>,
-  ): Promise<void> {
+  private async forget(gone: ReadonlySet<string>): Promise<void> {
+    for (const ferret of gone) this.turns.delete(ferret);
+    await this.change(marks => Object.fromEntries(Object.entries(marks).filter(([ferret]) => !gone.has(ferret))));
+  }
+
+  private async change(edit: (marks: Members) => Members): Promise<void> {
     const changed = this.chain.then(async () => {
       const before = await this.ports.memory.read();
       const next = edit(before);

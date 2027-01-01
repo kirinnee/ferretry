@@ -394,7 +394,7 @@ describe('to the parent, then to the parent', () => {
   });
 
   it('should follow no further one that works again or was stopped, nor any other word', async () => {
-    for (const helped of ['works', 'sent', 'stopped', 'gone'] as const) {
+    for (const helped of ['works', 'stopped', 'gone'] as const) {
       const w = world(CHAT, { id: 'kid', parent: 'chat' });
       w.hangs.add('kid');
       await w.leads.take({ lead: 'chat', message: 'kid does not answer', hang: hang('kid') });
@@ -402,7 +402,6 @@ describe('to the parent, then to the parent', () => {
       await minutes(w, 10);
       should(w.sent).have.length(1);
       if (helped === 'works') w.hangs.clear();
-      else if (helped === 'sent') w.acted.set('chat>kid', w.now);
       else
         w.fleet = [view(CHAT), ...(helped === 'gone' ? [] : [view({ id: 'kid', parent: 'chat', status: 'stopped' })])];
       await minutes(w, 60);
@@ -477,6 +476,22 @@ describe('to the parent, then to the parent', () => {
     should(await goesUpAt(200, 1, 'no')).equal(11);
   });
 
+  it('should give a lead its ten minutes again with each thing it sends the ferret, and go on up when that did not help', async () => {
+    const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss' }, { id: 'kid', parent: 'chat' });
+    w.hangs.add('kid');
+    await w.leads.take({ lead: 'chat', message: 'kid does not answer', hang: hang('kid') });
+    for (let acts = 0; acts < 3; acts += 1) {
+      await minutes(w, 9);
+      w.acted.set('chat>kid', w.now);
+    }
+    await minutes(w, 9);
+    should(w.sent.map(each => each.lead)).eql(['chat']);
+    await minutes(w, 15);
+    should(w.sent.map(each => each.lead)).eql(['chat', 'boss']);
+    await minutes(w, 15);
+    should(w.hung).eql(['kid hangs']);
+  });
+
   it('should count an act of the lead from the first try, before it was known that it has the word', async () => {
     const w = world(CHAT, { id: 'kid', parent: 'chat' });
     w.hangs.add('kid');
@@ -485,8 +500,10 @@ describe('to the parent, then to the parent', () => {
     await minutes(w, 2);
     w.acted.set('chat>kid', w.now);
     w.answer = 'took';
-    await minutes(w, 60);
+    await minutes(w, 18);
     should([w.logged, w.hung]).eql([['warden.chat_lead_told'], []]);
+    await minutes(w, 15);
+    should(w.hung).eql(['kid hangs']);
   });
 
   it('should throw nothing away and go to nobody while the records are still read just after a start', async () => {

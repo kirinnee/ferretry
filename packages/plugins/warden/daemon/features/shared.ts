@@ -133,6 +133,8 @@ export interface WardenBindings {
   chatLeads: ChatLeads;
   /** The ferrets whose hang was told already (`020-lead-teller.feature.ts`): the Warden's next step is no second letter. */
   hangsTold: HangsTold;
+  /** When the model of a ferret last wrote, as its transcript dates it; `undefined` when that cannot be read. */
+  modelWroteAt: (ferret: string) => Promise<string | undefined>;
   revive: WardenReviveService;
   spawner: WardenSpawner;
   agents: WardenAgentInventory;
@@ -181,7 +183,7 @@ type StateReader = { read(): Promise<unknown> };
 type Roster = Pick<WardenHost['ferrets'], 'get' | 'rosterComplete'>;
 
 /** Whether a ferret runs. Throws while it cannot be known: one not found is gone only once every record was read (just after a start they are not). */
-const runsNow = async (ferrets: Roster, ferret: string): Promise<boolean> => {
+export const runsNow = async (ferrets: Roster, ferret: string): Promise<boolean> => {
   const found = await ferrets.get(ferret as FerretId);
   if (found === undefined && (await ferrets.rosterComplete?.()) !== true)
     throw new Error('not every ferret was read yet');
@@ -190,18 +192,11 @@ const runsNow = async (ferrets: Roster, ferret: string): Promise<boolean> => {
 
 /** Whether what a notice (`sourceRef`) told of a ferret that hangs still holds, from the Warden's memory and the ferret itself. Throws when either cannot be read. */
 export const hangsNow =
-  (state: StateReader, ferrets: Roster) =>
+  (state: StateReader, ferrets: Roster, marked: (ferret: string) => Promise<boolean> = async () => false) =>
   async (ferret: string, sourceRef: string): Promise<boolean> => {
     const runs = await runsNow(ferrets, ferret);
-    return stillHangs(parseWardenRuntimeState(await state.read()), ferret, runs, refTellsOfStop(sourceRef));
-  };
-
-/** Whether the case of a ferret that hangs still stands, whoever told of it. Throws as {@link hangsNow} does. */
-export const hangStandsNow =
-  (state: StateReader, ferrets: Roster) =>
-  async (ferret: string): Promise<boolean> => {
-    const runs = await runsNow(ferrets, ferret);
-    return hangStands(parseWardenRuntimeState(await state.read()), ferret, runs);
+    const stored = parseWardenRuntimeState(await state.read());
+    return stillHangs(stored, ferret, runs, refTellsOfStop(sourceRef), await marked(ferret));
   };
 
 /** Whether a lead sent its ferret something since an instant, from the ferret's own sends. */

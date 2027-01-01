@@ -380,9 +380,17 @@ export class ChatLeads {
     // A turn of its own may be about it; one that never ends is no answer either.
     const its = fleet.get(lead)?.state.turnState === 'working' || now - (first ?? at) < CHAT_LEAD_UNREAD_MS;
     if (!ended && its && had < CHAT_LEAD_HIS_MS) return;
-    const done = ended || (await this.ports.leadSent(lead, id, tried).catch(() => false));
+    if (!ended && (await this.ports.leadSent(lead, id, tried).catch(() => false))) {
+      // It did something about it. That may not help, and no step of the ladder is told again: it has its time once more.
+      const again = { at: now, tried: now, turned: undefined };
+      await this.change(lead, kept => ({
+        ...kept,
+        told: kept.told.map(each => (each.id === word.id ? { ...each, ...again } : each)),
+      }));
+      return;
+    }
     const ownerToo = had >= CHAT_LEAD_HIS_MS || (await this.lineKnown(lead, fleet));
-    if (!done && !(await this.handOn(lead, [word], idOf(word.id, 'follow'), fleet, ownerToo))) return;
+    if (!ended && !(await this.handOn(lead, [word], idOf(word.id, 'follow'), fleet, ownerToo))) return;
     await this.change(lead, kept => ({ ...kept, told: kept.told.filter(each => each.id !== word.id) }));
   }
 

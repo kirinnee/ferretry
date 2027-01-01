@@ -167,7 +167,7 @@ import { JEV_JUDGEMENT_QUESTIONS, jevFactScalars, jevFactsOf, reachableJudgement
 import { forgetJevBefore, jevHeldBy, noteJevBusy, optionalLast, withJevBefore, withJevHandoff } from './jev-memory.ts';
 import { leftoverBrowserCandidates } from './leftovers.ts';
 import { leadGoneFrom, leadNoticeMessage, leadOf } from './lead.ts';
-import { ladderHasCase, saysItHangs } from './hang-case.ts';
+import { ladderHasCase, saysItHangs, unflaggedHangs } from './hang-case.ts';
 import { sendToLead, type TellLead } from './lead-teller.ts';
 import { type LadderLook, ladderRows } from './ladder-steps.ts';
 import type { InterruptWatch, LadderEvent, ReflexEvent } from './liveness-monitor.ts';
@@ -651,6 +651,13 @@ export interface WardenSweepPorts {
   readonly ladder?: WardenStuckLadder;
   /** Tells a ferret's lead once (`lead-teller.ts`): a frozen ferret the ladder does not have goes there first. Absent: the owner is told. */
   readonly lead?: TellLead;
+  /** The hangs somebody was told of (`hangs-told.ts`): for a while after a restart only they know that a ferret is frozen. */
+  readonly hangs?: {
+    /** The sweep's own item says it. */
+    seen(ferret: string): Promise<void>;
+    told(ferret: string): Promise<boolean>;
+    stands(ferret: string): Promise<boolean>;
+  };
   /** Whether the internet is DEFINITELY down right now (`connectivity.ts`): each acting step asks it first and, if so, does nothing and changes nothing. Absent or unknown: it acts. */
   readonly offline?: (fresh?: true) => Promise<boolean>;
   /** The same verdict read WITHOUT a test, synchronously: the recheck made as the very last step before an act. Absent: nothing more is known. */
@@ -3847,9 +3854,21 @@ export class WardenSweepService {
     const toLeads = await this.frozenToLeads(first.raise, anomalies, fleet);
     const plan = toLeads.length === 0 ? first : plans([...told, ...toLeads]);
 
+    // No flag is no life: the owner's item of a ferret that hangs stays until the ferret showed some.
+    const waits = new Map<string, { readonly ferret: string; readonly sourceRef: string }>();
+    for (const { subject, ferret, sourceRef } of unflaggedHangs(sweep.state, anomalies, nowMs))
+      if ((await this.ports.hangs?.stands(ferret).catch(() => true)) === true)
+        waits.set(subject, { ferret, sourceRef });
+    const stays = (resolution: (typeof plan.resolve)[number]): boolean =>
+      [...waits.values()].some(
+        each =>
+          each.sourceRef === resolution.sourceRef && (homes.get(each.ferret) ?? each.ferret) === resolution.sessionId,
+      );
+
     // Clearing first: a node may recover one class in the same sweep another is
     // raised on, and the two must not race for the board's active capacity.
     for (const resolution of plan.resolve) {
+      if (stays(resolution)) continue;
       const cleared = await this.ports.attention.resolveSource(
         resolution.sessionId,
         resolution.source,
@@ -3867,7 +3886,7 @@ export class WardenSweepService {
 
     // Who was told: a subject is remembered from the notification that landed until it has no reason left,
     // so the owner hears about it once per episode however often they clear it (`escalation.ts`).
-    const standing = new Set(plan.standing);
+    const standing = new Set([...plan.standing, ...waits.keys()]);
     const notified: Record<string, string> = Object.fromEntries(
       Object.entries(sweep.state.notified ?? {}).filter(([key]) => standing.has(key)),
     );
@@ -3889,6 +3908,8 @@ export class WardenSweepService {
         });
         continue;
       }
+      if (saysItHangs({ sessionId: request.sessionId, kind: request.anomalyKind }))
+        await this.ports.hangs?.seen(request.subjectKey.split('|')[0] as string).catch(() => undefined);
       // `unchanged` is the steady state of a situation nobody has fixed yet: the
       // item is already there and says the same thing. Recording it every sweep
       // would bury the transitions that mean something.
@@ -3930,7 +3951,9 @@ export class WardenSweepService {
       if (!raise.some(each => each.anomalyKind === 'agent_frozen' && each.subjectKey.startsWith(`${id}|`))) continue;
       const causeKey = `frozen:${flag.since ?? ''}`;
       // A case that went to a lead stays with the teller, also when that lead has ended since: else there would be two items.
-      if (this.frozenTold.get(id) !== causeKey && leadOf(id, byId) === undefined) continue;
+      const has =
+        this.frozenTold.get(id) === causeKey || (await this.ports.hangs?.told(id).catch(() => false)) === true;
+      if (!has && leadOf(id, byId) === undefined) continue;
       const cause = { kind: 'unanswered', stopped: false, untouched: true } as const;
       const outcome = await lead({ sessionId: id, causeKey, cause }).catch(() => 'unsent' as const);
       if (outcome !== 'unsent') taken.set(id, causeKey);

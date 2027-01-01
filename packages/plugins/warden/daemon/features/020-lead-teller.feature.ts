@@ -12,7 +12,7 @@ import { startsOnItsOwn } from '../lib/start-check.ts';
 import { parseWardenRuntimeState } from '../lib/state.ts';
 import { OfflineRefusedError } from '../lib/offline-guard.ts';
 import { isoFromMs } from '../lib/time.ts';
-import { type WardenContext, hangStandsNow, scalars } from './shared.ts';
+import { type WardenContext, runsNow, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
 function register({
@@ -43,13 +43,33 @@ function register({
     );
   const hangsTold = new HangsTold({
     memory: new StateMachineMembers(kernel.state, 'hangs-told'),
-    stands: hangStandsNow(state, ferrets),
+    signs: async ferret => {
+      const id = ferret as FerretId;
+      const [runs, found, stored, launch, wroteAt, turn] = await Promise.all([
+        runsNow(ferrets, ferret),
+        ferrets.get(id),
+        state.read(),
+        ferrets.handle(id).catch(() => undefined),
+        late.modelWroteAt(ferret).catch(() => undefined),
+        conversation.currentTurn(id).catch(() => undefined),
+      ]);
+      return {
+        onLadder: parseWardenRuntimeState(stored).recoveryEpisodes?.[ferret] !== undefined,
+        runs,
+        atRest: found?.state === 'idle',
+        launch,
+        wroteAt,
+        tokensAt: late.liveness.ledger(ferret)?.lastTokenAdvanceAt,
+        turn,
+      };
+    },
     nowIso: () => isoFromMs(nowMs()),
   });
   const leadTeller = new WardenLeadTeller({
     hangs: {
       told: async ferret => await hangsTold.told(ferret),
       mark: async ferret => await hangsTold.mark(ferret),
+      drop: async ferret => await hangsTold.drop(ferret),
       latest: async (notice, message) => await late.chatLeads.latest(notice, message),
     },
     offlineNow: async () => (await late.outage?.offlineNow()) ?? false,

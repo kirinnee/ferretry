@@ -142,7 +142,12 @@ describe('one ferret that hangs is one case', () => {
         await freezes(w);
         await watch(w, 30);
         should(w.pressed).eql([]);
-        if (restart) w.restart();
+        if (restart) {
+          // Nobody says that it is frozen for a quarter of an hour: the monitor looks at it anew.
+          w.restart();
+          await watch(w, 40);
+          should(await w.everItems()).have.length(1);
+        }
         w.machine.hold = CALM;
         await watch(w, 30);
         should(w.pressed).eql(['f1']);
@@ -176,22 +181,50 @@ describe('one ferret that hangs is one case', () => {
         should(typed[1]).containEql('fy resume f1');
       });
 
-      it('should be ONE item where nobody leads', async () => {
+      it('should be ONE item where nobody leads, and one buzz', async () => {
         const w = world({ lead: false, config: quiet, machine: LOAD, refuseWords: true });
-        await heldThenPressed(w);
+        await freezes(w);
+        await watch(w, 30);
+        should(await w.everItems()).have.length(1);
+        if (restart) w.restart();
+        for (let at = 0; at < 40; at += 5) {
+          await watch(w, 5);
+          should(await w.items()).have.length(1);
+        }
+        should(await w.everItems()).have.length(1);
+        w.machine.hold = CALM;
+        await watch(w, 30);
+        should(w.pressed).eql(['f1']);
         should(await w.items()).have.length(1);
         should(await w.buzzes()).equal(1);
       });
     },
   );
 
-  it('should follow no further a ferret its lead sent something to', async () => {
+  it('should be over when it works again while Ferretry starts, and a later hang be a new letter', async () => {
+    const w = world({ chats: true, config: quiet, machine: LOAD });
+    await freezes(w);
+    await watch(w, 25);
+    should(await w.typedTo('boss')).have.length(1);
+    w.modelWrote('f1', new Date(w.clock.nowMs()).toISOString());
+    w.restart();
+    await watch(w, 5);
+    should(await w.items()).eql([]);
+    await freezes(w);
+    await watch(w, 25);
+    should(await w.typedTo('boss')).have.length(2);
+  });
+
+  it('should give a lead that sent its ferret something its time once more, and then be an item', async () => {
     const w = world({ chats: true, config: quiet });
     await watch(w, 25);
     should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
     await w.leadSends();
-    await watch(w, 50);
+    await watch(w, 15);
     should(await w.items()).eql([]);
+    await watch(w, 20);
+    should(await w.everItems()).have.length(1);
+    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
   });
 
   it('should be one item after two hours when the owner still holds the only lead', async () => {

@@ -204,7 +204,12 @@ function register({
   };
 
   return {
-    bindings: { takeSample: fullSample, liveness, monitorOn },
+    bindings: {
+      takeSample: fullSample,
+      liveness,
+      monitorOn,
+      modelWroteAt: async (ferret: string) => (await transcriptFacts(ferret as FerretId)).model?.at,
+    },
     lifecycleOrder: 1,
     arm: (stopped: () => boolean) => {
       // The liveness monitor's own tick (today's): one at a time — a slow tick is skipped over, never stacked. A quiet

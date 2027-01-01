@@ -75,6 +75,7 @@ function register({
     | 'liveness'
     | 'stuckLadder'
     | 'leadTeller'
+    | 'hangsTold'
     | 'spawner'
     | 'agents'
     | 'revive'
@@ -183,6 +184,11 @@ function register({
     },
     ladder: late.stuckLadder,
     lead: async request => await late.leadTeller.tell(request),
+    hangs: {
+      seen: async ferret => await late.hangsTold.mark(ferret, 'seen'),
+      told: async ferret => await late.hangsTold.told(ferret),
+      stands: async ferret => await late.hangsTold.stands(ferret),
+    },
     offline: async fresh => await (fresh === true ? late.outage.offlineFresh() : late.outage.offlineNow()),
     offlineKnown: () => late.outage.offlineKnown(),
     outages: new StateOutageStore(kernel.state),

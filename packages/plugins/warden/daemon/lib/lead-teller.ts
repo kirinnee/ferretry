@@ -255,6 +255,8 @@ export interface WardenLeadTellerPorts {
   readonly hangs?: {
     told(ferret: string): Promise<boolean>;
     mark(ferret: string): Promise<void>;
+    /** Nobody got the word after all. */
+    drop(ferret: string): Promise<void>;
     latest(notice: LeadOwnerNotice, message: string): Promise<void>;
   };
   /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
@@ -1019,6 +1021,9 @@ export class WardenLeadTeller {
     // again at the next sweep, never given up as sent; one attempt per sweep.
     if (written === 'rejected' && MOVE_KINDS.has(payload.anomalyKind)) return 'unsent';
     await remember({ at, to, ...unread, payload });
+    // Nobody has the word of this hang: its next step is told.
+    if (written === 'rejected' && payload.anomalyKind === HANG_KIND)
+      await this.ports.hangs?.drop(payload.sessionId).catch(() => undefined);
     return to === 'owner' && unreadBy !== undefined ? 'unread' : to;
   }
 }

@@ -6,6 +6,7 @@
  * Pure: the state and the clock arrive as arguments.
  */
 import type { WardenAnomaly, WardenAnomalyKind } from './detect.ts';
+import { wardenEscalationSourceRef } from './escalation.ts';
 import type { WardenRuntimeState } from './state.ts';
 import { instantMs } from './time.ts';
 
@@ -30,17 +31,27 @@ export function ladderHasCase(state: Pick<WardenRuntimeState, 'recoveryEpisodes'
   return acted !== undefined && nowMs - acted < LADDER_BUSY_MS;
 }
 
-/**
- * Whether the case of a ferret that hangs still stands, whoever told of it: the ladder keeps a row of it (also while the Warden itself
- * stopped it), or it runs and the last sweep saw no sign of life.
- */
-export const hangStands = (
-  state: Pick<WardenRuntimeState, 'recoveryEpisodes' | 'lastAnomalies'>,
-  ferret: string,
-  runs: boolean,
-): boolean =>
-  state.recoveryEpisodes?.[ferret] !== undefined ||
-  (runs && (state.lastAnomalies ?? []).some(flag => flag.sessionId === ferret && saysItHangs(flag)));
+/** The subjects (`<ferret>|<source ref>`) of the owner's own items that say a ferret hangs, which this sweep has no flag for. */
+export function unflaggedHangs(
+  state: Pick<WardenRuntimeState, 'notified' | 'recoveryEpisodes'>,
+  flags: readonly Seen[],
+  nowMs: number,
+): readonly { readonly subject: string; readonly ferret: string; readonly sourceRef: string }[] {
+  const found = Object.keys(state.notified ?? {}).flatMap(subject =>
+    [...HANG_KINDS].flatMap(kind => {
+      const sourceRef = wardenEscalationSourceRef(kind);
+      const ferret = subject.slice(0, -(sourceRef.length + 1));
+      return subject === `${ferret}|${sourceRef}` ? [{ subject, ferret, sourceRef, kind }] : [];
+    }),
+  );
+  return found
+    .filter(
+      ({ ferret, kind }) =>
+        !flags.some(flag => flag.sessionId === ferret && flag.kind === kind) &&
+        !ladderHasCase(state, { sessionId: ferret, kind }, nowMs),
+    )
+    .map(({ subject, ferret, sourceRef }) => ({ subject, ferret, sourceRef }));
+}
 
 const REPORT = 'warden-lead-report.unanswered.';
 const OF_A_STOP = `${REPORT}stopped.`;
@@ -50,16 +61,19 @@ export const refTellsOfStop = (sourceRef: string): boolean => sourceRef.includes
 
 /**
  * Whether what was told of a ferret still holds. One that hangs: the ladder keeps its case (a nudge alone is none), or the last sweep saw it frozen; one that does
- * not run hangs no more. The Warden's own stop of it (`ofStop`) is news until it runs again.
+ * not run hangs no more. The Warden's own stop of it (`ofStop`) is news until it runs again. `marked`: its mark stands (`hangs-told.ts`),
+ * which alone knows of it for a while after a restart.
  */
 export const stillHangs = (
   state: Pick<WardenRuntimeState, 'recoveryEpisodes' | 'recoveryNotes' | 'lastAnomalies'>,
   ferret: string,
   runs: boolean,
   ofStop: boolean,
+  marked = false,
 ): boolean =>
   runs
-    ? state.recoveryEpisodes?.[ferret] !== undefined ||
+    ? marked ||
+      state.recoveryEpisodes?.[ferret] !== undefined ||
       state.recoveryNotes?.[ferret]?.told === true ||
       (state.lastAnomalies ?? []).some(flag => flag.kind === 'agent_frozen' && flag.sessionId === ferret)
     : ofStop;
