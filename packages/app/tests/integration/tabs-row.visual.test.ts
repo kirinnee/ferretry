@@ -73,6 +73,17 @@ describe('a row of many tabs', () => {
         const last = await read();
         expect(last.inSight, 'the chosen tab is in sight').toBe(true);
         expect(last.end, 'nothing more waits beyond the last').toBe(false);
+        // The row is hidden in full screen: it comes back with the same tab whole in sight, by the button and by Escape.
+        for (const out of ['button', 'Escape']) {
+          await page.locator('[data-item-full="off"]').click();
+          await page.waitForSelector('[data-reading-full]');
+          await settled(page, { within: 30_000 });
+          await (out === 'button' ? page.locator('[data-item-full="on"]').click() : page.keyboard.press('Escape'));
+          await page.waitForSelector('[data-reading-full]', { state: 'detached' });
+          await page.waitForTimeout(500);
+          expect(await read(), `after full screen, left by ${out}`).toMatchObject({ inSight: true, end: false });
+        }
+        await page.locator('.fy-item .kt-page-tab[aria-selected="true"]').focus();
         // The first again by key: in sight at the other end.
         await page.keyboard.press('Home');
         await page.waitForTimeout(500);
