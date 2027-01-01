@@ -21,6 +21,7 @@ import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { SpawnPort } from '@ferretry/kernel/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import { checkoutCommonDirectory } from '../../../daemon/adapters/checkout.ts';
+import { readOnce } from '../../../daemon/lib/account-for-folder.ts';
 import { closedPushSettings } from '../../../daemon/features/launch/closed-push-settings.ts';
 import { accountLaunchParts } from '../../../daemon/features/launch/parts.ts';
 import { GitSshCheck } from '../../../daemon/features/push-check/check.ts';
@@ -122,7 +123,9 @@ async function started(
     },
   };
   const deps = {
-    commonDirectory: checkoutCommonDirectory(spawn, program, async path => await realpath(path).catch(() => undefined)),
+    commonDirectory: readOnce(
+      checkoutCommonDirectory(spawn, program, async path => await realpath(path).catch(() => undefined)),
+    ),
     home: async () => options.home ?? '/home/nobody-here',
     projects: async () => projects,
   };

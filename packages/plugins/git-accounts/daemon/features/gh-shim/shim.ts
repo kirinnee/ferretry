@@ -10,6 +10,7 @@
 import type { RunFolder } from '@ferretry/plugin-accounts/contract';
 import type { BoundProgram, Log } from '@ferretry/kernel/contract';
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
+import { REFUSE_TO_SIGN_TEXT } from '../launch/signing-programs.ts';
 
 /** `<run folder>/shims`: put first on every pane's `PATH`. */
 const SHIM_FOLDER = 'shims';
@@ -70,6 +71,7 @@ export async function installGhShim(folder: RunFolder, client: BoundProgram): Pr
   if (!(await folder.isPrivate())) return undefined;
   await folder.publish(`${SHIM_FOLDER}/${SHIM_NAME}`, shimScript(client), 0o755);
   await folder.publish(`${SHIM_FOLDER}/git-ssh`, shimScript(client, 'git-ssh'), 0o755);
+  await folder.publish(`${SHIM_FOLDER}/git-refuse-to-sign`, REFUSE_TO_SIGN_TEXT, 0o755);
   await folder.emptyDirectory(PANE_CONFIG_FOLDER, PANE_CONFIG_MODE);
   return ghShimFolders(folder);
 }

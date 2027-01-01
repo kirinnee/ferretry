@@ -27,6 +27,7 @@ import { readTabs } from './tabs.ts';
 import { AskUnavailableError, type AsksStorePort, unwrap } from '../lib/store/ports.ts';
 import { isWordSearch, SEARCH_WINDOW } from '../lib/store/queries.ts';
 import { type AskListDb, idText, plainLine, summaryOf, toRow, waitingOf } from '../lib/store/rows.ts';
+import { MAX_OPEN_PER_FERRET } from '../lib/store/statements.ts';
 import { STANDS_MARKS } from '../lib/topics/standing-items.ts';
 import {
   cursorKey,
@@ -76,8 +77,6 @@ export interface FindReaderDeps {
 
 /** The most pairs one read of {@link FindReader.openTaskLinks} gives. */
 const OPEN_TASK_LINKS_PAGE = 200;
-/** The most standing questions of one ferret a read gives: it may have 20 open, and each may be joined. */
-const STANDING_READ = 100;
 
 interface OpenTaskLinkRow {
   readonly id: number;
@@ -184,7 +183,7 @@ export class FindReader {
     const { store } = this.deps;
     const rows = await store.rows<{ id: number }>({
       sql: STANDING_OF_SQL,
-      params: [STANDS_MARKS, ferret, STANDING_READ],
+      params: [STANDS_MARKS, ferret, MAX_OPEN_PER_FERRET],
     });
     return rows.map(row => idText(row.id));
   }

@@ -599,7 +599,14 @@ describe('live host ownership (§7.1, §9.3)', () => {
     w.fs.seed(`${w.home}/state/gate/policy.json`, '{ broken');
     await state?.read(Policy);
     const response = await host.dispatch(request('GET', '/v1/board'));
-    expect(JSON.parse(response.body).code).toBe('admission_unavailable');
+    expect(JSON.parse(response.body)).toEqual({
+      code: 'admission_unavailable',
+      error: expect.stringContaining('state/gate/policy.json'),
+    });
+    // The file is this machine's business: a caller from elsewhere hears that it is refused, and no more.
+    const elsewhere = await host.dispatch(request('GET', '/v1/board', { local: false }));
+    expect(JSON.parse(elsewhere.body).code).toBe('admission_unavailable');
+    expect(elsewhere.body).not.toContain('policy.json');
     expect(host.sessionLayer.report().sessions).toBe(0);
     w.fs.seed(`${w.home}/state/gate/policy.json`, '{"format":1,"value":1}');
     await state?.write(Policy, { value: 1 });

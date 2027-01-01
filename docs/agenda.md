@@ -873,7 +873,8 @@ The owner can put an open item away ("we are waiting for approval"): **for** a w
 4 hours, tomorrow 9:00 in their own time zone, or a time they pick. In the app it is **Snooze** in the open item's ⋯ menu, and the
 clock in a to-test item's head (never a button in the answer row), and on a phone the Inbox swipe-down compass offers the same four choices (one
 list, `snoozePicks`, for both; Custom… asks for the time on a sheet); on the command line `fy agenda snooze <id> --for 4h | --until 17:00`, and
-`fy agenda unsnooze <id>` brings it back now.
+`fy agenda unsnooze <id>` brings it back now (outside a ferret's own terminal both take `--session <ferret>`, as `done` and `dismiss` do).
+Both are the owner's alone, and set the same time a Later in the app sets.
 Every time the app shows (until when an item sleeps, its history, an answer) is on the reader's own clock with the zone named, the same clock a
 Later is picked on (`viewer-time.ts` in the app). The page of an item that sleeps has **Bring back now**, as the menu of its row does.
 
@@ -1346,7 +1347,7 @@ more, write it again.`). `--still-true overview,now` (or `stillTrue:` in the fil
 
 **Your agenda is yours: a ferret looks only for doubles of its own.** Two ferrets that ask the same thing are two items and two answers, each to its ferret: they have
 different work and a different view, and the owner may talk to one of them without the other. So no item or topic of another ferret is ever compared, named or listed when a
-ferret opens one.
+ferret opens one. A ferret may have 200 open items; all of them are compared, and one more is refused until one is answered or closed.
 
 A ferret that asks or tells (a Got it) what it has open already, **word for word**, said it once: the new one is joined into the older one in the same call (`daemon/lib/topics/twin.ts`), it stands whole on a tab
 there, and the answer says which one it is and how to take it back. Word for word is **all a person reads and can press**: title, boxes, text, tabs, steps, sections, fields, the answers with their details, what
