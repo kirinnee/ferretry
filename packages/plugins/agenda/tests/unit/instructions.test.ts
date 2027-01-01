@@ -36,7 +36,7 @@ describe('the Agenda instructions', () => {
       'is written down in their exact words',
       "is a rule: `fy agenda rule add - <<'EOF'`, their whole sentence, `EOF`",
       'What you learn from a correction is a lesson.',
-      'Show waiting rules on ONE open item you raised: `fy agenda rule on <item>`; a second rule uses the same item.',
+      'Waiting rules: ONE open item you raised, `fy agenda rule on <item>`; reuse it.',
       'Only a sign-in or a setting they asked for is pressed in the chat.',
       'Say on it what is still weak.',
       // An answered item wakes for a new question only, and that question is never a second item.
