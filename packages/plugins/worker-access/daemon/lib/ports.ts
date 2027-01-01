@@ -28,6 +28,8 @@ export interface SecurityLine {
 /** What the service asks of the rest of Ferretry. */
 export interface WorkerAccessPorts {
   readonly commands: RemoteCommandsApi;
+  /** The name each paired computer was added under, by its device id. */
+  readonly added: () => Promise<ReadonlyMap<string, string>>;
   /** The clock on the wall, and one that only runs forward. */
   readonly nowMs: () => number;
   readonly forwardMs: () => number;

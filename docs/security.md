@@ -177,7 +177,7 @@ full path-by-path check is [cross-daemon.md](cross-daemon.md).
   your phone, and a tap on A's notification only opens A's pages.
 - **Write files outside B's setup folder through Clone.** Odd paths are refused before anything is
   planned.
-- **Open a worker computer.** A worker that takes commands checks your passkey itself, over its own name, what it reaches, the ferret and the
+- **Open a worker computer.** A worker that takes commands checks your passkey itself, over its id, the name it calls itself, what it reaches, the ferret and the
   time. A hacked machine can use a yes you gave **while it lasts** (it says which ferret is asking), and can not make one, make one longer, or use it
   on another computer ([how](remotes.md#commands-on-a-worker)). **End** goes through that machine too, and so does the word that a yes was not
   taken. If the machine is hacked, end it at the worker: `fyw yes-from --remove`, or stop `fyw`.

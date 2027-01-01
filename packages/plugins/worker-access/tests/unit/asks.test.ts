@@ -52,6 +52,8 @@ describe('the question on the agenda', () => {
         relay: true,
       })),
     );
+    // And the longest name one can be added under.
+    for (const id of [OFFICE, LAB]) given.addedAs[id] = 'a'.repeat(100);
     await given.access.start();
     // The stub refuses words that break a rule, so an answer of this kind is the proof.
     for (const ferret of [OTHER, WILLOW]) {
@@ -79,7 +81,7 @@ describe('the question on the agenda', () => {
     await agenda.close(ask as AskId, { reason: 'dismissed' } as never, { requestId: 'owner', by: 'owner' } as never);
     await access.asksChanged(ask);
     expect((await access.view()).asks).toEqual([]);
-    expect(access.mine(WILLOW).workers[0]?.stands).toBe('no');
+    expect((await access.mine(WILLOW)).workers[0]?.stands).toBe('no');
   });
 });
 

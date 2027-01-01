@@ -56,6 +56,8 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
   const timers: { at: number; run: () => void; live: boolean }[] = [];
   const linked: CommandWorker[] = [worker(OFFICE, 'office-box'), worker(LAB, 'lab')];
   const comingBack: { id: string; name: string }[] = [];
+  /** The name a computer was added under, where it calls itself otherwise now; `undefined`: it was never added. */
+  const addedAs: Record<string, string | undefined> = {};
   const sent: {
     worker: string;
     spec: RemoteCommandSpec;
@@ -143,6 +145,13 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
         return () => undefined;
       },
     },
+    added: async () =>
+      new Map(
+        [...linked, ...comingBack].flatMap(({ id, name }) => {
+          const added = id in addedAs ? addedAs[id] : name;
+          return added === undefined ? [] : [[id, added] as const];
+        }),
+      ),
     nowMs: () => clock.wall,
     forwardMs: () => clock.forward,
     after,
@@ -221,6 +230,7 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
   };
   return {
     access,
+    addedAs,
     allow,
     clock,
     closed,

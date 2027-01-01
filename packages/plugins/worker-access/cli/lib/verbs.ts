@@ -173,7 +173,7 @@ export function remoteVerbs(ports: RemoteVerbPorts): Record<RemoteVerb, VerbHand
           io.out('No worker computer that takes commands is connected.\n');
         for (const worker of mine.workers)
           io.out(
-            `${worker.name}  (${worker.id})\n  reaches: ${worker.reaches === '' ? 'the owner has not written it' : worker.reaches}\n  as the user: ${worker.user}\n  you: ${stands(worker)}\n`,
+            `${worker.name}  (${worker.id})\n${worker.itself === worker.name ? '' : `  calls itself: ${worker.itself}\n`}  reaches: ${worker.reaches === '' ? 'the owner has not written it' : worker.reaches}\n  as the user: ${worker.user}\n  you: ${stands(worker)}\n`,
           );
         for (const run of runs)
           io.out(`${run.over ? 'over   ' : 'running'}  ${run.run}  ${run.worker}  ${run.command}\n`);

@@ -23,6 +23,7 @@ export default implementDaemon(manifest, {
       {
         ...runs,
         commands,
+        added: async () => new Map((await needs.access.devices()).map(({ id, name }) => [id, name])),
         nowMs: () => kernel.clock.nowMs(),
         forwardMs: () => performance.now(),
         once: () => randomBytes(12).toString('hex'),
