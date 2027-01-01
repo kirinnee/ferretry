@@ -3,6 +3,7 @@ import type { WardenAction, WardenAutoMoveTrigger, WardenConfig } from './protoc
 import type { AgentJob, PackFleetFacts } from './foreign.ts';
 import type { AutoMoveMemory, AutoMoveSessionMemory } from './auto-move.ts';
 import type { AskedWhy } from './auto-move-allowed.ts';
+import type { LoginChoice } from './move-proposal.ts';
 import type { WardenSessionView } from './types.ts';
 import type { MoveProposal } from './move-proposal.ts';
 import type { TellLead } from './lead-teller.ts';
@@ -176,6 +177,10 @@ export interface WardenAutoMovePorts {
     ranOut?: string,
     /** Why it is asked although both logins have the switch on (`askedWhy`). */
     why?: AskedWhy,
+    /** The logins the owner may pick in the card, best first (`move-proposal.ts`): given, the question is a choice, not a yes or no. */
+    logins?: readonly LoginChoice[],
+    /** The login the limit is on, when the card is drawn from where the ferret stands after a move that failed. */
+    limitLogin?: string,
   ): Promise<'raised' | { readonly refused: string }>;
   /**
    * Put the ferret on the ONE machine notice of ferrets that wait for a login or could not move (never a notice of its own).
@@ -225,7 +230,13 @@ export interface WardenAutoMovePorts {
      * Set only when `askId` is given and THAT ask is closed with exactly ONE answer, by the owner, whose effect is "approve": the Yes that is
      * being carried out. `raiseKey` names the ferret, the logins and the trigger it was asked for.
      */
-    readonly answeredYes?: { readonly askId: string; readonly raiseKey: string; readonly at: string };
+    readonly answeredYes?: {
+      readonly askId: string;
+      readonly raiseKey: string;
+      readonly at: string;
+      /** The login the owner picked in a choice card, when the card was one: it, not the key's login, is what is carried out. */
+      readonly chose?: string;
+    };
   }>;
   /**
    * The owner's Yes that waits for its ferret's background jobs (`approved-waits.json`): written BEFORE the Yes is answered, read and changed
@@ -265,7 +276,11 @@ export interface Wave {
 }
 
 export interface Considered {
+  /** A question was raised in this very call (the answer of the raise, not what the ledger says of its intent). */
+  readonly raised?: true;
   readonly failure?: LeadCause;
+  /** The move landed and failed after: the ferret stands on the new login, and a card with the logins is drawn from there (no notice). */
+  readonly drew?: true;
   /** The current refusal remains readable even when its Activity row was already recorded. */
   readonly refused?: string;
   readonly memory: AutoMoveMemory;

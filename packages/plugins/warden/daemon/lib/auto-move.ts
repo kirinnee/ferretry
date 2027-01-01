@@ -549,11 +549,38 @@ export interface AutoMoveSessionMemory {
     /** What asked: a trigger, or `verdict` (an investigation's MOVE, which is not tied to a limit). */
     readonly trigger: WardenAutoMoveTrigger | 'verdict';
     readonly from: string;
+    /** A card drawn where the ferret stands after a move that failed on the new login: the login the limit was on (the others stand there, and the Yes for all is kept under it). */
+    readonly limitLogin?: string;
     /** An owner Reject or Clear, read from Asks with its actor. */
     readonly rejected?: true;
   };
   /** The limit reset (an ISO instant) this ferret was already resumed at: one automatic resume per reset. */
   readonly resumed?: string;
+  /**
+   * A move LANDED on `on` and failed there (its claude ended at the start, its turn could not be typed): the ferret stands on `on`, and the card with the
+   * logins is drawn from there. Written down with the hold so that a miss (the facts did not answer, a restart) is tried again at the next look; after
+   * three misses the owner is told as before. `others` is how many other ferrets stood at the limit of `subject.agent` when it went wrong.
+   */
+  readonly landed?: {
+    readonly on: string;
+    readonly reason: string;
+    readonly because: string;
+    readonly at: string;
+    readonly tries: number;
+    readonly others: number;
+    readonly oldAskId?: string;
+    readonly subject: {
+      readonly id: string;
+      readonly agent: string;
+      readonly harness: string;
+      readonly model?: string;
+      readonly effort?: string;
+      readonly mode: 'auto' | 'interactive';
+      readonly name?: string;
+      readonly trigger: WardenAutoMoveTrigger;
+      readonly resetAt?: number;
+    };
+  };
   /**
    * The reset (an ISO instant) a ferret with nowhere to go is waiting for. Ferrets stops reporting a pane limit the
    * moment its reset passes, so this is how the Warden finds the ferret again then ({@link waitingFerrets}).
@@ -602,8 +629,8 @@ export interface AutoMoveMemory {
   readonly loginFailed?: Readonly<Record<string, { readonly at: string; readonly reason: string }>>;
 }
 
-/** How long a login a move landed on and failed on is no target of the Warden's own moves. */
-const LOGIN_FAILED_MS = HOUR_MS;
+/** How long a login a move landed on and failed on stays marked. */
+export const LOGIN_FAILED_MS = HOUR_MS;
 
 /** Whether a move onto `login` landed and failed within the hour before `nowMs`. */
 export const loginFailedNow = (memory: AutoMoveMemory, login: string, nowMs: number): boolean => {
@@ -739,6 +766,7 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
       session.held === undefined &&
       session.failedMoves === undefined &&
       session.proposed === undefined &&
+      session.landed === undefined &&
       session.resumed === undefined &&
       session.waiting === undefined &&
       (session.retry === undefined || nowMs >= session.retry.after)
@@ -800,6 +828,28 @@ const AutoMoveMemorySchema = z.object({
       moves: z.array(Instant).default([]),
       stay: z.object({ from: z.string().min(1), since: Instant }).optional(),
       vetoTold: z.string().min(1).optional(),
+      landed: z
+        .object({
+          on: z.string().min(1),
+          reason: z.string(),
+          because: z.string(),
+          at: Instant,
+          tries: z.number().int().nonnegative(),
+          others: z.number().int().nonnegative(),
+          oldAskId: z.string().min(1).optional(),
+          subject: z.object({
+            id: z.string().min(1),
+            agent: z.string().min(1),
+            harness: z.string().min(1),
+            model: z.string().optional(),
+            effort: z.string().optional(),
+            mode: z.enum(['auto', 'interactive']),
+            name: z.string().optional(),
+            trigger: WardenAutoMoveTriggerSchema,
+            resetAt: z.number().optional(),
+          }),
+        })
+        .optional(),
       asked: z
         .object({
           at: Instant,
@@ -820,6 +870,7 @@ const AutoMoveMemorySchema = z.object({
           at: Instant,
           trigger: z.union([WardenAutoMoveTriggerSchema, z.literal('verdict')]),
           from: z.string().min(1),
+          limitLogin: z.string().min(1).optional(),
           rejected: z.literal(true).optional(),
           askId: z.string().min(1).optional(),
           raiseKey: z.string().min(1).optional(),
@@ -842,4 +893,18 @@ export function parseAutoMoveMemory(value: unknown): AutoMoveMemory | undefined 
   if (value === undefined || value === null) return EMPTY_AUTO_MOVE_MEMORY;
   const parsed = AutoMoveMemorySchema.safeParse(value);
   return parsed.success ? (parsed.data as AutoMoveMemory) : undefined;
+}
+
+/** What is left of a login, in percent, or none when it is not known. */
+export const leftPercentOf = (runtime: FleetRuntimeView, facts: PackFleetFacts): number | undefined =>
+  quotaOfRuntime(runtime, facts).leftPercent;
+
+/** What is left of a login, in the words a card says it: "37% left", or "no fresh number, last read 25 h ago" for an old reading. */
+export function roomWords(runtime: FleetRuntimeView, facts: PackFleetFacts): string {
+  const quota = quotaOfRuntime(runtime, facts);
+  if (quota.state === 'unknown') {
+    const read = /last read ([^)]+)/u.exec(quota.summary)?.[1];
+    return read === undefined ? 'no number yet' : `no fresh number, last read ${read}`;
+  }
+  return quota.leftPercent === undefined ? quota.summary : `${String(quota.leftPercent)}% left`;
 }

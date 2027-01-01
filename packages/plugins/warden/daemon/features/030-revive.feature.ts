@@ -102,6 +102,13 @@ function register({
       // What a watch or a loop asks about its task only stands in its chat: a ferret that died is started again all the same.
       return open.every(ask => ask.chat !== undefined) ? undefined : 'it has an open question or proposal';
     },
+    // The question where a ferret goes (the Warden's move card) stands: nothing starts it while it does.
+    moveCardOpen: async id => {
+      const open = await findAll(asks, { in: `ferret:${id}`, state: ['open'], type: ['choice', 'permission'] });
+      for (const ask of open)
+        if (String((await asks.show(ask.id))?.raiseKey ?? '').startsWith('warden-move.')) return true;
+      return false;
+    },
     // A ferret's third death in a row on one login: the mover PROPOSES another login (its lock, hold read and cap apply).
     moveLogin: reviveMoveLogin({
       harnessOf: harnessOfFerret(id => ferrets.get(id), recordedFamilyOfKey),
