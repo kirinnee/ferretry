@@ -159,6 +159,8 @@ describe('LongProcessService', () => {
     ['wrote a moment ago: nobody is told', 1, []],
     ['wrote 19 minutes ago: nobody is told', 19, []],
     ['wrote 20 minutes ago, so it waits for the loop: told at that look', 20, [45]],
+    ['wrote by a clock one minute ahead: nobody is told', -1, []],
+    ['wrote by a clock two minutes ahead, which proves nothing: told at that look', -2, [45]],
   ] as const)('a loop beside a ferret whose model %s', async (_what, quiet, minutes) => {
     const told: number[] = [];
     const why: string[] = [];

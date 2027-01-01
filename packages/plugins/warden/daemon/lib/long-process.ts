@@ -97,6 +97,8 @@ const PARK_MS = 10 * MINUTE_MS;
 const HEARD_LATE_MS = 2 * MINUTE_MS;
 /** A ferret whose model wrote this lately works on, whatever stands beside it. As long as a command may be quiet before its ferret is told as hanging. */
 const WORKS_ON_MS = 20 * MINUTE_MS;
+/** A time of the model may lie this far ahead of the clock; further ahead it is a wrong time, and proves no work. */
+const AHEAD_MS = MINUTE_MS;
 /** How many parked commands one ferret keeps. */
 const MAX_PARKED = 6;
 /** A kept answer is good this long after the last whole look (a ferret at rest has a whole look every 60 s). */
@@ -206,8 +208,10 @@ export function readLook(previous: LongLook | undefined, facts: LongFacts): Long
 }
 
 /** Whether the ferret itself goes on: its model wrote lately. A look that read no time of the model proves nothing, and is no work. */
-const worksOn = (model: LivenessSample['model'], nowMs: number): boolean =>
-  model?.at !== undefined && nowMs - Date.parse(model.at) < WORKS_ON_MS;
+const worksOn = (model: LivenessSample['model'], nowMs: number): boolean => {
+  const quietMs = model?.at === undefined ? Number.NaN : nowMs - Date.parse(model.at);
+  return quietMs >= -AHEAD_MS && quietMs < WORKS_ON_MS;
+};
 
 const minutes = (ms: number): number => Math.max(1, Math.round(ms / MINUTE_MS));
 
