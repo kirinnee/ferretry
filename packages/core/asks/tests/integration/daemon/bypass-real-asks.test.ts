@@ -140,6 +140,7 @@ beforeAll(async () => {
           method: 'POST',
           path: '/v1/git-accounts/gh/run',
           minimum: 'operator',
+          caller: 'any',
           audit: { skip: 'test' },
           guard: { none: 'test' },
           owner: { plugin: 'git-accounts' as PluginId, title: 'Git accounts', serving: () => ({ kind: 'serving' }) },
