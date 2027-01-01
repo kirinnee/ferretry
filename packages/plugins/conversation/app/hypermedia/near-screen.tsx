@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { watchNear } from '../watch-near.ts';
+import { HeldLine } from './held-line.tsx';
 import { readingBox } from './reading-box.ts';
 
 /**
@@ -58,5 +59,9 @@ export function DrawnNearScreen({ children }: { readonly children: ReactNode }) 
       over();
     };
   }, [draw, over]);
-  return near ? <Turn over={over}>{children}</Turn> : <div className="fy-hm-drawing-far" ref={place} />;
+  return (
+    <HeldLine drawn={near} place={place}>
+      {near ? <Turn over={over}>{children}</Turn> : <div className="fy-hm-drawing-far" ref={place} />}
+    </HeldLine>
+  );
 }
