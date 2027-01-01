@@ -18,14 +18,14 @@ import { RENDER_GUIDE_SECTION } from '../../../../cli/reading/guide-text.ts';
 import { drawAtOnce } from './near-screen.ts';
 import { fixture, inShell } from './surface-fixture.tsx';
 
+drawAtOnce();
+
 /** One fenced block of the guide: its info string, its body, and the whole fence as an agent would copy it. */
 interface Example {
   readonly info: string;
   readonly body: string;
   readonly text: string;
 }
-
-drawAtOnce();
 
 const OPENER = /^(?<run>`{3,}|~{3,})(?<info>.*)$/u;
 

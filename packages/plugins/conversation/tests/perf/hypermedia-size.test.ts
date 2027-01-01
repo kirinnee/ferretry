@@ -32,8 +32,8 @@ import { type BundleSize, measureBundle } from './support/bundle-size.ts';
  * Perf-tier rules (`scripts/ci/perf-tier.sh`): report-only on a pull request, blocking on `main`, one process on its own runner.
  */
 const BASE_FIRST_LOAD_GZ = 199_136;
-/** The plan's allowance over the base (110 KB, 18 more since the first load was counted again), kept to say how the measurement stands against it. */
-const PLAN_ALLOWANCE_GZ = 128_000;
+/** The plan's allowance over the base (110 KB, 23 more since the first load was counted again), kept to say how the measurement stands against it. */
+const PLAN_ALLOWANCE_GZ = 133_000;
 /**
  * The first load as measured at this change, and the room above it for tool noise. r12 H13 (Durian 0.6.2) re-measured it: the same
  * entry on the commit before was 260,499 B (the parser has been in the worker since H11, so the page holds only its renderer), and
@@ -43,15 +43,16 @@ const PLAN_ALLOWANCE_GZ = 128_000;
  * before them (what had grown since the last count), and the rest is the letters between ferrets, the doors to the late chunks and what those chunks share with the page.
  * And again with EVERY part drawn: 325.3 KB, 4.4 KB more, the sheet of the gallery (a picture in a sentence opens in its full-screen view) and the way to a ferret's files.
  * And with every place drawing the same: 326.3 KB, 1.0 KB more, a person's own words and the letters read as a message, and the links a part draws.
+ * And with every part of a release drawn and a formula read in a sentence: 330.8 KB. Durian's own movement of a chart adds nothing to it.
  */
-const MEASURED_FIRST_LOAD_GZ = 326_300;
-const MEASURED_LAZY_GZ = 1_944_200;
+const MEASURED_FIRST_LOAD_GZ = 330_800;
+const MEASURED_LAZY_GZ = 1_782_700;
 const HEADROOM_GZ = 5_000;
 const FIRST_LOAD_BUDGET_GZ = MEASURED_FIRST_LOAD_GZ + HEADROOM_GZ;
 /**
- * Lazy chunks, a ceiling: each comes with the first text that needs it. A PDF's reader (367 KB and 132 KB), the animation (259 KB), the late parts (216 KB, the
- * borders of the world among them), 3D (174 KB, for a globe and an animation opened in 3D), the graph (137 KB), a streamed film (114 KB), the chart's engine (107 KB),
- * our own chart (76 KB), what lays a diagram out (60 KB and 20 KB), Lottie (47 KB), our own map (44 KB) and smaller ones.
+ * Lazy chunks, a ceiling: each comes with the first text that needs it. A PDF's reader (367 KB and 132 KB), the chart (280 KB: its engine, and the stage Durian
+ * moves it with, which an animation shares), the late parts (216 KB, the borders of the world among them), 3D (174 KB, for a globe and an animation opened in 3D),
+ * the graph (137 KB), a streamed film (114 KB), what only an animation needs (86 KB), our own chart (76 KB), what lays a diagram out (60 KB and 20 KB), Lottie (47 KB), our own map (44 KB) and smaller ones.
  */
 const LAZY_BUDGET_GZ = MEASURED_LAZY_GZ + HEADROOM_GZ;
 
@@ -124,17 +125,19 @@ describe('the transcript bundle', () => {
     expect(worker.firstModules.some(path => path.endsWith('hypermedia/durian-shims/held-engines.ts'))).toBe(true);
   });
 
-  test('the parts of folders of their own are read in the worker and drawn from ONE lazy chunk, with their sheet: a first load holds neither', () => {
+  test('the parts of folders of their own are read in the worker and drawn from ONE lazy chunk, with their sheet: a first load holds only the small view of a formula', () => {
     const partsOf = (paths: readonly string[], file: string): readonly string[] =>
       paths.flatMap(
         path =>
           new RegExp(`^src/parts/(?!references|kit)([\\w-]+)/${file}$`, 'u').exec(durianModule(path) ?? '')?.[1] ?? [],
       );
-    expect(partsOf(real.firstModules, '(?:part|view)\\.tsx?')).toEqual([]);
+    // A formula in a sentence is drawn by the page itself, with the small view of the part. What sets one is in the worker.
+    expect(partsOf(real.firstModules, '(?:part|view)\\.tsx?')).toEqual(['math']);
+    expect(real.firstModules.filter(path => /\/node_modules\/katex\//u.test(path))).toEqual([]);
     expect([...partsOf(worker.firstModules, 'part\\.ts')].sort()).toEqual([...DRAWN_PART_WORDS].sort());
     const drawing = real.lazy.filter(chunk => partsOf(chunk.modules, 'view\\.tsx').length > 0);
     expect(drawing.map(chunk => [...partsOf(chunk.modules, 'view\\.tsx')].sort())).toEqual([
-      [...DRAWN_PART_WORDS].sort(),
+      DRAWN_PART_WORDS.filter(word => word !== 'math').sort(),
     ]);
     expect(real.firstStyles.map(style => style.text).join('')).not.toMatch(/--(?:compare|timeline|stats)-/u);
   });

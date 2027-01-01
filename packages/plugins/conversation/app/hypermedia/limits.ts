@@ -24,7 +24,7 @@ export const PARSER_LIMITS = { maxInputBytes: 1_000_000 } as const;
  * The step caps of a read. Durian counts one step for every character it offers to each reader of marks in prose (the word list, the
  * citations) and draws them from the budget of a chart's formulas, 300,000 a page, so a long text would lose its marks half way. These hold a
  * text at {@link PARSER_LIMITS} read by every one of them, and a full word list prepared. A chart's formulas have the same room: the worker is
- * ended after its time whatever they do, Durian's cap on the values they make stands, and `chart-limits.ts` bounds what is drawn of them.
+ * ended after its time whatever they do, and Durian's cap on the values they make stands.
  */
 const MARK_STEP_LIMITS = { maxEvalSteps: 1_000_000, maxPageEvalSteps: 6_000_000 } as const;
 
