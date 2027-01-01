@@ -38,7 +38,7 @@ export interface InboxRowProps {
   readonly menu: RowMenuDoor | undefined;
 }
 
-/** A move he picked, in the place of its card: what the computer does now, and nothing to press. */
+/** A move the owner picked, in the place of its question: what the computer does now, and nothing to press. */
 export function MovingRow({ row, words }: { readonly row: AskRow; readonly words: string }) {
   return (
     <li className="fy-ask-row fy-inbox-row" data-ask={row.id} data-moving="" data-urgency={row.urgency}>
