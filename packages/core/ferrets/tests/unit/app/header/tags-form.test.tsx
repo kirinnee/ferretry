@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { useState } from 'react';
 import { type TagChange, TagsForm } from '../../../../app/features/header/tags-form.tsx';
 import type { FerretSummary } from '../../../../contract/index.ts';
 import { interact, mount, must, type Mounted } from '../support/dom.ts';
@@ -48,6 +49,20 @@ const open = async (
 };
 
 describe('TagsForm', () => {
+  it('shows the tags as they are read, also when they are read again while it is open', async () => {
+    let change = (_next: FerretSummary): void => undefined;
+    const host = { close: () => undefined, open: () => undefined, notify: () => undefined, compact: false };
+    function Held() {
+      const [ferret, setFerret] = useState(ferretSummary('f1', { tags: ['old'] }));
+      change = setFerret;
+      return <TagsForm change={async () => ferret} ferret={ferret} host={host} known={async () => []} />;
+    }
+    mounted = await mount(<Held />);
+    await interact(() => change(ferretSummary('f1', { tags: ['garden'] })));
+    const shown = [...mounted.container.querySelectorAll('[data-ferret-tag]')];
+    expect(shown.map(each => each.getAttribute('data-ferret-tag'))).toEqual(['garden']);
+  });
+
   it('offers the words other ferrets carry, narrowed by what is typed, and one press adds one', async () => {
     const h = await open(
       { tags: ['shop'] },

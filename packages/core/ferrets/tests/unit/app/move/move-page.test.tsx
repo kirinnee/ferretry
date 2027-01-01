@@ -106,6 +106,23 @@ describe('MovePage', () => {
     expect(text(root)).toContain('This ferret has changed meanwhile.');
   });
 
+  it('begins the form again with the model the ferret has now, and sends that one when only the login was chosen', async () => {
+    const calls: Call[] = [];
+    const answer = Promise.withResolvers<object>();
+    const { root } = await show(
+      { 'GET /v1/ferrets/:ferretId': () => answer.promise, 'POST /v1/ferrets/:ferretId/move': FERRET },
+      calls,
+      { ...FERRET, model: 'claude-old' },
+    );
+    answer.resolve(FERRET);
+    await settle();
+    expect(root.querySelector('[data-move-changed]')).not.toBeNull();
+    await pressMove(root);
+    const sent = calls.find(call => call.route.startsWith('POST'));
+    expect(JSON.stringify(sent?.body)).not.toContain('claude-old');
+    expect(moves(calls)).toBe(1);
+  });
+
   it('keeps what stood when the machine cannot be asked again, and says so; a device refused sees nothing of it', async () => {
     const lost = await show(
       {
