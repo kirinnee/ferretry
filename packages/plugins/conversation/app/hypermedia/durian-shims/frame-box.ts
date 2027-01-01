@@ -6,7 +6,7 @@
  * after the message had been styled, and the browser styled the whole of it a second time. Scrolling up through a chat of 20,000 rows at
  * 1280 px spent 3.3 s in long tasks with it and 0.5 s without it.
  *
- * Nothing drawn here reads the result: the edge-to-edge part is the animation, which is held as code, and a wide table stays in the
+ * Nothing drawn here reads the result: an animation and a wide table stay in the
  * message's column (`--dh-table-max` in `dh-theme.css`). So no message is framed, and there is nothing to measure or to write.
  */
 

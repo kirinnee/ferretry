@@ -61,7 +61,7 @@ export function WardenReportDialog({
 
   if (request === null) return null;
   // The report is about one ferret, so its signs are proved as that ferret's: its files and terminals open beside its chat.
-  const words = body === null ? null : <WorkProse illustrations text={body} />;
+  const words = body === null ? null : <WorkProse text={body} />;
   const readable = isFerretsTextReader(lent)
     ? (lent.render({ ferret: request.verdict.target, children: words }) as ReactNode)
     : words;

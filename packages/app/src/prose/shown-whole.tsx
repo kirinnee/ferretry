@@ -36,6 +36,9 @@ const NOTHING: LiveOnPage = {};
 /** A link as Markdown writes it: its words, its address. Read from one place on, and only so far. */
 const LINK = /\[((?:\\.|[^\\\]]){0,2000})\]\(([^\s()]{1,2000})\)/uy;
 
+/** Slanted words that stand as words of their own, by the rule of a text written for a yes (`plan-letters.ts` of the board). */
+const SLANTED = /(?<![^\s(])([*_])(?=[\p{L}\p{N}])((?:\\.|(?!\1)[^\\]){1,2000}?)(?<=\S)\1(?![^\s.,;:!?)])/uy;
+
 /** The signs of a line behind its front. */
 const inlineSigns = (rest: string, whole: boolean, live: LiveOnPage): string => {
   const mark = (signs: string): string => (whole ? signs : '');
@@ -72,15 +75,22 @@ const inlineSigns = (rest: string, whole: boolean, live: LiveOnPage): string => 
       out += mark('**');
       at += 2;
     } else {
-      out += sign === '|' ? mark(sign) : sign;
-      at += 1;
+      SLANTED.lastIndex = at;
+      const [all, , words = ''] = SLANTED.exec(rest) ?? [];
+      out +=
+        all === undefined
+          ? sign === '|'
+            ? mark(sign)
+            : sign
+          : mark(sign) + inlineSigns(words, whole, live) + mark(sign);
+      at += all?.length ?? 1;
     }
   }
   return out;
 };
 
 /**
- * One line outside a code block, by its signs: escapes and names are the sign they stand for. Its marks of Markdown (a bold's, a cell's, a code
+ * One line outside a code block, by its signs: escapes and names are the sign they stand for. Its marks of Markdown (a bold's, a slanted word's, a cell's, a code
  * span's, an address's) are drawn as a shape and are no signs; `whole` keeps them, which is the line as it was written by its author.
  */
 const lineSigns = (line: string, whole: boolean, live: LiveOnPage): string => {

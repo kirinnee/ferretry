@@ -15,7 +15,7 @@ import { marked, NO_PICTURES, PageBody } from './detail/page-body.tsx';
 export type ProseRenderer = (text: string) => ReactNode;
 
 /** The text, drawn by the one Work prose view. */
-export const taskProse: ProseRenderer = text => <WorkProse className="fy-seg" illustrations text={text} />;
+export const taskProse: ProseRenderer = text => <WorkProse className="fy-seg" text={text} />;
 
 /**
  * The task's text drawn WITH ITS GLOSSARY: each use of one of the task's terms in the prose is a term the reader can ask
@@ -24,7 +24,7 @@ export const taskProse: ProseRenderer = text => <WorkProse className="fy-seg" il
  */
 export const termedProse =
   (terms: readonly ProseTerm[]): ProseRenderer =>
-  text => <WorkProse className="fy-seg" illustrations terms={terms} text={text} />;
+  text => <WorkProse className="fy-seg" terms={terms} text={text} />;
 
 const letters = (text: string): string => text.replace(/\s+/gu, '');
 
@@ -81,8 +81,8 @@ function InPages({
  * It is looked at once it stands there (`ShownWhole`), and `onShown` is told: a yes waits for that. A host that draws the text in `parts` gets them
  * drawn, for a place of its own each (`children`); the look is always for the whole text.
  *
- * A text with a drawing in it (`contract/work/page-parts.ts`) is drawn as a page of a design is (`PageBody`): the drawing, and its source under it, which
- * stands open while somebody is asked (`waits`). Then each of its parts is looked at, and all of them are the text.
+ * A text with a drawing in it (`contract/work/page-parts.ts`) is drawn as a page of a design is (`PageBody`): the drawing, and its source behind a button under
+ * it. Then each of its parts is looked at, and all of them are the text.
  */
 export function ApprovedProse({
   text,
