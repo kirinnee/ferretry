@@ -160,8 +160,8 @@ describe('LongProcessService', () => {
     await service.look({ id: 'b' }, { subprocessKey: 'pid:1', pane: 'a', treeCpuMs: 0 }, T0, false);
     expect(
       await service.look({ id: 'b' }, { subprocessKey: 'pid:1', pane: 'b', treeCpuMs: 90_000 }, T0 + 16 * MIN, false),
-    ).toBe(true);
-    expect(await service.look({ id: 'b' }, { subprocessAlive: false }, T0 + 17 * MIN, false)).toBe(false);
+    ).toBe('working');
+    expect(await service.look({ id: 'b' }, { subprocessAlive: false }, T0 + 17 * MIN, false)).toBe('quiet');
   });
 });
 
@@ -301,7 +301,7 @@ describe('screen-only looks between whole ones (a look every 15 s, the whole loo
   /** Even ticks are whole looks, odd ticks are screen-only: the screen and nothing about any command. */
   const alternate = async (minutes: number, whole: (n: number) => { treeCpuMs: number; pane: string }) => {
     const told: string[] = [];
-    const holds: boolean[] = [];
+    const holds: string[] = [];
     const service = new LongProcessService({ tell: async input => (told.push(input.sentence), true) });
     for (let tick = 0; tick <= minutes * 4; tick += 1) {
       const sample =
@@ -315,7 +315,9 @@ describe('screen-only looks between whole ones (a look every 15 s, the whole loo
   it('a real quiet build for 45 minutes: never a word, the answer never flips', async () => {
     const { told, holds } = await alternate(45, n => ({ treeCpuMs: n * 400, pane: 'compiling' }));
     expect(told).toEqual([]);
-    expect(holds.every(hold => hold)).toBe(true);
+    expect(holds).not.toContain('quiet');
+    // Movement is only what a look really read: once in the half hour between two looks, never at the waiting in between.
+    expect(holds.filter(hold => hold === 'working').length).toBe(2);
   });
   it('a dead command for 50 minutes: one word, and the screen-only looks do not count as looks', async () => {
     const { told } = await alternate(50, () => ({ treeCpuMs: 1_000, pane: 'waiting' }));
@@ -324,9 +326,9 @@ describe('screen-only looks between whole ones (a look every 15 s, the whole loo
   it('a kept answer is not kept for ever: a ferret with no whole look for 3 minutes holds nothing', async () => {
     const service = new LongProcessService({ tell: async () => true });
     const whole = { subprocessAlive: true, subprocessKey: 'pid:5', treeCpuMs: 0, pane: 'x', subprocessName: 'sh' };
-    expect(await service.look({ id: 'a' }, whole, T0, false)).toBe(true);
-    expect(await service.look({ id: 'a' }, { pane: 'y' }, T0 + 60_000, false)).toBe(true);
-    expect(await service.look({ id: 'a' }, { pane: 'y' }, T0 + 3 * MIN, false)).toBe(false);
+    expect(await service.look({ id: 'a' }, whole, T0, false)).toBe('waiting');
+    expect(await service.look({ id: 'a' }, { pane: 'y' }, T0 + 60_000, false)).toBe('waiting');
+    expect(await service.look({ id: 'a' }, { pane: 'y' }, T0 + 3 * MIN, false)).toBe('quiet');
   });
   it('a look that cannot be read is warned about by name, holds nothing and never throws', async () => {
     const warned: { what: string; ferret: string; error: string }[] = [];
@@ -336,7 +338,7 @@ describe('screen-only looks between whole ones (a look every 15 s, the whole loo
     });
     // A screen that is not text makes the look itself fail: the Warden's tick must go on.
     const broken = { subprocessKey: 'pid:5', treeCpuMs: 0, pane: 42 as unknown as string, subprocessName: 'sh' };
-    expect(await service.look({ id: 'a' }, broken, T0, false)).toBe(false);
+    expect(await service.look({ id: 'a' }, broken, T0, false)).toBe('quiet');
     expect(warned).toHaveLength(1);
     expect(warned[0]?.what).toBe('warden: the long-process look failed');
     expect(warned[0]?.ferret).toBe('a');
@@ -345,14 +347,14 @@ describe('screen-only looks between whole ones (a look every 15 s, the whole loo
   it('a look that cannot be read is also fine with no warn port', async () => {
     const service = new LongProcessService({ tell: async () => true });
     const broken = { subprocessKey: 'pid:5', treeCpuMs: 0, pane: 42 as unknown as string, subprocessName: 'sh' };
-    expect(await service.look({ id: 'a' }, broken, T0, false)).toBe(false);
+    expect(await service.look({ id: 'a' }, broken, T0, false)).toBe('quiet');
   });
   it('a whole look that says no command runs ends the kept answer', async () => {
     const service = new LongProcessService({ tell: async () => true });
     const whole = { subprocessAlive: true, subprocessKey: 'pid:5', treeCpuMs: 0, pane: 'x', subprocessName: 'sh' };
     await service.look({ id: 'a' }, whole, T0, false);
-    expect(await service.look({ id: 'a' }, { subprocessAlive: false, pane: 'x' }, T0 + 30_000, false)).toBe(false);
-    expect(await service.look({ id: 'a' }, { pane: 'y' }, T0 + 45_000, false)).toBe(false);
+    expect(await service.look({ id: 'a' }, { subprocessAlive: false, pane: 'x' }, T0 + 30_000, false)).toBe('quiet');
+    expect(await service.look({ id: 'a' }, { pane: 'y' }, T0 + 45_000, false)).toBe('quiet');
   });
 });
 
@@ -466,7 +468,7 @@ describe('a gap between whole looks does not make the service forget the command
     await service.look({ id: 'a' }, whole, T0, false);
     await service.look({ id: 'a' }, { subprocessAlive: false }, T0 + MIN, false);
     const again = await service.look({ id: 'a' }, whole, T0 + 16 * MIN, false);
-    expect(again).toBe(true);
+    expect(again).toBe('waiting');
   });
 });
 

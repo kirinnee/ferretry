@@ -1014,7 +1014,10 @@ flat is what makes the shorter time safe — a build that prints, a watch loop t
 writing about what it is doing all count as moving. Climbing tokens still exempt a long think.
 While such a command is seen running, no long think (`sus_thinking`, `susThinkingSeconds`, default **900**) is raised: a build that writes
 nothing for 16 minutes is no thought, and under a running work clock the command may be quiet twice as long (20 min) before it counts as
-stuck. Only where the command's own clock cannot tell, because it starts anew all the time, is a ferret quiet for that long called a long
+stuck. The Warden first looks at what the command does (its processor time, its output) after 15 minutes, or after 30 for one known to run long: a
+build, a test run, a server. Until that look neither flag is raised, but the quiet time counts from the last thing that really moved. So a
+command that does nothing is told after about 20 minutes, a build that does nothing after about 30, and one that works is not told. Where
+the command's own clock cannot tell, because it starts anew all the time, a ferret quiet for an hour longer than that is called a long
 think after all; a shell at rest that only the harness's footer names changes nothing.
 
 **Leftover browsers are closed by rule.** A ferret whose turn is over (or whose done marker is written),

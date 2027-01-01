@@ -260,6 +260,20 @@ describe('sus classifiers', () => {
       should(kinds(runs(1, 21))).eql(['sus_thinking']);
     });
 
+    it('should say nothing while the judge of commands waits for its look, and a thought only where the command starts anew for ever', () => {
+      const held = { commandHeld: true as const };
+      // Act / Assert
+      should(kinds(runs(29, 29, held))).eql([]);
+      should(kinds(runs(29, 29))).eql(['sus_subprocess']);
+      should(kinds(runs(1, 79, held))).eql([]);
+      should(kinds(runs(1, 81, held))).eql(['sus_thinking']);
+    });
+
+    it('should not call it a thought in the half minute before the command itself is old enough', () => {
+      // Act / Assert
+      should(kinds(runs(19.5, 20.2))).eql([]);
+    });
+
     it('should call the thought as early as ever when only the harness’s own footer tells of a shell at rest', () => {
       // Arrange
       const { lastRealChildAt: _none, subprocessKey: _noKey, ...footer } = runs(120, 16);

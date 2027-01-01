@@ -505,7 +505,9 @@ export function withLivenessLedger(
     lastActiveWorkAt: later(state.lastActiveWorkAt, ledger.lastActiveWorkAt),
     lastFooterOnlyAt: later(state.lastFooterOnlyAt, ledger.lastFooterOnlyAt),
     lastRealChildAt: later(state.lastRealChildAt, ledger.lastRealChildAt),
-    frameQuietSince: ledger.lastMeaningfulPaneAt,
+    // A command whose judge still waits for its look is no proof of a turn that never ends, however still its screen.
+    frameQuietSince: ledger.commandHeld === true ? undefined : ledger.lastMeaningfulPaneAt,
+    commandHeld: ledger.commandHeld,
     subprocessSince: ledger.subprocessSince,
     subprocessKey: ledger.subprocessKey,
   };

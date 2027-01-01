@@ -40,6 +40,9 @@ const EXTENDED_QUIET_FACTOR = 2;
 /** ... but never past this: a command that quiet for an hour with the same screen is hung, whatever the pane still says. */
 const EXTENDED_QUIET_CAP_SECONDS = 3_600;
 
+/** The longest the judge of long commands waits from one look to the next (`long-process.ts`). */
+const LONGEST_LOOK_SECONDS = 3_600;
+
 /** The most a loaded host stretches a threshold: past four times, a wedge is waited out by the other checks. */
 export const MAX_LOAD_FACTOR = 4;
 
@@ -130,7 +133,8 @@ export function waitingOnOwner(turnState: SessionTurnState | undefined, commandR
  *   counter did NOT (climbing tokens are certain progress and are exempt however long the think runs),
  *   and the transcript has not grown for `susThinkingSeconds`. While a real tool command is seen running this is not called: a build that
  *   writes nothing for a quarter of an hour is no thought, and the command's own clock below decides. Only when that clock cannot (a command in
- *   the background that starts anew all the time) and the whole ferret has been quiet for as long as a command may be, it is called after all.
+ *   the background that starts anew all the time) and the whole ferret has been quiet for longer than a command may be, it is called after all.
+ *   While the judge of long commands waits for its look at the command (`commandHeld`) neither is called.
  * - `sus_subprocess` — STUCK MID-TURN: a tool command has run continuously for `susSubprocessSeconds`
  *   AND nothing moved for that long — no transcript growth, no token advance, no MEANINGFUL screen
  *   change (the spinner, the elapsed clock and the status line are masked out, or a wedged command
@@ -175,9 +179,13 @@ export function susFindings(ledger: WardenLivenessLedger, nowMs: number, options
   // Quiet is measured from the episode's start at the earliest: what moved before the command began says nothing about whether it is stuck.
   const commandSeconds = commandRuns ? Math.floor(Math.max(0, nowMs - episodeStart) / 1_000) : 0;
   const quietFor = Math.min(ages.transcript, ages.tokenAdvance, ages.meaningfulPane);
-  const isStuck = commandRuns && commandSeconds >= quietLimit && quietFor >= quietLimit;
+  const held = ledger.commandHeld === true;
+  const isStuck = commandRuns && !held && commandSeconds >= quietLimit && quietFor >= quietLimit;
+  // Beside a command it is a thought only when most of the quiet lies BEFORE that command: one that starts anew all the time. Such a one never
+  // gets its first look, so a held command keeps the thought back for the longest wait between two looks more, and not for ever.
   const thoughtIsLong = commandRuns
-    ? !isStuck && quietFor >= Math.max(thinkingSeconds, quietLimit)
+    ? commandSeconds < quietFor / 2 &&
+      quietFor >= Math.max(thinkingSeconds, quietLimit + (held ? LONGEST_LOOK_SECONDS : 0))
     : ages.transcript >= thinkingSeconds;
   if (midTurn && thinkingNow && !tokensClimbing && thoughtIsLong) {
     const forSeconds = Number.isFinite(ages.transcript) ? Math.floor(ages.transcript) : undefined;

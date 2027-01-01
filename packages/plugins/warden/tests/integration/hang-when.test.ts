@@ -1,0 +1,72 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { HANG_RULES as quiet, world } from '../support/ladder-world.ts';
+
+/**
+ * WHEN a lead hears of a command that stands still, through the real subsystem and its real judge of long commands. The Warden sweeps every
+ * five minutes and a finding is read at a sweep only, so each row names the first sweep that may tell and the last.
+ */
+
+const clock = (second: number): string => `${String(Math.floor(second / 60))}m ${String(second % 60)}s`;
+const SAYS = 'has written nothing for a long while, and a command it started is still running';
+interface Command {
+  readonly name: string;
+  /** Processor time of the command so far, ms, by the second. */
+  readonly cpu: (second: number) => number;
+}
+const still = (): number => 40;
+const works = (second: number): number => second * 100;
+
+/** One ferret waits for one command under its harness's running clock. Gives each letter to its lead, with its minute. */
+const lettersOf = async (command: Command, minutes: number): Promise<readonly (readonly [number, string])[]> => {
+  const w = world({ chats: true, config: quiet, refuseWords: true });
+  const letters: (readonly [number, string])[] = [];
+  for (let second = 0; second < minutes * 60; second += 30) {
+    const pane = `waiting for the command\n✢ Running… (${clock(second)} · ↓ 1.2k tokens · esc to interrupt)`;
+    w.panes.samples.f1 = {
+      pane,
+      paneHash: pane,
+      subprocessAlive: true,
+      subprocessKey: 'pid:2',
+      subprocessName: command.name,
+      treeCpuMs: command.cpu(second),
+    };
+    await w.pass(30);
+    if ((second + 30) % 300 !== 0) continue;
+    await w.sweep();
+    const typed = await w.typedTo('boss');
+    for (const letter of typed.slice(letters.length)) letters.push([(second + 30) / 60, letter]);
+  }
+  return letters;
+};
+
+describe('the minute a lead hears of a command that stands still', () => {
+  it.each([
+    ['a command that does nothing', { name: 'sleep', cpu: still }, 50, 20, 25, 0],
+    ['a build that does nothing: first looked at after half an hour', { name: 'cargo', cpu: still }, 60, 30, 35, 0],
+    [
+      'a command that worked until its first look and then died: at its second look, half an hour later',
+      { name: 'sleep', cpu: (second: number) => works(Math.min(second, 15 * 60)) },
+      70,
+      45,
+      50,
+      15,
+    ],
+  ] as const)('should be told once, in time: %s', async (_what, command, minutes, first, last, died) => {
+    const letters = await lettersOf(command, minutes);
+    should(letters).have.length(1);
+    const [minute, letter] = letters[0] ?? [0, ''];
+    should(minute).be.within(first, last);
+    should(letter).containEql(SAYS);
+    // The quiet minutes it names are the true ones: from the last thing that moved, and not from when somebody looked.
+    const said = Number(/nothing moving for (\d+)m/u.exec(letter)?.[1]);
+    should(said).be.within(minute - died - 1, minute - died);
+  });
+
+  it.each([
+    ['a quiet build that works', { name: 'cargo', cpu: works }],
+    ['a quiet command that works', { name: 'sh', cpu: works }],
+  ] as const)('should never be told: %s', async (_what, command) => {
+    should(await lettersOf(command, 100)).eql([]);
+  });
+});

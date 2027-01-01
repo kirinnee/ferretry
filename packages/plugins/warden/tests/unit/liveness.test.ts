@@ -307,6 +307,15 @@ describe('laying the ledger over a ferret’s state', () => {
     should(withLivenessLedger(state, undefined)).equal(state);
   });
 
+  it('should keep a still screen from being read as a turn that never ends while the judge of commands waits for its look', () => {
+    const quiet = { lastMeaningfulPaneAt: at(-40) };
+    should(withLivenessLedger({ status: 'running' }, quiet).frameQuietSince).equal(at(-40));
+    const held = withLivenessLedger({ status: 'running' }, { ...quiet, commandHeld: true });
+    should(held.frameQuietSince).be.undefined();
+    should(held.lastMeaningfulPaneAt).equal(at(-40));
+    should(held.commandHeld).be.true();
+  });
+
   it('should carry the moment the pane last showed the working indicator, the later one winning', () => {
     // Act / Assert
     should(withLivenessLedger({ status: 'running' }, { lastActiveWorkAt: at(-1) }).lastActiveWorkAt).equal(at(-1));

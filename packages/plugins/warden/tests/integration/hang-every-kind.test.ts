@@ -47,8 +47,10 @@ const looker = (w: World) => {
   };
 };
 const letterCame = async (w: World, looks: ReturnType<typeof looker>, kind: Kind): Promise<void> => {
-  for (let at = 0; at < 90 && (await w.typedTo('boss')).length === 0; at += 5) await looks(kind, 5);
+  let at = 0;
+  for (; at < 90 && (await w.typedTo('boss')).length === 0; at += 5) await looks(kind, 5);
   should(await w.typedTo('boss')).have.length(1);
+  should(at).be.within(15, 25);
   should(await w.everItems()).eql([]);
 };
 
