@@ -262,7 +262,8 @@ describe('the answer to a new item', () => {
   test('however many it has open: the double of the oldest goes onto it, and the list counts them all', async () => {
     const who = agentIn('brim-weir');
     const first = await add(who, { title: 'Ropes for the ferry', topic: 'The ferry' });
-    for (let n = 1; n <= 60; n += 1) await add(who, { title: `Plank ${String(n)} of the pier` }, { new: true });
+    for (let n = 1; n <= 60; n += 1)
+      await add(who, { title: `Plank ${String(n)} of the pier` }, { newItem: { reason: 'fixture' } });
     const other = await add(who, { title: 'Lamps along the quay' });
     expect(other.hint).toContain('(61), the likeliest first');
     const again = await add(who, { title: 'Ropes for the ferry', topic: 'The ferry' });
