@@ -308,4 +308,17 @@ describe('the words of a card drawn from where a ferret stands', () => {
     should(words.why).startWith('claude-a-wrapper ended');
     should(words.howToResolve).not.containEql('Leave it here');
   });
+
+  it('should say "put it back" where the list has the login the ferret came from, and "leave it here" where it has none and no best', () => {
+    const rows = (...choices: { wrapper: string; room: string; back?: true; mark?: string }[]) =>
+      proposalWords(proposal, 'Willow', 'claude-a-wrapper hit its usage limit', undefined, 0, undefined, undefined, choices);
+
+    const back = rows({ wrapper: 'claude-a-wrapper', room: '5% left', back: true });
+    const none = rows({ wrapper: 'claude-b-wrapper', room: '40% left', mark: 'just failed' });
+
+    should(back.recommendation).equal('Pick a login, or put it back.');
+    should(back.howToResolve).containEql('put it back');
+    should(none.recommendation).equal('Pick a login, or leave it here.');
+    should(none.howToResolve).containEql(LEAVE_HERE);
+  });
 });

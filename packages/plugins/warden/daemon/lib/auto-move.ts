@@ -629,7 +629,7 @@ export interface AutoMoveMemory {
 }
 
 /** How long a login a move landed on and failed on stays marked. */
-export const LOGIN_FAILED_MS = HOUR_MS;
+const LOGIN_FAILED_MS = HOUR_MS;
 
 /** Whether a move onto `login` landed and failed within the hour before `nowMs`. */
 export const loginFailedNow = (memory: AutoMoveMemory, login: string, nowMs: number): boolean => {
