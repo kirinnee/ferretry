@@ -50,6 +50,8 @@ afterAll(() => {
 
 const baseName = (program: string) => program.slice(program.lastIndexOf('/') + 1);
 const CLIENT = 'Ov23FAKECLIENTID';
+/** What a folder without an account is given: the one line to its settings file, both ways Git reads. */
+const ONE_LINE = ['GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'];
 const A = 'github-4242';
 const B = 'github-77';
 const P1 = '3f2b8c1e-aaaa-4bbb-8ccc-123456789abc';
@@ -565,7 +567,7 @@ describe('a launch gets the project’s key', () => {
     for (const folder of ['/elsewhere', '/work-worktrees/other-99999999/x']) {
       const env = envOf((await world.held.source?.parts(spec(folder))) ?? []);
       // The line to a file that is not there, and nothing else: Git stays the person's own.
-      expect(Object.keys(env ?? {})).toEqual(['GIT_CONFIG_PARAMETERS']);
+      expect(Object.keys(env ?? {})).toEqual(ONE_LINE);
       expect(env?.['GIT_CONFIG_PARAMETERS']).toMatch(/^'include\.path=[^']+\.gitconfig'$/u);
     }
   });
@@ -591,7 +593,7 @@ describe('a launch gets the project’s key', () => {
       return file('f1') ?? '';
     };
     const start = async () => (await world.held.source?.parts({ ferret: 'f1', folder: '/work/app' })) ?? [];
-    expect(Object.keys(envOf(await start()) ?? {})).toEqual(['GIT_CONFIG_PARAMETERS']);
+    expect(Object.keys(envOf(await start()) ?? {})).toEqual(ONE_LINE);
     expect(file('f1')).toBeUndefined();
 
     (world.projects.list[0] as Project).accounts = [A];

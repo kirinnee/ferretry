@@ -107,6 +107,15 @@ describe('the account a folder pushes as is the ownership table’s, on every ro
           expect(parts.flatMap(part => (part.kind === 'pane-env' ? [part.env] : []))).toEqual([
             {
               GIT_CONFIG_PARAMETERS: String.raw`'protocol.ssh.allow=never' 'protocol.https.allow=never' 'protocol.http.allow=never' 'include.path=/run/it'\''s/closed'`,
+              GIT_CONFIG_COUNT: '4',
+              GIT_CONFIG_KEY_0: 'protocol.ssh.allow',
+              GIT_CONFIG_VALUE_0: 'never',
+              GIT_CONFIG_KEY_1: 'protocol.https.allow',
+              GIT_CONFIG_VALUE_1: 'never',
+              GIT_CONFIG_KEY_2: 'protocol.http.allow',
+              GIT_CONFIG_VALUE_2: 'never',
+              GIT_CONFIG_KEY_3: 'include.path',
+              GIT_CONFIG_VALUE_3: "/run/it's/closed",
             },
           ]);
           expect(wordsOf(parts)).toContain('any other repository linked to a Ferretry project, is closed here');

@@ -5,7 +5,7 @@ import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
 import { CHECKOUT_UNREAD, type CheckoutLook, decideAccountForFolder } from '../../lib/account-for-folder.ts';
 import { GUARDED_TRANSPORTS } from '../../lib/closed-pushes.ts';
-import { gitParameter } from '../../lib/git-settings-text.ts';
+import { type GitSetting, settingsBothWays } from '../../lib/git-settings-text.ts';
 import { repositoriesBelow } from '../../lib/repositories-below.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 import { type AccountKit, accountSettings, gitEnvironment, noIdentityEnvironment } from './environment.ts';
@@ -245,10 +245,10 @@ function closed(why: WhyNoAccount, repositories: string, settings: string): read
       kind: 'pane-env',
       plugin: GIT_ACCOUNTS_PLUGIN,
       env: {
-        GIT_CONFIG_PARAMETERS: [
-          ...GUARDED_TRANSPORTS.map(name => gitParameter(`protocol.${name}.allow`, 'never')),
-          gitParameter('include.path', settings),
-        ].join(' '),
+        ...settingsBothWays([
+          ...GUARDED_TRANSPORTS.map((name): GitSetting => [`protocol.${name}.allow`, 'never']),
+          ['include.path', settings],
+        ]),
       },
     },
   ];

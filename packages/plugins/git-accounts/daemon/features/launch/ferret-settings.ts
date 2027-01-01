@@ -4,14 +4,14 @@
  *
  * - Everything about WHO the ferret is (name, address, nicknames, signing) stands in the file ALONE: what a start puts into the environment stays
  *   for the ferret's life and would mix with the next account.
- * - Git says nothing about an included file that is gone. So a start with a file says "no transport" BEFORE the line, and the file, read last,
- *   opens them again. Only a ferret that started without any account carries the bare line: for it nothing changes.
+ * - Git says nothing about an included file that is gone. So a start with a file says "no transport" BEFORE the line (and "no name", where the file
+ *   names an account), and the file, read last, opens them again. Only a ferret that started without any account carries the bare line: for it nothing changes.
  * - A file that ever held an account says so in its first line: no account later means NO IDENTITY, after Restart CLI, a revive and a restart of
  *   the daemon too. One that never did (a start above linked repositories, or in a folder nobody could place) opens to the person's own Git.
  */
 import type { Log } from '@ferretry/kernel/contract';
 import { GUARDED_TRANSPORTS, openTransports, type PersonGit } from '../../lib/closed-pushes.ts';
-import { type GitSetting, gitParameter, gitSettingsText, identityIn } from '../../lib/git-settings-text.ts';
+import { type GitSetting, gitSettingsText, identityIn, settingsBothWays } from '../../lib/git-settings-text.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 import { noIdentityEnvironment, noIdentitySettings, word } from './environment.ts';
 
@@ -55,7 +55,9 @@ export const ferretSettingsName = (ferret: string): string => `ferret-${ferret}.
 /** The names the folder takes: nothing else is ever written or read there. */
 export const FERRET_SETTINGS_NAME = /^ferret-[A-Za-z0-9_-]{1,128}\.gitconfig$/u;
 
-const CLOSED_WORDS = GUARDED_TRANSPORTS.map(name => gitParameter(`protocol.${name}.allow`, 'never'));
+const CLOSED: readonly GitSetting[] = GUARDED_TRANSPORTS.map(name => [`protocol.${name}.allow`, 'never']);
+/** No name: Git makes no commit then. Said before the line to a file that names an account, so that a file nobody can read is never the person. */
+const NO_NAME: GitSetting = ['user.name', ''];
 /** The first line of a file that held an account once; Git reads it as a comment. */
 const HELD_ACCOUNT =
   '# This ferret has worked with a Git account of Ferretry. Without one it gets no identity, never the person’s.\n';
@@ -102,8 +104,8 @@ export class FerretSettings {
     before.held = heldAccount(old);
     before.text = old;
     if (!isPrivate) return undefined;
-    const line = gitParameter('include.path', `${this.deps.folder.path}/${name}`);
-    const bare = { env: { GIT_CONFIG_PARAMETERS: line }, accountGone: false };
+    const line: GitSetting = ['include.path', `${this.deps.folder.path}/${name}`];
+    const bare = { env: settingsBothWays([line]), accountGone: false };
     if (git.kind === 'none' && old === undefined) return bare;
     const made = unread && old !== undefined ? await this.#kept(old) : await this.#text(git, old);
     if (made === undefined) return undefined;
@@ -113,7 +115,7 @@ export class FerretSettings {
     if (git.kind === 'none' && !unread && !heldAccount(made.text)) return bare;
     return {
       env: {
-        GIT_CONFIG_PARAMETERS: [...CLOSED_WORDS, line].join(' '),
+        ...settingsBothWays([...CLOSED, ...(heldAccount(made.text) ? [NO_NAME] : []), line]),
         // Git takes this before the file, and a login may set it: it names the helper, which asks at each push. A shell reads it.
         ...(made.sshHelper === undefined ? {} : { GIT_SSH_COMMAND: word(made.sshHelper) }),
       },
@@ -157,7 +159,9 @@ export class FerretSettings {
     // An account whose key is late names who the ferret is: it has an account.
     const held = heldAccount(old) || git.kind === 'account' || (git.kind === 'no-identity' && git.who !== undefined);
     const first = held ? HELD_ACCOUNT : '';
-    if (git.kind === 'closed') return { text: first + gitSettingsText([['include.path', git.file]]) };
+    // The last name stays through the closed list too: the words before the line leave none, and a later 'no identity' takes it from here.
+    if (git.kind === 'closed')
+      return { text: first + gitSettingsText([...(held ? identityIn(old ?? '') : []), ['include.path', git.file]]) };
     const none = held && git.kind !== 'account' && !(git.kind === 'no-identity' && git.who !== undefined);
     const open = first + (none ? HAS_NONE : '') + openTransports(await this.deps.person());
     if (git.kind === 'none' && !held) return { text: open };

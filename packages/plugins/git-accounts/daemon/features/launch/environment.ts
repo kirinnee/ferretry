@@ -7,7 +7,7 @@
  */
 import type { GitAccount } from '../../../contract/index.ts';
 import { forgeFor } from '../../forges/index.ts';
-import { type GitSetting, gitParameter } from '../../lib/git-settings-text.ts';
+import { type GitSetting, gitParameter, numberedSettings } from '../../lib/git-settings-text.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 
 /** What an account's agent and files are called, from the key service. Paths only. */
@@ -85,24 +85,21 @@ export function noIdentityEnvironment(
   const forge = forgeFor(account?.provider ?? 'github');
   // The identity words (and the GPG signer, when it is served) are still given: only the ssh identity and a signing key that is not
   // the project's are taken away.
-  const base = account === undefined ? {} : gitEnvironment(account, undefined, gpg);
   const settings: GitSetting[] = [
+    ...(account === undefined ? [] : accountSettings(account, undefined, gpg)),
     ...who,
     ['core.sshCommand', NO_IDENTITY_SSH],
     [`url.${forge.insteadOf.ssh}.insteadOf`, forge.insteadOf.https],
   ];
-  const env: Record<string, string> = { ...base, GIT_SSH_COMMAND: NO_IDENTITY_SSH };
+  const env: Record<string, string> = {
+    ...(account === undefined || gpg === undefined ? {} : { GNUPGHOME: gpg.home }),
+    GIT_SSH_COMMAND: NO_IDENTITY_SSH,
+  };
   if (gpg === undefined) {
     for (const key of SIGNING_SWITCHES) settings.push([key, 'false']);
     env['GIT_CONFIG_PARAMETERS'] = SIGNING_SWITCHES.map(key => gitParameter(key, 'false')).join(' ');
   }
-  const first = Number(base['GIT_CONFIG_COUNT'] ?? '0');
-  env['GIT_CONFIG_COUNT'] = String(first + settings.length);
-  settings.forEach(([key, value], index) => {
-    env[`GIT_CONFIG_KEY_${String(first + index)}`] = key;
-    env[`GIT_CONFIG_VALUE_${String(first + index)}`] = value;
-  });
-  return env;
+  return { ...env, ...numberedSettings(settings) };
 }
 /**
  * What git is told for the account. `kit` is the SSH side (an agent, for pushing or for SSH signing); `gpg` is the
@@ -173,15 +170,11 @@ export function gitEnvironment(
   agent?: { readonly socket: string | undefined },
 ): Readonly<Record<string, string>> {
   const settings = accountSettings(account, kit, gpg, sshHelper, aliases);
-  const env: Record<string, string> = { GIT_CONFIG_COUNT: String(settings.length) };
+  const env = numberedSettings(settings);
   if (kit?.auth && sshHelper !== undefined) env['GIT_SSH_COMMAND'] = word(sshHelper);
   const agentSocket = agent === undefined ? kit?.socket : agent.socket;
   if (agentSocket !== undefined) env['SSH_AUTH_SOCK'] = agentSocket;
   if (gpg !== undefined) env['GNUPGHOME'] = gpg.home;
-  settings.forEach(([key, value], index) => {
-    env[`GIT_CONFIG_KEY_${String(index)}`] = key;
-    env[`GIT_CONFIG_VALUE_${String(index)}`] = value;
-  });
   return env;
 }
 

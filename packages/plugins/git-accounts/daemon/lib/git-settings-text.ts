@@ -39,3 +39,22 @@ export function identityIn(text: string): readonly GitSetting[] {
  * spelling with two pairs; every Git reads this one, also behind words in the newer spelling. No key of ours holds an equals sign.
  */
 export const gitParameter = (key: string, value: string): string => `'${`${key}=${value}`.replaceAll("'", "'\\''")}'`;
+
+/** Settings as `GIT_CONFIG_COUNT` and its numbered pairs, which a Git before 2.31 does not know. */
+export const numberedSettings = (settings: readonly GitSetting[]): Record<string, string> =>
+  Object.fromEntries([
+    ['GIT_CONFIG_COUNT', String(settings.length)],
+    ...settings.flatMap(([key, value], at) => [
+      [`GIT_CONFIG_KEY_${String(at)}`, key],
+      [`GIT_CONFIG_VALUE_${String(at)}`, value],
+    ]),
+  ]);
+
+/**
+ * The same settings BOTH ways. `GIT_CONFIG_PARAMETERS` is the one every Git reads, and a sandbox of a harness may put its own in its place (Claude's
+ * does, for its proxy) and keep the numbered ones. Git reads the numbered ones first, so with both there the answer is the same.
+ */
+export const settingsBothWays = (settings: readonly GitSetting[]): Record<string, string> => ({
+  GIT_CONFIG_PARAMETERS: settings.map(([key, value]) => gitParameter(key, value)).join(' '),
+  ...numberedSettings(settings),
+});

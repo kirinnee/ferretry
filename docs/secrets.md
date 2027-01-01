@@ -3740,20 +3740,22 @@ Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a 
 
 - **A ferret that runs gets the account at once, without a restart.** Every ferret has ONE settings file of its own
   (`ferret-<id>.gitconfig` in the plugin's private folder, `0700`, the file `0600`), and its start hands Git one line,
-  `include.path`, at the end of `GIT_CONFIG_PARAMETERS`. Git reads the file at every command. Ferretry writes it at a start and again
+  `include.path`, at the end of `GIT_CONFIG_PARAMETERS` and, the same words again, as `GIT_CONFIG_COUNT` with its numbered pairs: a sandbox of a
+  harness may put its own `GIT_CONFIG_PARAMETERS` in the place of ours (Claude's does). Ferrets puts both behind a login's or a shell's own settings,
+  so all of theirs stay. Git reads the file at every command. Ferretry writes it at a start and again
   whenever a project, a link, an account or a key (a GPG key too) changes, once after the daemon started, and once when a ferret's start is
   through. What could not be told then is asked again after 1, 2, 5, 15 and 60 minutes, and every hour from then on, for
   that ferret alone and by a count of its own: one that stays open for hours holds no new one back. A new ferret in a work tree outside its project's folder that starts while Git gives no answer has the person's own Git
   until that second look, about a minute: before there were files it kept it for life. It is written whole or not at all, a link in its
   place is refused, and it holds names, addresses and paths: no key and no token.
 
-  | The folder now               | A ferret that has a file                                               | One without a file            |
-  | ---------------------------- | ---------------------------------------------------------------------- | ----------------------------- |
-  | an account                   | that account                                                           | that account, from now on     |
-  | no account                   | no identity if it ever had an account, else the person's own Git       | nothing: the person's own Git |
-  | claimed twice, or not listed | no identity                                                            | nothing                       |
-  | above linked repositories    | the closed pushes (above), by an include in this file                  | nothing                       |
-  | cannot be asked right now    | stays as it is (Git gave no answer about the folder, or a key is late) | nothing                       |
+  | The folder now               | A ferret that has a file                                                             | One without a file            |
+  | ---------------------------- | ------------------------------------------------------------------------------------ | ----------------------------- |
+  | an account                   | that account                                                                         | that account, from now on     |
+  | no account                   | no identity if it ever had an account, else the person's own Git                     | nothing: the person's own Git |
+  | claimed twice, or not listed | no identity                                                                          | nothing                       |
+  | above linked repositories    | the closed pushes (above), by an include in this file; the last account's name stays | nothing                       |
+  | cannot be asked right now    | stays as it is (Git gave no answer about the folder, or a key is late)               | nothing                       |
 
   **No identity:** ssh is the managed helper, which refuses in a sentence; nothing is signed, and `git commit -S` is refused too (it would take
   the person's key); the commits keep the last account's name and address. The first line of the file says that the
@@ -3767,7 +3769,8 @@ Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a 
   message, whoever sends it: no turn is started for it. When Git works there again, one sentence says so in the same way, never as a turn, and takes
   the place of the first where that still waits. Nothing is said when an account comes to a ferret that had none, or changes.
   **The file gone:** a start with an account, with no identity or above linked repositories forbids Git ssh and https first and the file allows them
-  again, so without it nothing is pushed.
+  again, so without it nothing is pushed. Where the file names an account the same words take the name away first: without the file Git makes no commit
+  either, never one of the person.
   Nothing removes the small files: one stays after its ferret is gone, and holds no secret.
   The words in `GIT_CONFIG_PARAMETERS` have key and value in one pair of quotes, the spelling that a Git before 2.31 reads too.
   Names and nicknames are words of strangers, and the same file can name a program: every value goes through one writer that quotes it by Git's rules.

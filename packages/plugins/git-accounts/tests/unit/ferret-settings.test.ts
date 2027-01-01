@@ -9,8 +9,21 @@ import { account, project } from '../support/launch-key-unavailable.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
 
 const NAME = 'ferret-f1.gitconfig';
-const LINE = `'include.path=/gh/${NAME}'`;
-const CLOSED = "'protocol.ssh.allow=never' 'protocol.https.allow=never' 'protocol.http.allow=never' ";
+const LINE = ['include.path', `/gh/${NAME}`] as const;
+const CLOSED = (['ssh', 'https', 'http'] as const).map(name => [`protocol.${name}.allow`, 'never'] as const);
+const NO_NAME = ['user.name', ''] as const;
+/** What a start says to Git, both ways: a sandbox of a harness may take the first away. */
+const words = (...settings: readonly (readonly [string, string])[]): Record<string, string> => ({
+  GIT_CONFIG_PARAMETERS: settings.map(([key, value]) => `'${key}=${value}'`).join(' '),
+  GIT_CONFIG_COUNT: String(settings.length),
+  ...Object.fromEntries(
+    settings.flatMap(([key, value], at) => [
+      [`GIT_CONFIG_KEY_${String(at)}`, key],
+      [`GIT_CONFIG_VALUE_${String(at)}`, value],
+    ]),
+  ),
+});
+const lineOf = (ferret: string) => ['include.path', `/gh/ferret-${ferret}.gitconfig`] as const;
 
 function rig(
   options: { readonly folder?: Partial<SettingsFolder>; readonly tools?: undefined; readonly helper?: string } = {},
@@ -54,14 +67,14 @@ const CLOSED_LIST: FerretGit = { kind: 'closed', file: '/gh/closed-pushes.gitcon
 describe('a start', () => {
   test('without an account: the bare line, no file, no closed word', async () => {
     const r = rig();
-    expect(await r.settings.start('f1', NONE)).toEqual({ env: { GIT_CONFIG_PARAMETERS: LINE }, accountGone: false });
+    expect(await r.settings.start('f1', NONE)).toEqual({ env: words(LINE), accountGone: false });
     expect(r.writes).toEqual([]);
   });
   test('with an account: the closed words first, then the line; who the ferret is stands in the file alone', async () => {
     const r = rig();
     const started = await r.settings.start('f1', named('ann'));
     expect(started).toEqual({
-      env: { GIT_CONFIG_PARAMETERS: CLOSED + LINE, GIT_SSH_COMMAND: '/gh/shims/git-ssh' },
+      env: { ...words(...CLOSED, NO_NAME, LINE), GIT_SSH_COMMAND: '/gh/shims/git-ssh' },
       accountGone: false,
     });
     expect(r.writes).toEqual([`${NAME} 600`]);
@@ -72,12 +85,13 @@ describe('a start', () => {
   });
   test('an account without a key for pushing names no helper', async () => {
     const started = await rig().settings.start('f1', { kind: 'account', ssh: false, settings: [['user.name', 'ann']] });
-    expect(started?.env).toEqual({ GIT_CONFIG_PARAMETERS: CLOSED + LINE });
+    expect(started?.env).toEqual(words(...CLOSED, NO_NAME, LINE));
   });
   test('above linked repositories: the file takes the closed list in, one line for the ferret’s life', async () => {
     const r = rig();
     const started = await r.settings.start('f1', { kind: 'closed', file: '/gh/closed-pushes.gitconfig' });
-    expect(started?.env).toEqual({ GIT_CONFIG_PARAMETERS: CLOSED + LINE });
+    // Git is the person's there, their name too.
+    expect(started?.env).toEqual(words(...CLOSED, LINE));
     expect(r.text()).toBe('[include]\n\tpath = "/gh/closed-pushes.gitconfig"\n');
   });
   test('the account went while the ferret was stopped: no identity, the last name stays, and the start says so', async () => {
@@ -159,21 +173,17 @@ describe('a start', () => {
     await r.settings.start('f1', { ...ann, settings: [...ann.settings, ['core.sshCommand', '/gh/shims/git-ssh']] });
     const before = r.text();
     expect(await r.settings.start('f1', NONE, true)).toEqual({
-      env: { GIT_CONFIG_PARAMETERS: CLOSED + LINE, GIT_SSH_COMMAND: '/gh/shims/git-ssh' },
+      env: { ...words(...CLOSED, NO_NAME, LINE), GIT_SSH_COMMAND: '/gh/shims/git-ssh' },
       accountGone: false,
     });
     expect(r.text()).toBe(before);
-    expect((await r.settings.start('f2', NONE, true))?.env).toEqual({
-      GIT_CONFIG_PARAMETERS: LINE.replace('f1', 'f2'),
-    });
+    expect((await r.settings.start('f2', NONE, true))?.env).toEqual(words(lineOf('f2')));
     // An answer by the path alone may be another project's account: it does not replace the file either.
     await r.settings.start('f1', named('bob'), true);
     expect(r.text()).toBe(before);
     // A closed list stays closed, with its words.
     await r.settings.start('f3', CLOSED_LIST);
-    expect((await r.settings.start('f3', NONE, true))?.env).toEqual({
-      GIT_CONFIG_PARAMETERS: CLOSED + LINE.replace('f1', 'f3'),
-    });
+    expect((await r.settings.start('f3', NONE, true))?.env).toEqual(words(...CLOSED, lineOf('f3')));
     expect(r.files.get('ferret-f3.gitconfig')).toContain('closed-pushes');
   });
   test('a name that is no ferret is never a file', async () => {
@@ -249,7 +259,7 @@ describe('a ferret that runs', () => {
     expect(r.text()).not.toMatch(/user|sign|sshCommand|include/u);
     expect(r.text()).toContain('[protocol "ssh"]\n\tallow = "always"\n');
     expect(r.text()).toContain('[protocol "http"]\n\tallow = "never"\n');
-    expect(await r.settings.start('f1', NONE)).toEqual({ env: { GIT_CONFIG_PARAMETERS: LINE }, accountGone: false });
+    expect(await r.settings.start('f1', NONE)).toEqual({ env: words(LINE), accountGone: false });
     // Linked again below: closed again.
     expect(await r.settings.renew('f1', CLOSED_LIST)).toBe('changed');
     expect(r.text()).toContain('closed-pushes');
@@ -258,8 +268,11 @@ describe('a ferret that runs', () => {
     const r = rig();
     await r.settings.start('f1', named('ann'));
     expect(await r.settings.renew('f1', CLOSED_LIST)).toBe('changed');
-    expect(r.text()).not.toContain('ann');
+    // The start took the name away before the line, so the file gives the last one: without it Git would make no commit there.
+    expect(r.text()).toContain('name = "ann"');
+    expect(r.text()).not.toMatch(/sign|sshCommand/u);
     expect(await r.settings.renew('f1', NONE)).toBe('account-gone');
+    expect(r.text()).toContain('name = "ann"');
     expect(r.text()).toContain('program = "/gh/shims/git-refuse-to-sign"');
     expect((await r.settings.start('f1', NONE))?.accountGone).toBe(true);
     // Also through a folder nobody can place, and for an account whose key was late at its start.
@@ -419,7 +432,7 @@ describe('the renewal over every ferret that runs', () => {
       sshHelper: async () => '/gh/shims/git-ssh',
     };
     const parts = await accountLaunchParts(deps).parts({ ferret: 'f1', folder: '/trees/x' } as never);
-    expect(parts).toEqual([{ kind: 'pane-env', plugin: 'git-accounts', env: { GIT_CONFIG_PARAMETERS: LINE } }]);
+    expect(parts).toEqual([{ kind: 'pane-env', plugin: 'git-accounts', env: words(LINE) }]);
     expect(r.files.size).toBe(0);
     const over = renewal({ ...deps, ferrets: async () => ['f1'], workFolder: async () => '/trees/x' });
     await over.one('f1');
