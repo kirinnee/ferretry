@@ -6,7 +6,7 @@
 import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import { compareVersions } from '../update/recipes.ts';
 
-export const HIDES_SSH_SINCE = '2.1.341';
+const HIDES_SSH_SINCE = '2.1.341';
 
 const accountsGit = (parts: readonly LaunchPart[]): boolean =>
   parts.some(part => part.kind === 'pane-env' && part.personSshKeys === 'hidden-in-sandbox');
