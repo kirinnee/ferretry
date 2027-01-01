@@ -77,7 +77,7 @@ const STOPPED = 'The browser was stopped while it was starting.';
 const CDP_WAIT_MS = 20_000;
 const REAP_MS = 2_000;
 const STDERR_TAIL = 2_048;
-const LISTENING = /DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/[A-Za-z0-9-]+)/u;
+const LISTENING = /DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/[A-Za-z0-9-]+)\s/u;
 
 /** The bridge the host hands back: feed it the daemon's request lines, await the end. */
 export interface RunningHost {
@@ -237,18 +237,24 @@ export async function startHost(
 /** Chrome's own announcement of its private endpoint, confirmed by what the port itself answers. Never a guess at a listener. */
 async function announced(ports: HostPorts, chrome: HostChild, port: number, abort: AbortSignal): Promise<string> {
   let tail = '';
+  // Kept apart from the tail: where there is no desktop Chrome goes on complaining after it said where it listens, and that line scrolls out.
+  let own: RegExpExecArray | null = null;
   let exited = false;
   void (async () => {
-    for await (const text of chrome.output) tail = (tail + text).slice(-STDERR_TAIL);
+    for await (const text of chrome.output) {
+      const all = tail + text;
+      own ??= LISTENING.exec(all);
+      tail = all.slice(-STDERR_TAIL);
+    }
   })().catch(() => undefined);
   void chrome.exited.then(() => {
     exited = true;
   });
   const deadline = ports.now() + CDP_WAIT_MS;
   while (ports.now() < deadline && !exited && !abort.aborted) {
-    const own = LISTENING.exec(tail);
-    if (own?.[1] !== undefined && Number(own[2]) === port && (await ports.debuggerUrl(port, abort)) === own[1])
-      return own[1];
+    const said: RegExpExecArray | null = own;
+    if (said?.[1] !== undefined && Number(said[2]) === port && (await ports.debuggerUrl(port, abort)) === said[1])
+      return said[1];
     await ports.sleep(100);
   }
   if (abort.aborted) throw new BrowserControlError('launch_failed', STOPPED);

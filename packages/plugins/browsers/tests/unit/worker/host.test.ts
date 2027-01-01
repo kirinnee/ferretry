@@ -137,6 +137,32 @@ describe('the browser host on a worker machine', () => {
     expect(w.released).toEqual(['/state/browsers/work']);
   });
 
+  test('a Chrome that goes on talking after it said where it listens is still found, when its port answers a moment later', async () => {
+    const w = world({ announce: false });
+    let asked = 0;
+    const starting = startHost(
+      {
+        ...w.ports,
+        debuggerUrl: async () => {
+          asked += 1;
+          // Not ready at the first look. By the second one its complaints are longer than what is kept of its words.
+          if (asked === 1) w.chrome.say(`${'ERROR:dbus/object_proxy.cc Failed to call method '.repeat(80)}\n`);
+          // A page can make Chrome write, too: a second such line never takes the first one's place.
+          if (asked === 2) w.chrome.say('DevTools listening on ws://127.0.0.1:9333/devtools/browser/a-later-one\n');
+          return asked < 5 ? undefined : ENDPOINT;
+        },
+      },
+      go(),
+    );
+    w.chrome.say('DevTools listening on ');
+    w.chrome.say(`${ENDPOINT}\n`);
+    const host = await starting;
+    expect(host).toBeDefined();
+    expect(w.workers[0]?.args[0]).toBe(ENDPOINT);
+    w.workers[0]?.child.exit(0);
+    await host?.ended;
+  });
+
   test('an endpoint Chrome announced that the port does not confirm is never trusted', async () => {
     const w = world({ debugger: 'ws://127.0.0.1:9333/devtools/browser/someone-else' });
     expect(await startHost(w.ports, go())).toBeUndefined();
