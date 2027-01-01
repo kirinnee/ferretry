@@ -7,7 +7,7 @@ import { PageScrollRegion } from '../../../src/scroll/page-scroll-region.tsx';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { interact, type Mounted, mount, must } from '../../support/dom.ts';
 import { holdPageTime } from '../../support/page-time.ts';
-import { bootApp, entryOf, manifestOf, settle } from '../shell/frame-fixtures.tsx';
+import { bootApp, entryOf, manifestOf, pass, settle } from '../shell/frame-fixtures.tsx';
 
 /** What the tab's own storage does for a reload. */
 const storage = () => {
@@ -145,6 +145,43 @@ describe('a page the main area scrolls', () => {
     expect(box().scrollTop).toBe(2000);
   });
 
+  test('keeps the last step of a box inside the page too, under its own entry, when it is left before the next frame', async () => {
+    const memory = new ScrollMemory(storage());
+    const real = globalThis.requestAnimationFrame;
+    const frames: FrameRequestCallback[] = [];
+    globalThis.requestAnimationFrame = callback => frames.push(callback);
+    const list = (entry: string) => (
+      <main className="fy-main">
+        <PageScrollRegion entryKey={entry} memory={memory}>
+          <ul />
+        </PageScrollRegion>
+      </main>
+    );
+    const steps = (top: number): void => {
+      const inside = must(document.querySelector('ul'), 'the list');
+      inside.scrollTop = top;
+      inside.dispatchEvent(new Event('scroll'));
+    };
+    try {
+      mounted = await mount(list('first'));
+      await interact(() => steps(120));
+      await mounted.render(list('second'));
+      must(document.querySelector('ul'), 'the list').scrollTop = 0;
+      for (const frame of frames.splice(0)) frame(0);
+      expect(memory.page('first')).toEqual({ '0': 120 });
+      expect(memory.page('second')).toBeNull();
+      await interact(() => steps(200));
+      await mounted.render(list('third'));
+      await interact(() => steps(340));
+      await mounted.unmount();
+      mounted = undefined;
+    } finally {
+      globalThis.requestAnimationFrame = real;
+    }
+    expect(memory.page('second')).toEqual({ '0': 200 });
+    expect(memory.page('third')).toEqual({ '0': 340 });
+  });
+
   test('leaves the reader alone who took the scroll bar of the box while the text was on its way', async () => {
     const kept = storage();
     new ScrollMemory(kept).rememberPage('design', 'around', 2000);
@@ -270,6 +307,54 @@ describe('a page whose chart above the reader is drawn later', () => {
     );
     await wait(1_000);
     expect(box().scrollTop).toBe(1500);
+  });
+
+  const draws = async (memory: ScrollMemory, high: number): Promise<void> => {
+    await mounted?.render(design(memory, high));
+    await interact(
+      () => void must(document.querySelector('figure'), 'the chart').append(document.createElement('svg')),
+    );
+    await wait(5);
+  };
+  test('holds the line for a chart that comes after the page was quiet, and no longer once that stands', async () => {
+    const memory = new ScrollMemory(storage());
+    await readTo(memory, 2000);
+    const stood = under('three');
+    await mounted?.render(shown(memory, 'short', 800));
+    await mounted?.render(design(memory, 100));
+    await wait(3_000);
+    await draws(memory, 900);
+    expect(under('three')).toBe(stood);
+    expect(box().scrollTop).toBe(2000);
+    await wait(600);
+    expect(box().style.overflowAnchor).toBe('');
+    await draws(memory, 1_000);
+    expect(box().scrollTop).toBe(2000);
+  });
+
+  test('gives the page back at the end of its patience when nothing more comes', async () => {
+    const memory = new ScrollMemory(storage());
+    await readTo(memory, 2000);
+    await mounted?.render(shown(memory, 'short', 800));
+    await mounted?.render(design(memory, 100));
+    await wait(10_100);
+    expect(box().style.overflowAnchor).toBe('');
+    await draws(memory, 900);
+    expect(box().scrollTop).toBe(1200);
+  });
+
+  test('gives the page back at once when another hand than the reader’s moved it, a search in the page for one', async () => {
+    const memory = new ScrollMemory(storage());
+    await readTo(memory, 2000);
+    await mounted?.render(shown(memory, 'short', 800));
+    await mounted?.render(design(memory, 100));
+    await wait(1_000);
+    expect(box().style.overflowAnchor).toBe('none');
+    const at = box().scrollTop;
+    await interact(() => moves(at - 700));
+    await draws(memory, 900);
+    expect(box().scrollTop).toBe(at - 700);
+    expect(box().style.overflowAnchor).toBe('');
   });
 
   test('takes the next line when the first is another one now, and the offset when none is known', async () => {
@@ -478,8 +563,9 @@ describe('Settings, which open a page at its top', () => {
     expect(document.querySelector('.fy-settings')).toBeNull();
     tallBox();
     await interact(() => moves(300));
-    await settle();
+    await pass(300);
     expect(box().scrollTop).toBe(300);
+    expect(scroll.page(String(window.history.state?.fyEntry))).toEqual({ around: 300 });
     await interact(() => app.pair('d1'));
     await settle();
     expect(link('Tab one').tabIndex).toBe(0);
