@@ -27,6 +27,7 @@ import {
   type Pause,
   pausePhrase,
   QUOTAS_STATE,
+  rowNow,
   USAGE_CONFIG,
   type UsageFeedView,
   type UsageAccountView,
@@ -74,6 +75,7 @@ import {
   renderUsageMetrics,
   type UsageFeedPort,
   WatchedUsageFeed,
+  LOGIN_FEED_SHARED_MS,
   unattendedUsageFeed,
 } from './lib/usage/index.ts';
 import { buildContext } from './routes/context.ts';
@@ -112,8 +114,9 @@ const PAGE_QUIET_MS = 5_000;
 const hostTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** The tighter of the two windows' headroom, in percent. */
-function headroomOf(row: UsageAccountView | undefined): number | undefined {
-  if (row === undefined) return undefined;
+function headroomOf(read: UsageAccountView | undefined, nowMs: number): number | undefined {
+  if (read === undefined) return undefined;
+  const row = rowNow(read, nowMs);
   const used = [row.fiveHourPercent, row.weeklyPercent].filter((value): value is number => value !== undefined);
   return used.length === 0 ? undefined : Math.max(0, 100 - Math.max(...used));
 }
@@ -369,6 +372,7 @@ export default implementDaemon(manifest, {
     const inner = new CachedUsageFeed(
       [
         new CredentialUsageSource({
+          now: nowMs,
           enabled: async () => true,
           credentials: async () => (await needs.logins.list()).logins,
           // The feed row of a login a pane proves spent says so (`atLimit`, `spend_limit`, `retryAt`).
@@ -391,7 +395,7 @@ export default implementDaemon(manifest, {
             ),
         }),
       ],
-      { now: nowMs },
+      { now: nowMs, refreshMs: LOGIN_FEED_SHARED_MS },
     );
     const feed: UsageFeedPort = new WatchedUsageFeed(inner, () => quota);
     const feedView = async (port: UsageFeedPort): Promise<UsageFeedView> => {
@@ -416,7 +420,7 @@ export default implementDaemon(manifest, {
       try {
         const accounts = await port.accounts();
         const at = port.snapshotAt();
-        return at === undefined ? undefined : { at, accounts: publicUsageRows(accounts) };
+        return at === undefined ? undefined : { at, accounts: publicUsageRows(accounts, nowMs()) };
       } catch {
         return undefined;
       }
@@ -726,7 +730,11 @@ export default implementDaemon(manifest, {
         usage: {
           reminderTimeZone: () => reminderZone.current(),
           reportedTimeZone: () => reminderZone.reportedNow(),
-          headroomPercent: async login => headroomOf((await feedView(feed)).accounts.find(row => row.agent === login)),
+          headroomPercent: async login =>
+            headroomOf(
+              (await feedView(feed)).accounts.find(row => row.agent === login),
+              nowMs(),
+            ),
           feed: async read => await feedView(read.watched ? feed : scraped),
           paneLimits,
           sessionCostUsd: async session => {

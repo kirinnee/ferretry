@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { LoginEnvironment } from '../../../contract/index.ts';
+import { LoginSignIn } from '../../../app/features/login-sign-in.tsx';
 import { SignInsTab } from '../../../app/features/sign-ins-tab.tsx';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, must } from '../support/dom.ts';
@@ -159,9 +160,10 @@ describe('the page Logins, left open', () => {
     await page.unmount();
   });
 
-  it('says how old the number is while it stands: after 5 minutes without a read it is not "just now"', async () => {
+  it('says how old the number is while it stands: 5 minutes later it is not "just now", though the list was read again', async () => {
     const page = await open();
-    expect(await page.pass(5 * MIN)).toBe(1);
+    expect(await page.pass(2 * MIN - 1)).toBe(1);
+    expect(await page.pass(3 * MIN + 1)).toBe(2);
     expect(page.bars()[0]).toContain('45% used, read 5 min ago');
     await page.unmount();
   });
@@ -286,6 +288,40 @@ describe('a login’s own page, left open', () => {
     expect(readings).toBe(0);
     await interact(() => must(standing ?? null, 'the wait').run());
     await until(() => readings === 1, 'the reading of the sign-in');
+    await view.unmount();
+    waits.letGo();
+  });
+
+  it('tells the page of the last draw that the sign-in is done, not the one the wait began with', async () => {
+    const POLL = 4_321;
+    const waits = holdWaits(POLL);
+    const told: string[] = [];
+    const client = scripted({
+      'GET /v1/grants': {
+        capabilities: [{ capability: 'fleet', use: true, configure: true, configureRefusal: 'granted' }],
+      },
+      'POST /v1/logins/sign-in': claudeFlow('awaiting-code'),
+      'GET /v1/logins/sign-in/:flowId': claudeFlow('complete'),
+    });
+    const asked = login({ id: 'one', status: { ...keyBox.status, label: 'Needs sign-in' } });
+    const drawn = (by: string) => (
+      <LoginSignIn
+        autoStart
+        client={client}
+        clock={() => 0}
+        login={asked}
+        machineName="box"
+        onSignedIn={() => void told.push(by)}
+        pollMs={POLL}
+      />
+    );
+    const turn = () => interact(() => new Promise(resolve => setTimeout(resolve, 5)));
+    const view = await mount(drawn('the first draw'));
+    for (let tries = 0; tries < 100 && waits.begun.every(wait => wait.over); tries += 1) await turn();
+    await view.render(drawn('the last draw'));
+    await interact(() => must(waits.begun.find(wait => !wait.over) ?? null, 'the wait').run());
+    for (let tries = 0; tries < 100 && told.length === 0; tries += 1) await turn();
+    expect(told).toEqual(['the last draw']);
     await view.unmount();
     waits.letGo();
   });

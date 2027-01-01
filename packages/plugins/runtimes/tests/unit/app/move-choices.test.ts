@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 import type { UsageAccountView } from '@ferretry/plugin-usage/contract';
 import { type AccountPickerOption, accountPickerOptions } from '../../../app/lib/daemon-picker-model.ts';
-import { bestOtherLogin, leftLine, moveListOrder, moveRowHint, NO_OTHER_READY } from '../../../app/lib/move-choices.ts';
+import {
+  bestOtherLogin,
+  emptyBoxLine,
+  leftLine,
+  moveListOrder,
+  moveRowHint,
+  NO_OTHER_READY,
+} from '../../../app/lib/move-choices.ts';
 import { pickerAccount, pickerHealth } from './support/picker.ts';
 
 const NOW = Date.parse('2026-12-22T12:00:00.000Z');
@@ -55,6 +62,31 @@ describe('the login chosen for a person on the Move page', () => {
       { wrapper: 'spent', quota: { atLimit: true, fiveHourPercent: 100, fiveHourResetAt: NOW + HOUR } },
     );
     expect(bestOtherLogin(options, 'on', NOW)).toBeUndefined();
+  });
+
+  it('can choose a resting login that was full and has refilled, though its key has run out, and says how old its reading is', () => {
+    const rested = {
+      wrapper: 'rested',
+      word: 'refresh_due' as const,
+      quota: {
+        atLimit: true,
+        fiveHourPercent: 100,
+        fiveHourResetAt: NOW - 4 * HOUR,
+        weeklyPercent: 30,
+        weeklyResetAt: NOW + 48 * HOUR,
+        readAt: new Date(NOW - 9 * HOUR).toISOString() as never,
+      },
+    };
+    const options = optionsOf({ wrapper: 'on', quota: used(5) }, rested);
+    expect(bestOtherLogin(options, 'on', NOW)?.wrapper).toBe('rested');
+    expect(emptyBoxLine(options, 'on', NOW)).not.toBe(NO_OTHER_READY);
+    const row = options.find(option => option.wrapper === 'rested') as AccountPickerOption;
+    expect(moveRowHint(row, 'on', NOW)).toBe('Opus 5.6 · 70% left · read 9 h ago');
+    expect(leftLine(row, NOW)).toMatch(/^70% left · refills .+ · read 9 h ago$/u);
+    // The week is full and runs on: still spent, whatever the five hours did.
+    const spent = optionsOf({ ...rested, quota: { ...rested.quota, weeklyPercent: 100 } });
+    expect(bestOtherLogin(spent, 'on', NOW)).toBeUndefined();
+    expect(emptyBoxLine(spent, 'on', NOW)).toBe(NO_OTHER_READY);
   });
 
   it('prefers a login that renews itself to nothing at all, and skips an unread one for a read one with little left', () => {

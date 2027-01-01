@@ -12,7 +12,7 @@ import { StatusSection, type StatusSectionProps } from '../../../../app/features
 import { daemonConnection } from '../support/shell.ts';
 
 /** How old an open page lets its list grow, and how long it waits after a read that failed. */
-const LIST_OLD_MS = 15 * 60_000;
+const LIST_OLD_MS = 2 * 60_000;
 const TRY_AGAIN_MS = 60_000;
 
 /** Invented computers and logins only. */
@@ -325,7 +325,7 @@ describe('an open page follows the computer', () => {
     expect(textOf(renderer.toJSON())).toContain('Check now');
   });
 
-  it('a list that is 15 minutes old is read again without a press, once; a failed read keeps the old one and is tried again a minute later', async () => {
+  it('a list that is two minutes old is read again without a press, once; a failed read keeps the old one and is tried again a minute later', async () => {
     let clock = NOW;
     let reads = 0;
     const ticks: (() => void)[] = [];

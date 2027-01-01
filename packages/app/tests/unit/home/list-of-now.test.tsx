@@ -59,12 +59,12 @@ const page = async (start: ListOnPage = { readAt: 0 }) => {
 };
 
 describe('a page left open keeps its list of now', () => {
-  test('reads once when the list is 15 minutes old, quietly, and again 15 minutes after that read', async () => {
+  test('reads once when the list is two minutes old, quietly, and again two minutes after that read', async () => {
     const p = await page();
-    expect(await p.pass(15 * MIN - 1)).toBe(0);
+    expect(await p.pass(2 * MIN - 1)).toBe(0);
     expect(await p.pass(1)).toBe(1);
     expect(await p.pass(30_000)).toBe(1);
-    expect(await p.pass(14 * MIN)).toBe(1);
+    expect(await p.pass(MIN)).toBe(1);
     expect(await p.pass(30_000)).toBe(2);
     expect(p.world.quiet).toEqual([true, true]);
     await p.unmount();
@@ -84,13 +84,13 @@ describe('a page left open keeps its list of now', () => {
   test('tries a failed read again a minute later, not sooner and not in a circle', async () => {
     const p = await page();
     p.world.down = true;
-    expect(await p.pass(15 * MIN)).toBe(1);
+    expect(await p.pass(2 * MIN)).toBe(1);
     expect(await p.pass(30_000)).toBe(1);
     expect(await p.pass(30_000)).toBe(2);
     expect(await p.pass(30_000)).toBe(2);
     p.world.down = false;
     expect(await p.pass(30_000)).toBe(3);
-    expect(await p.pass(5 * MIN)).toBe(3);
+    expect(await p.pass(2 * MIN - 1)).toBe(3);
     await p.unmount();
   });
 

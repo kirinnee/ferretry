@@ -16,7 +16,7 @@ export function overlayProviderQuota(
 ): readonly AccountUsage[] {
   return rows.map(row => {
     const reading = quota.peekAgent(row.agent);
-    return reading === undefined ? row : { ...row, ...providerAccountFields(reading) };
+    return reading === undefined ? row : { ...row, ...providerAccountFields(reading), readAt: reading.at };
   });
 }
 

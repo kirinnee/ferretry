@@ -6,9 +6,10 @@
  *   - unknown is not zero: a row with nothing measured says nothing, never "0%";
  *   - an auth failure is not a quota: `authOk === false` says the login needs signing in;
  *   - AT LIMIT is the state that stops work, so it leads and takes the error tone.
+ * And one of Usage's own rule (`quotaNow`): a window that has refilled since it was read has no number, and no limit.
  */
 
-import type { UsageAccountView } from '@ferretry/plugin-usage/contract';
+import { type QuotaNow, quotaNow, type UsageAccountView } from '@ferretry/plugin-usage/contract';
 
 /** Money as a person reads it: "$12.34". An unknown currency code is written out. */
 export function formatQuotaMoney(amount: number, currency: string): string {
@@ -45,10 +46,12 @@ const percentTone = (percent: number): QuotaTone => (percent >= 90 ? 'err' : per
 
 const windowPart = (
   name: string,
+  meaning: QuotaNow['fiveHour'],
   percent: number | undefined,
   resetAt: number | undefined,
   now: number,
 ): QuotaPart[] => {
+  if (meaning.kind === 'refilled') return [{ text: `${name} refilled`, tone: 'muted', title: 'not read since' }];
   if (percent === undefined) return [];
   const resets = quotaResetsIn(resetAt, now);
   return [
@@ -65,11 +68,14 @@ export function quotaParts(row: UsageAccountView | null, now: number): readonly 
   if (row === null) return [];
   if (row.authOk === false) return [{ text: 'sign-in needed', tone: 'err' }];
   const parts: QuotaPart[] = [];
-  if (row.atLimit === true) parts.push({ text: 'at limit', tone: 'err' });
+  const read = quotaNow(row, now);
+  if (read.atLimit) parts.push({ text: 'at limit', tone: 'err' });
   parts.push(
-    ...windowPart('5h', row.fiveHourPercent, row.fiveHourResetAt, now),
-    ...windowPart('1w', row.weeklyPercent, row.weeklyResetAt, now),
+    ...windowPart('5h', read.fiveHour, row.fiveHourPercent, row.fiveHourResetAt, now),
+    ...windowPart('1w', read.weekly, row.weeklyPercent, row.weeklyResetAt, now),
   );
+  // Under an hour a number is as good as now; from there it says how old it is.
+  if (parts.length > 0 && read.old && read.age !== undefined) parts.push({ text: `read ${read.age}`, tone: 'muted' });
   if (row.balance !== undefined) {
     parts.push({ text: `${formatQuotaMoney(row.balance.amount, row.balance.currency)} left`, tone: 'muted' });
   } else if (row.spendUsd !== undefined && parts.length === 0) {

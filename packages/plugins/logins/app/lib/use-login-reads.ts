@@ -1,6 +1,7 @@
 import { type BackgroundRead, type ListOnPage, useListOfNow } from '@ferretry/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { keyRefused, LoginChanged } from '../../contract/index.ts';
+import { isResting } from '../../contract/resting.ts';
 import { type LoginsClient, refusalSentence } from './client.ts';
 import { readLogins } from './logins-api.ts';
 
@@ -9,6 +10,9 @@ const NOTHING_HELD: { readonly current: ReadonlySet<string> } = { current: new S
 
 type LoginRead = Awaited<ReturnType<typeof readLogins>>;
 
+/** Ready, or a Claude login at rest: both are drawn alike, in the same group and with the same buttons, and neither asks anything of a person. */
+const atEase = (login: LoginRead['logins'][number]): boolean => login.status.word === 'ready' || isResting(login);
+
 type LoginReadState =
   | { readonly kind: 'loading' }
   | { readonly kind: 'failed'; readonly sentence: string }
@@ -16,7 +20,8 @@ type LoginReadState =
 
 /**
  * The list on screen with what a newer read changed that nobody is in the middle of. The logins already shown keep what they
- * show and take only their numbers (numbers also say when a provider refuses a key, and that moves the card to another group
+ * show and take only their numbers, and with them whether a login rests or is ready again: its words hang on the same key as its number,
+ * and no card moves by it (numbers also say when a provider refuses a key, and that moves the card to another group
  * and opens or closes the box for a new key: with `hold` such a login keeps what it shows, whole). A login the page does not
  * hold yet is ADDED, after the others, so one added anywhere shows at once. A login the machine no longer has goes, unless
  * `holding` names it (its page or a box of its card is open: with `hold` it stays until that is closed).
@@ -44,7 +49,13 @@ const withUsageOf = (
         .map(login => {
           const newer = whole.get(login.id);
           if (adopted.has(login.id) && !holding.has(login.id) && newer !== undefined) return newer;
-          const next = { ...login, usage: usage.get(login.id) ?? login.usage };
+          const next = {
+            ...login,
+            ...(newer !== undefined && atEase(login) && atEase(newer)
+              ? { status: newer.status, renewal: newer.renewal }
+              : {}),
+            usage: usage.get(login.id) ?? login.usage,
+          };
           return hold && keyRefused(next) !== keyRefused(login) ? login : next;
         }),
       ...fresh.logins.filter(login => !there.has(login.id)),

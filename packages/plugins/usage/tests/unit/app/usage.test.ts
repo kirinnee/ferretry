@@ -40,7 +40,7 @@ describe('hasReadout', () => {
 });
 
 describe('DaemonUsageIndex', () => {
-  it("prefers a session's own stamped state over the daemon-wide feed", () => {
+  it('answers two ferrets on one login with one number, whatever each of them was stamped with', () => {
     const index = new DaemonUsageIndex();
     const applied = index.apply(daemonA.daemonId, feed([{ agent: 'claude', fiveHourPercent: 12, weeklyPercent: 30 }]));
     should(applied).be.true();
@@ -57,7 +57,37 @@ describe('DaemonUsageIndex', () => {
       }),
     );
 
-    should(quota).eql({
+    // The numbers are the login's one record; the limit this ferret was just told of is the one thing it adds.
+    should(quota?.fiveHourPercent).equal(12);
+    should(quota?.weeklyPercent).equal(30);
+    should(quota?.atLimit).be.true();
+    should(index.quotaFor(daemonA.daemonId, session('claude'))?.fiveHourPercent).equal(12);
+    should(index.quotaFor(daemonA.daemonId, session('claude'))?.atLimit).be.undefined();
+  });
+
+  it('a limit a ferret was told of ends when the window it names refills', () => {
+    const index = new DaemonUsageIndex();
+    index.apply(daemonA.daemonId, feed([{ agent: 'claude', fiveHourPercent: 97 }]));
+    const told = { usageAtLimit: true, usage5hPercent: 100, usage5hResetAt: 1_760_000_000_000 };
+    should(index.quotaFor(daemonA.daemonId, session('claude', told))?.retryAt).equal(1_760_000_000_000);
+    should(index.quotaFor(daemonA.daemonId, session('claude', { usageAtLimit: true }))?.retryAt).be.undefined();
+  });
+
+  it('answers from a ferret’s own stamp when the feed does not name its login', () => {
+    const index = new DaemonUsageIndex();
+    should(
+      index.quotaFor(
+        daemonA.daemonId,
+        session('claude', {
+          usage5hPercent: 88,
+          usageWeeklyPercent: 91,
+          usage5hResetAt: 1_760_000_000,
+          usageWeeklyResetAt: 1_760_600_000,
+          usageAtLimit: true,
+          usageAuthOk: true,
+        }),
+      ),
+    ).eql({
       fiveHourPercent: 88,
       weeklyPercent: 91,
       fiveHourResetAt: 1_760_000_000,
@@ -69,18 +99,15 @@ describe('DaemonUsageIndex', () => {
 
   it('treats any single stamped field as state, but reset instants alone as unstamped', () => {
     const index = new DaemonUsageIndex();
-    index.apply(daemonA.daemonId, feed([{ agent: 'codex', weeklyPercent: 30 }]));
 
-    // Each field the monitor loop may stamp on its own is enough to win.
+    // Each field the monitor loop may stamp on its own is enough to answer with, while the feed has not named the login.
     should(index.quotaFor(daemonA.daemonId, session('codex', { usageAuthOk: false }))?.authOk).be.false();
     should(index.quotaFor(daemonA.daemonId, session('codex', { usage5hPercent: 7 }))?.fiveHourPercent).equal(7);
     should(index.quotaFor(daemonA.daemonId, session('codex', { usageWeeklyPercent: 8 }))?.weeklyPercent).equal(8);
     should(index.quotaFor(daemonA.daemonId, session('codex', { usageAtLimit: false }))?.atLimit).be.false();
 
-    // A reset instant is not a readout, so the feed still fills this session in.
-    should(index.quotaFor(daemonA.daemonId, session('codex', { usage5hResetAt: 1_760_000_000 }))?.weeklyPercent).equal(
-      30,
-    );
+    // A reset instant is not a readout.
+    should(index.quotaFor(daemonA.daemonId, session('codex', { usage5hResetAt: 1_760_000_000 }))).be.null();
   });
 
   it('fills an unmonitored session from its own daemon feed', () => {

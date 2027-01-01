@@ -19,8 +19,9 @@
  * colour once a window is actually running out.
  */
 
-import type { ProviderQuotaBalance } from '@ferretry/plugin-logins/contract';
+import { type ProviderQuotaBalance, type QuotaMeaning, quotaWords } from '@ferretry/plugin-logins/contract';
 import { cn } from '@ferretry/app/ui';
+import { quotaNow, rowNow } from '../../contract/index.ts';
 import { browserClock } from '../shell.ts';
 
 /**
@@ -34,6 +35,9 @@ export type Quota = {
   readonly fiveHourResetAt?: number;
   readonly weeklyResetAt?: number;
   readonly atLimit?: boolean;
+  readonly retryAt?: number;
+  /** When this login's reading was taken, when the daemon knows it. */
+  readonly readAt?: string;
   readonly authOk?: boolean;
   readonly balance?: ProviderQuotaBalance;
   readonly spendUsd?: number;
@@ -74,10 +78,15 @@ export function quotaResetsIn(at: number | undefined, now: number): string | nul
 
 /**
  * Whether a quota is worth a mention at `minPercent`: a window at or above it, an account at its limit, or one that
- * needs signing in. Unknown is not high, so a record with no figures never is.
+ * needs signing in. Unknown is not high, so a record with no figures never is, and neither is a window that has refilled since.
  */
-export function quotaReaches(quota: Quota | null | undefined, minPercent: number): boolean {
-  if (!quota) return false;
+export function quotaReaches(
+  read: Quota | null | undefined,
+  minPercent: number,
+  now = browserClock.now().getTime(),
+): boolean {
+  if (!read) return false;
+  const quota = rowNow(read, now);
   if (quota.authOk === false || quota.atLimit === true) return true;
   return Math.max(quota.fiveHourPercent ?? 0, quota.weeklyPercent ?? 0) >= minPercent;
 }
@@ -86,8 +95,13 @@ export function quotaReaches(quota: Quota | null | undefined, minPercent: number
  * The quota a list row's chip draws at `minPercent`: the ONE window that is running out most ("5h 72%", not "5h 72% · 1w 88%"), so the
  * chip stays tiny and its width is known (the 5-hour window on a tie). `null` when nothing reaches it (`quotaReaches`).
  */
-export function quotaChip(quota: Quota | null | undefined, minPercent: number): Quota | null {
-  if (!quota || !quotaReaches(quota, minPercent)) return null;
+export function quotaChip(
+  read: Quota | null | undefined,
+  minPercent: number,
+  now = browserClock.now().getTime(),
+): Quota | null {
+  if (!read || !quotaReaches(read, minPercent, now)) return null;
+  const quota = rowNow(read, now);
   const five = quota.fiveHourPercent ?? -1;
   const week = quota.weeklyPercent ?? -1;
   // At limit or signed out with BOTH windows under the line: the badge stands alone, never beside a number that is not why it is there.
@@ -124,8 +138,21 @@ function Unknown({ className }: { readonly className: string }) {
   );
 }
 
+/** One window for the tooltip: what was used, how old that is, and when it refills; or that it has refilled and nobody read it since. */
+const windowTitle = (name: string, meaning: QuotaMeaning, resetsIn: string | null, now: number): string | null => {
+  if (meaning.kind === 'never-read' || meaning.kind === 'no-number') return null;
+  // A reading that carries no time says only its number.
+  const words =
+    meaning.kind === 'live' && meaning.age === undefined
+      ? `${String(meaning.usedPercent)}% used`
+      : quotaWords(meaning, now);
+  return `${name} ${words}${meaning.kind === 'live' && resetsIn !== null ? ` · resets in ${resetsIn}` : ''}`;
+};
+
 export interface QuotaReadoutProps {
   readonly quota: Quota | null;
+  /** Say in the line itself how old a reading of an hour or more is. Off for a list row's chip, whose width is counted; its tooltip says it. */
+  readonly showAge?: boolean;
   readonly className?: string;
   readonly showUnknown?: boolean;
   /**
@@ -146,6 +173,7 @@ export interface QuotaReadoutProps {
 export function QuotaReadout({
   quota,
   className = '',
+  showAge = true,
   showUnknown = false,
   now = browserClock.now().getTime(),
 }: QuotaReadoutProps) {
@@ -162,13 +190,16 @@ export function QuotaReadout({
     );
   }
 
-  const five = quota.fiveHourPercent;
-  const week = quota.weeklyPercent;
+  const read = quotaNow(quota, now);
+  const five = read.fiveHour.kind === 'live' ? quota.fiveHourPercent : undefined;
+  const week = read.weekly.kind === 'live' ? quota.weeklyPercent : undefined;
+  const fiveRefilled = read.fiveHour.kind === 'refilled';
+  const weekRefilled = read.weekly.kind === 'refilled';
   // At-limit with no percentages is still the most important thing to say, so
   // it is not folded into the unknown case. A credit-billed login with no window
   // says its money instead.
   const money = quotaMoneyText(quota);
-  if (five == null && week == null && quota.atLimit !== true) {
+  if (five == null && week == null && !fiveRefilled && !weekRefilled && !read.atLimit) {
     if (money !== null) {
       return (
         <span className={cn('mono shrink-0 text-muted', className)} title={`account usage: ${money}`}>
@@ -182,9 +213,9 @@ export function QuotaReadout({
   const fiveIn = quotaResetsIn(quota.fiveHourResetAt, now);
   const weekIn = quotaResetsIn(quota.weeklyResetAt, now);
   const title = [
-    five == null ? null : `5-hour window ${five}% used${fiveIn ? ` · resets in ${fiveIn}` : ''}`,
-    week == null ? null : `weekly window ${week}% used${weekIn ? ` · resets in ${weekIn}` : ''}`,
-    quota.atLimit ? 'this account is AT LIMIT — work is blocked until the window resets' : null,
+    windowTitle('5-hour window', read.fiveHour, fiveIn, now),
+    windowTitle('weekly window', read.weekly, weekIn, now),
+    read.atLimit ? 'this account is AT LIMIT — work is blocked until the window resets' : null,
   ]
     .filter(Boolean)
     .join('\n');
@@ -192,9 +223,12 @@ export function QuotaReadout({
   return (
     <span className={cn('mono inline-flex shrink-0 items-center gap-1', className)} title={title}>
       {five != null && <span className={tone(five)}>5h {five}%</span>}
-      {five != null && week != null && <span className="text-border">·</span>}
+      {fiveRefilled && <span>5h refilled</span>}
+      {(five != null || fiveRefilled) && (week != null || weekRefilled) && <span className="text-border">·</span>}
       {week != null && <span className={tone(week)}>1w {week}%</span>}
-      {quota.atLimit && <span className="kt-label rounded-badge bg-err-bg px-1 text-err">at limit</span>}
+      {weekRefilled && <span>1w refilled</span>}
+      {showAge && read.old && <span data-quota-age="">· read {read.age}</span>}
+      {read.atLimit && <span className="kt-label rounded-badge bg-err-bg px-1 text-err">at limit</span>}
     </span>
   );
 }

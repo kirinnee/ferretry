@@ -102,7 +102,7 @@ export function QuotaPanel({
     login === undefined ? null : store.quotaFor(connection.daemonId, { state: {}, config: { agent: login } });
   if (minPercent !== undefined) {
     const chip = quotaChip(quota, minPercent);
-    return chip === null ? null : createElement(QuotaReadout, { quota: chip, className: 'text-meta' });
+    return chip === null ? null : createElement(QuotaReadout, { quota: chip, className: 'text-meta', showAge: false });
   }
   return createElement(QuotaReadout, { quota, className: 'text-meta' });
 }

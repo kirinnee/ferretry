@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { BackgroundRead } from '../hooks/use-reread.ts';
 import { isOfNow, useAnswersSince } from './returned-at.ts';
 
-/** An open page reads its list again when it is this old: the computer reads each login's number about as often. */
-const LIST_OLD_MS = 15 * 60_000;
+/**
+ * An open page reads its list again when it is this old, as often as the side bar reads its own. It asks no maker: the computer answers from
+ * what it holds, so two pages opened at different times say the same number after this long at most.
+ */
+const LIST_OLD_MS = 2 * 60_000;
 /** After a read that failed an open page tries again by itself this much later. */
 const TRY_AGAIN_MS = 60_000;
 /** How often an open page looks at its clock: the words that say an age go on by themselves. */
@@ -26,7 +29,7 @@ const openFailure = ({ readAt, failedAt }: ListOnPage, missedAt: number | undefi
  * A PAGE LEFT OPEN KEEPS ITS LIST OF NOW. Nothing says "a number was read again" to an open page, so the page looks at the age of its list
  * itself. ONE rule for every page that draws the logins, so two of them left open never show two numbers for one login for long.
  *
- * - `read` is called when the list is 15 minutes old, when the tab is shown again and when the computer is back; never while the tab is
+ * - `read` is called when the list is two minutes old, when the tab is shown again and when the computer is back; never while the tab is
  *   hidden. It brings the numbers, throws when it could not, and is the page's own: it must not draw over what a person is typing.
  * - A read that failed leaves the list and its time alone. It is tried again a minute later, and at once when something new happened.
  * - The page draws again every half minute, so "read 2 min ago" goes on by itself, also when no read gets through.

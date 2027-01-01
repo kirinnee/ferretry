@@ -61,11 +61,16 @@ When somebody is watching, when a login is new, and on one steady round. Never i
   its last number stays with its time, and a read comes back by itself once a ferret has used it. Codex is renewed ahead by the
   refresher, so a resting Codex login stays fresh. GAP: how long a Claude access key lives is the maker's to say; Ferretry knows only when the one
   it holds ends.
+- **One meaning of a number everywhere** (`quotaNow`, Usage's contract, on Logins' `quotaMeaning`): the side bar, the composer, Info, New ferret,
+  the move page and `/metrics` read the usage feed, and the feed reads the login's one record. A window whose refill time has passed shows
+  **no number** (not its old percent and not "100% left", since nobody has read it since) and says it has refilled; **at limit ends with the
+  window it came from**, so a login that was full and has refilled can be picked for a new ferret and for a move, with the age of its
+  reading said. A limit read from a ferret's own screen still adds "at limit" until the time it names.
 - **Status says an old number's age on its own row** once it is over an hour old (`Read 3 h ago`), and offers Check now for it. Where the
   key has run out it offers none, since a press could bring nothing: the row says `Read 1 day ago, read again when a ferret uses it`. A login
   that is used up says `Used up, refills …`, and its age is not the page's "Read … ago". An open page (Status, the list of logins,
-  a login's own page) reads its list again when a login changes and, by one rule for all of them (`useListOfNow`), when the list is 15 minutes
-  old; a read that fails is tried again a minute later, and at once when the computer comes back or the tab is shown again. Such a read
+  a login's own page, Home's Status card) reads its list again when a login changes and, by one rule for all of them (`useListOfNow`), when the list is two minutes
+  old, as the side bar does (it asks no maker, the computer answers from its one record); a read that fails is tried again a minute later, and at once when the computer comes back or the tab is shown again. Such a read
   brings numbers and never touches what a person is typing, and the ages on the page go on by themselves.
 - A quota, balance or key-info endpoint answers about the account. Nothing here sends a prompt.
 
