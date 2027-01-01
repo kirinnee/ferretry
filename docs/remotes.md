@@ -290,7 +290,7 @@ For that ferret **and the ferrets it started**, on that one worker, until its ti
 - A ferret whose yes covers less than the worker can do may ask again before the time is over.
 - One question waits for each ferret and worker. After a No it is not asked again for ten minutes.
 - **It ends** with its time, with End in the app, with the ferret's chosen end (not with a crash, a restart or a move to another login),
-  when the phone it came from or the worker is removed, and when the worker's program starts again. Ended while the worker was away, it ends there
+  when the phone it came from or the worker is removed (the daemon looks at its start, too: a list of phones it cannot read ends the yes), and when the worker's program starts again. Ended while the worker was away, it ends there
   at the next link, for the daemon names then whose grants still run.
 - **Its end ends what runs there:** the process groups and everything that carries the mark the worker put into their environment, first
   asked, after five seconds killed. A second small process (`fyw __keep`) does it when the worker itself is killed hard.
@@ -339,8 +339,8 @@ A shell on the worker that the person sees under Terminals, watches, types into 
 - A terminal has no end to what it prints. Over a slow link the oldest is left out, a line says so, and the screen is drawn anew. While one is open,
   everything from that worker goes in small pieces and in turns, the terminal first: over 40 KB a second a typed line is answered after four to five
   seconds beside a command that prints without end. Commands there are slower for that time, and much slower beside a phone screen. The first
-  terminal opened while such a command already runs may be refused, because the answer takes more than ten seconds;
-  open it again once the command is over.
+  terminal opened while such a command already runs comes once what was on its way is through: about a minute over such a link, and after two it is
+  given up.
 
 ### On the wire
 

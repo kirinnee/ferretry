@@ -527,8 +527,9 @@ describe('what ends it', () => {
     expect(await given.access.endFor(OFFICE, WILLOW, given.host)).toBe(false);
   });
 
+  type Given = Awaited<ReturnType<typeof started>>;
   /** A yes to this ferret that the worker is still looking at. */
-  const slowYes = async (given: Awaited<ReturnType<typeof started>>, ferret = WILLOW) => {
+  const slowYes = async (given: Given, ferret = WILLOW) => {
     const minutes = 300;
     given.linked[0] = { ...(given.linked[0] as (typeof given.linked)[number]) };
     const asked = await given.access.ask(ferret, { ...ask, minutes: 1_440 });
@@ -554,6 +555,28 @@ describe('what ends it', () => {
     expect(await answered).toMatchObject({ kind: 'allowed' });
     expect(given.over).toEqual([`${OFFICE} ${WILLOW}`, `${OFFICE} ${WILLOW}`]);
     expect((await given.run(OTHER)).answer).toMatchObject({ kind: 'running' });
+  });
+
+  test.each([
+    ['the phone that said yes was taken away', ({ access }: Given) => access.deviceGone(PHONE)],
+    [
+      'the ferret has ended',
+      ({ access, stands }: Given) => {
+        stands[WILLOW] = 'gone';
+        return access.ferretChanged(WILLOW);
+      },
+    ],
+  ] as const)('%s: what runs there ends at once, and not behind another yes', async (_what, end) => {
+    const given = await started();
+    await given.allow();
+    const { say, answered } = await slowYes(given, OTHER);
+    const ending = end(given);
+    await settle();
+    expect(given.over).toEqual([`${OFFICE} ${WILLOW}`]);
+    say();
+    await answered;
+    await ending;
+    expect((await given.access.view()).grants.some(grant => grant.ferret === WILLOW)).toBe(false);
   });
 
   test('a command that started while End waited its turn ends with it, also when the first word found no link', async () => {
@@ -624,9 +647,10 @@ describe('what ends it', () => {
 
   test('the device the yes came from, or the computer itself, taken away', async () => {
     const byPhone = await ended(({ access }) => access.deviceGone(PHONE));
-    expect(byPhone.over).toHaveLength(1);
+    // At once, and again when the paper goes.
+    expect(byPhone.over).toHaveLength(2);
     const byWorker = await ended(({ access }) => access.deviceGone(OFFICE));
-    expect(byWorker.over).toHaveLength(1);
+    expect(byWorker.over).toHaveLength(2);
     const byOther = await ended(({ access }) => access.deviceGone(LAB));
     expect(byOther.over).toEqual([]);
   });
@@ -636,7 +660,7 @@ describe('what ends it', () => {
       stands[WILLOW] = 'chosen-end';
       await access.ferretChanged(WILLOW);
     });
-    expect(chosen.over).toHaveLength(1);
+    expect(chosen.over).toHaveLength(2);
     const crashed = await ended(({ access }) => access.ferretChanged(WILLOW));
     expect(crashed.over).toEqual([]);
     // One that was not heard of is found by the look each minute.
@@ -644,7 +668,7 @@ describe('what ends it', () => {
       stands[WILLOW] = 'gone';
       await pass(60_000);
     });
-    expect(missed.over).toHaveLength(1);
+    expect(missed.over).toHaveLength(2);
   });
 
   test('a waiting question goes with its ferret and with its computer', async () => {
@@ -685,6 +709,46 @@ describe('over a restart', () => {
     expect((await again.access.view()).asks).toHaveLength(1);
     await again.pass(4 * HOUR);
     expect(again.grantsOn(OFFICE)).toEqual([]);
+  });
+
+  /** The notes of a yes, read by a program that starts again over this list of paired devices. */
+  const startedOver = async (paired: readonly string[] | undefined, by: 'phone' | 'host' = 'phone') => {
+    const first = await started();
+    await first.access.ask(WILLOW, ask);
+    await first.access.answer('A1', { say: 'yes', press: PRESS, minutes: 240, proof }, first[by]);
+    const again = world(JSON.parse(JSON.stringify(first.written.at(-1))));
+    again.state.paired = paired;
+    await started(again);
+    const named = again.grantsOn(OFFICE);
+    await settle();
+    return { ...again, named };
+  };
+
+  test.each([
+    ['the phone was taken away meanwhile', [LAB], 'The device the yes came from was taken away.'],
+    [
+      'the list of phones can not be read',
+      undefined,
+      'It could not be seen whether the device the yes came from is still paired.',
+    ],
+  ] as const)('%s: its yes is over, and the worker and the ferret are told', async (_what, paired, because) => {
+    const again = await startedOver(paired);
+    // Never named to a worker, not even to one that links at once.
+    expect(again.named).toEqual([]);
+    expect(again.over).toEqual([`${OFFICE} ${WILLOW}`]);
+    expect(again.told).toMatchObject([{ ferret: WILLOW, text: expect.stringContaining(because) }]);
+    expect(again.security).toMatchObject([{ event: 'worker.commands-ended', detail: { reason: because } }]);
+    expect(again.written.at(-1)?.grants).toEqual([]);
+    expect((await again.run()).answer).toMatchObject({ kind: 'refused' });
+  });
+
+  test.each([
+    ['of a phone that is still paired', [PHONE], 'phone'],
+    ['given at the machine itself, whatever the list says', undefined, 'host'],
+  ] as const)('a yes %s stands', async (_what, paired, by) => {
+    const again = await startedOver(paired, by);
+    expect(again.named).toEqual([WILLOW]);
+    expect([again.over, again.told, again.written]).toEqual([[], [], []]);
   });
 
   test('ended while the computer was away: it is not named at the next link', async () => {
