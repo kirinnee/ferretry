@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { useState } from 'react';
 import type { FerretSummary } from '../../../../contract/index.ts';
 import { RenameForm } from '../../../../app/features/header/rename-form.tsx';
 import type { FerretActionFormHost } from '../../../../app/features/header/registry.ts';
@@ -61,6 +62,35 @@ const open = async (
 };
 
 describe('RenameForm', () => {
+  it('follows a name changed elsewhere until somebody types, and never sends the old one back beside an edit', async () => {
+    const sent: unknown[] = [];
+    let change = (_next: FerretSummary): void => undefined;
+    const host = { close: () => undefined, open: () => undefined, notify: () => undefined, compact: false };
+    function Held() {
+      const [ferret, setFerret] = useState(VIEW);
+      change = setFerret;
+      return (
+        <RenameForm
+          ferret={ferret}
+          host={host}
+          rename={async patch => {
+            sent.push(patch);
+            return VIEW;
+          }}
+        />
+      );
+    }
+    mounted = await mount(<Held />);
+    const fields = [...mounted.container.querySelectorAll<HTMLInputElement>('.fy-action-form__field input')];
+    const [name, title] = [must(fields[0], 'name'), must(fields[1], 'task')];
+    await type(name, 'kofi');
+    await interact(() => change({ ...VIEW, title: 'Paint the gate' }));
+    expect(title.value).toBe('Paint the gate');
+    expect(name.value).toBe('kofi');
+    await submitForm(mounted.container);
+    expect(sent).toEqual([{ name: 'kofi' }]);
+  });
+
   it('starts from the ferret’s current name and task title', async () => {
     const h = await open(async () => VIEW);
     expect(h.teammateInput.value).toBe('hadi');

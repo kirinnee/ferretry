@@ -81,6 +81,9 @@ interface World {
   /** The pages said to be read, "page:text". */
   readonly read: string[];
   now: DesignView | null | Error;
+  /** What this device read before, and whether the machine keeps its answer back until `release`. */
+  before: DesignView | null;
+  late: boolean;
   /** Parts are answered at once, or by `release`: all of them, or the pictures only. */
   hold: boolean | 'pictures';
   readonly release: () => Promise<void>;
@@ -108,6 +111,8 @@ const world = (now: World['now'], texts: readonly string[]): World => {
     approved,
     read,
     now,
+    before: null,
+    late: false,
     hold: false,
     broken: new Set(),
     refuse: false,
@@ -124,9 +129,11 @@ const world = (now: World['now'], texts: readonly string[]): World => {
         startState: async () => own.start,
         designOf: async (_daemon, _id, version) => {
           if (version !== undefined) return own.versions.get(version) ?? null;
+          if (own.late) await new Promise<void>(resolve => waiting.push(resolve));
           if (own.now instanceof Error) throw own.now;
           return own.now;
         },
+        peekDesign: async () => own.before,
         designPart: async (_daemon, _id, wanted): Promise<DesignPart> => {
           const text = known.get(wanted) ?? '';
           parts.push(text);
@@ -209,7 +216,7 @@ describe('a task’s design', () => {
     const root = await show(w);
     expect(find('.fy-work-doc').dataset.docVersion).toBe('3');
     expect(root.textContent).toContain('about rain');
-    expect(find('.fy-work-doc__head').textContent).toBe(`${task.title}version 3 waits for your yes`);
+    expect(find('.fy-work-doc__head').textContent).toBe(`version 3${task.title}waits for your yes`);
     await press(must(button('Approve version 3'), 'the yes'));
     expect(w.approved).toEqual([]);
     await stoodStill();
@@ -240,7 +247,7 @@ describe('a task’s design', () => {
     const asked = design(1, { a: 'a' }, { agenda: 'A7' });
     await show(world(asked, ['a']), { approve: 'host', onDesign: each => seen.push(each) });
     expect(document.querySelector('.fy-work-approve')).toBeNull();
-    expect(find('.fy-work-doc__head').textContent).toBe(`${task.title}version 1`);
+    expect(find('.fy-work-doc__head').textContent).toBe(`version 1${task.title}`);
     await stoodStill();
     expect(seen.at(-1)).toEqual({ task: 'F1', version: 1, newest: 1, canApprove: true, whole: true, asks: 'A7' });
   });
@@ -268,6 +275,55 @@ describe('a task’s design', () => {
     expect(seen.at(-1)).toEqual(whole);
     await press(must(button('Approve version 1'), 'the yes'));
     expect(w.approved).toEqual([1]);
+  });
+
+  it('stands at the press as this device read it before, with no yes until the machine has answered', async () => {
+    const seen: (SpecSeen | null)[] = [];
+    const w = world(design(3, { rain: 'about rain' }), ['about rain']);
+    w.before = w.now as DesignView;
+    w.late = true;
+    await show(w, { onDesign: each => seen.push(each) });
+    await stoodStill();
+    expect(find('.fy-work-doc__text').textContent).toContain('about rain');
+    expect(button('Approve version 3')).toBeUndefined();
+    expect(seen.every(each => each === null)).toBe(true);
+    await w.release();
+    await settle();
+    await stoodStill();
+    await press(must(button('Approve version 3'), 'the yes'));
+    expect(w.approved).toEqual([3]);
+    // The page that stood is the one that stands: it was asked for once.
+    expect(w.parts).toEqual(['about rain']);
+  });
+
+  it('gives way at once to the newer version the machine names, and to its word on what was read', async () => {
+    const w = world(design(4, { rain: 'much rain', dry: 'about dry' }), ['about rain', 'much rain', 'about dry']);
+    w.before = design(3, { rain: 'about rain' });
+    w.late = true;
+    await show(w);
+    expect(find('.fy-work-doc').dataset.docVersion).toBe('3');
+    await w.release();
+    await settle();
+    expect(find('.fy-work-doc').dataset.docVersion).toBe('4');
+    expect(find('.fy-work-doc__text').textContent).toContain('much rain');
+    expect(document.body.textContent).not.toContain('came while you read');
+  });
+
+  it('is not shown any more on a device that may not read it, and stays with the reason when the machine cannot be reached', async () => {
+    const before = design(3, { rain: 'about rain' });
+    const refused = world(Object.assign(new Error('not for this device'), { status: 403, code: 'grant_not_granted' }), [
+      'about rain',
+    ]);
+    refused.before = before;
+    const root = await show(refused);
+    expect(root.textContent).not.toContain('about rain');
+    expect(find('[role="alert"]').textContent).toContain('not for this device');
+    await view?.unmount();
+    const away = world(new Error('the machine did not answer'), ['about rain']);
+    away.before = before;
+    await show(away);
+    expect(find('.fy-work-doc__text').textContent).toContain('about rain');
+    expect(find('[data-design-unsure]').textContent).toContain('the machine did not answer');
   });
 
   it('fetches the pictures of the open page alone, and holds the yes for one that could not be read, by its name', async () => {
@@ -743,6 +799,37 @@ describe('what is new for the reader', () => {
     expect(marks()).toEqual(['new']);
     await eyes.end(true);
     expect(find('[data-read-count]').textContent).toBe('You have read all 3 pages.');
+  });
+
+  it('counts nothing on the version this device read before until the machine has said which one counts', async () => {
+    const older = design(3, { a: 'old' });
+    const w = world(design(4, { a: 'new' }, { reads: [{ page: 'a', sha: sha('old'), at: AT }] }), ['old', 'new']);
+    w.before = older;
+    w.late = true;
+    await show(w);
+    expect(find('.fy-work-doc__text').textContent).toContain('old');
+    // The whole page is in sight at once, and stays there.
+    await eyes.end(true);
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
+    await w.release();
+    await settle();
+    await eyes.end(true);
+    expect(w.read).toEqual(['a:new']);
+  });
+
+  it('counts a page of the kept version once, when the machine has said that it still counts', async () => {
+    const w = world(design(3, { a: 'a' }), ['a']);
+    w.before = w.now as DesignView;
+    w.late = true;
+    await show(w);
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
+    await w.release();
+    await settle();
+    await eyes.end(true);
+    await eyes.end(true);
+    expect(w.read).toEqual(['a:a']);
   });
 
   it('counts no page that did not stand there whole, and a new version asks only for the pages that are new', async () => {

@@ -20,6 +20,7 @@
 
 import { type MutableRefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type ChatScroll, type ChatScrollSlot, restorableTop } from '@ferretry/app';
+import { offFromKept, rowsInView } from './rows-in-view.ts';
 import {
   followPinBlocked,
   gapFromBottom,
@@ -68,6 +69,8 @@ export interface StickToBottom {
    * tail never toggles it). A host renders the pill from this and keeps its box the same either way.
    */
   readonly jumpShown: boolean;
+  /** The rows that stood in view when the chat was left, by name, where it opens further up: they are to be drawn first. */
+  readonly leftAt: readonly string[];
   /** A virtual piece changed its measured layout without changing the rows. Preserve follow before paint. */
   readonly layoutChanged: () => void;
   readonly onScroll: () => void;
@@ -92,6 +95,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     const saved = memory?.read() ?? null;
     opening.current = saved !== null && !saved.atLatest ? saved : null;
   }
+  const [leftAt] = useState(() => opening.current?.rows?.map(({ row }) => row) ?? []);
   /** The reset key the view opened under: only that open restores; every later key is a return. */
   const openKey = useRef(resetKey);
   const following = useRef(opening.current === null);
@@ -116,17 +120,26 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
   const memoryRef = useRef(memory);
   memoryRef.current = memory;
   /** A saved reading position still waiting for content tall enough to hold it. */
-  const pendingRestore = useRef<number | null>(opening.current?.top ?? null);
+  const pendingRestore = useRef<ChatScroll | null>(opening.current);
+  /** What waits to be written: where the reader was at the last look, and for which chat. */
+  const place = useRef<{ readonly chat: ChatScrollSlot; readonly at: ChatScroll } | null>(null);
   const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const layoutFrame = useRef<number | undefined>(undefined);
 
   /** Writes where the reader is, once the movement settles. */
   const record = useCallback((element: HTMLElement) => {
     if (memoryRef.current === undefined) return;
+    const rows = following.current
+      ? []
+      : rowsInView(element).map(({ row, at }) => ({ row: row.dataset.transcriptRow ?? '', at }));
+    place.current = {
+      chat: memoryRef.current,
+      at: { top: element.scrollTop, atLatest: following.current, ...(rows.length === 0 ? {} : { rows }) },
+    };
     if (writeTimer.current !== null) clearTimeout(writeTimer.current);
     writeTimer.current = setTimeout(() => {
       writeTimer.current = null;
-      memoryRef.current?.write({ top: element.scrollTop, atLatest: following.current });
+      place.current?.chat.write(place.current.at);
     }, READING_WRITE_SETTLE_MS);
   }, []);
 
@@ -163,13 +176,21 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
   /**
    * Puts a saved reading position back once the content can hold it. `final` takes the nearest offset
    * instead: the content has had its chance to arrive.
+   *
+   * The rows that stood in view are asked first. What lies above them may be of another height than it was: a chat that was left before its older
+   * rows were drawn kept only an estimated room for them.
    */
   const restore = useCallback(
     (final: boolean): void => {
       const element = viewportRef.current;
       const saved = pendingRestore.current;
       if (element === null || saved === null) return;
-      const target = restorableTop(saved, element, final);
+      const off = saved.rows === undefined ? undefined : offFromKept(element, saved.rows);
+      const target = restorableTop(
+        off === undefined ? saved.top : Math.max(0, element.scrollTop + off),
+        element,
+        final,
+      );
       if (target === undefined) return;
       pendingRestore.current = null;
       element.scrollTop = target;
@@ -195,7 +216,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       following.current = false;
       setDetached(true);
       setJumpShown(true);
-      pendingRestore.current = saved.top;
+      pendingRestore.current = saved;
       restore(false);
       const deadline = setTimeout(() => restore(true), READING_RESTORE_PATIENCE_MS);
       return () => clearTimeout(deadline);
@@ -220,8 +241,8 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       if (writeTimer.current === null) return;
       clearTimeout(writeTimer.current);
       writeTimer.current = null;
-      // The scroller has already left the document here, so its last OBSERVED offset is what is written.
-      memoryRef.current?.write({ top: lastScrollTop.current, atLatest: following.current });
+      // The scroller has already left the document here, so what was last OBSERVED is what is written.
+      place.current?.chat.write(place.current.at);
     },
     [],
   );
@@ -386,6 +407,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     [],
   );
   return {
+    leftAt,
     viewportRef,
     contentRef,
     following,

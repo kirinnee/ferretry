@@ -445,7 +445,9 @@ function DefaultPicker({
   readonly onPicked: () => void;
 }) {
   const candidates = defaultCandidates(runtime, runtimes);
-  const [picked, setPicked] = useState(candidates[0]?.name ?? '');
+  // The first that can be the default now, until the person picks one.
+  const [pickedHere, setPicked] = useState<string>();
+  const picked = pickedHere ?? candidates[0]?.name ?? '';
   const pickedRuntime = candidates.find(candidate => candidate.name === picked);
   const pickedWords = pickedRuntime === undefined ? picked : nameIn(words, pickedRuntime.name);
   const selectId = useId();

@@ -96,14 +96,14 @@ describe('planAsk (pure)', () => {
   it('the title names the sign-in, or the one that ends first and how many more', () => {
     const at = 'Wed, Dec 23, 3:05 PM PST';
     should(askWords([agent('claude-work', MIN)], at).title).equal("claude-work's sign-in ends soon");
-    should(askWords([agent('a', 2 * MIN), tool('aws', MIN)], at).title).equal('aws · work and 1 more: sign in');
+    should(askWords([agent('a', 2 * MIN), tool('aws', MIN)], at).title).equal('Sign in: aws · work and 1 more');
     const three = [agent('a', MIN), agent('b', 2 * MIN), tool('aws', 3 * MIN)];
-    should(askWords(three, at).title).equal('a and 2 more: sign in');
+    should(askWords(three, at).title).equal('Sign in: a and 2 more');
     // A name of thirty letters stands whole, alone and with others.
     const long = agent('maple-garden-shop-main-account', MIN);
     should(askWords([long], at).title).equal("maple-garden-shop-main-account's sign-in ends soon");
     should(askWords([long, agent('b', 2 * MIN), agent('c', 3 * MIN)], at).title).equal(
-      'maple-garden-shop-main-account and 2 more: sign in',
+      'Sign in: maple-garden-shop-main-account and 2 more',
     );
     // A long name is cut, the words after it never are.
     should(askWords([agent('one-very-long-name-that-goes-on-and-on', MIN)], at).title).endWith("…'s sign-in ends soon");
@@ -371,7 +371,7 @@ describe('AskAhead: one Request, silent first, one buzz', () => {
     f.logins.push(expiring('b', 20 * MIN));
     await f.pass();
     should(f.raised).have.length(1);
-    should(f.raised[0]?.title).equal('aws · work and 1 more: sign in');
+    should(f.raised[0]?.title).equal('Sign in: aws · work and 1 more');
     should((f.raised[0]?.context ?? '').indexOf('name-b')).be.below((f.raised[0]?.context ?? '').indexOf('aws · work'));
     should(f.pushes).eql(['A2']);
     // A third comes due: the reminder for the replacement must point at that live Request.
@@ -379,7 +379,7 @@ describe('AskAhead: one Request, silent first, one buzz', () => {
     await f.pass();
     should(f.ended).eql([{ ref: 'A2', reason: 'cleared' }]);
     should(f.raised).have.length(2);
-    should(f.raised[1]?.title).equal('aws · work and 2 more: sign in');
+    should(f.raised[1]?.title).equal('Sign in: aws · work and 2 more');
     should(f.pushes).eql(['A2', 'A3']);
     should(f.delivered).eql(['A2', 'A3']);
     await f.pass();

@@ -3,7 +3,11 @@
  * yes is read, `use-spec-state.ts`); while it reads, the last answer stays. A design that cannot be read is `failed` with its sentence, never
  * "no design", and holds the `last` one that was read: a later read that fails takes no page from under the reader. `useDesignPages` brings the texts of one version: the open page first, then the others two at a time, each kept by its checksum
  * for as long as the screen is open, so a new version costs only the pages that are new in it.
+ *
+ * WHAT THIS DEVICE READ BEFORE STANDS FIRST (`early`), so a design opened again is there at the press. It is for reading alone: no yes is taken on
+ * it, and when the machine names a newer version that one takes its place at once, as it would have been the first on the screen.
  */
+import { isOver } from '@ferretry/app';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DesignView, TaskView } from '../../contract/index.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
@@ -15,7 +19,8 @@ const sentenceOf = (reason: unknown): string => (reason instanceof Error ? reaso
 export type DesignRead =
   | { readonly kind: 'reading' }
   | { readonly kind: 'none' }
-  | { readonly kind: 'here'; readonly design: DesignView }
+  /** `early`: as this device read it before; the machine has not answered yet. */
+  | { readonly kind: 'here'; readonly design: DesignView; readonly early?: true }
   | { readonly kind: 'failed'; readonly why: string; readonly last?: DesignView };
 
 /** The design to show: the one read now, or the last one before a read that failed. */
@@ -36,19 +41,34 @@ export const useDesign = (
   // biome-ignore lint/correctness/useExhaustiveDependencies: `stamp` is what moves when the task does
   useEffect(() => {
     let live = true;
+    let refused = false;
     const say = (next: DesignRead): void => {
       if (live) setRead(next);
     };
     const failed = (reason: unknown): void => {
       if (!live) return;
       const why = sentenceOf(reason);
+      // A device that may not read it any more does not go on showing it either.
+      refused = isOver(reason);
       setRead(before => {
-        const last = designIn(before);
+        const last = refused ? null : designIn(before);
         return last?.task === task.id ? { kind: 'failed', why, last } : { kind: 'failed', why };
       });
     };
     const anew = asked.current;
     asked.current = true;
+    if (!anew)
+      void store.peekDesign(machine, task.id).then(
+        design => {
+          if (!live || design === null || refused) return;
+          setRead(before => {
+            if (before.kind === 'reading') return { kind: 'here', design, early: true };
+            // The machine could not be reached before this was read here: it stands beside the reason.
+            return before.kind === 'failed' && before.last === undefined ? { ...before, last: design } : before;
+          });
+        },
+        () => undefined,
+      );
     store
       .designOf(machine, task.id, undefined, anew)
       .then(design => say(design === null ? { kind: 'none' } : { kind: 'here', design }), failed);

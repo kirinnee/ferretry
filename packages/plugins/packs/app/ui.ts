@@ -12,11 +12,13 @@
 
 export {
   daemonOfClient,
+  keptFirst,
   useAskBeforeLeaving,
   useDocumentVisible,
   Markdown,
   relativeTime,
   requestSidePanel,
+  useAhead,
   useOptionalRouter,
   useReferenceSurface,
   useScreenHref,

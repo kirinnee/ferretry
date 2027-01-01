@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { type PacedTurnPorts, PacedTurnWatcher } from '../../../../../daemon/lib/session/observer/turn-watch.ts';
+import type { TranscriptEvent } from '../../../../../daemon/lib/session/peers/transcript.ts';
 import { parseSessionId } from '../../../../../daemon/lib/session-id.ts';
 
 const ID = parseSessionId('sink-1');
@@ -102,5 +103,42 @@ describe('PacedTurnWatcher, the host sinks it tells a failure through', () => {
     should(agreed).deepEqual(['your-turn']);
     should([...report.changed.keys()]).deepEqual([]);
     should([...report.failures.keys()]).deepEqual([]);
+  });
+  it('a sink that throws when it is told of a turn no look saw cannot stop the tick, and is told once', async () => {
+    // Arrange: a turn is over at the first look; another began and ended before the second, over the same prompt.
+    const turn = (second: string) =>
+      [
+        { harness: 'claude', timestamp: `2026-11-08T${second}.000Z`, kind: 'message', role: 'user', text: '' },
+        { harness: 'claude', timestamp: `2026-11-08T${second}.400Z`, kind: 'message', role: 'assistant', text: '' },
+        { harness: 'claude', timestamp: `2026-11-08T${second}.500Z`, kind: 'turn', role: 'system', state: 'completed' },
+      ] as const;
+    let now = T0;
+    let seen: readonly TranscriptEvent[] = turn('09:59:00');
+    const passed: string[] = [];
+    const watcher = new PacedTurnWatcher(
+      ports({
+        sessions: async () => [{ id: ID, state: { status: 'running', turn: 1, turnState: 'your-turn' } }],
+        transcript: async () => seen,
+        pane: async () => ({ working: false, atPrompt: true, permission: false, frame: 'idle' }),
+        clock: { now: () => now },
+        passed: (_id, over) => {
+          passed.push(over);
+          throw new Error('the host sink is gone');
+        },
+      }),
+    );
+    await watcher.tick();
+    now = '2026-11-08T10:00:10.000Z';
+    seen = [...seen, ...turn('10:00:03')];
+
+    // Act
+    const report = await watcher.tick();
+    now = '2026-11-08T10:00:20.000Z';
+    const after = await watcher.tick();
+
+    // Assert
+    should(passed).deepEqual(['2026-11-08T10:00:03.500Z']);
+    should([...report.changed.keys(), ...after.changed.keys()]).deepEqual([]);
+    should([...report.failures.keys(), ...after.failures.keys()]).deepEqual([]);
   });
 });

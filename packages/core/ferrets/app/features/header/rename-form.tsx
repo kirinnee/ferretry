@@ -28,8 +28,11 @@ export function RenameForm({
   readonly gone?: (reason: unknown) => void;
 }) {
   const id = useId();
-  const [name, setName] = useState(ferret.name);
-  const [title, setTitle] = useState(ferret.title ?? '');
+  // A field says what the ferret is called now until somebody types in it: a name changed elsewhere since is never sent back as an edit.
+  const [typedName, setName] = useState<string>();
+  const [typedTitle, setTitle] = useState<string>();
+  const name = typedName ?? ferret.name;
+  const title = typedTitle ?? ferret.title ?? '';
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<ReturnType<typeof renameErrorsFor>>({});
   const lock = useRef(false);

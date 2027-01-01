@@ -9,7 +9,7 @@
  * It offers two slots (contract/slots.ts): `mcp.row` after each row's Check and Sign in, and `mcp.install` beside "Add…"
  * — where Catalogs draws "from Ines · v2", Share / Uninstall, and "Install from a file…".
  */
-import { daemonOfClient, PanelSlot, useRead } from '@ferretry/app';
+import { daemonOfClient, PanelSlot, useKeptRead } from '@ferretry/app';
 import {
   ContextFailure,
   ContextFilterBar,
@@ -74,7 +74,7 @@ export function McpServersPanel({
     error,
     reload,
     refresh,
-  } = useRead(call => readFerretMcpServers(client, ferretId, call), [client, ferretId]);
+  } = useKeptRead(client, (from, call) => readFerretMcpServers(from, ferretId, call), [ferretId]);
   const actions = useMcpServerActions({ client, machineName: MACHINE_NAME, ferretId, now }, () => void refresh());
   const daemon = daemonOfClient(client);
   const [query, setQuery] = useState('');
