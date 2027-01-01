@@ -7056,6 +7056,9 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
     // Act
     await led.sweep(NOW, config(), ferrets(['s1']));
     await alone.sweep(NOW, config(), ferrets(['s1']));
+    await settle(led);
+    await settle(alone);
+    console.log('PROBE1', JSON.stringify({ ledNotices: led.recorded.notices.length, ledProposed: led.recorded.proposed.length, aloneNotices: alone.recorded.notices.length, aloneProposed: alone.recorded.proposed.length }));
 
     // Assert
     should(led.recorded.notices).have.length(0);
@@ -7083,6 +7086,7 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
 
     // Act
     const answer = await r.service.goOn(limited('s1', 'failed', 'claude-b-wrapper'), config(), NOW + MINUTE);
+    console.log('PROBE2', JSON.stringify({ answer, notices: r.recorded.notices.map(n => n.title), proposed: r.recorded.proposed.length, raised: r.recorded.brokenRaised.length }));
 
     // Assert
     should(answer).deepEqual({ kind: 'moved' });
