@@ -39,16 +39,29 @@ interface HangMark {
   readonly wroteAt: string;
   /** The command that ran under it then. Seen again, also after a restart, it is no life. */
   readonly command: string;
+  /** `runs`: with no command under it, the clock of its harness ran on while it hung (a long thought), so that clock is no life either. */
+  readonly clock: string;
 }
+
+/** A counter that rose this short a while before the mark was running as the hang was told. */
+const CLOCK_RUNS_MS = 2 * 60_000;
 
 type Members = Readonly<Record<string, readonly string[]>>;
 
-const readMark = ([at = '', by = '', launch = '', wroteAt = '', command = '']: readonly string[]): HangMark => ({
+const readMark = ([
+  at = '',
+  by = '',
+  launch = '',
+  wroteAt = '',
+  command = '',
+  clock = '',
+]: readonly string[]): HangMark => ({
   at,
   by: by === 'seen' ? 'seen' : 'told',
   launch,
   wroteAt,
   command,
+  clock,
 });
 
 /** Whether the ferret showed life since the mark, ended, or was started again. */
@@ -57,12 +70,14 @@ export function hangIsOver(mark: Omit<HangMark, 'by'>, now: HangSigns, turnBefor
   if (!now.runs || now.atRest) return true;
   const since = (at: string | undefined, before: string): boolean =>
     (instantMs(at) ?? -Infinity) > (instantMs(before) ?? Infinity);
-  // The harness shows its own clock while a command runs, also a stuck one: under the very command of the mark only tokens are life.
+  // The harness shows its own clock while a command runs, also a stuck one, and while it thinks: under the very command of the mark, and
+  // where that clock ran already as it was marked, only tokens are life.
   const isSameCommand = now.command !== undefined && now.command === mark.command;
+  const clockSaysNothing = isSameCommand || mark.clock === 'runs';
   return (
     (now.launch !== undefined && mark.launch !== '' && now.launch !== mark.launch) ||
     since(now.wroteAt, mark.wroteAt === '' ? mark.at : mark.wroteAt) ||
-    since(isSameCommand ? now.tokensAt : now.countedAt, mark.at) ||
+    since(clockSaysNothing ? now.tokensAt : now.countedAt, mark.at) ||
     (!isSameCommand && since(now.commandAt, mark.at)) ||
     (now.turn !== undefined && turnBefore !== undefined && now.turn !== turnBefore)
   );
@@ -99,13 +114,17 @@ export class HangsTold {
     if (signs.turn !== undefined && !this.turns.has(ferret)) this.turns.set(ferret, signs.turn);
     await this.change(marks => {
       const before = marks[ferret];
-      if (before === undefined)
+      if (before === undefined) {
+        const now = this.ports.nowIso();
+        const ran = (instantMs(now) ?? Infinity) - (instantMs(signs.countedAt) ?? -Infinity) <= CLOCK_RUNS_MS;
+        const clock = signs.command === undefined && ran ? 'runs' : '';
         return {
           ...marks,
-          [ferret]: [this.ports.nowIso(), by, signs.launch ?? '', signs.wroteAt ?? '', signs.command ?? ''],
+          [ferret]: [now, by, signs.launch ?? '', signs.wroteAt ?? '', signs.command ?? '', clock],
         };
-      const { at, by: first, launch, wroteAt, command } = readMark(before);
-      return first === 'told' || by === 'seen' ? marks : { ...marks, [ferret]: [at, by, launch, wroteAt, command] };
+      }
+      const { at, by: first } = readMark(before);
+      return first === 'told' || by === 'seen' ? marks : { ...marks, [ferret]: [at, by, ...before.slice(2)] };
     });
   }
 

@@ -5,6 +5,7 @@ import { stillFailingOnBase } from '../ci-waits.ts';
 import { wardenEscalationSourceRef } from '../lib/escalation.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { clipAtWord } from '../lib/protocol.ts';
+import { HANG_KINDS } from '../lib/hang-case.ts';
 import { HangsTold } from '../lib/hangs-told.ts';
 import { loginSignedIn } from '../lib/login-signed-in.ts';
 import { WardenLeadTeller, isFerretLeadStill } from '../lib/lead-teller.ts';
@@ -36,11 +37,11 @@ function register({
   const baseStill = stillFailingOnBase(() => host.pulls?.());
   const leadMemory = new StateLeadTold(kernel.state);
   const state = new StateWardenStateStore(kernel.state);
-  /** Whether the sweep already told the owner of this hang (`is frozen`), with its buzz. */
-  const toldOfHang = async (ferret: string): Promise<boolean> =>
-    Object.keys(parseWardenRuntimeState(await state.read()).notified ?? {}).includes(
-      `${ferret}|${wardenEscalationSourceRef('agent_frozen')}`,
-    );
+  /** Whether the sweep already told the owner of this hang (`is frozen`, `is stuck in a command`), with its buzz. */
+  const toldOfHang = async (ferret: string): Promise<boolean> => {
+    const notified = parseWardenRuntimeState(await state.read()).notified ?? {};
+    return [...HANG_KINDS].some(kind => Object.hasOwn(notified, `${ferret}|${wardenEscalationSourceRef(kind)}`));
+  };
   const hangsTold = new HangsTold({
     memory: new StateMachineMembers(kernel.state, 'hangs-told'),
     signs: async ferret => {

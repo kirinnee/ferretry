@@ -90,7 +90,8 @@ once, with the real reason and the commands it can run (`fy ferret move <id> -a 
 Reports are recorded in a durable outbox; a bounded drain runs after remedies. Delivery is a passive inbox receipt,
 read with the lead's next independently requested turn; it never starts one. A lead the owner chats with gets one ordinary message
 instead, and so does any lead whose ferret hangs: that word wakes it, and goes to the next lead above when nothing was done about it in
-10 minutes, counted from the end of the first turn it had with that word and never in the middle of one (`packages/plugins/warden/daemon/lib/chat-leads.ts`). One hang is one letter: what the Warden
+10 minutes, counted from the end of the first turn it had with that word and never in the middle of one (`packages/plugins/warden/daemon/lib/chat-leads.ts`). That holds for each way a ferret hangs: frozen, stuck in a
+command, or in a thought that never ends; the letter says which. One hang is one letter: what the Warden
 does to that ferret afterwards sends no second one until the hang is over (`hangs-told.ts`), also over a restart of Ferretry: it is over
 when the ferret showed life since, rests, ended or was started again, never because nobody looked. That the Warden stopped it is said once. A lead
 that sent its ferret something has its 10 minutes once more, for two hours from the first word at most; a lead told later reads the latest step. An owner's No is read from the committed

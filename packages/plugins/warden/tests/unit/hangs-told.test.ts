@@ -53,7 +53,7 @@ describe('the mark of a hang that was told', () => {
   });
 
   it('should end only on life seen since, an end or another start, and never because nobody looked', () => {
-    const mark = { at: at(-9), launch: '%1', wroteAt: at(-30), command: 'pid:7' };
+    const mark = { at: at(-9), launch: '%1', wroteAt: at(-30), command: 'pid:7', clock: '' };
     const still: HangSigns = { onLadder: false, runs: true, atRest: false, launch: '%1', wroteAt: at(-30), turn: 'a' };
     const over = (now: Partial<HangSigns>, turnBefore?: string, of = mark): boolean =>
       hangIsOver(of, { ...still, ...now }, turnBefore);
@@ -75,11 +75,43 @@ describe('the mark of a hang that was told', () => {
     should(over({ command: 'pid:7', commandAt: at(-1), countedAt: at(-1) })).be.false();
     should(over({ command: 'pid:7', commandAt: at(-1), countedAt: at(-1), tokensAt: at(-1) })).be.true();
     should(over({ commandAt: at(-20), countedAt: at(-1) })).be.true();
+    // A long thought: that clock ran as it was marked, so it is no life, with and without a restart between; tokens and words are.
+    const thinks = { ...mark, command: '', clock: 'runs' };
+    should([over({ countedAt: at(-1) }, undefined, thinks), over({ tokensAt: at(-1) }, undefined, thinks)]).eql([
+      false,
+      true,
+    ]);
+    should(over({ wroteAt: at(-1) }, undefined, thinks)).be.true();
     // What could not be read when it was marked is compared with the instant of the mark.
     const blind = { ...mark, launch: '', wroteAt: '' };
     should([over({}, undefined, blind), over({ wroteAt: at(-1) }, undefined, blind)]).eql([false, true]);
     // The ladder's own case stands whatever its key moved, also while the Warden stopped the ferret.
     should([over({ onLadder: true, atRest: true }), over({ onLadder: true, runs: false })]).eql([false, false]);
+  });
+
+  it('should keep that the clock ran as it was marked, and only with no command under it', async () => {
+    const now = '2026-12-18T18:00:00.000Z';
+    const clockOf = async (signs: Partial<HangSigns>): Promise<string | undefined> => {
+      let stored: Readonly<Record<string, readonly string[]>> = {};
+      const told = new HangsTold({
+        memory: {
+          read: async () => stored,
+          write: async next => {
+            stored = next;
+          },
+        },
+        signs: async () => ({ onLadder: false, runs: true, atRest: false, ...signs }),
+        nowIso: () => now,
+      });
+      await told.mark('kid', 'seen');
+      await told.mark('kid');
+      should(stored.kid?.[1]).equal('told');
+      return stored.kid?.[5];
+    };
+    should(await clockOf({ countedAt: '2026-12-18T17:59:30.000Z' })).equal('runs');
+    should(await clockOf({ countedAt: '2026-12-18T17:50:00.000Z' })).equal('');
+    should(await clockOf({ countedAt: now, command: 'pid:7' })).equal('');
+    should(await clockOf({})).equal('');
   });
 
   it('should go with another turn, which has a name only as long as Ferretry runs', async () => {

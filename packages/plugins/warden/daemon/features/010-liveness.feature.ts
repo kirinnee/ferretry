@@ -97,10 +97,15 @@ function register({
   const longProcess = new LongProcessService({
     tell: async ({ sessionId, driven, sentence, sendId }) => {
       // Every outcome is one journal line, so a walk that sees no word can see why.
-      const said = (outcome: 'sent' | 'driven ferret' | 'no live lead' | 'not delivered'): void =>
+      const said = (outcome: 'sent' | 'driven ferret' | 'no live lead' | 'not delivered' | 'told as a hang'): void =>
         kernel.log.info('warden: long-process word', { ferret: sessionId, outcome });
       if (driven) {
         said('driven ferret');
+        return true;
+      }
+      // Its lead has this very command already, as the reason why the ferret hangs.
+      if (await late.hangsTold.told(sessionId)) {
+        said('told as a hang');
         return true;
       }
       const fleet = await fleetNow();

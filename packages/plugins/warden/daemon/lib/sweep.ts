@@ -3851,7 +3851,7 @@ export class WardenSweepService {
         at: sweep.at,
       });
     const first = plans(told);
-    const toLeads = await this.frozenToLeads(first.raise, anomalies, fleet);
+    const toLeads = await this.hangsToLeads(first.raise, anomalies, fleet);
     const plan = toLeads.length === 0 ? first : plans([...told, ...toLeads]);
 
     // No flag is no life: the owner's item of a ferret that hangs stays until the ferret showed some.
@@ -3928,15 +3928,16 @@ export class WardenSweepService {
       await this.ports.state.write({ ...state, notified, susSeen: looked.seen });
   }
 
-  /** The frozen ferrets whose lead was told by {@link frozenToLeads}, with the cause they were told under. */
-  private frozenTold: ReadonlyMap<string, string> = new Map();
+  /** The ferrets that hang whose lead was told by {@link hangsToLeads}, with the cause they were told under. */
+  private hangsWithLeads: ReadonlyMap<string, string> = new Map();
 
   /**
-   * TO THE LEAD FIRST: a frozen ferret the stuck ladder has not told about (it may not nudge, or its act was refused) that this sweep
-   * would put before the owner. The lead teller takes it up the line and gives the owner one notice when no lead takes it. The flags it
+   * TO THE LEAD FIRST: a ferret that hangs, in whatever way (frozen, stuck in a command, a long thought), which the stuck ladder has not told
+   * about (it may not nudge, its act was refused, or it has no step for it) and this sweep would put before the owner. One hang keeps its
+   * first cause while it lasts, also when the way it hangs changes, and two flags of one ferret are one letter. The lead teller takes it up the line and gives the owner one notice when no lead takes it. The flags it
    * took; one it could not keep, and one with no lead above, stay the owner's.
    */
-  private async frozenToLeads(
+  private async hangsToLeads(
     raise: readonly WardenEscalationRaise[],
     flagged: readonly WardenAnomaly[],
     fleet: readonly WardenFleetSession[],
@@ -3947,18 +3948,24 @@ export class WardenSweepService {
     const taken = new Map<string, string>();
     for (const flag of flagged) {
       const id = flag.sessionId;
-      if (flag.kind !== 'agent_frozen' || !saysItHangs(flag)) continue;
-      if (!raise.some(each => each.anomalyKind === 'agent_frozen' && each.subjectKey.startsWith(`${id}|`))) continue;
-      const causeKey = `frozen:${flag.since ?? ''}`;
+      if (!saysItHangs(flag) || taken.has(id)) continue;
+      if (!raise.some(each => each.anomalyKind === flag.kind && each.subjectKey.startsWith(`${id}|`))) continue;
+      const before = this.hangsWithLeads.get(id);
+      const causeKey = before ?? `frozen:${flag.since ?? ''}`;
       // A case that went to a lead stays with the teller, also when that lead has ended since: else there would be two items.
-      const has =
-        this.frozenTold.get(id) === causeKey || (await this.ports.hangs?.told(id).catch(() => false)) === true;
+      const has = before !== undefined || (await this.ports.hangs?.told(id).catch(() => false)) === true;
       if (!has && leadOf(id, byId) === undefined) continue;
-      const cause = { kind: 'unanswered', stopped: false, untouched: true } as const;
+      const how = flag.kind === 'sus_subprocess' ? 'command' : flag.kind === 'sus_thinking' ? 'thinking' : undefined;
+      const cause = {
+        kind: 'unanswered',
+        stopped: false,
+        untouched: true,
+        ...(how === undefined ? {} : { hangs: how, seen: flag.detail }),
+      } as const;
       const outcome = await lead({ sessionId: id, causeKey, cause }).catch(() => 'unsent' as const);
       if (outcome !== 'unsent') taken.set(id, causeKey);
     }
-    this.frozenTold = taken;
+    this.hangsWithLeads = taken;
     return flagged.filter(flag => saysItHangs(flag) && taken.has(flag.sessionId));
   }
 
