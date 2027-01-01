@@ -631,7 +631,7 @@ class LeasedBrowser implements BrowserAutomation {
  * Files a page downloads, PDFs it prints and files it is handed live on the worker's disk, not here, and carrying them over the
  * link is not built, so these three say so rather than reach for a path that is not on this machine.
  */
-class RemoteBrowser extends LeasedBrowser {
+export class RemoteBrowser extends LeasedBrowser {
   constructor(
     private readonly machine: string,
     worker: BrowserWorkerClient,

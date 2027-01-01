@@ -9,7 +9,8 @@ import type { ByteLink } from './byte-link.ts';
  *   u32 big-endian N (2 ≤ N ≤ 1 + LANE_CHUNK_BYTES), u8 lane id, then N - 1 bytes of that lane's stream.
  *
  * `commands` is newer than the other two: an end that does not know it would end the link on its first byte, so the daemon writes
- * there only to a worker whose hello offered commands, and a worker writes there only in answer.
+ * there only to a worker whose hello offered commands, and a worker writes there only in answer. `pages` is newer still: the daemon
+ * writes there only to a worker that said `page` among what a yes there can allow.
  *
  * A lane's bytes are a stream, not messages: a lane frame is a slice of one, cut however the writer likes (at most
  * {@link LANE_CHUNK_BYTES}, so a megabyte picture cannot hold the link while a browser waits behind it) and the reader on the
@@ -21,7 +22,7 @@ import type { ByteLink } from './byte-link.ts';
  * a byte stream that lost its framing cannot find it again honestly. A lane nobody listens on drops its bytes (the plugin that
  * reads it is off), which is not a fault.
  */
-export const LANES = { phones: 1, processes: 2, commands: 3 } as const;
+export const LANES = { phones: 1, processes: 2, commands: 3, pages: 4 } as const;
 export type LaneName = keyof typeof LANES;
 
 /** The most stream bytes one lane frame carries. */

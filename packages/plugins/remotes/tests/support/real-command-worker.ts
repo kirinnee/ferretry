@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadIdentity } from '../../agent/key-file.ts';
 import { addYesKey } from '../../agent/commands/owner.ts';
-import type { RemoteCommandEnd } from '../../contract/index.ts';
+import { type RemoteCommandEnd, type YesAllows, yesWords } from '../../contract/index.ts';
 import { RemoteCommands } from '../../daemon/lib/commands.ts';
+import { RemotePages } from '../../daemon/lib/pages.ts';
 import { quietLog } from './far-end.ts';
 import { ownerPasskey } from './owner-passkey.ts';
 import { until } from './real-worker.ts';
@@ -35,16 +36,14 @@ export async function realCommandWorker(
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   };
   const machine = await workerMachine();
-  const commands = new RemoteCommands(
-    machine.registry,
-    {
-      after: (delay: unknown, run: () => void) => {
-        const handle = setTimeout(run, Number(delay));
-        return () => clearTimeout(handle);
-      },
-    } as never,
-    quietLog,
-  );
+  const clock = {
+    after: (delay: unknown, run: () => void) => {
+      const handle = setTimeout(run, Number(delay));
+      return () => clearTimeout(handle);
+    },
+  } as never;
+  const commands = new RemoteCommands(machine.registry, clock, quietLog);
+  const pages = new RemotePages(machine.registry, clock);
   const grants = new Set<string>();
   commands.grantsOn(() => [...grants]);
   const root = mkdtempSync(join(tmpdir(), 'fyw-cmd-'));
@@ -132,15 +131,16 @@ export async function realCommandWorker(
   };
   let pressed = 0;
   /** The owner's whole press: the worker's number, the signature over what it says of itself, and the worker's own word. */
-  const allow = async (ferret = FERRET, minutes = 60, signer = passkey) => {
+  const allow = async (ferret = FERRET, minutes = 60, signer = passkey, allows?: readonly YesAllows[]) => {
     pressed += 1;
     const press = `press${String(pressed).padStart(11, '0')}`;
     const own = await commands.number(worker, press);
     if (own.kind !== 'ok') return own;
     const { kind: _kind, ...said } = own;
     const why = 'Look why it is slow.';
-    const proof = await signer.sign({ for: 'run', worker, ...said, ferret, minutes, why });
-    const answer = await commands.yes(worker, { press, ferret, minutes, why, proof });
+    const asked = { ferret, minutes, why, ...(allows === undefined ? {} : { allows }) };
+    const proof = await signer.sign(yesWords({ worker, ...said }, asked));
+    const answer = await commands.yes(worker, { press, ...asked, proof });
     if (answer.kind === 'ok') grants.add(ferret);
     return answer;
   };
@@ -177,6 +177,7 @@ export async function realCommandWorker(
     linked,
     machine,
     output: () => output.join(''),
+    pages,
     relay,
     restart: async () => {
       child = start();

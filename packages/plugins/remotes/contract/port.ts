@@ -162,6 +162,23 @@ export interface RemoteCommandsApi {
   onOver(listener: (worker: string, ferret: string) => void): Cancel;
 }
 
+/** A browser for one yes. The worker decides everything else about it: the folder, the program, how it is protected. */
+export interface RemotePageSpec {
+  /** Names this one browser for ever; a worker never opens one id twice. */
+  readonly id: string;
+  /** The ferret whose yes it runs under. The worker holds that yes and refuses without one that covers pages. */
+  readonly ferret: string;
+  readonly view: { readonly width: number; readonly height: number };
+  /** Put before every page's name. */
+  readonly prefix: string;
+}
+
+/** The pages lane of every link whose worker said `page`. A browser there speaks the lines of the browser program. */
+export interface RemotePagesApi {
+  /** By DEVICE ID only. Answers once a page there has answered, or with the sentence why not. `allowed` is the caller's last word before the write. */
+  open(worker: string, spec: RemotePageSpec, allowed: () => boolean): Promise<RemoteOpen>;
+}
+
 /** One worker whose link is up, with the way to talk to it. The id is the device id the session proved. */
 export interface LinkedWorker extends RemoteWorker {
   /**
@@ -196,6 +213,8 @@ export interface RemotesApi {
   open(machine: string, kind: ChannelKind, launch: string, options?: RemoteOpenOptions): Promise<RemoteOpen>;
   /** Commands on a worker. Lent to the plugin that holds the grants and absent for every other one. */
   readonly commands?: RemoteCommandsApi;
+  /** Pages on a worker, under the same grants. Lent with {@link commands} and to nobody else. */
+  readonly pages?: RemotePagesApi;
 }
 
 export const RemotesPort = definePort<RemotesApi>('remotes');

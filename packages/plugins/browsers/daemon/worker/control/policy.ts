@@ -1,6 +1,6 @@
 import { nixInstallLine } from '@ferretry/std';
 import { BROWSER_MAX_HEIGHT, BROWSER_MAX_WIDTH, type BrowserViewport } from '../../../contract/wire/browser.ts';
-import { type BrowserMode } from '../../../contract/index.ts';
+import type { BrowserMode } from '../../../contract/index.ts';
 
 const browserLoginDefaultMinutes = 15;
 const browserLoginMaximumMinutes = 60;
@@ -217,6 +217,8 @@ export interface ChromeLaunchOptions {
   readonly proxy?: { readonly server: string; readonly bypass: readonly string[] };
   /** A stealth identity's hygiene ({@link StealthLaunch}); `undefined` is every other launch, which is byte for byte as it was. */
   readonly stealth?: StealthLaunch;
+  /** Linux: leave Chrome's own sandbox on. Where the computer cannot give it one Chrome does not start. */
+  readonly sandbox?: true;
 }
 
 /**
@@ -389,7 +391,7 @@ export function chromeLaunchArguments(
       : []),
     ...(platform === 'linux'
       ? [
-          '--no-sandbox',
+          ...(options.sandbox === true ? [] : ['--no-sandbox']),
           ...(headless ? [] : ['--ozone-platform=x11']),
           '--use-gl=angle',
           '--use-angle=swiftshader',
@@ -538,6 +540,8 @@ export interface AgentBrowserExtras {
   readonly proxy?: { readonly server: string; readonly bypass: readonly string[] };
   /** A stealth identity: always a real window ({@link StealthLaunch}), whatever the mode says. */
   readonly stealth?: StealthLaunch;
+  /** {@link ChromeLaunchOptions.sandbox}. */
+  readonly sandbox?: true;
 }
 
 /**
@@ -573,6 +577,7 @@ export function agentBrowserArguments(
     ...(headless && extras.userAgent !== undefined ? { userAgent: extras.userAgent } : {}),
     ...(extras.proxy === undefined ? {} : { proxy: extras.proxy }),
     ...(extras.stealth === undefined ? {} : { stealth: extras.stealth }),
+    ...(extras.sandbox === undefined ? {} : { sandbox: extras.sandbox }),
   });
 }
 

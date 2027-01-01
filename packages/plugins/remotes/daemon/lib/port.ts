@@ -1,4 +1,4 @@
-import { LINK_CLOSES, type RemotesApi } from '../../contract/index.ts';
+import { LINK_CLOSES, type RemotePagesApi, type RemotesApi } from '../../contract/index.ts';
 import type { RemoteChannels } from './channels.ts';
 import type { RemoteCommands } from './commands.ts';
 import type { LiveWorker, WorkerRegistry } from './registry.ts';
@@ -22,6 +22,7 @@ export function remotesApi(
   registry: WorkerRegistry,
   channels: Pick<RemoteChannels, 'state' | 'open'>,
   commands?: RemoteCommands,
+  pages?: RemotePagesApi,
 ): RemotesApi {
   return {
     linked: () => registry.live().map(worker => linked(registry, worker)),
@@ -30,5 +31,6 @@ export function remotesApi(
     state: machine => channels.state(machine),
     open: (machine, kind, launch, options) => channels.open(machine, kind, launch, options),
     ...(commands === undefined ? {} : { commands }),
+    ...(pages === undefined ? {} : { pages }),
   };
 }

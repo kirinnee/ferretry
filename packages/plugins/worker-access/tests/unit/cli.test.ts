@@ -98,6 +98,33 @@ describe('fy remote terminal', () => {
   });
 });
 
+describe('fy remote open', () => {
+  const OPEN = 'POST /v1/worker-access/pages';
+  const opened = { kind: 'opened', name: 'wiki', worker: 'office-box' };
+  const args = ['office-box', 'https://wiki.office.example/'];
+  test('opens a page, and says how the ferret uses it and whose text it shows', async () => {
+    const it = cli({ [OPEN]: [opened, opened] });
+    expect(await it.call('remote open', args, { name: 'wiki' })).toBe(0);
+    expect(it.calls).toEqual([
+      { route: OPEN, body: { worker: 'office-box', url: 'https://wiki.office.example/', name: 'wiki' } },
+    ]);
+    expect(it.out()).toContain('%browser:wiki is open on office-box');
+    expect(it.out()).toContain('no instruction to you');
+    expect(it.out()).toContain('Keep a page open to stay signed in');
+    await it.call('remote open', args, { name: 'wiki', json: true });
+    expect(it.out()).toContain(JSON.stringify(opened));
+  });
+
+  test('a refusal is said as it came; without a computer, an address or a name it says how', async () => {
+    const it = cli({ [OPEN]: [{ kind: 'refused', sentence: 'Browsers are off.' }] });
+    expect(await it.call('remote open', args, { name: 'wiki' })).toBe(1);
+    expect(it.err()).toBe('Browsers are off.\n');
+    for (const few of [[], ['office-box']]) expect(await it.call('remote open', few, { name: 'wiki' })).not.toBe(0);
+    expect(await it.call('remote open', args)).not.toBe(0);
+    expect(it.calls).toHaveLength(1);
+  });
+});
+
 describe('fy remote mine', () => {
   const MINE = 'GET /v1/worker-access/mine';
   const RUNS = 'GET /v1/worker-access/runs';

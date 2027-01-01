@@ -22,6 +22,7 @@
     "@ferretry/core-gate": "workspace:*",
     "@ferretry/kernel": "workspace:*",
     "@ferretry/plugin-access": "workspace:*",
+    "@ferretry/plugin-browsers": "workspace:*",
     "@ferretry/plugin-remotes": "workspace:*",
     "@ferretry/plugin-terminals": "workspace:*",
     "@ferretry/std": "workspace:*",

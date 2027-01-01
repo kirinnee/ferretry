@@ -1,4 +1,9 @@
-import { BrowserIdentityKeySchema, type BrowserStateView, DEFAULT_BROWSER_IDENTITY } from '../../contract/index.ts';
+import {
+  BrowserIdentityKeySchema,
+  type BrowserPlace,
+  type BrowserStateView,
+  DEFAULT_BROWSER_IDENTITY,
+} from '../../contract/index.ts';
 import type { PageLifetime } from './lifetime.ts';
 import type {
   BrowserAction,
@@ -15,6 +20,7 @@ import type { SurfaceOpener } from '../../contract/wire/surface.ts';
 import type { BrowserInputFieldsPort } from '../target/lib/contracts.ts';
 import type { BrowserCopyPort } from './copy-contracts.ts';
 import { isBrowserPageId } from './page-id.ts';
+import { assertMayGo, isPlace, placeKey, placeTag, refusedThere } from './places.ts';
 import type { ViewerAttachment, ViewerRef, ViewerTerminalSignal } from '../stream/viewer-contracts.ts';
 import {
   type BrowserActGuard,
@@ -36,6 +42,8 @@ import {
 export interface IdentityBrowsersOptions {
   /** One identity's browser service, bound to that identity's launcher; the quota is the router's own (the caps are machine-wide). */
   readonly make: (identity: string, quota: BrowserPageQuota) => BrowserSessionService;
+  /** The service of a browser on another computer. It reads the place anew at each start. */
+  readonly makeAt?: (place: () => BrowserPlace, tag: string, quota: BrowserPageQuota) => BrowserSessionService;
   /** How many identities may have a Chrome at once, read at every start. */
   readonly maxRunning: () => number;
   /** Whether `browsers.yaml` names this identity, read at every open: a retired one, whose profile may still be on disk, is not. The built-in `agent` needs no entry. */
@@ -66,6 +74,8 @@ export class IdentityBrowsers implements BrowserSubsystem {
   private readonly screens = new Map<string, Screen>();
   /** The identity each session last opened a page in: where a call that names none goes. */
   private readonly last = new Map<string, string>();
+  /** Where the browsers of a yes stand, by their key here (`./places.ts`). */
+  private readonly places = new Map<string, BrowserPlace>();
   private readonly quota: BrowserPageQuota = {
     session: sessionId => this.sum(service => service.sessionPageCount(sessionId)),
     machine: () => this.sum(service => service.machinePageCount()),
@@ -76,16 +86,19 @@ export class IdentityBrowsers implements BrowserSubsystem {
   /** A profile is machine-local and shared across ferrets; only the named ferret's own page resolves. */
   async profileOf(sessionId: string, key: string): Promise<string | undefined> {
     const identity = this.holder(sessionId, key);
-    return identity === undefined ? undefined : await this.serviceOf(identity).profileOf(sessionId, key);
+    // A browser on another computer holds none of this machine's profiles, so nothing that belongs to one is ever put into it.
+    return identity === undefined || isPlace(identity)
+      ? undefined
+      : await this.serviceOf(identity).profileOf(sessionId, key);
   }
 
   async status(sessionId: string, viewer?: ViewerRef): Promise<BrowserStatus> {
     const home = this.homeOf(sessionId, viewer);
-    const main = tagged(home, await this.serviceOf(home).status(sessionId, this.viewerIn(home, viewer)));
+    const main = this.tagged(home, await this.serviceOf(home).status(sessionId, this.viewerIn(home, viewer)));
     const others = [...this.services].filter(([identity, service]) => identity !== home && this.running(service));
     if (others.length === 0) return main;
     const rest = await Promise.all(
-      others.map(async ([identity, service]) => tagged(identity, await service.status(sessionId))),
+      others.map(async ([identity, service]) => this.tagged(identity, await service.status(sessionId))),
     );
     const pages = [...main.pages, ...rest.flatMap(status => status.pages)];
     return {
@@ -177,7 +190,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
       return { status: await this.status(sessionId) };
     }
     if (action.action === 'start' || action.action === 'open' || action.action === 'new-page') {
-      const identity = this.current(this.named(options.identity) ?? this.homeOf(sessionId, options.viewer));
+      const identity = this.current(this.named(options.identity) ?? this.ownHomeOf(sessionId, options.viewer));
       const acted = await this.admit(identity, async () => {
         const answered = await this.serviceOf(identity).act(
           sessionId,
@@ -193,25 +206,57 @@ export class IdentityBrowsers implements BrowserSubsystem {
     const pageId = 'pageId' in action && typeof action.pageId === 'string' ? action.pageId : undefined;
     // A page the act names is in the identity that holds it; an act on "the page this screen shows" is the screen's own identity's.
     const identity = this.holder(sessionId, pageId) ?? this.screenOf(options.viewer) ?? this.homeOf(sessionId);
+    await this.mayGo(identity, action);
     // Showing a page of another identity moves the screen to that identity's Chrome: one live display, whichever browser the page is in.
     if (action.action === 'activate-page' && options.viewer !== undefined) await this.follow(options.viewer, identity);
     return await this.serviceOf(identity).act(sessionId, action, this.optionsIn(identity, options), content);
   }
 
   async clearClipboard(): Promise<boolean> {
-    const cleared = await Promise.all([...this.services.values()].map(async service => await service.clearClipboard()));
+    // Nothing of ours is ever put into a clipboard on another computer.
+    const cleared = await Promise.all(this.own().map(async ([, service]) => await service.clearClipboard()));
     return cleared.every(Boolean);
   }
 
   async openPage(sessionId: string, name: string, options: BrowserOpenOptions = {}): Promise<BrowserPageSummary> {
     return await this.withName(sessionId, name, async () => {
-      const identity = this.current(this.named(options.identity) ?? this.homeOf(sessionId));
+      const identity = this.current(this.named(options.identity) ?? this.ownHomeOf(sessionId));
       return await this.admit(identity, async () => {
         const opened = await this.serviceOf(identity).openPage(sessionId, name, options);
         this.last.set(sessionId, identity);
         return opened;
       });
     });
+  }
+
+  /** A page in the browser of a yes. It is nobody's last browser: a call that names no browser never comes here. */
+  async openAt(
+    place: BrowserPlace,
+    sessionId: string,
+    name: string,
+    options: Pick<BrowserOpenOptions, 'url' | 'openedBy'>,
+  ): Promise<BrowserPageSummary> {
+    return await this.withName(sessionId, name, async () => {
+      if (this.closing !== undefined) throw new BrowserSessionError('not_running', 'the browsers are stopping');
+      const key = placeKey(place.key);
+      this.places.set(key, place);
+      await this.mayGo(key, options.url);
+      return await this.serviceOf(key).openPage(sessionId, name, options);
+    });
+  }
+
+  /** Whether a ferret's page stands on another computer. */
+  standsAway(sessionId: string, key: string): boolean {
+    return isPlace(this.holder(sessionId, key) ?? '');
+  }
+
+  /** The yes of a place is over: its browser ends, and so does every page in it. */
+  async endAt(key: string, sentence: string): Promise<void> {
+    const service = this.services.get(placeKey(key));
+    await service?.closeAll(sentence);
+    if (service?.overview().state !== 'stopped') return;
+    this.services.delete(placeKey(key));
+    this.places.delete(placeKey(key));
   }
 
   pageLifetime(pageId: string): PageLifetime | undefined {
@@ -228,6 +273,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
     action: BrowserPageAction,
     guard?: BrowserActGuard,
   ): Promise<BrowserActionResult> {
+    await this.mayGo(this.identityFor(sessionId, key), action);
     return await this.pageService(sessionId, key).actOnPage(sessionId, key, action, guard);
   }
 
@@ -237,6 +283,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
     request: BrowserPageLifecycleRequest,
     guard?: BrowserActGuard,
   ): Promise<BrowserLifecycleOutcome> {
+    await this.mayGo(this.identityFor(sessionId, key), request);
     return await this.pageService(sessionId, key).lifecycleOnPage(sessionId, key, request, guard);
   }
 
@@ -254,6 +301,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
     script: PageScript,
     guard?: BrowserActGuard,
   ): Promise<BrowserScriptResult> {
+    await this.mayGo(this.identityFor(sessionId, key), script);
     return await this.pageService(sessionId, key).scriptOnPage(sessionId, key, script, guard);
   }
 
@@ -271,6 +319,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
     key: string,
     work: (fields: BrowserInputFieldsPort, pageId: string, lifetime?: PageLifetime) => Promise<T>,
   ): Promise<T> {
+    if (isPlace(this.identityFor(sessionId, key))) refusedThere();
     return await this.pageService(sessionId, key).inputOnPage(sessionId, key, work);
   }
 
@@ -283,6 +332,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
       readonly guard?: BrowserActGuard;
     },
   ): Promise<T> {
+    if (isPlace(this.identityFor(sessionId, key))) refusedThere();
     return await this.pageService(sessionId, key).copyOnPage(sessionId, key, options);
   }
 
@@ -322,8 +372,8 @@ export class IdentityBrowsers implements BrowserSubsystem {
 
   /** Whether any identity's browser runs, since when (the earliest), and the proxy the first of them started with. */
   overview(): BrowserStateView {
-    const running = [...this.services.values()]
-      .map(service => service.overview())
+    const running = this.own()
+      .map(([, service]) => service.overview())
       .filter(view => view.state === 'running');
     const first = running[0];
     if (first !== undefined && first.state === 'running') {
@@ -333,7 +383,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
           : best,
       );
     }
-    const starting = [...this.services.values()].some(service => service.overview().state === 'starting');
+    const starting = this.own().some(([, service]) => service.overview().state === 'starting');
     return { state: starting || this.starting.size > 0 ? 'starting' : 'stopped' };
   }
 
@@ -347,7 +397,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
 
   /** The identities whose Chrome runs, or is being started, right now. */
   runningIdentities(): readonly string[] {
-    return [...this.services]
+    return this.own()
       .filter(([identity, service]) => this.running(service) || (this.starting.get(identity) ?? 0) > 0)
       .map(([identity]) => identity);
   }
@@ -379,15 +429,40 @@ export class IdentityBrowsers implements BrowserSubsystem {
   private serviceOf(identity: string): BrowserSessionService {
     let service = this.services.get(identity);
     if (service === undefined) {
-      service = this.options.make(identity, this.quota);
+      service = isPlace(identity) ? this.makeAt(identity) : this.options.make(identity, this.quota);
       this.services.set(identity, service);
     }
     return service;
   }
 
+  private makeAt(key: string): BrowserSessionService {
+    const place = (): BrowserPlace => {
+      const found = this.places.get(key);
+      if (found === undefined) throw new BrowserSessionError('not_running', 'That browser is over.');
+      return found;
+    };
+    if (this.options.makeAt === undefined) throw new BrowserSessionError('not_running', 'No browser opens there.');
+    return this.options.makeAt(place, placeTag(place()), this.quota);
+  }
+
+  /** The browsers that run on this machine or hold one of its profiles: all but those of a yes. */
+  private own(): readonly (readonly [string, BrowserSessionService])[] {
+    return [...this.services].filter(([identity]) => !isPlace(identity));
+  }
+
+  /** Nothing that holds a stored secret goes to a page on a worker computer. */
+  private async mayGo(identity: string, act: unknown): Promise<void> {
+    const place = this.places.get(identity);
+    if (place !== undefined) await assertMayGo(place, act);
+  }
+
   /** The service holding this session's page `key`: the identity that opened it. A page nobody holds answers as the default identity's browser does. */
   private pageService(sessionId: string, key: string): BrowserSessionService {
-    return this.serviceOf(this.holder(sessionId, key) ?? this.homeOf(sessionId));
+    return this.serviceOf(this.identityFor(sessionId, key));
+  }
+
+  private identityFor(sessionId: string, key: string): string {
+    return this.holder(sessionId, key) ?? this.homeOf(sessionId);
   }
 
   /** The identity whose browser holds this session's page with this name or id. */
@@ -427,7 +502,13 @@ export class IdentityBrowsers implements BrowserSubsystem {
     const last = this.last.get(sessionId);
     const holding = [...this.services].filter(([, service]) => service.sessionPageCount(sessionId) > 0);
     if (last !== undefined && holding.some(([identity]) => identity === last)) return last;
-    return holding[0]?.[0] ?? last ?? DEFAULT_BROWSER_IDENTITY;
+    return holding.find(([identity]) => !isPlace(identity))?.[0] ?? holding[0]?.[0] ?? last ?? DEFAULT_BROWSER_IDENTITY;
+  }
+
+  /** {@link homeOf} for what opens a page: never the browser of a yes, which only its own call opens pages in. */
+  private ownHomeOf(sessionId: string, viewer?: ViewerRef): string {
+    const home = this.homeOf(sessionId, viewer);
+    return isPlace(home) ? (this.last.get(sessionId) ?? DEFAULT_BROWSER_IDENTITY) : home;
   }
 
   private screenOf(viewer: ViewerRef | undefined): string | undefined {
@@ -495,6 +576,13 @@ export class IdentityBrowsers implements BrowserSubsystem {
     return identity;
   }
 
+  /** A status with each page told which browser holds it: the daemon knows, so the page, the panel and the agent's list can say. */
+  private tagged(key: string, status: BrowserStatus): BrowserStatus {
+    const place = this.places.get(key);
+    const identity = place === undefined ? key : placeTag(place);
+    return { ...status, pages: status.pages.map(page => ({ ...page, identity })) } as BrowserStatus;
+  }
+
   private running(service: BrowserSessionService): boolean {
     return ['running', 'starting', 'stopping'].includes(service.overview().state);
   }
@@ -502,11 +590,6 @@ export class IdentityBrowsers implements BrowserSubsystem {
   private sum(count: (service: BrowserSessionService) => number): number {
     return [...this.services.values()].reduce((total, service) => total + count(service), 0);
   }
-}
-
-/** A status with each page told which identity's Chrome holds it: the daemon knows, so the page, the panel and the agent's list can say. */
-function tagged(identity: string, status: BrowserStatus): BrowserStatus {
-  return { ...status, pages: status.pages.map(page => ({ ...page, identity })) } as BrowserStatus;
 }
 
 /** One live screen: where it is now, and what it takes to put it on another identity's Chrome. */

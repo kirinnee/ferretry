@@ -3,7 +3,7 @@ import { PICTURE_WISH_KNOWN_FRAME } from '../contract/wire/picture-wish.ts';
 import { chromeIsHere } from './worker/engine.ts';
 import { ChromeQuestion } from './chrome-question/service.ts';
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
-import { milliseconds } from '@ferretry/std';
+import { err, milliseconds } from '@ferretry/std';
 import { type DaemonContext, type DaemonHalf, implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import {
   type BrowserIdentityGuide,
@@ -16,13 +16,14 @@ import {
   PageChanged,
   PROXY_SECRET_NAMES,
   stealthOn,
+  SurfaceNameSchema,
 } from '../contract/index.ts';
 import type { RemoteOpenOptions } from '@ferretry/plugin-remotes/contract';
 import manifest from '../manifest.ts';
 import { withAddressRuleKernel, withAddressRuleTools } from './address-rule.ts';
 import { pageMask } from './masked-text.ts';
 import { protectionWindows } from './protection/windows.ts';
-import { type BrowserSessionLauncher, BrowserSessionService } from './pages/service.ts';
+import { type BrowserPageQuota, type BrowserSessionLauncher, BrowserSessionService } from './pages/service.ts';
 import { IdentityBrowsers } from './pages/identities.ts';
 import { type BrowserStreamOpener, type FerretBrowserGuard, pageRoutes, streamSocket } from './pages/routes.ts';
 import { BrowsersReferenceMenu } from './pages/reference-menu.ts';
@@ -83,6 +84,8 @@ import { IconMemory, admittedBy } from './worker/icon-memory.ts';
 import { stealthLaunchFor } from './worker/control/policy.ts';
 import type { StartWorker } from './worker/client.ts';
 import { NodeSessionBrowserLauncher, signInRefusal, type MachineState } from './worker/launcher.ts';
+import { NOT_THERE } from './pages/places.ts';
+import { PlaceLauncher } from './worker/place-launcher.ts';
 import { engineFor } from './worker/engine.ts';
 import { workerCommand } from './worker/program.ts';
 import { tiedSpawn } from './worker/tied-command.ts';
@@ -414,35 +417,44 @@ export function buildBrowsers(
     changed: (sessionId: string, pageId: string): void =>
       kernel.events.publish(PageChanged, { ferret: sessionId, page: pageId, change: 'updated' }),
   };
+  const serviceOf = (
+    from: BrowserSessionLauncher,
+    identity: string,
+    quota: BrowserPageQuota,
+    idleMs: number,
+  ): BrowserSessionService =>
+    new BrowserSessionService(
+      {
+        get: async sessionId => {
+          const ferret = await ctx.uses.ferrets.current()?.get(sessionId as FerretId);
+          return ferret === undefined
+            ? undefined
+            : { name: ferret.name, ...(ferret.secureBrowser === true ? { secureBrowser: true } : {}) };
+        },
+      },
+      from,
+      () => kernel.clock.nowMs(),
+      {
+        timeoutMs: idleMs,
+        after: (delay, action) => ({ cancel: kernel.clock.after(milliseconds(delay), action) }),
+      },
+      // Who a page signs in, and a person's own input in the live picture (one act of the owner, on the list a sign-in run is judged on).
+      {
+        cleared: (sessionId, pageId) => identities.cleared(sessionId, pageId),
+        forget: sessionId => identities.forget(sessionId),
+        ownerActed: (_sessionId, pageId) => tabActs.record(pageId, { by: 'owner' }),
+      },
+      // A page closed, however it closed (a tool, the viewer, the toolbar, the session's end, the browser stopping): what a
+      // person held on it ends, and the workspace is woken.
+      closedPages,
+      identity,
+      quota,
+    );
   const pages = new IdentityBrowsers({
-    make: (identity, quota) =>
-      new BrowserSessionService(
-        {
-          get: async sessionId => {
-            const ferret = await ctx.uses.ferrets.current()?.get(sessionId as FerretId);
-            return ferret === undefined
-              ? undefined
-              : { name: ferret.name, ...(ferret.secureBrowser === true ? { secureBrowser: true } : {}) };
-          },
-        },
-        launcher,
-        () => kernel.clock.nowMs(),
-        {
-          timeoutMs: BROWSER_IDLE_TIMEOUT_MS,
-          after: (delay, action) => ({ cancel: kernel.clock.after(milliseconds(delay), action) }),
-        },
-        // Who a page signs in, and a person's own input in the live picture (one act of the owner, on the list a sign-in run is judged on).
-        {
-          cleared: (sessionId, pageId) => identities.cleared(sessionId, pageId),
-          forget: sessionId => identities.forget(sessionId),
-          ownerActed: (_sessionId, pageId) => tabActs.record(pageId, { by: 'owner' }),
-        },
-        // A page closed, however it closed (a tool, the viewer, the toolbar, the session's end, the browser stopping): what a
-        // person held on it ends, and the workspace is woken.
-        closedPages,
-        identity,
-        quota,
-      ),
+    make: (identity, quota) => serviceOf(launcher, identity, quota, BROWSER_IDLE_TIMEOUT_MS),
+    // The browser of a yes, on another computer: nobody's profile, so it is told none of what belongs to one.
+    makeAt: (place, tag, quota) =>
+      serviceOf(new PlaceLauncher(place, tag, kernel.clock), tag, quota, BROWSER_IDLE_TIMEOUT_MS),
     maxRunning: () => config()?.maxRunning ?? DEFAULT_MAX_RUNNING_IDENTITIES,
     configured: identity => isConfiguredIdentity(config(), identity),
   });
@@ -715,7 +727,12 @@ export function buildBrowsers(
     control: policy,
     host: pageToolHost(tools),
     identities,
-    vault,
+    vault: {
+      raiseInput: async (ferret, raise) =>
+        raise.target.kind === 'page' && pages.standsAway(ferret, raise.target.key)
+          ? err(NOT_THERE)
+          : await vault.raiseInput(ferret, raise),
+    },
     // Approve on your phone: the raise is the Vault's, answered by Accounts (docs/input-requests.md).
     approvals: new VaultPageApprovals(() => vault),
     acts: { acted: (ferret, script) => vault.pageActed?.(ferret, script) },
@@ -825,6 +842,33 @@ export function buildBrowsers(
                   guide: (guide: BrowserIdentityGuide) => {
                     identityGuide = guide;
                   },
+                },
+              }
+            : {}),
+          // For worker-access alone, which holds the owner's yeses: a browser on another computer.
+          ...(needer.id === 'worker-access'
+            ? {
+                places: {
+                  open: async (ferret, place, { name, url }) =>
+                    !SurfaceNameSchema.safeParse(name).success
+                      ? {
+                          ok: false,
+                          sentence: `A page is named with small letters, digits and dashes, 32 at most: not ${name}.`,
+                        }
+                      : await tools
+                          .openAt(
+                            ferret,
+                            name,
+                            async openedBy => await pages.openAt(place, ferret, name, { url, openedBy }),
+                          )
+                          .then(
+                            () => ({ ok: true as const }),
+                            (error: unknown) => ({
+                              ok: false as const,
+                              sentence: error instanceof Error ? error.message : 'The page did not open there.',
+                            }),
+                          ),
+                  end: async (key, sentence) => await pages.endAt(key, sentence),
                 },
               }
             : {}),

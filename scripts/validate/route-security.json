@@ -13746,6 +13746,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/worker-access/pages",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "browser",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "browser",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/worker-access/runs",
       "minimum": "operator",
       "caller": "any",

@@ -9,7 +9,14 @@ import { directDial, pairOnLeg, WebCryptoRelayCrypto, type SocketLike } from '@f
 import { HOSTED_RELAY_DIRECTORY_ORIGIN } from '@ferretry/plugin-connections/contract';
 import { readHostedRelayFallback } from '@ferretry/plugin-connections/discovery';
 import { secretMemoryRefusal } from '@ferretry/kernel/worker';
-import { COMMANDS_OFFER, type RemoteCapability, readYesKey, type YesAllows, yesKeyMark } from '../contract/index.ts';
+import {
+  COMMANDS_OFFER,
+  NO_PAGE,
+  type RemoteCapability,
+  readYesKey,
+  type YesAllows,
+  yesKeyMark,
+} from '../contract/index.ts';
 import { advertise } from './advertise.ts';
 import { checkYes } from './commands/check.ts';
 import { endMarked, forgetEmpty, startCommand, whatIsLeft } from './commands/child.ts';
@@ -20,6 +27,8 @@ import { startTerminal } from './commands/terminal.ts';
 import { loginShell, userHere } from './commands/user.ts';
 import { createAndroidDriver } from './drivers/android/driver.ts';
 import { serveBrowserChannels } from './drivers/browser/driver.ts';
+import { namedInProcesses, pageFolders, startPageProgram, stateHere } from './drivers/browser/page-system.ts';
+import { pageCommand, PageServer } from './drivers/browser/pages.ts';
 import { browserCommand } from './drivers/browser/program.ts';
 import { androidSystem } from './drivers/android/system.ts';
 import { createAppleDriver } from './drivers/apple/driver.ts';
@@ -133,48 +142,96 @@ async function yesFromCommand(text: string, env: Env): Promise<number> {
   return 0;
 }
 
-/** What a yes to this worker can allow. The hello says it and a yes is held against it. */
+/** What a yes to this worker can always allow. The hello says it and a yes is held against it; `page` comes once a browser opened here. */
 const CAN: readonly YesAllows[] = ['run', 'terminal'];
+
+/** What begins everything one registration starts here: its processes and its folders. */
+const ownMark = (directory: string): string =>
+  createHash('sha256').update(identityPath(directory)).digest('hex').slice(0, 16);
+const foldersHere = (env: Env, directory: string) =>
+  pageFolders(stateHere(env, env.HOME ?? homedir()), ownMark(directory));
 
 /** Everything that runs commands here, or nothing when this worker was not started for them. */
 function commandsHere(env: Env, directory: string, deviceId: string, name: string) {
-  const own = createHash('sha256').update(identityPath(directory)).digest('hex').slice(0, 16);
+  const own = ownMark(directory);
+  /** What the one try of a browser said: `page`, or `nopage` and why. */
+  let pages: string | undefined;
   const say = (line: string): void => console.log(line);
   const user = userHere();
   const keys = () => yesKeys({ directory });
   const owner = new OwnersYes({
     self: { worker: deviceId, name, user },
     keys,
-    can: CAN,
+    get can() {
+      return pages === 'page' ? [...CAN, 'page' as const] : CAN;
+    },
     check: checkYes,
     random: () => Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(16))).toString('hex'),
     forward: () => performance.now(),
     ...reachesFile(directory),
   });
   // What a worker that was killed hard left behind, when its keeper was killed with it.
-  const swept = endMarked(`${own}.`);
+  const folders = foldersHere(env, directory);
+  const clearOld = folders.standing();
+  const swept = endMarked(`${own}.`).then(clearOld);
   const keeper = startKeeper(ownCommand(), own, say);
+  const processes = kept(
+    {
+      start: async spec => await startCommand(spec, env, env.HOME ?? homedir()),
+      open: async spec => await startTerminal(spec, env, env.HOME ?? homedir(), loginShell()),
+      end: endMarked,
+      left: whatIsLeft,
+      forgetEmpty,
+    },
+    keeper,
+  );
+  const later = (delayMs: number, run: () => void): (() => void) => {
+    const handle = setTimeout(run, delayMs);
+    return () => clearTimeout(handle);
+  };
   const server = new CommandServer({
-    processes: kept(
-      {
-        start: async spec => await startCommand(spec, env, env.HOME ?? homedir()),
-        open: async spec => await startTerminal(spec, env, env.HOME ?? homedir(), loginShell()),
-        end: endMarked,
-        left: whatIsLeft,
-        forgetEmpty,
-      },
-      keeper,
-    ),
+    processes,
     owner,
     own,
     forward: () => performance.now(),
     wall: Date.now,
-    after: (delayMs, run) => {
-      const handle = setTimeout(run, delayMs);
-      return () => clearTimeout(handle);
-    },
+    after: later,
     say,
   });
+  const browsers = new PageServer(
+    {
+      command: () => pageCommand(browserProgram(env)),
+      start: async (command, place, onGroup) => await startPageProgram(command, place, env, onGroup),
+      folder: folders.make,
+      remove: folders.remove,
+      named: namedInProcesses,
+      processes,
+      after: later,
+      say,
+    },
+    server,
+  );
+  const wanting = new Set<() => void>();
+  let trying: Promise<void> | undefined;
+  /** One browser, once, for nobody. It never holds the link up: commands stand at once, and the next hello says what came of it. */
+  const tryPages = (): void => {
+    if (typeof browserProgram(env) === 'string') {
+      pages = `${NO_PAGE}program`;
+      return;
+    }
+    trying ??= browsers
+      .tried(`${own}.try.`)
+      .then(word => {
+        pages = word ?? 'page';
+        // It only was too slow, or broke without a reason known here: the next link tries again.
+        if (word === NO_PAGE || word === `${NO_PAGE}update`) trying = undefined;
+        if (word !== undefined) say(`Web pages do not open here for ferrets (${word}); commands do.`);
+        for (const ready of wanting) ready();
+      })
+      .catch(() => {
+        trying = undefined;
+      });
+  };
   return {
     lane: async (): Promise<CommandsLane | undefined> => {
       await swept;
@@ -182,9 +239,21 @@ function commandsHere(env: Env, directory: string, deviceId: string, name: strin
         say(NO_KEY);
         return undefined;
       }
+      tryPages();
+      const said = pages;
       return {
-        offer: { user, reaches: await owner.reaches(), can: CAN },
+        offer: { user, reaches: await owner.reaches(), can: said === undefined ? CAN : [...CAN, said] },
         serve: lane => server.serve(lane),
+        servePages: lane => browsers.serve(lane),
+        untilMore: ready => {
+          const heard = (): void => {
+            // Something runs here already: that is worth more than saying it now.
+            if (pages !== said && server.idle) ready();
+          };
+          wanting.add(heard);
+          heard();
+          return () => wanting.delete(heard);
+        },
       };
     },
     untilKey: (ready: () => void): (() => void) => {
@@ -343,7 +412,7 @@ async function run(argv: readonly string[], env: Env): Promise<number> {
   }
   if (command === 'yes-from' && args[0] !== undefined) return await yesFromCommand(args[0], env);
   if (command === KEEPER_COMMAND && args[0] !== undefined) {
-    await keep(args[0], process.stdin);
+    await keep(args[0], process.stdin, foldersHere(env, keyDirectory(env)).standing);
     return 0;
   }
   if (command === 'run') return await runCommand(args, env);

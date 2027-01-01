@@ -20,6 +20,7 @@ import {
   allowsDoing,
   allowsNamed,
   allowsTold,
+  noPagesTold,
   calledOf,
   clockTime,
   comingBackTold,
@@ -324,6 +325,12 @@ export class WorkerAccess {
       if (!names.has(ferret)) names.set(ferret, await this.ports.ferrets.name(ferret));
     return {
       workers,
+      noPages: Object.fromEntries(
+        workers.flatMap(({ id }) => {
+          const why = this.#noPages(id);
+          return why === undefined ? [] : [[id, why]];
+        }),
+      ),
       asks: this.#ledger.asks.map(({ worker, ...ask }) => {
         const now = workers.find(({ id }) => id === worker.id);
         return {
@@ -550,6 +557,7 @@ export class WorkerAccess {
         worker: grant.worker,
         commands: grant.commands,
         ...(grant.others.terminal === undefined ? {} : { terminals: grant.others.terminal }),
+        ...(grant.others.page === undefined ? {} : { pages: grant.others.page }),
         reason: ENDED[by],
       },
     });
@@ -630,6 +638,8 @@ export class WorkerAccess {
   }
 
   #noGrant(ferret: FerretId, { id: worker, name, can }: WorkerCard, what: YesAllows): string {
+    const noPages = what === 'page' ? this.#noPages(worker) : undefined;
+    if (!can.includes(what) && noPages !== undefined) return `${name}: ${noPages}`;
     if (!can.includes(what))
       return `The worker on ${name} takes no ${allowsNamed([what])} yet: it has to be updated there, and started again.`;
     if (this.#waiting(ferret, worker) !== undefined)
@@ -673,6 +683,10 @@ export class WorkerAccess {
       const id = worker.id as WorkerCard['id'];
       return { relay, card: { ...worker, id, ...(twin ? { sign: id.slice(-SIGN_LENGTH) } : {}) } };
     });
+  }
+
+  #noPages(worker: string): string | undefined {
+    return noPagesTold(this.ports.commands.workers().find(({ id }) => id === worker)?.can ?? []);
   }
 
   #linked(): WorkerCard[] {

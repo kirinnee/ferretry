@@ -136,7 +136,8 @@ export function AskCard({ ask, ends = [], onYes, onNo, hooks }: AskCardProps) {
         <li>What they change stays after the time ends.</li>
         <li>
           Only {ferretName} and the ferrets it starts. You can read every command later
-          {worker.can.includes('terminal') ? ', but not what is typed in a terminal' : ''}.
+          {worker.can.includes('terminal') ? ', but not what is typed in a terminal' : ''}
+          {worker.can.includes('page') ? ', and of web pages the sites they were opened at' : ''}.
         </li>
       </ul>
       {ask.connected || taken !== null ? null : (

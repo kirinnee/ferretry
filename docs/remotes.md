@@ -240,6 +240,7 @@ fy remote ask office-box --for 4h --why "…"       one question to the owner
 fy remote run office-box -- uname -a              after the yes; --dir, --keep, --out <file>, --json
 fy remote read <run>  ·  fy remote stop <run>
 fy remote terminal office-box --name build        a live terminal there, under Terminals; --dir, --json
+fy remote open office-box <address> --name wiki   a web page there, among the ferret's own pages; --json
 ```
 
 **Nothing is on by itself.** A worker takes commands only when it was started with `--offer terminal` (`fyw install --offer
@@ -344,6 +345,31 @@ A shell on the worker that the person sees under Terminals, watches, types into 
   see who would read it there. The person types it into the terminal.
 - A terminal has no end to what it prints. Over a slow link the oldest is left out, a line says so, and the screen is drawn anew.
 
+### A web page
+
+A page in a browser on the worker, for a site only that computer reaches. It is the ferret's own page: the same tools, by the name it gave, and the
+person sees it, its picture and "on-office-box" beside it, and can take it over. It needs a yes that names web pages.
+
+- **The worker decides everything about that browser.** The daemon sends a size and the beginning of the page names on a lane of its own (`pages`,
+  4), and no profile, proxy, path, program or mode: a field more ends the link. So nothing said there can open one of the owner's own profiles.
+- **One browser for one yes**, made for it: the ferret and its helpers share it, two yeses never do. Four at most on a worker. Its profile, its
+  home folder and its temporary files stand in folders of their own that only that user can open.
+- **It goes with the yes**: when the time is over, at End, with a yes for less, a lost link, a stopped worker, its last page, or after 15 minutes that
+  nobody used it. First its processes are ended and looked for until none is found, then the folders are taken away. A process that is known only by
+  the folder in its command line is told and not ended. A worker that was killed has a keeper that does the same, and its next start does it again.
+- **Chrome's own sandbox is on.** Where the computer gives it none, no page opens. Chrome 142 at least, never as root, over a pipe and no open port,
+  with no display, clipboard or service of whoever sits at that computer.
+- **Tried before anybody is asked.** `fyw` opens such a browser once by itself when it starts. Only then it says `page`; where it does not open, the
+  computer's row says why and what helps, and a yes for it covers no pages.
+- **http and https alone**, for the ferret and for the page itself (a page may also open `about:blank`, `blob:` and `data:`). No upload, download or
+  PDF. The worker's own program refuses them, whatever the daemon asks.
+- **It reaches what that computer reaches**, its own addresses among them. That is what it is for, and the question to the owner says so. This machine's proxy
+  setting does not count for it.
+- **No stored secret goes there.** No saved sign-in, no secure paste or copy, and `browser_request_input` is refused. What a ferret types, sends as an
+  address or runs as a script is looked through and not sent when it holds one. The person types into the page after `browser_ask_owner`.
+- `browser_open` never opens there, and `fy remote open` never here.
+- In a browser with a window a running picture goes on when a person there opens a file in the same tab.
+
 ### On the wire
 
 Lane 3 of the link, a line of JSON for each frame (`contract/command-wire.ts`), in the sealed session of the two computers, so the relay sees
@@ -353,16 +379,17 @@ frame that was changed, left out or sent twice ends the session, and what ran th
 `terminal` stands in the hello's `capabilities`, with `commands: {user, reaches, can}` beside it. An older daemon refuses the unknown name
 (`4400`); the worker then links without it, says so, and offers it again at the next link. An older worker never offers it. `GET
 /v1/remotes` does not name it, so an open page of before is not stopped by a word it does not know. `can` is what a yes there can allow (`run`,
-`terminal`), and a name the daemon does not know is passed over. The list of a yes is sent only to a worker that says more than `run`, and the
+`terminal`, `page`; or `nopage` and a word for why), and a name the daemon does not know is passed over. The list of a yes is sent only to a worker that says more than `run`, and the
 frames of a live terminal (`open`, `in`, `size`) only to one that says `terminal`: an older one would end the link at a word it does not know.
 
 ### What is written down
 
-Each command, whole, in the plugin's own private list (`commands/<worker>.jsonl`, 4 MiB for each worker, the oldest go first) **before** it leaves;
+Each command, whole, in the plugin's own private list (`commands/<worker>.jsonl`, web pages in `pages/<worker>.jsonl`; 4 MiB each, the oldest go first) **before** it leaves;
 one that cannot be written down is not sent. What looks like a key or a password is hidden there; one that looks like an ordinary word is not,
 and the page says so. Its end is a second line. **Of a live terminal stand who opened it, under which name, in which folder, when, and its end; nothing that was
-typed or printed there.** The person reads them under the computer in Settings › Machines; no ferret reads the list. The
-[security log](audit.md) gets the yes, the No, the end with the number of commands and of terminals, and a change of "what it reaches".
+typed or printed there. Of a web page stand who opened it, when, its end, and the host it was opened at; not the rest of the address, and not where it
+went afterwards.** The person reads them under the computer in Settings › Machines; no ferret reads the list. The
+[security log](audit.md) gets the yes, the No, the end with the number of commands, terminals and pages, and a change of "what it reaches".
 
 ## Phone screens: the Devices plugin
 
@@ -527,11 +554,11 @@ fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all
 - **`fyw run` serves Android phones on the `phones` lane; Apple simulators are not served yet.** The `phones` lane of a worker that offers `ios`, `ipados` or `watchos` is still unread (a lane nobody listens on drops its bytes, which is not a fault).
 - **Phones: what is not done.** Pinch and any second finger; Rotate, Shake and Crown (greyed with a reason); starting an emulator or simulator from the app (a phone is listed only while it is running); typing anything but plain keyboard characters on Android (such a character fails alone; the text around it is still typed); a phone whose size changes by rotation keeps its listed size until its next picture.
 - **The browser program must be installed on the worker.** `fyw` runs `fyd-browser-worker --host` (found by `FYW_BROWSER_PROGRAM`, beside
-  `fyw`, or on the PATH); a machine without it does not offer `browser` and says why in the log. The release channels that ship `fyw` do not
-  yet put the browser program beside it. In a source checkout the program is Node over the source entry (a wrapper named by `FYW_BROWSER_PROGRAM`).
+  `fyw`, or on the PATH); a machine without it does not offer `browser` and says why in the log. Every release channel puts the two side by
+  side. In a source checkout the program is Node over the source entry (a wrapper named by `FYW_BROWSER_PROGRAM`).
 - **A real window on Linux needs the user's own display.** The worker has no private X server: a `window` or stealth launch on a Linux
   worker with no `DISPLAY` refuses in a sentence, and headless works anywhere.
-- **Commands: what is not done.** No terminal a person or a ferret types into and no browser over this yes: a command has no input. **Not tried:
+- **Commands: what is not done.** A command has no input. **Not tried:
   Safari, real phones and a worker on macOS.** The passkey was pressed in Chrome only, and the worker ran on Linux only. On macOS there is no
   `/proc`, so an end finds the process groups and not what left them. The worker and its commands run as one user, so a command can read the worker's own key file; a second
   user for them is the next step.

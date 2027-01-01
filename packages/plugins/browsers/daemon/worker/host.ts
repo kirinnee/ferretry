@@ -34,12 +34,22 @@ export interface HostChild {
   /** Settles when the child has ended AND, for one that leads a process group, when no process of that group is left. */
   readonly exited: Promise<number | null>;
   kill(signal: 'SIGINT' | 'SIGTERM' | 'SIGKILL'): void;
+  /** Started with its DevTools on a pipe: the two ends of it. */
+  readonly devtools?: HostPipe;
+}
+
+/** Chrome's own fds 3 and 4, as this program holds their other ends. */
+export interface HostPipe {
+  readonly toChrome: NodeJS.WritableStream;
+  readonly fromChrome: NodeJS.ReadableStream;
 }
 
 export interface HostPorts {
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly platform: NodeJS.Platform;
   readonly arch: string;
+  /** This program runs as root. */
+  readonly root?: boolean;
   /** Where this machine keeps browser profiles (`<state>/browsers/<identity>`), created 0700. */
   readonly stateDirectory: string;
   readonly exists: (path: string) => boolean;
@@ -56,9 +66,15 @@ export interface HostPorts {
     program: string,
     args: readonly string[],
     environment: Readonly<Record<string, string>>,
+    /** Its DevTools on a pipe ({@link HostChild.devtools}) and on no port. */
+    piped?: true,
   ) => HostChild;
-  /** The browser worker (this program, as a child) with its arguments and environment. */
-  readonly startWorker: (args: readonly string[], environment: Readonly<Record<string, string>>) => HostChild;
+  /** The browser worker (this program, as a child) with its arguments and environment. `over`: it drives this Chrome through its pipe. */
+  readonly startWorker: (
+    args: readonly string[],
+    environment: Readonly<Record<string, string>>,
+    over?: Pick<HostChild, 'devtools'>,
+  ) => HostChild;
   readonly freePort: () => Promise<number>;
   /**
    * `/json/version`'s `webSocketDebuggerUrl` on a loopback port, or undefined. It ends when `signal` aborts and carries a deadline
@@ -97,7 +113,7 @@ const fatal = (ports: HostPorts, error: string): undefined => {
  * Ends `child` for sure: the `first` signal, then SIGKILL after a bounded wait. Chrome gets SIGINT, its orderly shutdown: SIGTERM ends it without
  * writing what is younger than its last write, a sign-in of the last half minute among it (as in launcher.ts). The program that drives it gets SIGTERM.
  */
-async function reaped(child: HostChild, ports: HostPorts, first: 'SIGINT' | 'SIGTERM'): Promise<boolean> {
+export async function reaped(child: HostChild, ports: HostPorts, first: 'SIGINT' | 'SIGTERM'): Promise<boolean> {
   const gone = async (ms: number): Promise<boolean> =>
     await Promise.race([child.exited.then(() => true), ports.sleep(ms).then(() => false)]);
   child.kill(first);

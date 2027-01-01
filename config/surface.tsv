@@ -1269,6 +1269,8 @@ flag	remote ask --json
 flag	remote ask --why
 flag	remote list --json
 flag	remote mine --json
+flag	remote open --json
+flag	remote open --name
 flag	remote read --json
 flag	remote read --out
 flag	remote revoke --yes
@@ -3020,6 +3022,7 @@ route	POST /v1/webrtc/offer
 route	POST /v1/worker-access/asks
 route	POST /v1/worker-access/asks/:ask/answer
 route	POST /v1/worker-access/asks/:ask/press
+route	POST /v1/worker-access/pages
 route	POST /v1/worker-access/runs
 route	POST /v1/worker-access/runs/:run/stop
 route	POST /v1/worker-access/terminals
@@ -3505,6 +3508,7 @@ verb	registry withdraw
 verb	remote ask
 verb	remote list
 verb	remote mine
+verb	remote open
 verb	remote read
 verb	remote revoke
 verb	remote run

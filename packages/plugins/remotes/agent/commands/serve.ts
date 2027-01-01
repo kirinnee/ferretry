@@ -89,7 +89,7 @@ interface Begun {
   readonly end: () => void;
 }
 
-const CALLED: Readonly<Record<YesAllows, string>> = { run: 'commands', terminal: 'terminals' };
+const CALLED: Readonly<Record<YesAllows, string>> = { run: 'commands', terminal: 'terminals', page: 'web pages' };
 const NOT_READY = 'The worker there is not ready yet. Try again in a few seconds.';
 
 interface Grant {
@@ -125,7 +125,7 @@ export class CommandServer {
   readonly #ran = new Set<string>();
   readonly #links = new Set<ServedLink>();
   readonly #begun = new Set<Begun>();
-  /** How many run now, of each kind. */
+  /** How many commands and terminals run now. */
   readonly running = { run: 0, terminal: 0 };
   #rounds = 0;
 
@@ -225,6 +225,11 @@ export class CommandServer {
   /** This worker stops: every grant is over, and nothing of it keeps the program from ending. */
   close(): void {
     for (const ferret of [...this.#grants.keys()]) this.over(ferret);
+  }
+
+  /** Nothing runs under any yes, and nothing is being started. */
+  get idle(): boolean {
+    return this.#begun.size === 0;
   }
 
   /** Ends every grant the daemon does not name. */

@@ -43,11 +43,17 @@ export interface WorkerSaysOfItself {
 }
 
 /** What a yes can let a ferret do on a worker, in the order a card names it. A name is added with the thing it names, never before. */
-export const YES_ALLOWS = ['run', 'terminal'] as const;
+export const YES_ALLOWS = ['run', 'terminal', 'page'] as const;
 export type YesAllows = (typeof YES_ALLOWS)[number];
 /** The names known here, each once and in one order, so that two ends write one list the same way. */
 export const allowsKnown = (names: readonly string[]): readonly YesAllows[] =>
   YES_ALLOWS.filter(name => names.includes(name));
+
+/**
+ * What a worker says beside them when web pages do not open there, so that nobody gives a yes for them: this word and its own word for why
+ * (`nopageroot`). An end that does not know it reads over it.
+ */
+export const NO_PAGE = 'nopage';
 
 /** What a ferret asked for, as the card shows it. */
 export interface YesAsked {

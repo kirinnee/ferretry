@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { COMMAND_LOG_MAX_BYTES, type CommandLine, WorkerCommandsLog } from '../../contract/index.ts';
+import { COMMAND_LOG_MAX_BYTES, type CommandLine, WorkerCommandsLog, WorkerPagesLog } from '../../contract/index.ts';
 import { sameLine } from '../../contract/command-lines.upgrade.ts';
 import { CommandLog } from '../../daemon/lib/log.ts';
 import { LAB, OFFICE, WILLOW } from '../support/world.ts';
@@ -17,8 +17,8 @@ function disk() {
       files[name] = [...before, line];
       return { offset: size(before), length: size([line]) };
     },
-    async *lines(_file: unknown, name: string) {
-      yield* files[name] ?? [];
+    async *lines(file: unknown, name: string) {
+      yield* file === WorkerCommandsLog ? (files[name] ?? []) : [];
     },
     write: async (_file: unknown, lines: CommandLine[], name: string) => {
       files[name] = lines;
@@ -47,7 +47,7 @@ describe('the file of the commands on one computer', () => {
       readFileSync(new URL('../fixtures/upgrade/worker-commands.v1.jsonl', import.meta.url), 'utf8'),
       OFFICE,
     );
-    const log = new CommandLog(folder.port([WorkerCommandsLog]));
+    const log = new CommandLog(folder.port([WorkerCommandsLog, WorkerPagesLog]));
     await log.add(OFFICE, {
       format: 2,
       line: 'opened',
@@ -64,6 +64,29 @@ describe('the file of the commands on one computer', () => {
       { run: runOf(1), command: ['df', '-h'], dir: '/srv', end: { kind: 'ended', code: 0 } },
     ]);
     expect(() => sameLine({ line: 'sung' })).toThrow();
+  });
+
+  test('web pages stand in a file of their own, and a person reads both as one list, the newest first', async () => {
+    const folder = new MemoryStateFolder();
+    const log = new CommandLog(folder.port([WorkerCommandsLog, WorkerPagesLog]));
+    const who = { ferret: WILLOW, ferretName: 'willow', grant: WILLOW };
+    await log.add(OFFICE, { format: 2, line: 'sent', run: runOf(1), at: 10, ...who, command: ['df'] });
+    await log.addPage(OFFICE, { format: 1, line: 'page', run: runOf(2), at: 20, ...who, page: 'wiki.office.example' });
+    await log.add(OFFICE, { format: 2, line: 'opened', run: runOf(3), at: 30, ...who, terminal: 'build' });
+    const end = { kind: 'ended', code: 0, dropped: 0 } as const;
+    await log.addPage(OFFICE, { format: 1, line: 'over', run: runOf(2), at: 40, end });
+    const { rows } = await log.rows(OFFICE, 50);
+    expect(rows.map(({ run }) => run)).toEqual([3, 2, 1].map(runOf));
+    expect(rows[1]).toEqual({
+      run: runOf(2),
+      at: 20,
+      ferret: WILLOW,
+      ferretName: 'willow',
+      command: [],
+      page: 'wiki.office.example',
+      end,
+    });
+    expect((await log.rows(OFFICE, 1, runOf(3))).rows).toEqual([rows[1] as never]);
   });
 
   test('past its bound the older half goes, and the newest stay whole with their ends', async () => {

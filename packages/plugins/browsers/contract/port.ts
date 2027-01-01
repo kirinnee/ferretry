@@ -470,7 +470,46 @@ export interface BrowserProfileScopePort {
   profileOf(ferret: FerretId, key: string): Promise<string | undefined>;
 }
 
+/** The browser program of one yes, as it runs there: what it writes, what it is told, and its end. */
+export interface PlaceProcess {
+  readonly output: ReadableStream<Uint8Array>;
+  write(text: string): void;
+  close(): void;
+  readonly ended: Promise<{ readonly code: number | null; readonly sentence: string }>;
+}
+
+/** Where the browser of one yes stands, and what this side must ask before anything goes there. */
+export interface BrowserPlace {
+  /** One for each yes: pages opened with the same key stand in one browser and share its sign-ins. */
+  readonly key: string;
+  /** The computer as a person knows it. It labels every page there. */
+  readonly name: string;
+  /** Starts the browser there. Every check of the yes, and the line that writes it down, is the lender's. */
+  start(ask: {
+    readonly view: { readonly width: number; readonly height: number };
+    readonly prefix: string;
+  }): Promise<
+    { readonly ok: true; readonly process: PlaceProcess } | { readonly ok: false; readonly sentence: string }
+  >;
+  /** The names of the stored secrets these words hold; `undefined` when nobody can tell. */
+  secretsIn(words: readonly string[]): Promise<readonly string[] | undefined>;
+}
+
+/** Browsers on other computers under the owner's yes (docs/remotes.md). Handed to worker-access ALONE (`perNeeder`), which holds the yeses. */
+export interface BrowsersPlaces {
+  /** Opens a page there for a ferret. It is that ferret's own page from then on, for the same tools as every other. */
+  open(
+    ferret: FerretId,
+    place: BrowserPlace,
+    ask: { readonly name: string; readonly url: string },
+  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly sentence: string }>;
+  /** Ends the browser of one yes. `sentence` is what its pages say. */
+  end(key: string, sentence: string): Promise<void>;
+}
+
 export interface BrowsersApi {
+  /** Browsers on other computers, under a yes: present for worker-access only. */
+  readonly places?: BrowsersPlaces;
   /** Per-profile coordination seam for Accounts. It conveys ownership, without implementing a login lock. */
   readonly profiles?: BrowserProfileScopePort;
   /** Secure copy's reach (docs/secure-copy.md): present for Accounts only. */

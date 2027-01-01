@@ -8,6 +8,8 @@ import {
   CommandsAnswerSchema,
   DoneSchema,
   MineAnswerSchema,
+  PageAnswerSchema,
+  PageRequestSchema,
   PressAnswerSchema,
   PressRequestSchema,
   ReachesAnswerSchema,
@@ -34,6 +36,7 @@ export const FerretEndpoints = endpoints({
     ...body(TerminalRequestSchema),
     response: TerminalAnswerSchema,
   }),
+  page: endpoint('POST /v1/worker-access/pages', { ...body(PageRequestSchema), response: PageAnswerSchema }),
   stop: endpoint('POST /v1/worker-access/runs/:run/stop', { response: DoneSchema }),
 });
 

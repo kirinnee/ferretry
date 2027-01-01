@@ -489,6 +489,28 @@ export class BrowserTools {
   }
 
   /**
+   * A ferret's page in a browser that stands on another computer under the owner's yes. Who may open one there is asked before this; what is asked
+   * here is what `browser.open` asks: the Browsers switch, and the same record of the write and of who drives.
+   */
+  async openAt(
+    sessionId: string,
+    name: string,
+    open: (openedBy: SurfaceOpener) => Promise<{ readonly id: string }>,
+  ): Promise<void> {
+    try {
+      if (!(await this.ports.policy.allows(sessionId, 'browser')))
+        throw new BrowserToolError('forbidden', controlRefusal('browser'));
+      let id = '';
+      await writeAct(this.ports.kernel.act, browserTarget(sessionId), 'open', async () => {
+        ({ id } = await open({ by: 'agent', sessionId }));
+      });
+      await this.droveOn({ kind: 'agent', sessionId }, { surface: 'browser', id, name, opened: true });
+    } catch (error) {
+      throw (await this.failure(error)) ?? error;
+    }
+  }
+
+  /**
    * Which of a ferret's pages (rows of its own status) are the ferret's — opened by it, handed to it, or popups of those,
    * taken over or not: what it may be SHOWN of its browser. Nothing for a browser that is not its own. Everything else
    * in the session is a person's, and not so much as its id, title or address leaves with an agent's answer.

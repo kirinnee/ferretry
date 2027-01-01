@@ -3,6 +3,7 @@ import { FerretChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/
 import { cap, GatePort } from '@ferretry/core-gate/contract';
 import { definePlugin, panel, route, socket, verb } from '@ferretry/kernel/manifest';
 import { AccessPort, DevicesChanged } from '@ferretry/plugin-access/contract';
+import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { ADD_MACHINE_SLOT, MACHINE_ROW_SLOT, RemotesPort } from '@ferretry/plugin-remotes/contract';
 import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
 import {
@@ -11,6 +12,7 @@ import {
   WorkerAccessChanged,
   WorkerAccessLedger,
   WorkerCommandsLog,
+  WorkerPagesLog,
 } from './contract/index.ts';
 
 const use = cap('fleet', 'use');
@@ -46,6 +48,8 @@ export default definePlugin({
     access: AccessPort,
     /** A live terminal there is one of the ferret's terminals here. */
     terminals: TerminalsPort,
+    /** And a web page there is one of its pages here. */
+    browsers: BrowsersPort,
   },
 
   actions: {
@@ -111,6 +115,16 @@ export default definePlugin({
         capability: cap('terminal', 'use'),
         naturallyIdempotent:
           'the terminal is opened under a name of the ferret’s own, and a second one of that name is refused',
+        audit: {
+          skip: 'each one stands in this plugin’s own list, written before it is opened; the security log gets their number',
+        },
+        guard: ACK,
+      }),
+      route('POST /v1/worker-access/pages', {
+        ...ferret,
+        capability: cap('browser', 'use'),
+        naturallyIdempotent:
+          'the page is opened under a name of the ferret’s own, and a second one of that name is refused',
         audit: {
           skip: 'each one stands in this plugin’s own list, written before it is opened; the security log gets their number',
         },
@@ -194,6 +208,17 @@ export default definePlugin({
         args: [{ name: 'file', help: 'where its word stands' }],
         options: [],
       }),
+      verb('remote open', {
+        summary: 'for a ferret: open a web page on a worker computer, after the owner said yes',
+        args: [
+          { name: 'computer', help: 'its name, or its id when two have one name' },
+          { name: 'url', help: 'the web address, as that computer reaches it' },
+        ],
+        options: [
+          { flag: '--name <name>', help: 'what you call it: your browser tools know it by this', required: true },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
+      }),
       verb('remote stop', {
         summary: 'for a ferret: end a run and everything it started there',
         args: [{ name: 'run', help: 'the id of the run' }],
@@ -212,9 +237,9 @@ export default definePlugin({
   hooks: { takes: [{ hook: LaunchParts }, { hook: FerretChanged }] },
 
   /** No ferret reads what other ferrets ran, through any root. */
-  privacy: { private: ['ledger.json', 'commands', 'pane-words'] },
+  privacy: { private: ['ledger.json', 'commands', 'pages', 'pane-words'] },
   data: {
-    state: [WorkerAccessLedger, WorkerCommandsLog, PaneWords],
+    state: [WorkerAccessLedger, WorkerCommandsLog, WorkerPagesLog, PaneWords],
     publishes: [WorkerAccessChanged],
     subscribes: [DevicesChanged, AsksChangedV2],
   },

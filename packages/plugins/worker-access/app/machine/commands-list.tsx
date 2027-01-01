@@ -1,4 +1,4 @@
-/** What ran on one computer: whole commands and live terminals, newest first. What looks like a key was hidden before it was written down. */
+/** What ran on one computer: whole commands, live terminals and web pages, newest first. What looks like a key was hidden before it was written down. */
 import { viewerTime } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { instantFromEpochMs } from '@ferretry/std';
@@ -6,9 +6,16 @@ import { useState } from 'react';
 import { type CommandRow, commandLine } from '../../contract/index.ts';
 import { sentenceOf, type WorkerAccessClient, workerAccessApi } from '../lib/yes.ts';
 
-const endWords = ({ end }: CommandRow): string => {
-  if (end === undefined) return 'still runs, or its end was not written';
-  if (end.kind === 'refused') return 'did not run';
+const rowWords = ({ command, terminal, page }: CommandRow): string => {
+  if (terminal !== undefined) return `A live terminal, ${terminal}`;
+  return page === undefined ? commandLine(command) : `A web page at ${page}`;
+};
+
+const endWords = ({ end, page }: CommandRow): string => {
+  if (page !== undefined && end?.kind === 'ended') return 'closed';
+  if (end === undefined)
+    return page === undefined ? 'still runs, or its end was not written' : 'open, or its end was not written';
+  if (end.kind === 'refused') return page === undefined ? 'did not run' : 'did not open';
   if (end.kind === 'lost') return 'the link was lost, its end is not known';
   return end.code === null ? `ended by ${end.signal ?? 'a signal'}` : `exit ${end.code}`;
 };
@@ -55,7 +62,7 @@ export function CommandsList({ client, worker }: { readonly client: WorkerAccess
               data-worker-command={row.run}
             >
               <code className="min-w-0 whitespace-pre-wrap break-words font-mono text-cell text-fg">
-                {row.terminal === undefined ? commandLine(row.command) : `A live terminal, ${row.terminal}`}
+                {rowWords(row)}
               </code>
               <span className="text-meta text-faint">
                 {row.ferretName} · {viewerTime(instantFromEpochMs(row.at))} · {endWords(row)}
@@ -71,7 +78,7 @@ export function CommandsList({ client, worker }: { readonly client: WorkerAccess
       ) : null}
       <p className="m-0 pb-2 text-meta text-faint">
         What looks like a key or a password is hidden. One that looks like an ordinary word is not. What was typed in a
-        live terminal is not kept.
+        live terminal is not kept, and of a web page only the site it was opened at.
       </p>
     </details>
   );

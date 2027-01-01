@@ -32,7 +32,8 @@ interface Asked {
 
 export type WorkerComputer = Awaited<ReturnType<typeof workerComputer>>;
 
-export async function workerComputer() {
+/** `environment`: what the worker's program is started with besides. */
+export async function workerComputer(environment: Readonly<Record<string, string>> = {}) {
   let said = '';
   const until = async (what: string, holds: () => boolean | Promise<boolean>, ms = 60_000): Promise<void> => {
     const end = Date.now() + ms;
@@ -110,6 +111,7 @@ export async function workerComputer() {
         // Not the name it was added under: every line below still calls it, and finds it by, that one.
         FYW_NAME: 'build-07',
         FYW_TEST_RELAY_PORT: new URL(relay.url).port,
+        ...environment,
       },
       stdin: 'ignore',
       stdout: 'pipe',

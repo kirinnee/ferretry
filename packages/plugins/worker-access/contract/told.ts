@@ -1,5 +1,5 @@
 import { everySignSeen } from '@ferretry/std';
-import type { YesAllows } from '@ferretry/plugin-remotes/contract';
+import { NO_PAGE, type YesAllows } from '@ferretry/plugin-remotes/contract';
 import type { AskAnswer, RunEnd, WorkerCard } from './wire.ts';
 
 /** For a ferret that asks while a computer links again: it is not gone for good. */
@@ -17,11 +17,12 @@ const ALLOWS_TOLD: Readonly<Record<YesAllows, string>> = {
   run: 'Commands.',
   terminal:
     'Live terminals. You see them under Terminals and can type in them or end them. What is started there with sudo can go on after the yes is over.',
+  page: 'Web pages, in a browser made for this yes and gone with it. Also addresses only that computer reaches, its own among them.',
 };
 /** What a yes allows, when it is more than commands: a card says all of it before it is signed. */
 export const allowsTold = (can: readonly YesAllows[]): readonly string[] =>
   can.some(each => each !== 'run') ? can.map(each => ALLOWS_TOLD[each]) : [];
-const NAMED: Readonly<Record<YesAllows, string>> = { run: 'commands', terminal: 'terminals' };
+const NAMED: Readonly<Record<YesAllows, string>> = { run: 'commands', terminal: 'terminals', page: 'web pages' };
 /** `commands and terminals` */
 export const allowsNamed = (can: readonly YesAllows[]): string => {
   const names = can.map(each => NAMED[each]);
@@ -33,6 +34,24 @@ export const allowsDoing = (can: readonly YesAllows[]): string =>
 /** The same before the name of the computer in a title, which is short: what a yes allows stands on the card. */
 export const wantsTo = (can: readonly YesAllows[]): string =>
   can.every(each => each === 'run') ? 'wants to run commands on' : 'wants to use';
+const AGAIN = 'Then start fyw there again.';
+/** By the worker's own word for why no browser opened when it tried. */
+const NO_PAGES: Readonly<Record<string, string>> = {
+  root: `Chrome does not run as root. Run fyw there as an ordinary user.`,
+  old: `The Chrome there is too old. Update Google Chrome there. ${AGAIN}`,
+  package: `Chrome cannot protect itself there. Install Google Chrome from its package there. ${AGAIN}`,
+  system: 'That system does not let Chrome protect itself. Commands run there all the same.',
+  none: `There is no Chrome there. Install Google Chrome from its package there. ${AGAIN}`,
+  program: `Its browser program is missing. Update Ferretry there. ${AGAIN}`,
+  update: `Its browser program is older than the rest. Update Ferretry there. ${AGAIN}`,
+};
+/** Why a yes for that computer covers no web pages; nothing for one that says nothing of them. */
+export const noPagesTold = (can: readonly string[]): string | undefined => {
+  const word = can.find(each => each.startsWith(NO_PAGE));
+  return word === undefined
+    ? undefined
+    : `Web pages do not open there. ${NO_PAGES[word.slice(NO_PAGE.length)] ?? 'The browser there did not open when it was tried. fyw tries again when it links.'}`;
+};
 /** The last line of a live terminal. What was started there with `sudo` can have got away unseen, so it never says that nothing is left. */
 export function terminalOverTold(name: string, end: RunEnd): string {
   if (end.kind === 'refused') return `No terminal was opened on ${name}. ${end.sentence}`;

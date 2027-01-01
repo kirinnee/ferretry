@@ -4,6 +4,7 @@ import { serveEndpoints } from '@ferretry/kernel/manifest';
 import { PairedDeviceIdSchema } from '@ferretry/plugin-access/contract';
 import { FerretEndpoints, OnceSchema, PersonEndpoints, READ_WAIT_MAX_MS } from '../contract/index.ts';
 import type { WorkerAccess } from './lib/service.ts';
+import type { WorkerPages } from './lib/pages.ts';
 import type { WorkerTerminals } from './lib/terminals.ts';
 
 const ferretOnly = (call: CallContext): FerretId => {
@@ -34,7 +35,11 @@ const count = (call: CallContext, name: string, most = Number.MAX_SAFE_INTEGER):
   return Math.min(value, most);
 };
 
-export function workerAccessRoutes(access: WorkerAccess, terminals: Pick<WorkerTerminals, 'open'>) {
+export function workerAccessRoutes(
+  access: WorkerAccess,
+  terminals: Pick<WorkerTerminals, 'open'>,
+  pages: Pick<WorkerPages, 'open'>,
+) {
   const runOf = (call: CallContext, id: string) => {
     const run = access.runOf(ferretOnly(call), id);
     if (run === undefined)
@@ -54,6 +59,7 @@ export function workerAccessRoutes(access: WorkerAccess, terminals: Pick<WorkerT
           count(call, 'wait', READ_WAIT_MAX_MS),
         ),
       terminal: async ({ call, body }) => await terminals.open(ferretOnly(call), body),
+      page: async ({ call, body }) => await pages.open(ferretOnly(call), body),
       stop: async ({ call, params }) => {
         const run = runOf(call, params.run);
         const done = run.end === undefined;

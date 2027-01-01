@@ -298,7 +298,8 @@ Said plainly, because "zero trust" sounds like more than it is:
   what it changed stays. Commands and the worker run as the same user today, so one that means harm can read the worker's key or start
   something the end does not find. Give the worker a user of its own, and put your passkey's line there with `sudo`.
   **What is started in a live terminal there with `sudo` can go on after the yes is over.** You see such a terminal under Terminals, but what is typed
-  in it is written down nowhere.
+  in it is written down nowhere. A web page it opens there reaches what that computer reaches, its own addresses among them; of it only the site it
+  was opened at is written down.
 - **The rolling 5.0 preview is unsigned.** Its update, by `fy update` or one press in the app, trusts GitHub over TLS and the checksums there; a release
   demands a signature and never takes a preview ([updating](updating.md#one-press-on-the-preview)).
 - **A test build asks no passkey (try instances and the owner's 5.0 preview).** Compiled in, never switched on: a release build can

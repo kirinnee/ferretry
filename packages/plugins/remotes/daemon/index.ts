@@ -5,6 +5,7 @@ import manifest from '../manifest.ts';
 import { acceptLink } from './lib/accept.ts';
 import { RemoteChannels } from './lib/channels.ts';
 import { RemoteCommands } from './lib/commands.ts';
+import { RemotePages } from './lib/pages.ts';
 import { WorkerRegistry } from './lib/registry.ts';
 import { remotesApi } from './lib/port.ts';
 
@@ -20,6 +21,7 @@ export default implementDaemon(manifest, {
     const registry = new WorkerRegistry();
     const channels = new RemoteChannels(registry, kernel.clock, kernel.log.child('remotes'));
     const commands = new RemoteCommands(registry, kernel.clock, kernel.log.child('remotes'));
+    const pages = new RemotePages(registry, kernel.clock);
     return {
       routes: {
         'GET /v1/remotes': async () => jsonResponse(RemotesAnswerSchema.parse({ workers: registry.list() })),
@@ -28,9 +30,11 @@ export default implementDaemon(manifest, {
         'GET /v1/remotes/link': acceptLink({ registry, clock: kernel.clock, log: kernel.log.child('remotes') }),
       },
       provides: {
-        // Commands are lent to the one plugin that holds the grants: no other plugin can send one, by mistake or otherwise.
+        // Commands and pages are lent to the one plugin that holds the grants: no other plugin can send one, by mistake or otherwise.
         remotes: perNeeder(needer =>
-          needer.id === 'worker-access' ? remotesApi(registry, channels, commands) : remotesApi(registry, channels),
+          needer.id === 'worker-access'
+            ? remotesApi(registry, channels, commands, pages)
+            : remotesApi(registry, channels),
         ),
       },
       subscribers: {

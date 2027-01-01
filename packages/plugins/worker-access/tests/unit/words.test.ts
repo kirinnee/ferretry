@@ -88,6 +88,7 @@ describe('the doors', () => {
       'POST /v1/worker-access/workers/:worker/press': ['person', true],
       'POST /v1/worker-access/workers/:worker/reaches': ['person', true],
       'DELETE /v1/worker-access/grants/:worker/:ferret': ['person', true],
+      'POST /v1/worker-access/pages': ['any', false],
       'GET /v1/worker-access/mine': ['any', false],
       'POST /v1/worker-access/asks': ['any', false],
       'GET /v1/worker-access/runs': ['any', false],
@@ -99,6 +100,6 @@ describe('the doors', () => {
   });
 
   test('no ferret reads what other ferrets ran', () => {
-    expect(manifest.privacy).toEqual({ private: ['ledger.json', 'commands', 'pane-words'] });
+    expect(manifest.privacy).toEqual({ private: ['ledger.json', 'commands', 'pages', 'pane-words'] });
   });
 });

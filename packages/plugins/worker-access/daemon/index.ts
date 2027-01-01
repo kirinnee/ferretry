@@ -9,6 +9,7 @@ import { paneWords } from './adapters/pane-words.ts';
 import { ferretsOf } from './adapters/ferrets.ts';
 import { taughtSource } from './lib/launch.ts';
 import { CommandLog } from './lib/log.ts';
+import { WorkerPages } from './lib/pages.ts';
 import type { RunsPorts } from './lib/runs.ts';
 import { Runs } from './lib/runs.ts';
 import { WorkerAccess } from './lib/service.ts';
@@ -18,8 +19,9 @@ import { workerAccessRoutes } from './routes.ts';
 /** Commands on worker computers (daemon half): who may, each one written down before it leaves, and what ends it. */
 export default implementDaemon(manifest, {
   build({ kernel, needs, uses }) {
-    const { commands } = needs.remotes;
-    if (commands === undefined) throw new Error('the remotes plugin did not lend its commands to worker-access');
+    const { commands, pages: remotePages } = needs.remotes;
+    if (commands === undefined || remotePages === undefined)
+      throw new Error('the remotes plugin did not lend its commands and pages to worker-access');
     const after = (ms: number, run: () => void) => kernel.clock.after(milliseconds(Math.max(0, Math.ceil(ms))), run);
     const runs: RunsPorts = { after, redaction: async fn => await kernel.redaction.read(fn) };
     const changed = () => kernel.events.publish(WorkerAccessChanged, { at: kernel.clock.nowMs() });
@@ -77,8 +79,20 @@ export default implementDaemon(manifest, {
       access,
       log,
     );
+    const pages = new WorkerPages(
+      {
+        pages: remotePages,
+        places: () => uses.browsers.current()?.places,
+        ferretName: ferrets.name,
+        nowMs: () => kernel.clock.nowMs(),
+        once: () => randomBytes(12).toString('hex'),
+        warn: line => kernel.log.warn(line),
+      },
+      access,
+      log,
+    );
     return {
-      routes: workerAccessRoutes(access, terminals),
+      routes: workerAccessRoutes(access, terminals, pages),
       sockets: { 'GET /v1/worker-access/terminal-line': async () => async pane => terminals.line(pane) },
       subscribers: {
         'access.devices-changed': async ({ device, change }) => {

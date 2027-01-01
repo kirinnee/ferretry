@@ -54,6 +54,28 @@ async function sweep(groups: Set<number>): Promise<void> {
   }
 }
 
+/** What the host says on the pipe of the process groups it starts (`+12`) and of those that are gone (`-12`). */
+export function groupReports(
+  reports: NodeJS.ReadableStream | null | undefined,
+  tell: (group: number, began: boolean) => void,
+): void {
+  let partial = '';
+  reports?.setEncoding('utf8');
+  reports?.on('data', (text: string) => {
+    partial += text;
+    for (let end = partial.indexOf('\n'); end >= 0; end = partial.indexOf('\n')) {
+      const line = partial.slice(0, end);
+      partial = partial.slice(end + 1);
+      const group = Number(line.slice(1));
+      // Never this process, never "every process" (-1) or "this group" (0): only a real id the host named.
+      if (!Number.isSafeInteger(group) || group <= 1 || group === process.pid) continue;
+      if (line.startsWith('+')) tell(group, true);
+      else if (line.startsWith('-')) tell(group, false);
+    }
+  });
+  reports?.on('error', () => undefined);
+}
+
 /**
  * Starts the browser program. `exited` settles when the program AND every process group it reported (Chrome's, which it starts
  * apart from itself) have ended: a program killed while Chrome still ran is not "gone" until its Chrome is.
@@ -76,22 +98,10 @@ export function startBrowserProgram(
   child.stdout.setEncoding('utf8');
   child.stdin.on('error', () => undefined);
   const groups = new Set<number>();
-  let partial = '';
-  const reports = child.stdio[GROUPS_FD] as NodeJS.ReadableStream | null | undefined;
-  reports?.setEncoding('utf8');
-  reports?.on('data', (text: string) => {
-    partial += text;
-    for (let end = partial.indexOf('\n'); end >= 0; end = partial.indexOf('\n')) {
-      const line = partial.slice(0, end);
-      partial = partial.slice(end + 1);
-      const group = Number(line.slice(1));
-      // Never this process, never "every process" (-1) or "this group" (0): only a real id the host named.
-      if (!Number.isSafeInteger(group) || group <= 1 || group === process.pid) continue;
-      if (line.startsWith('+')) groups.add(group);
-      else if (line.startsWith('-')) groups.delete(group);
-    }
+  groupReports(child.stdio[GROUPS_FD] as NodeJS.ReadableStream | null | undefined, (group, began) => {
+    if (began) groups.add(group);
+    else groups.delete(group);
   });
-  reports?.on('error', () => undefined);
   const exited = new Promise<number | null>(resolve =>
     child.once('close', code => void sweep(groups).then(() => resolve(code))),
   );

@@ -366,7 +366,7 @@ describe('this side of the commands', () => {
     });
   });
 
-  test('the lane has its own number beside the two that stand', () => {
-    expect(LANES).toEqual({ phones: 1, processes: 2, commands: 3 });
+  test('each lane has its own number beside the two that stood first', () => {
+    expect(LANES).toEqual({ phones: 1, processes: 2, commands: 3, pages: 4 });
   });
 });

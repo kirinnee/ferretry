@@ -12,6 +12,10 @@ import { FileKeyRotation } from './rotate.ts';
 export interface CommandsLane {
   readonly offer: CommandsOffer;
   readonly serve: (lane: ByteLink) => () => void;
+  /** The `pages` lane: browsers under the same yes. Returns what to call when the link ends. */
+  readonly servePages?: (lane: ByteLink) => () => void;
+  /** Tells once this worker can say more of itself than {@link offer} did, so that it links again. Returns what stops the telling. */
+  readonly untilMore?: (ready: () => void) => () => void;
 }
 
 /** What one dial needs from the world. `main.ts` names the real ones; the integration tests name a real rendezvous. */
@@ -137,7 +141,18 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
             lane.onClose(() => {
               if (!over) link.leave();
             });
-            stopCommands = commands.serve(lane);
+            const pages = lanes.lane('pages');
+            pages.onClose(() => {
+              if (!over) link.leave();
+            });
+            const stops = [
+              commands.serve(lane),
+              commands.servePages?.(pages),
+              commands.untilMore?.(() => link.leave()),
+            ];
+            stopCommands = () => {
+              for (const end of stops) end?.();
+            };
           }
         }
         if (config.commands !== undefined && asked === undefined)

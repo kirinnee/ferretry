@@ -112,6 +112,20 @@ export const TerminalAnswerSchema = z.discriminatedUnion('kind', [
 ]);
 export type TerminalAnswer = z.infer<typeof TerminalAnswerSchema>;
 
+/** A web page there, in a browser that stands for the one yes. It is the ferret's own page here, under a name its own browser tools know. */
+export const PageRequestSchema = z.strictObject({
+  worker: z.string().min(1).max(128),
+  url: z.string().min(1).max(8_192),
+  name: z.string().min(1).max(64),
+});
+export type PageRequest = z.infer<typeof PageRequestSchema>;
+
+export const PageAnswerSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('opened'), name: z.string(), worker: z.string() }),
+  RefusedSchema,
+]);
+export type PageAnswer = z.infer<typeof PageAnswerSchema>;
+
 /** How a run is over. `refused`: nothing ran. `lost`: what it did is not known, and it is never sent again. */
 export const RunEndSchema = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -195,6 +209,8 @@ export type GrantRow = z.infer<typeof GrantRowSchema>;
 export const ViewAnswerSchema = z.strictObject({
   /** Linked workers that take commands. */
   workers: z.array(WorkerCardSchema),
+  /** Why no web page opens on one that could be expected to, by its id: what a person can do about it there. */
+  noPages: z.record(z.string(), Sentence).default({}),
   asks: z.array(OpenAskSchema),
   grants: z.array(GrantRowSchema),
 });
@@ -281,15 +297,34 @@ export const CommandLineSchema = z.discriminatedUnion('line', [
 ]);
 export type CommandLine = z.infer<typeof CommandLineSchema>;
 
+/** One web page as it is written down: before it is opened, and when its browser is over. */
+export const PageLineSchema = z.discriminatedUnion('line', [
+  z.strictObject({
+    format: z.literal(1),
+    line: z.literal('page'),
+    run: OnceSchema,
+    at: Ms,
+    ferret: FerretIdSchema,
+    ferretName: z.string(),
+    grant: FerretIdSchema,
+    /** Its host and port alone, for the rest of an address can carry a key. Where it goes afterwards is not written down. */
+    page: z.string(),
+  }),
+  z.strictObject({ format: z.literal(1), line: z.literal('over'), run: OnceSchema, at: Ms, end: RunEndSchema }),
+]);
+export type PageLine = z.infer<typeof PageLineSchema>;
+
 export const CommandRowSchema = z.strictObject({
   run: OnceSchema,
   at: Ms,
   ferret: FerretIdSchema,
   ferretName: z.string(),
-  /** Empty for a live terminal. */
+  /** Empty for a live terminal and a web page. */
   command: z.array(z.string()),
   /** The name of a live terminal. */
   terminal: z.string().optional(),
+  /** The host of a web page. */
+  page: z.string().optional(),
   dir: z.string().optional(),
   /** Absent: no end was written (it still runs, or the daemon stopped while it ran). */
   end: RunEndSchema.optional(),

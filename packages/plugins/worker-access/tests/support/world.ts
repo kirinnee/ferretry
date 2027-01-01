@@ -1,4 +1,4 @@
-import type { FerretId, RedactionScope } from '@ferretry/kernel/contract';
+import type { FerretId, RedactionScope, StateFileDef } from '@ferretry/kernel/contract';
 import type {
   CommandWorker,
   RemoteCommandEnd,
@@ -236,19 +236,21 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
     },
     warn: line => void warned.push(line),
   };
+  /** Its commands stand under the computer's own name here, its web pages beside them. */
+  const at = ({ path }: StateFileDef, name = ''): string => (path.startsWith('pages/') ? `pages/${name}` : name);
   const log = new CommandLog({
-    append: async (_file: unknown, line: unknown, name?: string) => {
+    append: async (def: StateFileDef, line: unknown, name?: string) => {
       if (state.logFails) throw new Error('the disk is full');
-      const file = lines[name ?? ''] ?? [];
-      lines[name ?? ''] = file;
+      const file = lines[at(def, name)] ?? [];
+      lines[at(def, name)] = file;
       file.push(line as CommandLine);
       return { offset: file.length * 100, length: 100 };
     },
-    async *lines(_file: unknown, name?: string) {
-      yield* (lines[name ?? ''] ?? []) as never[];
+    async *lines(def: StateFileDef, name?: string) {
+      yield* (lines[at(def, name)] ?? []) as never[];
     },
-    write: async (_file: unknown, next: unknown, name?: string) => {
-      lines[name ?? ''] = next as CommandLine[];
+    write: async (def: StateFileDef, next: unknown, name?: string) => {
+      lines[at(def, name)] = next as CommandLine[];
     },
   } as never);
   const access = new WorkerAccess(ports, log, new Runs({ after, redaction }));

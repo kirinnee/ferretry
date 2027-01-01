@@ -150,6 +150,11 @@ export function MachinePanel({ client, worker, passkeys = browserPasskeys }: Mac
               Another computer has this name too. This one is <span className="font-mono text-fg">…{mine.sign}</span>.
             </p>
           )}
+          {view?.noPages[worker] === undefined ? null : (
+            <p className="m-0 break-words text-ui text-muted" data-worker-no-pages="">
+              {view.noPages[worker]}
+            </p>
+          )}
           <Reaches client={client} worker={mine} passkeys={passkeys} onKept={() => void read()} />
         </>
       )}

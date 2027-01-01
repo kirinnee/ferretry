@@ -5,7 +5,7 @@ import { allowsKnown } from '@ferretry/plugin-remotes/contract';
 import { z } from 'zod';
 import { sameLine } from './command-lines.upgrade.ts';
 import { ledgerWithAllows } from './ledger.upgrade.ts';
-import { CommandLineSchema, WorkerCardSchema } from './wire.ts';
+import { CommandLineSchema, PageLineSchema, WorkerCardSchema } from './wire.ts';
 
 const Ms = z.number().int().min(0);
 /** What a yes allows, as it is kept: one more thing a yes can allow is no other form of the file. */
@@ -72,6 +72,18 @@ export const WorkerCommandsLog = defineState({
   format: 2,
   upgrade: { from: 1, run: sameLine },
   schema: CommandLineSchema,
+});
+
+/**
+ * Every web page opened on one worker, in a file beside its commands and within the same bound. A file of its own, so that the list of commands
+ * keeps its format: an update over several versions at once would find it two formats behind and lose it.
+ */
+export const WorkerPagesLog = defineState({
+  name: 'worker-pages',
+  path: 'pages/*.jsonl',
+  store: 'jsonl',
+  format: 1,
+  schema: PageLineSchema,
 });
 
 /** One word for each pane that is about to come in, for some seconds ({@link WORD_LASTS_MS}). Read by that pane alone. */

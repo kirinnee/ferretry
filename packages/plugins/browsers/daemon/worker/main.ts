@@ -107,7 +107,7 @@ import { BrowserCapture, withheldPageStatus } from './capture/index.ts';
 import { castMsParam } from './ack-pacer.ts';
 import { PassingRuns, passesOver } from './passing-input.ts';
 import { PageDocuments } from './page-documents.ts';
-import { ELSEWHERE_ENVIRONMENT, refusedElsewhere, type WorkerMethod } from './elsewhere.ts';
+import { ELSEWHERE_ENVIRONMENT, refusedElsewhere, UNDER_A_YES, type WorkerMethod } from './elsewhere.ts';
 import { workerFailure } from './refusals.ts';
 import { Screencasts } from './screencasts.ts';
 import { browserPageId } from '../pages/page-id.ts';
@@ -116,7 +116,8 @@ const endpoint = process.argv[2];
 /** This worker drives a stealth identity's Chrome (`STEALTH_WORKER_ENVIRONMENT` in `client.ts`): patchright-core, with no `Runtime.enable`. */
 const STEALTH = process.env.FY_BROWSER_WORKER_STEALTH === '1';
 /** This worker runs on a computer that is not the daemon's: what may be asked of it is decided here (elsewhere.ts). */
-const ELSEWHERE = process.env[ELSEWHERE_ENVIRONMENT] !== undefined;
+const ROAD = process.env[ELSEWHERE_ENVIRONMENT];
+const ELSEWHERE = ROAD !== undefined;
 /** Before every page id this worker mints: empty for the default identity (its ids are what they always were), `<identity>-` for another's. */
 const PAGE_PREFIX = process.env.FY_BROWSER_PAGE_PREFIX ?? '';
 /** Chrome's own icon store, in this identity's profile (the worker serves one Chrome, so one profile): absent without the variable. */
@@ -466,6 +467,7 @@ const clipboard = new ContextClipboardHelper(async () => {
 
 /** Lets a page write the clipboard for its own origin, as Chrome does; never read, never another origin. */
 async function allowClipboardWrite(page: Page): Promise<void> {
+  if (ROAD === UNDER_A_YES) return;
   try {
     const { protocol, origin } = new URL(page.url());
     if (protocol !== 'https:' && protocol !== 'http:') return;
@@ -1521,7 +1523,7 @@ function addressOf({ params }: Request): string | undefined {
 
 async function answer(request: Request): Promise<void> {
   // Before everything else, for the requests part ways early (lifecycle, the page input seam, the rest).
-  const refused = ELSEWHERE ? refusedElsewhere(request.method, request.params, addressOf(request)) : undefined;
+  const refused = ELSEWHERE ? refusedElsewhere(request.method, request.params, addressOf(request), ROAD) : undefined;
   if (refused !== undefined) return send({ id: request.id, ok: false, error: refused });
   let page: Page | undefined;
   try {
@@ -1572,6 +1574,8 @@ export async function startBrowserWorker(): Promise<void> {
       if (page !== undefined) pageChanges.note(pageId(page));
     });
     await browserSession.send('Target.setDiscoverTargets', { discover: true });
+    // A download a page begins is refused inside Chrome, so nothing of it touches that computer's disk.
+    if (ROAD === UNDER_A_YES) await browserSession.send('Browser.setDownloadBehavior', { behavior: 'deny' });
     const session = browserSession;
     const tabs = new TargetWatch(
       async () => (await session.send('Target.getTargets')).targetInfos,

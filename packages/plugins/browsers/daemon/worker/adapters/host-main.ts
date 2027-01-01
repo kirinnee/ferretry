@@ -7,7 +7,11 @@ import { createServer } from 'node:net';
 import { arch, homedir, platform } from 'node:os';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { type HostChild, type HostPorts, type RunningHost, startHost } from '../host.ts';
+import type { Duplex, Readable } from 'node:stream';
+import { CDP_PIPE_FROM_CHROME_FD, CDP_PIPE_TO_CHROME_FD } from '../cdp-pipe.ts';
+import { UNDER_A_YES } from '../elsewhere.ts';
+import { type HostChild, type HostPipe, type HostPorts, type RunningHost, startHost } from '../host.ts';
+import { startUnderYes } from '../under-yes.ts';
 
 /** The real ports of the browser host: this machine's processes, files, clock and stdio. The only place that names them. */
 
@@ -108,16 +112,31 @@ function child(
   environment: Readonly<Record<string, string>>,
   stdout: boolean,
   group = false,
+  devtools: 'none' | 'own' | HostPipe = 'none',
 ): HostChild {
   // A group leader: a signal then reaches every process Chrome started, not only its first.
   const run = spawn(program, [...args], {
     env: { ...environment },
-    stdio: ['pipe', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe', ...(devtools === 'none' ? [] : (['pipe', 'pipe'] as const))],
     detached: group,
   });
-  const stream = stdout ? run.stdout : run.stderr;
+  const [out, err] = [run.stdout as Readable, run.stderr as Readable];
+  const stream = stdout ? out : err;
   // The pipe nobody reads is drained, or a chatty child would block on it.
-  (stdout ? run.stderr : run.stdout).resume();
+  (stdout ? err : out).resume();
+  // The same two numbers on both sides: what the worker writes on the one goes to Chrome's, what Chrome writes on the other comes back.
+  const ends =
+    devtools === 'none'
+      ? undefined
+      : {
+          toChrome: run.stdio[CDP_PIPE_TO_CHROME_FD] as unknown as Duplex,
+          fromChrome: run.stdio[CDP_PIPE_FROM_CHROME_FD] as unknown as Duplex,
+        };
+  for (const end of ends === undefined ? [] : [ends.toChrome, ends.fromChrome]) end.on('error', () => undefined);
+  if (ends !== undefined && typeof devtools === 'object') {
+    ends.toChrome.pipe(devtools.toChrome);
+    devtools.fromChrome.pipe(ends.fromChrome);
+  }
   stream.setEncoding('utf8');
   const leader = new Promise<number | null>(resolve => run.once('close', code => resolve(code)));
   run.once('error', () => undefined);
@@ -137,7 +156,8 @@ function child(
   }
   return {
     output: stream as unknown as AsyncIterable<string>,
-    write: text => void run.stdin.write(text),
+    ...(ends === undefined || devtools !== 'own' ? {} : { devtools: ends }),
+    write: text => void run.stdin?.write(text),
     exited,
     kill: signal => {
       try {
@@ -201,6 +221,7 @@ export const hostPorts = (): HostPorts => ({
   environment: env,
   platform: platform(),
   arch: arch(),
+  root: process.getuid?.() === 0,
   stateDirectory: stateDirectory(),
   exists: existsSync,
   which: (name, path) =>
@@ -225,9 +246,10 @@ export const hostPorts = (): HostPorts => ({
     await mkdir(directory, { recursive: true, mode: 0o700 });
     return directory;
   },
-  startChrome: (program, args, environment) => child(program, args, environment, false, true),
-  startWorker: (args, environment) =>
-    child(workerCommand()[0] ?? '', [...workerCommand().slice(1), ...args], environment, true),
+  startChrome: (program, args, environment, piped) =>
+    child(program, args, environment, false, true, piped === true ? 'own' : 'none'),
+  startWorker: (args, environment, over) =>
+    child(workerCommand()[0] ?? '', [...workerCommand().slice(1), ...args], environment, true, false, over?.devtools),
   freePort: async () =>
     await new Promise<number>((resolve, reject) => {
       const server = createServer();
@@ -258,13 +280,15 @@ export async function runBrowserHost(
     process.exitCode = 2;
     return;
   }
-  // `--host` with nothing after it is all a worker says today. A word this program does not know starts nothing.
-  if (word !== undefined) {
+  // `--host` with nothing after it: a profile of the owner's. A word this program does not know starts nothing.
+  if (word !== undefined && word !== UNDER_A_YES) {
     const error = 'The browser program on this computer is older than its worker. Update Ferretry there.';
     process.stdout.write(JSON.stringify({ type: 'fatal', error }) + '\n');
     process.exitCode = 2;
     return;
   }
+  // Its first words, before anything is read: a program from before this list does not say them, and then the worker opens nothing with it.
+  if (word === UNDER_A_YES) process.stdout.write(JSON.stringify({ type: 'list', list: UNDER_A_YES }) + '\n');
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const iterator = lines[Symbol.asyncIterator]();
   const first = await iterator.next();
@@ -280,7 +304,8 @@ export async function runBrowserHost(
   // The daemon going away (stdin ending) and a broken stdout pipe are both the end of the browser, never a crash that leaves Chrome.
   lines.once('close', stop);
   process.stdout.on('error', stop);
-  const host = first.done ? undefined : await startHost(ports, first.value, abort.signal);
+  const start = word === UNDER_A_YES ? startUnderYes : startHost;
+  const host = first.done ? undefined : await start(ports, first.value, abort.signal);
   if (host === undefined) {
     process.exitCode = 2;
     process.exit();
