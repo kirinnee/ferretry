@@ -9,3 +9,5 @@ export * from './process-channel.ts';
 export * from './frame-link.ts';
 export * from './port.ts';
 export * from './machines.ts';
+export * from './slots.ts';
+export * from './yes.ts';
