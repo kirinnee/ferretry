@@ -88,7 +88,7 @@ beforeAll(async () => {
         },
       }) as never,
     ferrets: () => ({ callsignOf: () => 'wren', standingOf: () => 'here' as const }),
-    dispatch: async request => await table.dispatch(request),
+    dispatch: async (request, yes) => await table.dispatch(request, undefined, yes),
     binary: 'fy',
     random: () => `abc${String(++count).padStart(3, '0')}`,
     // The press waits a moment, never for ever: a call that needs the agenda itself goes on after it.
