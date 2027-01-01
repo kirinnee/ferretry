@@ -265,6 +265,10 @@ browser asks to save data gets nothing ahead (`packages/plugins/conversation/app
 Each new row of a followed chat is a message on the way to the page, and the relay counts messages. So the six are followed only while the page
 is seen: what came stays and is shown at once, and when somebody looks again the same chats are followed again and bring what is new.
 
+**What a chat missed is drawn once.** The daemon sends each missed row by itself, so a chat that was let go for a while comes back with a hundred and
+more messages. Each is worked into the copy as it comes, in its order, but the screen is told once: when the daemon says the copy is caught up, or every
+quarter of a second on a slow link, so words still come in while the rest is on its way. A row written after that is told at once, as before.
+
 ## A design that was read before stands at the press
 
 The pages of a design are named by the checksum of their text, so a page this device keeps is never asked for again. Which version counts is

@@ -5,6 +5,7 @@ import { type HeldObject, olderThan, type SyncCache } from './cache.ts';
 import { EchoLedger } from './echo.ts';
 import { type DaemonFrame, parseDaemonFrame, subscribeText, unsubscribeText } from './frames.ts';
 import {
+  CATCH_UP_TELL_MS,
   CACHE_READ_MS,
   FLUSH_AFTER_MS,
   MAX_APPEND_ITEMS,
@@ -89,6 +90,8 @@ interface Entry {
   followers: number;
   /** The version this device last asked the daemon to resume from: what a reset in answer is read against. */
   asked: SyncVersion | 'none' | undefined;
+  /** Asked for, and the daemon has not yet said where its answer ends (`sync-idle`, `sync-reset` or `sync-gone`). */
+  catchingUp?: boolean;
   /** When it was last followed or changed (epoch ms): least recently used goes first. */
   usedAt: number;
 }
@@ -121,6 +124,8 @@ export class SyncStore {
   readonly #keeper: LinkKeeper;
   #connection: Connection = 'offline';
   #cancelFlush: (() => void) | undefined;
+  /** Rows worked in that nobody has been told of yet. */
+  #cancelTell: (() => void) | undefined;
   /** The one write in flight (and what it loops over: whatever changed meanwhile is the next commit, never a queue). */
   #job: Promise<void> | undefined;
   #wiping: Promise<void> = Promise.resolve();
@@ -264,6 +269,8 @@ export class SyncStore {
       this.#cancelLoad = undefined;
       this.#cancelFlush?.();
       this.#cancelFlush = undefined;
+      this.#cancelTell?.();
+      this.#cancelTell = undefined;
       this.#keeper.stop();
       this.#cancelWiped?.();
       this.#cancelWiped = undefined;
@@ -452,6 +459,7 @@ export class SyncStore {
       if (entry === undefined || entry.view.status === 'unsupported') return [];
       const from = entry.view.version ?? ('none' as const);
       entry.asked = from;
+      entry.catchingUp = true;
       return [{ id, from }];
     });
     return objects.length > 0 && this.#keeper.send(subscribeText(objects));
@@ -468,13 +476,19 @@ export class SyncStore {
     }
     const entry = this.#entries.get(frame.object);
     if (entry === undefined || entry.followers === 0 || entry.view.status === 'unsupported') return true;
+    const before = entry.view;
     const shown = this.#apply(entry, frame);
     entry.usedAt = this.deps.now();
     // The daemon's row and the end of the echo that stood for it are ONE update: the echo is settled before anyone is told.
     this.#inFrame = true;
     this.echo.confirmMany(shown);
     this.#inFrame = false;
-    this.#changed();
+    if (frame.t !== 'sync-change') entry.catchingUp = entry.asked !== undefined;
+    // A hundred missed rows are a hundred frames: a screen that drew each would draw a hundred pictures nobody reads. What is held
+    // is right after every one of them; only the telling waits.
+    const worked = entry.view.status === 'live' || entry.view === before;
+    if (frame.t === 'sync-change' && entry.catchingUp === true && worked) this.#changedSoon();
+    else this.#changed();
     return true;
   }
 
@@ -648,7 +662,13 @@ export class SyncStore {
     });
   }
 
+  #changedSoon(): void {
+    this.#cancelTell ??= this.deps.timers.after(CATCH_UP_TELL_MS, () => this.#changed());
+  }
+
   #changed(): void {
+    this.#cancelTell?.();
+    this.#cancelTell = undefined;
     for (const listener of [...this.#listeners]) listener();
   }
 }
