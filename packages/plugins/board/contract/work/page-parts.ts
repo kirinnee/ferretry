@@ -80,6 +80,44 @@ const formulaEnd = (written: readonly WrittenLine[], raw: readonly string[], fro
   return undefined;
 };
 
+/** A piece of a text, as it goes to the page and as its author wrote it. */
+interface TextPiece {
+  readonly written: string;
+  readonly plain: string;
+}
+
+/**
+ * A text taken apart where a page would part it anyway: at an empty line, outside a block of code, in front of a line at the very edge (what stands
+ * further in may be words of the list above it). All of them in their order are the whole text but for the empty lines between them.
+ */
+export const textPieces = (markdown: string, live?: Parameters<typeof letterForLetter>[1]): readonly TextPiece[] => {
+  const raw = markdown.split(/\r\n|\r|\n/u);
+  const pieces: WrittenLine[][] = [];
+  let code = false;
+  let gap = true;
+  for (const line of writtenLines(markdown, live)) {
+    const empty = !code && line.text.trim() === '';
+    if (!empty) {
+      if (gap && !code && /^\S/u.test(line.text)) pieces.push([]);
+      if (pieces.length === 0) pieces.push([]);
+      pieces.at(-1)?.push(line);
+    } else pieces.at(-1)?.push(line);
+    gap = empty;
+    if (line.opens !== undefined) code = true;
+    else if (line.closes === true) code = false;
+  }
+  return pieces.map(lines => ({
+    written: lines
+      .map(line => line.text)
+      .join('\n')
+      .trimEnd(),
+    plain: raw
+      .slice(lines[0]?.at ?? 0, (lines.at(-1)?.at ?? 0) + 1)
+      .join('\n')
+      .trimEnd(),
+  }));
+};
+
 export const pageParts = <P extends Named = DesignPicture>(
   markdown: string,
   live: Parameters<typeof letterForLetter>[1],
