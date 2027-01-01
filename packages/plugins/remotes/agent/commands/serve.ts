@@ -27,6 +27,15 @@ import type { TerminalChild, TerminalSpec, TerminalStart } from './terminal.ts';
 
 /** Past this much unsent output the worker stops reading its commands, which then wait as they would for a slow pipe. */
 const WAITING_MAX_BYTES = 1_048_576;
+/**
+ * While a live terminal is open on the link everybody sends in turns, so much at a time. Small, for the session below has up to 32 records on
+ * their way, whatever their size, and all of them come before what is printed now.
+ */
+const TURN_BYTES = 2 * 1024;
+/** Then a turn is taken only while less than this waits in ALL layers below. */
+const TURN_WAITING_MAX_BYTES = 16 * 1024;
+/** Somebody else on the link (a browser, a phone) may keep those layers full: a turn is taken after this long all the same. */
+const TURN_AFTER_MS = 250;
 const WAIT_MS = 20;
 /** How long the last output of a command may still come once it has ended. Time in which WE hold it back for the link is not counted. */
 const LAST_OUTPUT_MS = 1_000;
@@ -105,6 +114,10 @@ interface Grant {
 }
 
 /** The output of one command. */
+interface Turn {
+  readonly what: YesAllows;
+}
+
 interface Output {
   sent: number;
   /** Printed and not sent: past the bound, or cut off at the end. */
@@ -287,6 +300,9 @@ class ServedLink {
   readonly #running = new Map<number, () => void>();
   /** The live terminals among them, once they have started. */
   readonly #terminals = new Map<number, TerminalChild>();
+  /** Who has output for the link, in the order it came. Kept to while a live terminal is open. */
+  readonly #line: Turn[] = [];
+  #last: { readonly what: YesAllows; readonly at: number } | undefined;
   #over = false;
 
   constructor(
@@ -477,21 +493,21 @@ class ServedLink {
   /** One stream, to its end. Past the bound, and once the end was told, it is still read (and let go), so nothing there stands still. */
   async #pump(ch: number, fd: 1 | 2, stream: AsyncIterable<Uint8Array>, count: Output, what: YesAllows): Promise<void> {
     // A terminal stands for hours and is looked at now: no end to all it prints, and little of it waits for a slow link.
-    const [most, waits] =
-      what === 'run' ? [COMMAND_OUTPUT_MAX_BYTES, WAITING_MAX_BYTES] : [Number.POSITIVE_INFINITY, COMMAND_CHUNK_BYTES];
+    const most = what === 'run' ? COMMAND_OUTPUT_MAX_BYTES : Number.POSITIVE_INFINITY;
     try {
       for await (const chunk of stream) {
         if (count.told) continue;
         const kept = chunk.subarray(0, count.cut ? 0 : Math.max(0, most - count.sent));
         count.sent += kept.length;
         count.dropped += chunk.length - kept.length;
-        for (let at = 0; at < kept.length; at += COMMAND_CHUNK_BYTES) {
-          await this.#room(count, waits);
+        for (let at = 0; at < kept.length; ) {
+          await this.#room(count, what);
           if (count.cut) {
             count.dropped += kept.length - at;
             break;
           }
-          const part = kept.subarray(at, at + COMMAND_CHUNK_BYTES);
+          const part = kept.subarray(at, at + (this.#terminals.size > 0 ? TURN_BYTES : COMMAND_CHUNK_BYTES));
+          at += part.length;
           this.#frames.send({ t: 'out', ch, fd, b64: Buffer.from(part).toString('base64') });
         }
       }
@@ -500,13 +516,30 @@ class ServedLink {
     }
   }
 
-  /** Waits until the link takes more. */
-  async #room(count: Output, waits: number): Promise<void> {
-    if (this.#frames.waitingBytes <= waits) return;
-    count.held += 1;
-    count.waited = true;
-    while (!this.#over && !count.cut && this.#frames.waitingBytes > waits) await this.#pause(WAIT_MS);
-    count.held -= 1;
+  /**
+   * Waits until the link takes more. While a live terminal is open everybody has one turn after the other, or a command that prints without
+   * end would hold the link for itself until its bound is reached.
+   */
+  async #room(count: Output, what: YesAllows): Promise<void> {
+    const mine: Turn = { what };
+    this.#line.push(mine);
+    if (!this.#takes(mine)) {
+      count.held += 1;
+      count.waited = true;
+      while (!this.#over && !count.cut && !this.#takes(mine)) await this.#pause(WAIT_MS);
+      count.held -= 1;
+    }
+    this.#line.splice(this.#line.indexOf(mine), 1);
+    this.#last = { what, at: this.server.ports.forward() };
+  }
+
+  #takes(mine: Turn): boolean {
+    if (this.#terminals.size === 0) return this.#frames.waitingBytes <= WAITING_MAX_BYTES;
+    // A terminal goes before every command, and after its turn a command that waits has one.
+    const first = this.#last?.what === 'terminal' ? 'run' : 'terminal';
+    if ((this.#line.find(one => one.what === first) ?? this.#line[0]) !== mine) return false;
+    if (this.#frames.bufferedBytes <= TURN_WAITING_MAX_BYTES) return true;
+    return this.#frames.waitingBytes === 0 && this.server.ports.forward() - (this.#last?.at ?? 0) >= TURN_AFTER_MS;
   }
 
   #pause(ms: number): Promise<void> {
