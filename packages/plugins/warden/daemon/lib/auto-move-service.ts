@@ -1608,10 +1608,11 @@ export class WardenAutoMoveService {
           return await this.nearNoRoom(subject, memory, nowMs, config, terminal?.credential.id, notMarked, begins);
         }
         // A login UNDER the room the settings ask for is still a login a person may pick (a Yes asks for none): the card lists what is left.
+        // A login that just did not start is no login to ask about (the card lists it, marked, once a question is asked for another reason).
         const under = withoutTerminal(
           rank(facts, Math.min(settings.minHeadroomPercent, NOTHING_LEFT_PERCENT)).ready,
           facts,
-        );
+        ).filter(runtime => !loginFailedNow(memory, runtime.credential.id, nowMs));
         const room = under[0];
         if (room !== undefined)
           return await this.propose(subject, config, room, memory, nowMs, because, noFreshReading(room, facts), {
@@ -3518,13 +3519,12 @@ export class WardenAutoMoveService {
       // The move LANDED and then failed (the claude ended at its start, its turn could not be typed): the ferret stands on the new login, and a
       // dead ferret is no place to leave it. The card with the logins is drawn from where it stands now, and nothing moves it meanwhile.
       const landedOn = standsOn;
-      if (landedNow && landedOn !== undefined) {
+      if (landedNow && landedOn !== undefined && approved) {
         const reason = failureMessage(error);
         const others = Math.max(0, (this.lookAtLimit.get(subject.agent) ?? this.lastAtLimit.get(subject.agent) ?? 1) - 1);
         const short = clipAtWord(reason, 160);
         // ONLY a program that PROVED ended at its start strikes the login off for every ferret (a slow start or a turn that could not be typed strikes nothing off).
         const struckHere = error instanceof MovePreflightRefusal && error.refusal.code === 'ended_at_start';
-        const struckBeforeHere = loginFailedNow(start, target.credential.id, nowMs);
         // Written down WITH the hold: a miss (the facts did not answer, Ferretry started again) is tried again at the next look.
         const marked = withSession(start, subject.id, entry => ({
             ...entry,
@@ -3554,20 +3554,8 @@ export class WardenAutoMoveService {
         // login's credential as everywhere else (the wrapper is only what the card names). Its ONE item for the owner is raised only when its program proved ended.
         const held = withLoginFailed(marked, target.credential.id, short, nowMs);
         this.afterLanded(subject.id, config, nowMs);
-        // The owner's ONE item for the login, once per strike: it names the ferret and counts the others that wait on it.
-        if (struckHere && !struckBeforeHere) {
-          this.waitingOnStruck.set(target.credential.id, {
-            first: subject.name ?? subject.id,
-            firstId: subject.id,
-            ids: new Set([subject.id]),
-            untilMs: nowMs + HOUR_MS,
-            lookMs: nowMs,
-            told: 0,
-          });
-          await this.ports.loginBroken
-            ?.raise(target.credential.id, target.wrapper, nowMs + HOUR_MS, subject.name ?? subject.id)
-            .catch(() => undefined);
-        }
+        // The owner's ONE item for the login: it names the ferret and counts the others that wait on it (one that is there already is only added).
+        if (struckHere) await this.nameStruck(target, subject, nowMs).catch(() => undefined);
         const landed = `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${reason}. It stands on ${landedOn} now; the Warden asks you where it goes.`;
         return {
           memory: held,
