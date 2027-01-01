@@ -57,6 +57,9 @@ const sync = {
       if (views.get(id)?.status === 'gone') say(id, 'loading');
       return () => {
         followed.splice(followed.indexOf(id), 1);
+        // As the store does: what nobody follows is kept, and is no longer what the machine has now.
+        const view = views.get(id);
+        if (!followed.includes(id) && view?.status === 'live') views.set(id, { ...view, status: 'stale' });
       };
     },
   },
@@ -82,7 +85,7 @@ const answerAll = (): void => {
   for (let loading = true; loading; ) {
     loading = false;
     for (const id of [...followed]) {
-      if (views.get(id)?.status !== 'loading') continue;
+      if (!['loading', 'stale'].includes(views.get(id)?.status ?? '')) continue;
       loading = true;
       say(id, 'live', []);
     }
@@ -301,6 +304,29 @@ describe('where they are kept', () => {
     await turned('visible');
     await interact(answerAll);
     expect(chats()).toEqual(before);
+    leave();
+  });
+
+  it('seen again, one after the other: the chat pressed then waits behind one other at most, and the rest wait for it', async () => {
+    await open('/d/one/ferrets/f2/chat');
+    const leave = sync.store.follow('conversation:f2');
+    say('conversation:f2', 'live', []);
+    await quiet();
+    await interact(() => list(many(40)));
+    await interact(answerAll);
+    await turned('hidden');
+    await turned('visible');
+    // Twice the chat on screen (its page, and this), and one more whose news are on their way.
+    expect(chats()).toEqual(['f2', 'f2', 'f39']);
+    await interact(() => step('/d/one/ferrets/f36/chat'));
+    const pressed = sync.store.follow('conversation:f36');
+    await interact(() => say('conversation:f39', 'live', []));
+    expect(chats()).toEqual(['f2', 'f2', 'f39', 'f36', 'f36']);
+    await interact(() => say('fleet:rows', 'live', many(40)));
+    expect(chats()).toHaveLength(5);
+    await interact(() => say('conversation:f36', 'live', []));
+    expect(chats()).toEqual(['f2', 'f2', 'f39', 'f36', 'f36', 'f38']);
+    pressed();
     leave();
   });
 
