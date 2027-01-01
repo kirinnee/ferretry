@@ -43,7 +43,11 @@ describe('where the reading of the host keys stands', () => {
     loads[0]?.reject(new Error('no'));
     await expect(first).rejects.toThrow('no');
     const said = keys.unread();
-    expect(said).toMatchObject({ kind: 'unreadable', sentence: expect.stringContaining('state/gate/admin-token') });
+    expect(said).toEqual({
+      kind: 'unreadable',
+      sentence:
+        'The daemon can let nobody in: it could not read or write its own key file state/gate/admin-token. Its log says why. The owner of this computer puts the file right, then restarts the daemon.',
+    });
     expect(keys.tokens()).toBeUndefined();
 
     const second = keys.load();
@@ -61,9 +65,11 @@ describe('where the reading of the host keys stands', () => {
     pass(KEYS_READ_LIMIT_MS - 1);
     expect(keys.unread()).toEqual({ kind: 'reading' });
     pass(1);
-    expect(keys.unread()).toMatchObject({
+    // Nothing failed, so it does not send anybody to the log.
+    expect(keys.unread()).toEqual({
       kind: 'unreadable',
-      sentence: expect.stringContaining('state/gate/admin-token'),
+      sentence:
+        'The daemon can let nobody in: its own key file state/gate/admin-token has not been read for more than a minute. The owner of this computer puts the file right, then restarts the daemon.',
     });
     expect(keys.tokens()).toBeUndefined();
 

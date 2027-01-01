@@ -3,6 +3,12 @@ import type { GateTokens } from '../api/authentication.ts';
 /** How long a read of the key files may take before a caller is told that they can not be read: as long as `fy` waits for a daemon. */
 export const KEYS_READ_LIMIT_MS = 60_000;
 
+/** A ferret reads it too, whose key can not be judged either: what is to do is the owner's. */
+const unreadable = (why: string): KeysUnread => ({
+  kind: 'unreadable',
+  sentence: `The daemon can let nobody in: ${why} The owner of this computer puts the file right, then restarts the daemon.`,
+});
+
 /** Why no key of this daemon is known: it is still reading them, or it could not. */
 export type KeysUnread = { readonly kind: 'reading' } | { readonly kind: 'unreadable'; readonly sentence: string };
 
@@ -57,12 +63,11 @@ export class HostKeys {
   /** `undefined` once the keys are known. */
   unread(): KeysUnread | undefined {
     if (this.#tokens !== undefined) return undefined;
-    const at = this.#failedAt ?? (this.nowMs() - this.#sinceMs >= KEYS_READ_LIMIT_MS ? this.store.at() : undefined);
-    return at === undefined
+    if (this.#failedAt !== undefined)
+      return unreadable(`it could not read or write its own key file ${this.#failedAt}. Its log says why.`);
+    // Nothing has failed yet, so the log is not named: it holds no line about it.
+    return this.nowMs() - this.#sinceMs < KEYS_READ_LIMIT_MS
       ? { kind: 'reading' }
-      : {
-          kind: 'unreadable',
-          sentence: `The daemon can let nobody in: it could not read or write its own key file ${at}. Its log says why. Put the file right, then restart the daemon.`,
-        };
+      : unreadable(`its own key file ${this.store.at()} has not been read for more than a minute.`);
   }
 }

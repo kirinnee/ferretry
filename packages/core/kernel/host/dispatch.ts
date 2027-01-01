@@ -137,7 +137,7 @@ const admissionMissing = (bindings: DispatchBindings, request: ApiRequest): Plai
     ? ADMISSION_UNAVAILABLE()
     : errorResponse(
         503,
-        `The daemon can let nobody in: it cannot read ${files.join(', ')}. Its log says why. Put the file right, then restart the daemon.`,
+        `The daemon can let nobody in: it cannot read ${files.join(', ')}. Its log says why. The owner of this computer puts the file right, then restarts the daemon.`,
         'admission_unavailable',
       );
 };
