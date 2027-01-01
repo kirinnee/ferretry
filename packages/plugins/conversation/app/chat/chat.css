@@ -2705,9 +2705,8 @@ button.fy-context-ring::after {
   flex: 0 0 auto;
   margin-left: auto;
 }
-/* J23: a Ferretry note that has more to say ("Show") is ONE quiet line: its first line is cut after the line with an ellipsis, the label and
-   "Show" never leave it, and "Show" opens the WHOLE text below. A note that is only its headline wraps as it always did: nothing is hidden
-   that has no way to be read. What the owner said to a request wraps too, with or without "Show": they read all of what they did. The text says `data-system-more` itself (agent-message-rows.tsx) when it draws "Show": no `:has()`. */
+/* A note with "details" or "Show" keeps its words, the dot and the button in one row: the words wrap in their own column. The text says
+   `data-system-more` itself (agent-message-rows.tsx) when it draws that button: no `:has()`. */
 .fy-system-text[data-system-more] {
   align-items: baseline;
   display: flex;
@@ -2717,12 +2716,10 @@ button.fy-context-ring::after {
 .fy-system-text[data-system-more] > * {
   flex: none;
 }
-.fy-system-text[data-system-more] > .fy-system-line {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* What a part of Ferretry says stands whole and wraps, a line of its own where it was written as one. */
+.fy-system-line {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 /* A Ferretry message's remaining lines sit in the text column, under the line they continue, clear of the next row. */
 .fy-system-detail[data-ferretry-detail] {

@@ -1,5 +1,6 @@
 import { splitFerretryNotice } from '@ferretry/core-mailbox/contract';
 import { decidedLine, isToldLine } from '../chat/decided-line.ts';
+import { openingSentences, saidToFerret } from '../chat/notice-words.ts';
 import type { LedgerSendRecord } from '../chat/send-ledger.ts';
 
 /**
@@ -13,8 +14,8 @@ export const ferretryFeatureOf = (record: LedgerSendRecord | undefined): string 
 };
 
 /**
- * What the owner said to a call a ferret asked for (the kernel's `bypass.ts` words it, with the act in quotes): it is about what THEY did, so it is
- * never cut. Other lines that begin alike hold more than that, such as the Warden's with a whole command: they stay one quiet line.
+ * What the owner said to a call a ferret asked for (the kernel's `bypass.ts` words it, with the act in quotes): what the command answered stands
+ * apart from it, behind "Show".
  */
 const OWNER_SAID = /^The owner (?:allowed|said no to|(?:answered|closed) your request for) “/u;
 
@@ -22,21 +23,22 @@ export interface FerretryLine {
   readonly line: string;
   /** More words sit behind "Show": these. */
   readonly more?: string;
-  /** It is read whole, on as many lines as it takes. */
-  readonly whole?: true;
+  /** It speaks to the ferret alone: one quiet line, headed by its part's name only. */
+  readonly quiet?: true;
 }
 
-/** The one line a person reads of a Ferretry message, and what sits behind "Show". */
+/**
+ * What a person reads of a Ferretry message, and what sits behind "Show". Sentences stand whole, on as many lines as they take, and are never cut:
+ * only what is no sentence (a list of steps, a command, printed output) is left to "Show", and a notice that speaks to the ferret alone, which
+ * has one short sentence of its own.
+ */
 export function ferretryLine(text: string): FerretryLine {
+  const short = saidToFerret(text);
+  if (short !== undefined) return { line: short, more: text, quiet: true };
   if (OWNER_SAID.test(text)) {
     const { headline, details } = splitFerretryNotice(text);
-    return { line: headline, whole: true, ...(details === null ? {} : { more: details }) };
+    return { line: headline, ...(details === null ? {} : { more: details }) };
   }
-  const lines = text
-    .split('\n')
-    .map(candidate => candidate.trim())
-    .filter(candidate => candidate !== '');
-  const first = lines[0] ?? '';
-  const line = first.length > 140 ? `${first.slice(0, 139).trimEnd()}…` : first;
-  return lines.length > 1 || first.length > 140 ? { line, more: text } : { line };
+  const line = openingSentences(text);
+  return line === text.trim() ? { line } : { line, more: text };
 }

@@ -6,6 +6,7 @@ import { ReferenceSurfaceProvider, ScreenHrefProvider } from '@ferretry/app';
 import { testHref } from '../../../support/app/client.tsx';
 import type { ReactNode } from 'react';
 import { conversationEntries, readConversationRows } from '../../../../app/chat/conversation-rows.ts';
+import { answerNudgeMessage } from '../../../../../agenda/daemon/lib/turn-nudge.ts';
 import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import { fleetAgentResolver } from '../../../support/app/agents.ts';
 import type { DaemonId } from '@ferretry/app';
@@ -345,20 +346,27 @@ describe('a Ferretry message from any part of Ferretry', () => {
     expect(textOf(view)).toContain('fy signal working');
   });
 
-  test('J23: a note with more to say is one line (its first) plus Show, and Show opens the WHOLE text, first line included', () => {
+  test('a note with more to say stands with its sentences whole, and Show opens the WHOLE text, they included', () => {
     const view = render(
       <TranscriptRow
-        entry={entryFor('Agenda', 'You ended your turn without raising the item.\n\nRaise it, or say why not.')}
+        entry={entryFor('Loops', 'You ended your turn without raising the item.\n\nRaise it, or say why not.')}
       />,
     );
     const line = view.root.findByProps({ className: 'fy-system-line' });
-    expect(view.root.findByProps({ className: 'fy-system-text' }).props['data-system-more']).toBe('');
     expect(line.children.join('')).toBe('You ended your turn without raising the item.');
     run(() => view.root.findByProps({ className: 'fy-system-details' }).props.onClick());
     const detail = view.root.findByProps({ 'data-ferretry-detail': '' });
     expect(detail.findByType('p').children.join('')).toBe(
       'You ended your turn without raising the item.\n\nRaise it, or say why not.',
     );
+  });
+
+  test('a notice that only tells the ferret what to do is one short sentence, its words behind Show', () => {
+    const view = render(<TranscriptRow entry={entryFor('Agenda', answerNudgeMessage('fy'))} />);
+    expect(textOf(view)).toContain('Ferretry: Agenda · Reminder: answer on the agenda. · Show');
+    expect(textOf(view)).not.toContain('attention check');
+    run(() => view.root.findByProps({ className: 'fy-system-details' }).props.onClick());
+    expect(textOf(view)).toContain(answerNudgeMessage('fy'));
   });
 
   test.each([
@@ -368,8 +376,6 @@ describe('a Ferretry message from any part of Ferretry', () => {
     const drawn = (text: string) => render(<TranscriptRow entry={entryFor('Agenda', `[ferretry] ${text}`)} />);
     const view = drawn(`${said}\n\nThe answer: {"id":"P7"}`);
     expect(view.root.findByProps({ className: 'fy-system-line' }).children.join('')).toBe(said);
-    // The mark is what puts a note on one line that is cut with dots.
-    expect(view.root.findByProps({ className: 'fy-system-text' }).props['data-system-more']).toBeUndefined();
     expect(textOf(view)).not.toContain('P7');
     run(() => view.root.findByProps({ className: 'fy-system-details' }).props.onClick());
     const detail = view.root.findByProps({ 'data-ferretry-detail': '' });
@@ -381,7 +387,7 @@ describe('a Ferretry message from any part of Ferretry', () => {
     const command = Array.from({ length: 40 }, (_, at) => `echo bed ${String(at)} \\`).join('\n');
     const text = `The owner allowed this command once: ${command}\nRun exactly this again before 14:05.`;
     const view = render(<TranscriptRow entry={entryFor('Warden', text)} />);
-    expect(view.root.findByProps({ className: 'fy-system-text' }).props['data-system-more']).toBe('');
+    expect(textOf(view)).toContain('Ferretry: Warden · The owner allowed a command once. · Show');
     expect(textOf(view)).not.toContain('echo bed 1 ');
     expect(textOf(view)).not.toContain('Run exactly this again');
     run(() => view.root.findByProps({ className: 'fy-system-details' }).props.onClick());
@@ -391,7 +397,6 @@ describe('a Ferretry message from any part of Ferretry', () => {
   test('a note that is only its headline has no Show and nothing hidden', () => {
     const view = render(<TranscriptRow entry={entryFor('Agenda', 'Still with us?')} />);
     expect(view.root.findAllByProps({ className: 'fy-system-details' })).toHaveLength(0);
-    expect(view.root.findByProps({ className: 'fy-system-text' }).props['data-system-more']).toBeUndefined();
     expect(textOf(view)).toContain('Still with us?');
   });
 
