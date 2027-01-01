@@ -1,19 +1,16 @@
 /**
  * DURIAN'S CHART, drawn: from the fence a ferret writes to the shapes on the page, wherever it stands. What does not read as a chart, and what is
- * past what a text may draw (`app/hypermedia/chart-limits.ts`), is the code it is, that one alone.
+ * past Durian's own caps, is the code it is, that one alone.
  */
 import { describe, expect, it } from 'bun:test';
 import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount, settleUntil } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
-import { PART_LIMITS } from '../../../../contract/durian-fences.ts';
+import { UNTRUSTED_LIMITS } from 'durian-markdown';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { checkMessage } from '../../../../cli/reading/check.ts';
 import { mustRead } from './must-read.ts';
-import { drawAtOnce, NEAR_SCREEN } from './near-screen.ts';
 import { fixture, inShell } from './surface-fixture.tsx';
-
-drawAtOnce();
 
 const FENCE = '`'.repeat(3);
 const fence = (info: string, ...body: readonly string[]): string => [`${FENCE}${info}`, ...body, FENCE].join('\n');
@@ -118,30 +115,15 @@ describe('a chart', () => {
   });
 });
 
-describe('a chart before it is drawn', () => {
-  it('holds its place until it is near the screen, and a new reading that says the same is not drawn again', async () => {
-    let tell: IntersectionObserverCallback = () => undefined;
-    globalThis.IntersectionObserver = class {
-      constructor(callback: IntersectionObserverCallback) {
-        tell = callback;
-      }
-      observe(): void {}
-      disconnect(): void {}
-    } as unknown as typeof IntersectionObserver;
-    try {
-      const { container, chart, drawn, render, unmount } = await draw(BARS);
-      await settleUntil(() => container.querySelector('.fy-hm-drawing-far') !== null, 'its place', interact);
-      expect(chart()).toBeNull();
-      await interact(() => tell([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
-      await drawn();
-      const first = chart();
-      await render(shown(`${BARS}\n\nMore words.`));
-      await settleUntil(() => container.textContent?.includes('More words.') === true, 'the new words', interact);
-      expect(chart()).toBe(first);
-      await unmount();
-    } finally {
-      globalThis.IntersectionObserver = NEAR_SCREEN;
-    }
+describe('a chart while its message arrives', () => {
+  it('a new reading that says the same is not drawn again', async () => {
+    const { container, chart, drawn, render, unmount } = await draw(BARS);
+    await drawn();
+    const first = chart();
+    await render(shown(`${BARS}\n\nMore words.`));
+    await settleUntil(() => container.textContent?.includes('More words.') === true, 'the new words', interact);
+    expect(chart()).toBe(first);
+    await unmount();
   });
 });
 
@@ -151,7 +133,7 @@ describe('a chart that is not drawn is the code it is, and the text around it st
     '  h0(x): x+x',
     ...Array.from({ length: 14 }, (_, at) => `  h${at + 1}(x): h${at}(x)+h${at}(x)`),
   ];
-  const many = `${PART_LIMITS.maxChartPoints}`;
+  const many = String(UNTRUSTED_LIMITS.maxChartPoints + 1);
   const CODE: Readonly<Record<string, readonly string[]>> = {
     'an old word that meant code': ['a -> b -> c'],
     'not YAML': ['kind: [bar'],
@@ -199,7 +181,7 @@ describe('a chart that is not drawn is the code it is, and the text around it st
       await unmount();
     });
 
-  it('the charts of one text share one room: those past it are code, the ones before are drawn', () => {
+  it('no count of ours stands over Durian’s: ten charts of 400 values are ten charts', () => {
     const big = fence(
       'chart',
       'kind: line',
@@ -210,7 +192,6 @@ describe('a chart that is not drawn is the code it is, and the text around it st
       '  - { name: s, data: a }',
     );
     const read = mustRead(Array.from({ length: 10 }, () => big).join('\n\n'), 'p-').doc.blocks;
-    expect(read.filter(block => block.type === 'chart')).toHaveLength(7);
-    expect(JSON.stringify(read).match(/"lang":"chart"/gu)).toHaveLength(3);
+    expect(read.filter(block => block.type === 'chart')).toHaveLength(10);
   });
 });

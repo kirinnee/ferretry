@@ -238,9 +238,3 @@
   overflow-wrap: anywhere;
   vertical-align: baseline;
 }
-
-/* A chart or an animation that waits for the screen, or for its turn, holds about the room it takes: the text does not jump when it comes, and those
-   below it are not all near the screen at once. */
-.dh-doc .fy-hm-drawing-far {
-  min-height: 320px;
-}

@@ -7,7 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import { holdFences } from '../../../app/hypermedia/held-fence-parse.ts';
 import { MESSAGE_LIMITS } from '../../../app/hypermedia/limits.ts';
 import { checkMessage, findingLine } from '../../../cli/reading/check.ts';
-import { PART_LIMITS } from '../../../contract/durian-fences.ts';
+import { UNTRUSTED_LIMITS } from 'durian-markdown';
 import { readingVerbs } from '../../../cli/reading/verbs.ts';
 
 /** Durian's own hostile fixture, shipped inside the package (`fixtures/hostile/`): a fence that never closes. */
@@ -296,7 +296,7 @@ describe('fy render check: a .dh.md file', () => {
     expect((await checked('numbers.dh.md', `# Numbers\n\n${chart('kind: bar')}`)).code).toBe(1);
   });
 
-  test('a chart and an animation are held to what the app draws', async () => {
+  test('a chart and an animation are held to Durian’s own caps for text nobody reviewed, as the app holds them', async () => {
     const block = (word: string, body: readonly string[]): string =>
       `${[`${FENCE}${word}`, ...body, FENCE].join('\n')}\n`;
     const steps = (count: number): string =>
@@ -305,8 +305,8 @@ describe('fy render check: a .dh.md file', () => {
         '@start Still.',
         ...Array.from({ length: count }, (_, at) => `@step ${String(at)}.\nhighlight a`),
       ]);
-    expect(checkMessage(steps(PART_LIMITS.maxAnimSteps))).toEqual([]);
-    expect(checkMessage(steps(PART_LIMITS.maxAnimSteps + 1))[0]?.message).toContain('the limit is 60');
+    expect(checkMessage(steps(UNTRUSTED_LIMITS.maxAnimSteps))).toEqual([]);
+    expect(checkMessage(steps(UNTRUSTED_LIMITS.maxAnimSteps + 1))[0]?.message).toContain('the limit is 200');
     const values = (count: number): string =>
       block('chart', [
         'kind: line',
@@ -316,8 +316,8 @@ describe('fy render check: a .dh.md file', () => {
         'series:',
         '  - { name: s, data: a }',
       ]);
-    expect(checkMessage(values(100))).toEqual([]);
-    expect(checkMessage(values(PART_LIMITS.maxChartPoints + 1))[0]?.message).toContain('1,000');
+    expect(checkMessage(values(UNTRUSTED_LIMITS.maxChartPoints))).toEqual([]);
+    expect(checkMessage(values(UNTRUSTED_LIMITS.maxChartPoints + 1))[0]?.message).toContain('5,000');
   });
 
   test('past the cap it says it was not checked, not that the file is shown as text', async () => {
