@@ -16,8 +16,6 @@ describe('the text in full screen over a real scroller', () => {
   it('the same line stands on top going into full screen and out of it, with no scroll anchor in the browser', async () => {
     await scene.open({ width: 390, height: 844, mode: 'light' }, async (page, run) => {
       await run.goto('/d/ws/agenda/zoe/A1?asks=1&cards=cards-design&theme=studio-light');
-      await page.waitForSelector('.fy-ask-head');
-      await settled(page, { within: 30_000 });
       await page.locator('.fy-item .kt-page-tabs__list').getByRole('tab', { name: 'Design', exact: true }).click();
       // The text stands as plain letters until the worker that reads it has answered, and is then replaced: a line marked in the letters is gone.
       await page.waitForFunction(
@@ -27,6 +25,8 @@ describe('the text in full screen over a real scroller', () => {
         undefined,
         { timeout: 30_000 },
       );
+      // Once, with the document in it: what stands over the text must have its height before a place is measured.
+      await settled(page, { within: 30_000 });
       /** Right is what two looks in a row say: the program moves the sheet once more a moment after it is out. A slow machine gets its time. */
       const comesTo = async (right: () => Promise<boolean>): Promise<void> => {
         for (let good = 0, looks = 0; good < 2 && looks < 20; looks += 1) {
