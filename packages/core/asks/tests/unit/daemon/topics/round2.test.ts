@@ -313,6 +313,67 @@ describe('an agenda round is open, answering, then answered (class A)', () => {
     expect((await answer(got.id, got.etag, { type: 'later' })).status).toBe(409);
   });
 
+  test('the owner puts an item off and brings it back by the plain verbs, on a ferret’s list and on the machine’s: the time a Later sets', async () => {
+    const topic = await makeTopic();
+    const asks = () => rig.service().view('asks');
+    const by = (requestId: string, who = 'host') => ({ requestId, by: who });
+    const roads = {
+      list: async (ref: string, until: string | null, requestId: string, who?: string) =>
+        await asks().snooze(ref as never, { until: until as never }, by(requestId, who)),
+      machine: async (ref: string, until: string | null, requestId: string, who?: string) =>
+        void (await asks().ownerAction(
+          until === null
+            ? { action: 'unsnooze', ask: ref as never }
+            : { action: 'snooze', ask: ref as never, until: until as never },
+          by(requestId, who),
+        )),
+    };
+    rig.leads.set(LEAD, 'f-boss');
+    sourceOf(async () => 'applied');
+    for (const [name, put] of Object.entries(roads)) {
+      const made = await makeAgenda(topic.id, [{ action: CHOICE, after: 'Out.' }]);
+      await put(made.id, FAR, `${name}-off`);
+      expect(await readAgenda(made.id)).toMatchObject({ state: 'open', waiting: 'snoozed' });
+      expect((await asks().show(made.id as never))?.snoozedUntil).toBe(FAR);
+      await put(made.id, null, `${name}-back`);
+      const back = await readAgenda(made.id);
+      expect(back).toMatchObject({ state: 'open', waiting: 'owner' });
+      // Neither its own ferret nor the lead above may: a lead's Later answers a round that asks for one.
+      for (const who of [LEAD, 'f-boss'])
+        await expect(put(made.id, FAR, `${name}-${who}`, who)).rejects.toThrow('may not');
+      // The question is the one it was, and it takes its answer.
+      expect((await answer(made.id, back.etag, { type: 'choice', choice: 'now' })).status).toBe(200);
+      // A closed item is not said to sleep.
+      await expect(put(made.id, FAR, `${name}-late`)).rejects.toThrow('that ask is closed');
+      await put(made.id, null, `${name}-late-back`);
+      expect(await readAgenda(made.id)).toMatchObject({ state: 'answered' });
+    }
+    rig.leads.delete(LEAD);
+  });
+
+  test('the plain verb waits while an answer is being applied, as a Later does', async () => {
+    const topic = await makeTopic();
+    const made = await makeAgenda(topic.id, [{ action: CHOICE, after: 'Out.' }]);
+    const held = gate();
+    sourceOf(async () => {
+      await held.open;
+      return 'applied';
+    });
+    expect((await answer(made.id, made.etag, { type: 'choice', choice: 'now' })).status).toBe(503);
+    const asks = rig.service().view('asks');
+    await expect(
+      asks.snooze(made.id as never, { until: FAR as never }, { requestId: 'busy-1', by: 'host' }),
+    ).rejects.toThrow('an answer is being applied');
+    await expect(
+      asks.ownerAction(
+        { action: 'snooze', ask: made.id as never, until: FAR as never },
+        { requestId: 'busy-2', by: 'host' },
+      ),
+    ).rejects.toThrow('an answer is being applied');
+    held.release();
+    await until(async () => (await readAgenda(made.id)).state === 'answered');
+  });
+
   test('GPT 3: the replay of a later is the ORIGINAL answer, until included, even after the agenda was unsnoozed; another etag is another request', async () => {
     const topic = await makeTopic();
     const made = await makeAgenda(topic.id, [{ action: { type: 'later' }, after: 'Back.' }]);
