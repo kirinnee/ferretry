@@ -181,7 +181,8 @@ describe('TmuxRunner.identify and signalDescendant over a real tmux server', () 
 
 describe('TmuxRunner.endDescendants over a real tmux server', () => {
   /** A job that ignores SIGTERM and starts a helper that does too, beside one plain job; each writes its number down. */
-  const STUBBORN = 'trap "" TERM; sh -c \'trap "" TERM; while :; do sleep 0.2; done\' & while :; do sleep 0.2; done';
+  const HELPER = 'trap "" TERM; while :; do sleep 0.2; done';
+  const STUBBORN = `trap "" TERM; sh -c '${HELPER}' & while :; do sleep 0.2; done`;
 
   it.skipIf(!linux)(
     'should end a job with all it started, also one that will not hear it, and nothing beside it',
@@ -198,15 +199,18 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
         readonly start: number;
         readonly argv: string;
       }[] = [];
+      // By their whole command: until a shell's child has become its own command, it is a copy that bears the words of the shell.
+      const jobOf = () => tree.find(row => row.ppid === rootPid && row.argv === `sh -c ${STUBBORN}`);
+      const helperOf = () => tree.find(row => row.ppid === jobOf()?.pid && row.argv === `sh -c ${HELPER}`);
+      const besideOf = () => tree.find(row => row.ppid === rootPid && row.argv === 'sleep 301');
       await waitFor(async () => {
         const read = await host.tree(rootPid);
         tree = read.kind === 'read' ? read.rows : [];
-        const job = tree.find(row => row.ppid === rootPid && row.argv.startsWith('sh -c'));
-        return job !== undefined && tree.some(row => row.ppid === job.pid && row.argv.startsWith('sh -c'));
-      }, 'the job and its helper');
-      const job = tree.find(row => row.ppid === rootPid && row.argv.startsWith('sh -c'))!;
-      const helper = tree.find(row => row.ppid === job.pid && row.argv.startsWith('sh -c'))!;
-      const beside = tree.find(row => row.argv === 'sleep 301')!;
+        return [jobOf(), helperOf(), besideOf()].every(row => row !== undefined);
+      }, 'the job, its helper and the process beside them');
+      const job = jobOf()!;
+      const helper = helperOf()!;
+      const beside = besideOf()!;
       const outsider = Bun.spawn(['sleep', '300'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
       cleanups.push(() => void outsider.kill('SIGKILL'));
 
