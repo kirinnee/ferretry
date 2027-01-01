@@ -67,7 +67,7 @@ export function planAsk(items: readonly AskItem[], now: number, buzzed: Readonly
 
 /**
  * What the one Request says. The title NAMES the sign-in, for the bar on top of the app shows the title alone: several are the one that
- * ends first and how many more. The first line says what to do and by when, and the details list every one, one per line. No name
+ * ends first and how many more, with what to do in front: a list on a phone cuts the end of a long row. The first line says what to do and by when, and the details list every one, one per line. No name
  * reaches a lock screen: a Request's push has fixed words of its own (`REQUEST_PUSH_TITLE`).
  */
 export function askWords(
@@ -76,9 +76,10 @@ export function askWords(
 ): { readonly title: string; readonly premise: string } {
   const first = items.toSorted((a, b) => a.expiresAt - b.expiresAt)[0]?.label ?? '';
   // Short on purpose: the name has what is left of the title, which is thirty characters either way.
-  const rest = items.length === 1 ? "'s sign-in ends soon" : ` and ${String(items.length - 1)} more: sign in`;
+  const [before, after] =
+    items.length === 1 ? ['', "'s sign-in ends soon"] : ['Sign in: ', ` and ${String(items.length - 1)} more`];
   return {
-    title: `${clipAtWord(first, NOTICE_TITLE_LENGTH - rest.length)}${rest}`,
+    title: `${before}${clipAtWord(first, NOTICE_TITLE_LENGTH - before.length - after.length)}${after}`,
     premise: `Sign in again before ${endsAt} so ferrets keep working.`,
   };
 }
