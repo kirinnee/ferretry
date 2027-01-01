@@ -1,4 +1,5 @@
 import { everySignSeen } from '@ferretry/std';
+import type { YesAllows } from '@ferretry/plugin-remotes/contract';
 import type { AskAnswer, WorkerCard } from './wire.ts';
 
 /** For a ferret that asks while a computer links again: it is not gone for good. */
@@ -11,6 +12,20 @@ export const calledOf = ({ name, sign }: { readonly name: string; readonly sign?
 /** Said beside that name wherever a person decides by it: a computer chooses what it calls itself. */
 export const itselfTold = ({ name, itself }: Pick<WorkerCard, 'name' | 'itself'>): string | undefined =>
   itself === name ? undefined : `It calls itself ${itself} today.`;
+/** One line of the card for each thing a yes allows there. */
+const ALLOWS_TOLD: Readonly<Record<YesAllows, string>> = {
+  run: 'Commands.',
+  terminal: 'Live terminals. You see them under Terminals and can type in them or end them.',
+  page: 'Pages in a browser there. They reach what that computer reaches, its own local addresses too.',
+};
+/** What a yes allows, when it is more than commands: a card says all of it before it is signed. */
+export const allowsTold = (can: readonly YesAllows[]): readonly string[] =>
+  can.some(each => each !== 'run') ? can.map(each => ALLOWS_TOLD[each]) : [];
+/** `commands and terminals` */
+export const allowsNamed = (can: readonly YesAllows[]): string => {
+  const names = can.map(each => ({ run: 'commands', terminal: 'terminals', page: 'pages' })[each]);
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+};
 /** What a ferret types for it. */
 export const typedFor = ({ id, name, sign }: Pick<WorkerCard, 'id' | 'name' | 'sign'>): string =>
   sign === undefined ? name : id;

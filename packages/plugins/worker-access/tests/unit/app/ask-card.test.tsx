@@ -16,7 +16,14 @@ const ASK: OpenAsk = {
   ask: 'A1',
   ferret: WILLOW,
   ferretName: 'willow',
-  worker: { id: OFFICE, name: 'office-box', itself: 'office-box', user: 'deploy', reaches: 'office network' },
+  worker: {
+    id: OFFICE,
+    name: 'office-box',
+    itself: 'office-box',
+    user: 'deploy',
+    reaches: 'office network',
+    can: ['run'],
+  },
   connected: true,
   minutes: 240,
   why: 'Read why the database is slow.',
@@ -156,6 +163,40 @@ describe('the card', () => {
     );
     expect(seen).toEqual(['taken', 'done']);
     expect(text()).toContain('Allowed until');
+  });
+
+  test('a worker that can more than commands: the card says all of it, and that list is what is signed and sent', async () => {
+    const plain = await card();
+    expect(plain.root.querySelector('[data-worker-yes-allows]')).toBeNull();
+    expect(plain.text()).not.toContain('A yes allows');
+    const worker = { ...ASK.worker, can: ['run', 'terminal', 'page'] as OpenAsk['worker']['can'] };
+    const { calls, card: drawn, press, passkeys, root, text } = await card({ worker });
+    expect([...root.querySelectorAll('[data-worker-yes-allows]')].map(each => each.textContent)).toEqual([
+      'Commands.',
+      'Live terminals. You see them under Terminals and can type in them or end them.',
+      'Pages in a browser there. They reach what that computer reaches, its own local addresses too.',
+    ]);
+    expect(text().indexOf('A yes allows')).toBeLessThan(text().indexOf('Allow with passkey'));
+    // Another list is another card: its buttons wait again.
+    expect(drawn.version).not.toBe(plain.card.version);
+    await press('Allow with passkey');
+    expect(calls.at(-1)?.body).toMatchObject({ say: 'yes', allows: worker.can });
+    expect(passkeys.asked[0]?.challenge).toEqual(
+      new Uint8Array(
+        await signedChallenge({
+          for: 'use',
+          worker: OFFICE,
+          number: 'number0000000001',
+          name: 'office-box',
+          user: 'deploy',
+          reaches: 'office network',
+          ferret: WILLOW,
+          minutes: 240,
+          why: ASK.why,
+          allows: worker.can,
+        }),
+      ),
+    );
   });
 
   test('nothing that leaves the page holds the passkey’s id, and it is remembered only once the worker took the yes', async () => {

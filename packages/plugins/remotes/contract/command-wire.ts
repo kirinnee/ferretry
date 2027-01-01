@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { FRAME_MAX_BYTES } from './process-channel.ts';
 import { WORKER_NAME_MAX } from './wire.ts';
-import { REACHES_MAX, WHY_MAX, YES_MAX_MINUTES } from './yes.ts';
+import { REACHES_MAX, WHY_MAX, YES_ALLOWS, YES_MAX_MINUTES } from './yes.ts';
 
 /**
  * COMMANDS: what rides the `commands` lane of a worker link, and only on a worker that was STARTED with `--offer terminal`.
@@ -56,6 +56,8 @@ export const CommandHostFrameSchema = z.discriminatedUnion('t', [
     ferret,
     minutes: z.number().int().min(1).max(YES_MAX_MINUTES),
     why: z.string().max(WHY_MAX * 8),
+    /** What the card said it allows. Sent only to a worker that says it can more than run commands; an older one knows no such field. */
+    allows: z.array(z.enum(YES_ALLOWS)).min(1).max(YES_ALLOWS.length).optional(),
     proof,
   }),
   /** The owner's new line of what this worker reaches. */

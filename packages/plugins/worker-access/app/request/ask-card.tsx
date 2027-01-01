@@ -9,6 +9,7 @@ import { RequestButtons, type RequestCardHooks } from '@ferretry/app';
 import { ActionRow, Button, SegmentedChoice } from '@ferretry/app/ui';
 import { type ReactNode, useState } from 'react';
 import {
+  allowsTold,
   type Answered,
   calledOf,
   clockTime,
@@ -41,6 +42,7 @@ function Fact({ name, children }: { readonly name: string; readonly children: Re
 export function AskCard({ ask, onYes, onNo, hooks }: AskCardProps) {
   const { worker, ferretName } = ask;
   const itself = itselfTold(worker);
+  const allows = allowsTold(worker.can);
   const offered = [...new Set([...OFFERED_MINUTES, ask.minutes])].sort((a, b) => a - b);
   const [minutes, setMinutes] = useState(ask.minutes);
   const [sending, setSending] = useState<'yes' | 'no' | null>(null);
@@ -94,6 +96,15 @@ export function AskCard({ ask, onYes, onNo, hooks }: AskCardProps) {
             </span>
           )}
         </Fact>
+        {allows.length === 0 ? null : (
+          <Fact name="A yes allows">
+            {allows.map(each => (
+              <span className="block" data-worker-yes-allows="" key={each}>
+                {each}
+              </span>
+            ))}
+          </Fact>
+        )}
         <Fact name="What it reaches, in your words">{worker.reaches === '' ? NO_WORDS : worker.reaches}</Fact>
         <Fact name={`${ferretName} writes`}>“{ask.why}”</Fact>
       </dl>

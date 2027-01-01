@@ -30,7 +30,7 @@ export interface CommandsOffer {
   readonly user: string;
   /** The owner's own line of what this worker reaches; empty until there is one. The worker keeps it, changed only by a signed yes. */
   readonly reaches: string;
-  /** What it can do with them (`run`). Read loosely: a name this daemon does not know is ignored, never refused. */
+  /** What a yes there can allow (`YES_ALLOWS` in `yes.ts`). Read loosely: a name this daemon does not know is ignored, never refused. */
   readonly can: readonly string[];
 }
 

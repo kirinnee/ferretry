@@ -1,6 +1,6 @@
 import type { CommandExit, CommandSpec, CommandStart } from '../../agent/commands/child.ts';
 import { CommandServer, type CommandProcesses } from '../../agent/commands/serve.ts';
-import { type ByteLink, FrameLink, type YesKey } from '../../contract/index.ts';
+import { type ByteLink, FrameLink, type YesAllows, type YesKey } from '../../contract/index.ts';
 import {
   type CommandHostFrame,
   type CommandWorkerFrame,
@@ -105,8 +105,8 @@ export function commandWorker() {
         user: 'deploy',
         reaches: 'office network',
       }),
-      run: async () =>
-        known.yes ? { ok: true, key: KEY } : { ok: false, sentence: 'This computer did not take that yes.' },
+      run: async (_press, { allows = ['run'] }) =>
+        known.yes ? { ok: true, key: KEY, allows } : { ok: false, sentence: 'This computer did not take that yes.' },
       change: async () => (known.yes ? { ok: true } : { ok: false, sentence: 'This computer did not take that yes.' }),
       stillKnown: () => known.key,
     },
@@ -179,11 +179,12 @@ export const runFrame = (over: Partial<Extract<CommandHostFrame, { t: 'run' }>> 
   argv: ['uname', '-a'],
   ...over,
 });
-export const yesFrame = (ferret = 'f1', minutes = 60): CommandHostFrame => ({
+export const yesFrame = (ferret = 'f1', minutes = 60, allows?: YesAllows[]): CommandHostFrame => ({
   t: 'yes',
   press: PRESS,
   ferret,
   minutes,
   why: 'look',
+  ...(allows === undefined ? {} : { allows }),
   proof: { clientDataJSON: 'a', authenticatorData: 'b', signature: 'c' },
 });

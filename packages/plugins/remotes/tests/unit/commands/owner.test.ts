@@ -34,6 +34,7 @@ async function worker(self = SELF) {
     new OwnersYes({
       self: who,
       keys: () => keys,
+      can: ['run', 'terminal'],
       check: checkYes,
       random: () => {
         drawn += 1;
@@ -99,6 +100,30 @@ describe('the owner’s yes at the worker', () => {
     world.keep([]);
     expect(world.owner.stillKnown(world.passkey.key)).toBe(false);
     expect(await pressed(world)).toMatchObject({ ok: false });
+  });
+
+  test.each([
+    ['all the card said, in its order', ['run', 'terminal'], ['run', 'terminal'], true],
+    ['less than this worker can', ['run'], ['run'], true],
+    ['more than was signed', ['run'], ['run', 'terminal'], false],
+    ['another list than was signed', ['run', 'terminal'], ['run'], false],
+    ['what this worker was not started for', ['run', 'page'], ['run', 'page'], false],
+    ['the same in another order', ['terminal', 'run'], ['terminal', 'run'], false],
+  ] as const)('what it allows is what was signed: %s', async (_case, signed, sent, holds) => {
+    const { owner, passkey } = await worker();
+    const own = await owner.number(PRESS);
+    const proof = await passkey.sign({ for: 'use', worker: SELF.worker, ...own, ...ASK, allows: signed });
+    const verdict = await owner.run(PRESS, { ...ASK, allows: sent }, proof);
+    expect(verdict).toMatchObject(holds ? { ok: true, allows: sent } : { ok: false });
+  });
+
+  test('a yes from before there was a list allows commands alone, and can not be sent as one with a list', async () => {
+    const { owner, passkey } = await worker();
+    const sign = async () =>
+      await passkey.sign({ for: 'run', worker: SELF.worker, ...(await owner.number(PRESS)), ...ASK });
+    expect(await owner.run(PRESS, ASK, await sign())).toMatchObject({ ok: true, allows: ['run'] });
+    for (const allows of [['run'], ['run', 'terminal']] as const)
+      expect(await owner.run(PRESS, { ...ASK, allows }, await sign())).toMatchObject({ ok: false });
   });
 
   test('what an unlock signs, 32 bytes of a daemon’s choosing, is no yes', async () => {

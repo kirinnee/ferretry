@@ -5,15 +5,19 @@ import {
   isReachesLine,
   REACHES_REFUSED,
   readYesKey,
+  allowsKnown,
   type SignedWords,
   signedChallenge,
   type WorkerSaysOfItself,
+  type YesAllows,
+  type YesAsked,
   YES_KEYS_MAX,
   YES_MAX_MINUTES,
   YES_NUMBER_LIVES_MS,
   type YesKey,
   type YesProof,
   yesKeyText,
+  yesWords,
 } from '../../contract/index.ts';
 import { KeyFileError, WORKER_BIN } from '../key-file.ts';
 
@@ -143,6 +147,8 @@ export interface OwnersYesPorts {
   /** This worker as it says itself, without its line of words and the number. */
   readonly self: Pick<WorkerSaysOfItself, 'worker' | 'name' | 'user'>;
   readonly keys: () => readonly YesKey[];
+  /** What this worker was started for, as its hello says it. */
+  readonly can: readonly YesAllows[];
   /** Checks one assertion against one key: the product's one reading of WebAuthn (`@ferretry/plugin-access/passkey-check`). */
   readonly check: (key: YesKey, proof: YesProof, challenge: Uint8Array) => Promise<boolean>;
   readonly random: () => string;
@@ -167,6 +173,9 @@ export const reachesFile = (directory: string) => ({
 type Verdict<T> = ({ readonly ok: true } & T) | { readonly ok: false; readonly sentence: string };
 
 const NUMBER_GONE = 'That took longer than five minutes, or it was answered already.';
+const NOT_A_LIST = 'What that yes allows was not written the way this computer reads it.';
+const MORE_THAN_HERE =
+  'That yes allows something the worker on that computer was not started for. Look at the request again.';
 /** Its name, for the person holds another computer in the hand. Why stands in this worker's own log. */
 const notSigned = (name: string): string => `${name} did not accept that passkey.`;
 /** Numbers held at once: more presses than this are not one owner's. */
@@ -212,21 +221,24 @@ export class OwnersYes {
     return signed === undefined ? '' : reaches;
   }
 
-  /** Whether this yes holds. The number is struck out before the answer, so no yes is ever taken twice. */
+  /** Whether this yes holds, and for what. The number is struck out before the answer, so no yes is ever taken twice. */
   async run(
     press: string,
-    yes: { readonly ferret: string; readonly minutes: number; readonly why: string },
+    yes: YesAsked,
     proof: YesProof,
-  ): Promise<Verdict<{ readonly key: YesKey }>> {
+  ): Promise<Verdict<{ readonly key: YesKey; readonly allows: readonly YesAllows[] }>> {
     if (!Number.isInteger(yes.minutes) || yes.minutes < 1 || yes.minutes > YES_MAX_MINUTES)
       return { ok: false, sentence: 'A yes lasts at most 24 hours.' };
+    // One way to write a list, and nothing in it that this worker can not do.
+    const allows = allowsKnown(yes.allows ?? ['run']);
+    if (yes.allows !== undefined && JSON.stringify(yes.allows) !== JSON.stringify(allows))
+      return { ok: false, sentence: NOT_A_LIST };
+    if (!allows.every(each => this.ports.can.includes(each))) return { ok: false, sentence: MORE_THAN_HERE };
     const number = this.#take(press);
     if (number === undefined) return { ok: false, sentence: NUMBER_GONE };
-    const key = await this.#signer(
-      { for: 'run', ...this.ports.self, number, reaches: await this.reaches(), ...yes },
-      proof,
-    );
-    return key === undefined ? { ok: false, sentence: notSigned(this.ports.self.name) } : { ok: true, key };
+    const own = { ...this.ports.self, number, reaches: await this.reaches() };
+    const key = await this.#signer(yesWords(own, yes), proof);
+    return key === undefined ? { ok: false, sentence: notSigned(this.ports.self.name) } : { ok: true, key, allows };
   }
 
   /** Keeps a new line of words, with its signature. */

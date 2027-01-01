@@ -1,6 +1,7 @@
 import { clipAtWord, ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import type { AuditActor } from '@ferretry/core-gate/contract';
 import type { Cancel, FerretId } from '@ferretry/kernel/contract';
+import { allowsKnown, type YesAllows } from '@ferretry/plugin-remotes/contract';
 import {
   type Answered,
   type AnswerRequest,
@@ -16,6 +17,7 @@ import {
   type RunAnswer,
   type RunRequest,
   type RunsAnswer,
+  allowsNamed,
   calledOf,
   clockTime,
   comingBackTold,
@@ -81,12 +83,24 @@ export class WorkerAccess {
   #turn: Promise<unknown> = Promise.resolve();
   #written: Promise<unknown> = Promise.resolve();
   #clock: Cancel = () => undefined;
+  readonly #onEnd = new Set<(grant: Pick<Grant, 'worker' | 'ferret'>, because: string) => void>();
 
   constructor(
     private readonly ports: WorkerAccessPorts,
     private readonly log: CommandLog,
     readonly runs: Runs,
-  ) {}
+  ) {
+    this.onEnd((grant, because) => {
+      for (const run of this.runs.all())
+        if (run.worker.id === grant.worker && run.grant === grant.ferret) run.endsBecause(because);
+    });
+  }
+
+  /** For each kind of thing that runs under a yes: told when one is over, before the worker is. It may be told twice. */
+  onEnd(listener: (grant: Pick<Grant, 'worker' | 'ferret'>, because: string) => void): Cancel {
+    this.#onEnd.add(listener);
+    return () => this.#onEnd.delete(listener);
+  }
 
   /** Before any worker links: what it is told first is whose grants still run. */
   async start(): Promise<void> {
@@ -124,8 +138,12 @@ export class WorkerAccess {
       const card = this.#find(request.worker);
       if ('sentence' in card) return card;
       const grant = this.#grantFor(ferret, card.id);
-      // Enough is left of it. A ferret that needs much longer asks, and a yes then sets the new end.
-      if (grant !== undefined && this.#leftMs(grant) * 2 >= request.minutes * 60_000)
+      // It covers all a yes there can, and enough is left of it. A ferret that needs much longer asks, and a yes then sets the new end.
+      if (
+        grant !== undefined &&
+        card.can.every(each => grant.allows.includes(each)) &&
+        this.#leftMs(grant) * 2 >= request.minutes * 60_000
+      )
         return { kind: 'may', worker: card, until: grant.until };
       const open = this.#waiting(ferret, card.id);
       if (open !== undefined) return { kind: 'asked', worker: card, ask: open.ask };
@@ -176,11 +194,10 @@ export class WorkerAccess {
       return known.ferret === ferret
         ? { kind: 'running', run: known.id, worker: known.worker.name }
         : refused('That run belongs to another ferret.');
-    const worker = this.#find(request.worker);
-    if ('sentence' in worker) return worker;
+    const under = this.under(ferret, request.worker, 'run');
+    if ('sentence' in under) return under;
+    const { worker, grant } = under;
     const { name } = worker;
-    const grant = this.#grantFor(ferret, worker.id);
-    if (grant === undefined) return refused(this.#noGrant(ferret, worker.id, name));
     const command = writtenWords(request.argv);
     const run = new Run(
       request.id,
@@ -232,7 +249,7 @@ export class WorkerAccess {
       },
       { output: (fd, bytes) => run.output(fd, bytes) },
       // The last look, with nothing between it and the sending.
-      () => this.#grantFor(ferret, worker.id) !== undefined,
+      () => this.still(ferret, worker.id, 'run'),
     );
     run.runs(sent, end => {
       this.runs.over(run);
@@ -249,6 +266,23 @@ export class WorkerAccess {
       });
     });
     return { kind: 'running', run: run.id, worker: name };
+  }
+
+  /** The computer a ferret means and the grant its `what` goes under there, or why there is none. */
+  under(
+    ferret: FerretId,
+    reference: string,
+    what: YesAllows,
+  ): { readonly worker: WorkerCard; readonly grant: Pick<Grant, 'ferret' | 'worker'> } | ReturnType<typeof refused> {
+    const worker = this.#find(reference);
+    if ('sentence' in worker) return worker;
+    const grant = this.#grantFor(ferret, worker.id, what);
+    return grant === undefined ? refused(this.#noGrant(ferret, worker, what)) : { worker, grant };
+  }
+
+  /** The last look, with nothing between it and the sending. */
+  still(ferret: FerretId, worker: string, what: YesAllows): boolean {
+    return this.#grantFor(ferret, worker, what) !== undefined;
   }
 
   /** A run that `ferret` may read or stop: its own, or one of a ferret it started. */
@@ -326,9 +360,16 @@ export class WorkerAccess {
         await this.ports.asks.close(ask, 'refused', 'You said no.');
         return { kind: 'no' };
       }
-      const { press, minutes, proof } = answer;
+      const { press, minutes, proof, allows } = answer;
       const { ferret, why, worker } = open;
-      const said = await this.ports.commands.yes(worker.id, { press, ferret, minutes, why, proof });
+      const said = await this.ports.commands.yes(worker.id, {
+        press,
+        ferret,
+        minutes,
+        why,
+        proof,
+        ...(allows === undefined ? {} : { allows }),
+      });
       if (said.kind !== 'ok') {
         // No answer came: it may hold one all the same, and this side knows nothing of it.
         if (said.kind === 'lost' && this.#grantOf(ferret, worker.id) === undefined)
@@ -343,6 +384,7 @@ export class WorkerAccess {
         worker: worker.id,
         workerName: worker.name,
         why,
+        allows: [...(allows ?? (['run'] as const))],
         since: older?.since ?? now,
         until: now + lasts,
         commands: older?.commands ?? 0,
@@ -363,7 +405,7 @@ export class WorkerAccess {
         actor,
         subject: worker.name,
         outcome: 'succeeded',
-        detail: { ferret, worker: worker.id, minutes },
+        detail: { ferret, worker: worker.id, minutes, allows: allowsNamed(grant.allows) },
       });
       await this.ports.asks.close(ask, 'approved', `You said yes, until ${clockTime(grant.until)}.`);
       await this.#tell(
@@ -467,8 +509,7 @@ export class WorkerAccess {
   }
 
   #endThere(grant: Grant, by: EndedBy): void {
-    for (const run of this.runs.all())
-      if (run.worker.id === grant.worker && run.grant === grant.ferret) run.endsBecause(ENDED[by]);
+    for (const told of this.#onEnd) told(grant, ENDED[by]);
     this.ports.commands.over(grant.worker, grant.ferret);
   }
 
@@ -539,11 +580,15 @@ export class WorkerAccess {
     return this.#ledger.grants.find(grant => grant.ferret === ferret && grant.worker === worker);
   }
 
-  /** The grant a ferret runs under on a worker: its own, or that of a ferret above it. Asked at every command; the longest one counts. */
-  #grantFor(ferret: FerretId, worker: string): Grant | undefined {
+  /** The grant a ferret runs under on a worker: its own, or that of a ferret above it. Asked at every command; the longest one counts. With `what`, only one that covers it. */
+  #grantFor(ferret: FerretId, worker: string, what?: YesAllows): Grant | undefined {
     return this.#ledger.grants
       .filter(
-        grant => grant.worker === worker && this.#leftMs(grant) > 0 && this.ports.ferrets.belongs(grant.ferret, ferret),
+        grant =>
+          grant.worker === worker &&
+          (what === undefined || grant.allows.includes(what)) &&
+          this.#leftMs(grant) > 0 &&
+          this.ports.ferrets.belongs(grant.ferret, ferret),
       )
       .sort((a, b) => Number(b.ferret === ferret) - Number(a.ferret === ferret) || b.until - a.until)[0];
   }
@@ -562,12 +607,18 @@ export class WorkerAccess {
     );
   }
 
-  #noGrant(ferret: FerretId, worker: string, name: string): string {
+  #noGrant(ferret: FerretId, { id: worker, name, can }: WorkerCard, what: YesAllows): string {
+    if (!can.includes(what))
+      return `The worker on ${name} takes no ${allowsNamed([what])} yet: it has to be updated there, and started again.`;
     if (this.#waiting(ferret, worker) !== undefined)
       return `The owner has not answered yet whether you may run commands on ${name}. You are told when they have.`;
     const no = this.#noFor(ferret, worker);
     if (no !== undefined) return `The owner said no to commands on ${name} at ${clockTime(no.at)}.`;
-    return `You may not run commands on ${name}. Ask the owner: fy remote ask ${name} --for 4h --why "<what you need it for>"`;
+    const may =
+      what === 'run'
+        ? `You may not run commands on ${name}.`
+        : `The owner's yes for ${name} covers no ${allowsNamed([what])}.`;
+    return `${may} Ask the owner: fy remote ask ${name} --for 4h --why "<what you need it for>"`;
   }
 
   /**
@@ -575,11 +626,22 @@ export class WorkerAccess {
    * finds it: one in wrong hands would be asked under the name of another. One that was not added is none.
    */
   #known(): readonly { readonly card: WorkerCard; readonly relay: boolean }[] {
-    const known = this.ports.commands.workers().flatMap(({ id, name: itself, user, reaches, relay }) => {
+    const known = this.ports.commands.workers().flatMap(({ id, name: itself, user, reaches, relay, can }) => {
       const name = this.ports.addedAs(id);
       return name === undefined
         ? []
-        : [{ id, name: line(name), itself: line(itself), user: line(user), reaches: line(reaches), relay }];
+        : [
+            {
+              id,
+              name: line(name),
+              itself: line(itself),
+              user: line(user),
+              reaches: line(reaches),
+              // Commands are what every worker here takes; of the rest, what this version knows.
+              can: [...allowsKnown(['run', ...can])],
+              relay,
+            },
+          ];
     });
     const names = ({ name, itself }: Pick<WorkerCard, 'name' | 'itself'>) => [name.toLowerCase(), itself.toLowerCase()];
     return known.map(({ relay, ...worker }) => {

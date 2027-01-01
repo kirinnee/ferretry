@@ -42,6 +42,22 @@ export interface WorkerSaysOfItself {
   readonly number: string;
 }
 
+/** What a yes can let a ferret do on a worker, in the order a card names them: commands, live terminals, pages of a browser there. */
+export const YES_ALLOWS = ['run', 'terminal', 'page'] as const;
+export type YesAllows = (typeof YES_ALLOWS)[number];
+/** The names known here, each once and in one order, so that two ends write one list the same way. */
+export const allowsKnown = (names: readonly string[]): readonly YesAllows[] =>
+  YES_ALLOWS.filter(name => names.includes(name));
+
+/** What a ferret asked for, as the card shows it. */
+export interface YesAsked {
+  readonly ferret: string;
+  readonly minutes: number;
+  readonly why: string;
+  /** What the card said a yes allows. Absent: commands and nothing else, the one thing a yes was for before there was a list. */
+  readonly allows?: readonly YesAllows[];
+}
+
 export type SignedWords =
   /** Lets one ferret run commands for so many minutes. */
   | (WorkerSaysOfItself & {
@@ -50,16 +66,31 @@ export type SignedWords =
       readonly minutes: number;
       readonly why: string;
     })
+  /**
+   * Lets one ferret do what `allows` names, for so many minutes. The list is signed as it was shown, so a yes never grows: what a later
+   * version of either end can do as well is not in it.
+   */
+  | (WorkerSaysOfItself & {
+      readonly for: 'use';
+      readonly ferret: string;
+      readonly minutes: number;
+      readonly why: string;
+      readonly allows: readonly YesAllows[];
+    })
   /** Changes the line of what the worker reaches; `reaches` is the line until now. */
   | (WorkerSaysOfItself & { readonly for: 'reaches'; readonly next: string });
 
 /** The list as it is hashed. The first field names what the yes is for, so a yes for one thing never does another. */
 export function signedList(words: SignedWords): string {
   const own = [words.worker, words.number, words.name, words.user, words.reaches];
-  return JSON.stringify(
-    words.for === 'run' ? ['run', ...own, words.ferret, words.minutes, words.why] : ['reaches', ...own, words.next],
-  );
+  if (words.for === 'reaches') return JSON.stringify(['reaches', ...own, words.next]);
+  const asked = [words.ferret, words.minutes, words.why];
+  return JSON.stringify(words.for === 'run' ? ['run', ...own, ...asked] : ['use', ...own, ...asked, words.allows]);
 }
+
+/** The words of one yes. The page and the worker both write them here. */
+export const yesWords = (own: WorkerSaysOfItself, { allows, ...asked }: YesAsked): SignedWords =>
+  allows === undefined ? { for: 'run', ...own, ...asked } : { for: 'use', ...own, ...asked, allows };
 
 const sha256 = async (bytes: Uint8Array): Promise<Uint8Array> =>
   new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice()));

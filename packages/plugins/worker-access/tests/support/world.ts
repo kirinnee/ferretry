@@ -4,6 +4,7 @@ import type {
   RemoteCommandEnd,
   RemoteCommandEvents,
   RemoteCommandSpec,
+  YesAllows,
 } from '@ferretry/plugin-remotes/contract';
 import { type CommandLine, EMPTY_LEDGER, type Ledger } from '../../contract/index.ts';
 import { CommandLog } from '../../daemon/lib/log.ts';
@@ -226,11 +227,16 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
   const host = { kind: 'host' } as const;
   const phone = { kind: 'device', deviceId: PHONE } as const;
   /** A ferret asks and the owner says yes from a phone. */
-  const allow = async (ferret: FerretId = WILLOW, to = 'office-box', minutes = 240) => {
+  const allow = async (
+    ferret: FerretId = WILLOW,
+    to = 'office-box',
+    minutes = 240,
+    more: { allows?: YesAllows[] } = {},
+  ) => {
     state.yes = { kind: 'ok', leftMs: minutes * 60_000 };
     const asked = await access.ask(ferret, { worker: to, minutes, why: 'Read why the database is slow.' });
     if (asked.kind !== 'asked') throw new Error(JSON.stringify(asked));
-    return await access.answer(asked.ask, { say: 'yes', press: PRESS, minutes, proof }, phone);
+    return await access.answer(asked.ask, { say: 'yes', press: PRESS, minutes, proof, ...more }, phone);
   };
   let runs = 0;
   const run = async (ferret: FerretId = WILLOW, over: object = {}) => {
