@@ -1,6 +1,6 @@
 /**
  * FULL SCREEN, what only a real scroller shows (390, light): the same line of the text stands on top going in and out, even where the browser keeps
- * no scroll anchor (Safari: `overflow-anchor: none`). What an answer given in full screen leaves behind: `full-screen-answer.visual.test.ts`.
+ * no scroll anchor (Safari: `overflow-anchor: none`); gone in at the beginning and nothing read on, the page stands as it was. What an answer given in full screen leaves behind: `full-screen-answer.visual.test.ts`.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { settled, visualScene } from '../support/browser/index.ts';
@@ -27,6 +27,41 @@ describe('the text in full screen over a real scroller', () => {
         undefined,
         { timeout: 30_000 },
       );
+      // Gone in from the top of the item and nothing read on: out again the page stands as it did, its row of tabs in sight; by Escape with the browser's
+      // own scroll anchor, by the button without one.
+      const stands = () =>
+        page.evaluate(() => {
+          const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
+          const tabs = document.querySelector('.fy-item .kt-page-tabs__list');
+          return {
+            down: Math.round(sheet?.scrollTop ?? -1),
+            tabs: Math.round(tabs?.getBoundingClientRect().top ?? -1),
+          };
+        });
+      for (const [anchor, out] of [
+        ['auto', 'Escape'],
+        ['none', 'button'],
+      ] as const) {
+        await page.evaluate(each => {
+          const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
+          if (sheet === null) throw new Error('no sheet');
+          sheet.style.overflowAnchor = each;
+          sheet.style.scrollBehavior = 'auto';
+          sheet.scrollTop = 0;
+        }, anchor);
+        const before = await stands();
+        expect(before, 'the item at its top').toMatchObject({ down: 0 });
+        await page.locator('[data-item-full]').dispatchEvent('click');
+        await page.waitForSelector('[data-reading-full]');
+        await page.waitForTimeout(100);
+        expect((await stands()).down, 'nothing is above the text in full screen').toBe(0);
+        await (out === 'button'
+          ? page.locator('[data-item-full]').dispatchEvent('click')
+          : page.keyboard.press('Escape'));
+        await page.waitForSelector('[data-reading-full]', { state: 'detached' });
+        await page.waitForTimeout(250);
+        expect(await stands(), `out by ${out}, scroll anchor ${anchor}`).toEqual(before);
+      }
       // The page without a scroll anchor, as Safari is; the sheet scrolled so that the button stands at its top (in the row of tabs, or over the text).
       await page.evaluate(() => {
         const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
@@ -92,6 +127,25 @@ describe('the text in full screen over a real scroller', () => {
       expect(
         Math.abs(out - deep.at),
         `coming out: the line stands where it stood (${String(deep.at)} -> ${String(out)})`,
+      ).toBeLessThanOrEqual(8);
+      // Gone in from the middle and scrolled up to the beginning inside: the beginning is what was read last, so its line stays.
+      await page.locator('[data-item-full]').dispatchEvent('click');
+      await page.waitForSelector('[data-reading-full]');
+      await page.waitForTimeout(100);
+      await page.evaluate(() => {
+        const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
+        sheet?.dispatchEvent(new WheelEvent('wheel'));
+        if (sheet !== null) sheet.scrollTop = 0;
+      });
+      await page.waitForTimeout(50);
+      const first = await mark();
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-reading-full]', { state: 'detached' });
+      await page.waitForTimeout(250);
+      const last = await where();
+      expect(
+        Math.abs(last - first.at),
+        `up to the beginning inside: its line stands where it stood (${String(first.at)} -> ${String(last)})`,
       ).toBeLessThanOrEqual(8);
     });
   });
