@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { BUILT_IN_LAYOUTS } from '@ferretry/plugin-layouts/contract';
+import { BUILT_IN_LAYOUTS, withLaterPanels } from '@ferretry/plugin-layouts/contract';
 import { generated } from '../../../src/generated/surfaces.ts';
 import { viewsOf } from '../../../src/layout/engine.ts';
 import { checkLayout, chooseLayout } from '../../../src/layout/layout.ts';
@@ -21,7 +21,8 @@ describe('the shipped layouts against the generated surfaces', () => {
     });
 
     test(`the ${layout.id} layout is accepted by chooseLayout, never refused for the built-in`, () => {
-      expect(chooseLayout([layout], installed)).toEqual({ kind: 'applied', layout });
+      // Rules is younger than the compact list: it stands there all the same.
+      expect(chooseLayout([layout], installed)).toEqual({ kind: 'applied', layout: withLaterPanels(layout) });
     });
 
     test(`the ${layout.id} layout puts the ferret list first in the nav, with no Conversations place; a phone follows it (no phone nav)`, () => {

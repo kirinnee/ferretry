@@ -102,7 +102,6 @@ export {
   useOverlayOwnChat,
   useOwnOverlayHead,
   useSheetMenu,
-  useRulesEntry,
   useOptionalRouter,
   usePluginOff,
   useNeedsAnswers,

@@ -307,6 +307,7 @@ function FerretPageScreen(): ReactNode {
 /** The plugin each side panel really belongs to (from the manifests), so the stand-in's `data-panel` reads true. */
 const OWNER: Readonly<Record<string, string>> = {
   'ferret-agenda': 'agenda',
+  rules: 'asks',
   queue: 'conversation',
   'cards-of-ferret': 'board',
   terminals: 'terminals',

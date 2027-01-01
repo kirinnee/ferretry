@@ -1,6 +1,6 @@
 /**
- * THE ONE-LINE HEAD OF AN OPEN ITEM, in a real browser over the REAL app: on a phone the head's "…" holds Menu first, then Rules (1) and
- * Later (Menu opens the drawer, Rules opens the list over everything), and a title wider than the head slides on ONE line (reduced
+ * THE ONE-LINE HEAD OF AN OPEN ITEM, in a real browser over the REAL app: on a phone the head's "…" holds Menu first, then
+ * Later (Menu opens the drawer), and no way to the rules (they are a tab of the side panel), and a title wider than the head slides on ONE line (reduced
  * motion: whole, scrolled by hand, never cut with dots). The sizes and the strip are in `more-room.visual.test.ts`.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -14,7 +14,7 @@ const scene = visualScene({
 });
 
 describe('the head of an open item', () => {
-  it('on a phone the head’s "…" holds Menu, Rules (1) and Later; Menu opens the drawer, Rules the list', async () => {
+  it('on a phone the head’s "…" holds Menu and Later, and no Rules; Menu opens the drawer', async () => {
     await scene.open({ width: 390, height: 844, mode: 'light' }, async (page, run) => {
       await run.goto('/d/ws/agenda/zoe/A1?asks=1&cards=cards-design&rules=1&theme=studio-light');
       await page.waitForSelector('.fy-ask-head [data-ask-more]');
@@ -26,16 +26,12 @@ describe('the head of an open item', () => {
       await page.locator('.fy-ask-head [data-ask-more]').click();
       const labels = await entries();
       expect(labels[0], 'Menu is the first entry').toBe('Menu');
-      expect(labels).toContain('Rules (1)');
+      expect(
+        labels.filter(label => label.includes('Rules')),
+        'the rules are a tab, not an entry here',
+      ).toEqual([]);
       expect(labels).toContain('Later');
       await run.shot(page, 'more-room-390-menu');
-      await page.getByRole('menuitem', { name: 'Rules (1)' }).click();
-      await page.waitForSelector('[data-rules-list]');
-      const listed = await page.evaluate(() => document.querySelector('[data-rules-list]')?.textContent ?? '');
-      expect(listed).toContain('Never push to main without asking me first.');
-      await run.shot(page, 'more-room-390-rules');
-      await page.keyboard.press('Escape');
-      await page.locator('.fy-ask-head [data-ask-more]').click();
       await page.getByRole('menuitem', { name: 'Menu' }).click();
       await page.waitForSelector('.fy-drawer--overlay');
     });
