@@ -289,6 +289,23 @@ describe('r1 GPT 4, r2 GPT 5, r1 Opus 1: a refusal is written once and costs not
     expect(world.heard).toEqual([`F2 waits: ${waits}`, 'h-1 is on F2']);
   });
 
+  test('a line for its lead that cannot be kept is a warning, and the task still starts when there is room', async () => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    world.knobs.linesFail = true;
+    world.knobs.startRefuses = 'The machine is overloaded; try again in a few minutes.';
+    await ticks(world, 3, 1);
+    expect(world.heard).toEqual([]);
+    expect(world.warnings).toEqual(['could not keep a line about &F2 for its lead: the lines cannot be written']);
+    expect(intentOf(world, 'F2')).toMatchObject({ kind: 'start', attempt: 0 });
+    world.knobs.startRefuses = undefined;
+    await ticks(world, 4, 1);
+    expect(world.store.cards.get('F2')?.assignee).toBe('h-1');
+  });
+
   test('a restart while it waits tells nobody twice, and any other refusal still ends after five tries', async () => {
     const world = buildWorld({
       tasks: [top(), child('F2')],
