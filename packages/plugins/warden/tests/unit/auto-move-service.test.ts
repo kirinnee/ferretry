@@ -4141,6 +4141,50 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
       should(recorded.moves).deepEqual([]);
     });
 
+    it('should begin no new wait and say nothing twice on the looks after the refusal, the jobs still running', async () => {
+      const { recorded, ledger, sweep } = asking(async () => SENTENCE);
+      await sweep(NOW, config());
+      await sweep(at(5), config());
+      const told = new Set(recorded.leads.map(request => request.causeKey)).size;
+      const notices = recorded.notices.length;
+
+      const later = [await sweep(at(6), config()), await sweep(at(12), config())];
+
+      should(later.flatMap(look => look.actions)).deepEqual([]);
+      should(recorded.journal.filter(type => type === 'fleet.warden_auto_move_jobs_waiting')).have.length(1);
+      should(new Set(recorded.leads.map(request => request.causeKey)).size).equal(told);
+      should(recorded.notices).have.length(notices);
+      should([recorded.stoppedFor, recorded.moves]).deepEqual([[], []]);
+      should(ledger().sessions.s1?.stoppedJobs).be.undefined();
+    });
+
+    it('should stop the jobs and move it on a later look, when a question that broke is answered', async () => {
+      const now = { broken: true };
+      const { recorded, sweep } = subject({
+        facts: async () => allowedFacts,
+        jobs: () => [job],
+        stopsJobs: true,
+        moveRefusal: async () => {
+          if (now.broken) throw new Error('the documents cannot be read');
+          return undefined;
+        },
+        move: () => {
+          if (now.broken) throw new MovePreflightRefusal({ code: 'refused', reason: 'refused: a background job runs' });
+        },
+      });
+      await sweep(NOW, config());
+      await sweep(at(5), config());
+      should([recorded.stoppedFor, recorded.moves]).deepEqual([[], []]);
+      now.broken = false;
+
+      // The pause after a refusal that passes is one look long; the five minutes for the jobs are over and do not begin anew.
+      await sweep(at(30), config());
+
+      should(recorded.journal.filter(type => type === 'fleet.warden_auto_move_jobs_waiting')).have.length(1);
+      should(recorded.stoppedFor).deepEqual(['s1']);
+      should(recorded.moves).have.length(1);
+    });
+
     it('should stop the jobs and move it when nothing stands against the move', async () => {
       const { recorded, sweep } = asking(async () => undefined, false);
       await sweep(NOW, config());
