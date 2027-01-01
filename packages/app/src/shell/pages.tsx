@@ -243,7 +243,7 @@ export function DaemonSettingsPage({
           : `${active.plugin}/${active.id}`;
   useEffect(() => {
     const page = pageRef.current;
-    if (named === undefined || page === null || scroll.page(entryKey) !== null) return;
+    if (named === undefined || page === null || scroll.cameBack(entryKey)) return;
     page.focus({ preventScroll: true });
     for (let node = page.parentElement; node !== null; node = node.parentElement) {
       const overflow = getComputedStyle(node).overflowY;

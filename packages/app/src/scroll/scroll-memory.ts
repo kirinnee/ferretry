@@ -89,6 +89,8 @@ const parse = (raw: string | null): Document => {
 export class ScrollMemory {
   readonly #storage: ScrollMemoryStorage | null;
   readonly #limit: number;
+  /** The entry on screen, when it already had a place as it came on screen. */
+  #returned: string | undefined;
 
   constructor(storage: ScrollMemoryStorage | null, limit = SCROLL_MEMORY_LIMIT) {
     this.#storage = storage;
@@ -98,6 +100,21 @@ export class ScrollMemory {
   page(entryKey: string): PageScroll | null {
     const place = this.#read().places[pageKey(entryKey)];
     return place !== undefined && isPage(place) ? place : null;
+  }
+
+  /** An entry comes on screen: its places, if it was there before. */
+  arrive(entryKey: string): PageScroll | null {
+    const places = this.page(entryKey);
+    this.#returned = places === null ? undefined : entryKey;
+    return places;
+  }
+
+  /**
+   * Did the reader COME BACK to this entry (Back, Forward, a reload)? Asked by a page that opens at its top. A place alone does not say
+   * so: a shorter page moves the box it shares with the page before, and that is filed under the new entry at once.
+   */
+  cameBack(entryKey: string): boolean {
+    return this.#returned === entryKey;
   }
 
   /** Records one scroller of one page; the page's other scrollers are kept. */
@@ -205,6 +222,9 @@ export const restorableTop = (
   if (saved <= max) return saved;
   return final ? max : undefined;
 };
+
+/** The address of the one scroller that is not inside the page root: the shell's main area around it. */
+export const AROUND = 'around';
 
 /**
  * A scroller's address inside a page root: the child index at each level, so the same page rebuilt

@@ -136,6 +136,8 @@ export interface BootOptions {
   readonly simple?: readonly string[];
   readonly install?: InstallPromptHolder;
   readonly storage?: ReturnType<typeof memoryStore>;
+  /** Where pages were left, when a test looks at it; else nothing is remembered. */
+  readonly scroll?: ScrollMemory;
   /** Every machine's plugin list is not answered until this settles: the "daemon has not said what it offers" wait. */
   readonly holdInventory?: Promise<unknown>;
   /** Every read (not the plugin list, health or grants) is not answered until this settles: a machine that is away, then answers. */
@@ -260,7 +262,7 @@ export async function bootApp(options: BootOptions) {
       themes={new ThemePreferenceStore(storage)}
       layouts={new DeviceLayoutStore(storage)}
       browser={options.viewport === 'phone' ? phone : wide}
-      scroll={new ScrollMemory(null)}
+      scroll={options.scroll ?? new ScrollMemory(null)}
       {...(options.install === undefined ? {} : { install: options.install })}
     />,
   );
