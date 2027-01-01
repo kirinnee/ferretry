@@ -209,7 +209,7 @@ export function RulesBoxes({ client, ferret, item }: RulesBoxesProps) {
               </time>
             </p>
             {editing || asking ? null : (
-              <div className="flex shrink-0 gap-1" data-rule-acts="">
+              <div className={`flex shrink-0 gap-1 ${waits ? '' : '-ml-[var(--pad-control-x)]'}`} data-rule-acts="">
                 {waits ? (
                   <Button
                     aria-describedby={words}
@@ -391,7 +391,7 @@ export function RulesBoxes({ client, ferret, item }: RulesBoxesProps) {
         <section aria-label="Already in force" className="flex min-w-0 flex-col gap-3" data-rules-in-force="">
           {item !== undefined && inForce.length > 3 ? (
             <details className="min-w-0" data-rules-fold="">
-              <summary className="min-h-[44px] cursor-pointer text-cell leading-base text-muted">
+              <summary className="min-h-[44px] cursor-pointer text-title font-semibold leading-tight text-fg">
                 {String(inForce.length)} already in force
               </summary>
               <ul className="m-0 flex min-w-0 list-none flex-col gap-3 p-0">{inForce.map(card(false))}</ul>
