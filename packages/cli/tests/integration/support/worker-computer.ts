@@ -14,6 +14,9 @@ import { bootRealDaemon, FY_COMMAND } from './real-daemon.ts';
  * A WORKER COMPUTER, WHOLE: the real daemon with every plugin, a relay on loopback it dials, the worker's own program as a process, and a
  * person's paired device with a passkey in software. Every name is made up.
  */
+/** Whether a process that wrote its number down still runs. */
+export { runs } from '../../../../plugins/remotes/tests/support/real-command-worker.ts';
+
 export const LEAD = 'mleadaaa-0000000a';
 export const HELPER = 'mhelpera-0000000b';
 export const STRANGER = 'mstrange-0000000c';
