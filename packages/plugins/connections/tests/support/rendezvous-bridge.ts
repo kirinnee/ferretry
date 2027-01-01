@@ -13,7 +13,8 @@ import type { BrowserSocket } from '../../app/adapters/browser-relay-dial.ts';
 import { RelayLink } from '../../daemon/lib/relay/link.ts';
 import { type RelayEnvironment, RendezvousDurableObject, type RelaySocket } from '../../worker/src/adapters/worker.ts';
 import type { KernelFixture } from './kernel-session.ts';
-import { FakeObjectState, type FakeSocket, testRuntime } from './worker/workers-fakes.ts';
+import { HEARTBEAT_REQUEST, HEARTBEAT_RESPONSE } from '../../worker/src/lib/index.ts';
+import { FakeObjectState, type FakeSocket, type TestRuntime, testRuntime } from './worker/workers-fakes.ts';
 
 const RELAY_HOST = 'relay.example';
 export const RELAY_ORIGIN = `https://${RELAY_HOST}`;
@@ -45,6 +46,11 @@ export class RendezvousBridge {
   readonly dialled: string[] = [];
   /** Applied to each frame the rendezvous hands a browser, to play a rendezvous that edits what it carries. */
   meddle: Meddle | undefined;
+  /** The edge's answer to a ping, which is all the rendezvous takes for a sign of life. Off: a ping is not heard. */
+  answersPings = false;
+  /** Nothing is carried to or from a browser any more, and nobody is told. */
+  silent = false;
+  readonly #runtime: TestRuntime = testRuntime();
   #queue: (() => Promise<void>)[] = [];
   #running = false;
   #daemonSocket: FakeSocket | undefined;
@@ -53,7 +59,7 @@ export class RendezvousBridge {
   readonly #timers = new Set<ReturnType<typeof setTimeout>>();
 
   constructor() {
-    this.rendezvous = new RendezvousDurableObject(this.objectState, environment, testRuntime());
+    this.rendezvous = new RendezvousDurableObject(this.objectState, environment, this.#runtime);
   }
 
   /** Bring the daemon in first: the rendezvous refuses a client at a slot no daemon holds (4404). */
@@ -100,14 +106,22 @@ export class RendezvousBridge {
       onerror: null,
       onmessage: null,
       send: data => {
-        if (typeof data === 'string' || mine === undefined) return;
+        if (mine === undefined || this.silent) return;
+        if (typeof data === 'string') {
+          if (!this.answersPings || data !== HEARTBEAT_REQUEST) return;
+          this.#alive(mine);
+          adapted.onmessage?.({ data: HEARTBEAT_RESPONSE });
+          return;
+        }
         this.#toRendezvous(mine, new Uint8Array(data));
       },
       close: () => undefined,
     };
     this.#clients.push({
       socket: () => mine,
-      receive: bytes => adapted.onmessage?.({ data: buffer(bytes) }),
+      receive: bytes => {
+        if (!this.silent) adapted.onmessage?.({ data: buffer(bytes) });
+      },
       closed: (code, reason) => adapted.onclose?.({ code, reason }),
       reported: false,
     });
@@ -143,6 +157,31 @@ export class RendezvousBridge {
     await this.rendezvous.webSocketClose(socket as RelaySocket);
     this.#drain();
     await this.settle();
+  }
+
+  /** The rendezvous' clock goes on. The machine's own line pings as it always does. */
+  passes(milliseconds: number): void {
+    this.#runtime.clock += milliseconds;
+    if (this.#daemonSocket !== undefined) this.#alive(this.#daemonSocket);
+  }
+
+  /** Another browser of this machine's comes: the rendezvous first ends every socket it takes for dead. */
+  async somebodyArrives(): Promise<void> {
+    const [dialled] = this.dialled;
+    if (dialled === undefined) throw new Error('nobody dialled yet');
+    this.openSocket(dialled);
+    await this.settle();
+  }
+
+  /** The rendezvous' own look, which it takes every four minutes. */
+  async sweeps(): Promise<void> {
+    await this.rendezvous.alarm();
+    this.#drain();
+    await this.settle();
+  }
+
+  #alive(socket: FakeSocket): void {
+    this.objectState.lastSeen.set(socket as RelaySocket, new Date(this.#runtime.clock));
   }
 
   /** Cancel every timer the daemon's link armed. */
