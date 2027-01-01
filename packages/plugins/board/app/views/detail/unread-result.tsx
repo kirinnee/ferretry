@@ -105,7 +105,7 @@ function Unread({
         <p>{shown.line}</p>
         {shown.texts.map((text, at) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: they only ever grow at the end
-          <div key={at}>{taskProse(text)}</div>
+          <div key={at}>{taskProse(text, 'ferret')}</div>
         ))}
         <span aria-hidden="true" data-unread-end="" ref={end} />
       </SegmentCard>

@@ -1,0 +1,36 @@
+/* AN INTERACTIVE PART (`late-interactive.tsx`): no box of its own, so that it reads as part of the text. One small line says what it is, above the page
+   and not over it, where it would stand on the page's own controls. */
+.fy-interactive {
+  min-width: 0;
+  margin: 0.7em 0;
+}
+
+.fy-interactive-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 2px;
+  color: var(--fg-soft);
+  font-size: var(--text-xs, 11px);
+}
+
+.fy-interactive-end {
+  margin: 0;
+  color: var(--fg-soft);
+  font-size: var(--text-sm);
+}
+
+/* Unseen until its page has drawn, so no empty plane shows. Its height is the page's own, bounded by the app. */
+.fy-interactive-frame {
+  display: block;
+  width: 100%;
+  min-height: 2rem;
+  border: 0;
+  background: transparent;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.fy-interactive-frame[data-ready] {
+  opacity: 1;
+}

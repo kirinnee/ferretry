@@ -85,9 +85,9 @@ describe('the board draws a task’s text with the one Work prose view', () => {
     const root = await show(
       shell(
         <>
-          {taskProse('the **summary**')}
-          <PointForm text="- point" />
-          <Prose text="the brief" />
+          {taskProse('the **summary**', 'ferret')}
+          <PointForm by="ferret" text="- point" />
+          <Prose by="ferret" text="the brief" />
         </>,
         true,
       ),
@@ -101,7 +101,7 @@ describe('the board draws a task’s text with the one Work prose view', () => {
   });
 
   it('draws the shell’s Markdown where Conversation does not, with lists, code and bold', async () => {
-    const root = await show(shell(taskProse('**bold** and `code`\n\n- one\n- two'), false));
+    const root = await show(shell(taskProse('**bold** and `code`\n\n- one\n- two', 'ferret'), false));
     expect(root.querySelector('strong')?.textContent).toBe('bold');
     expect(root.querySelector('code')?.textContent).toBe('code');
     expect([...root.querySelectorAll('li')].map(item => item.textContent)).toEqual(['one', 'two']);
@@ -114,7 +114,7 @@ describe('TaskReferences', () => {
     const root = await show(
       shell(
         <TaskReferences connection={DAEMON} onNavigate={to => opened.push(to)} store={storeKnowing(['F12'])}>
-          {taskProse('See &F12 and &F99')}
+          {taskProse('See &F12 and &F99', 'ferret')}
         </TaskReferences>,
         false,
       ),
@@ -131,7 +131,7 @@ describe('TaskReferences', () => {
     const root = await show(
       shell(
         <TaskReferences connection={DAEMON} onNavigate={() => undefined} store={storeKnowing(['F4'])}>
-          {taskProse('See &F4')}
+          {taskProse('See &F4', 'ferret')}
         </TaskReferences>,
         false,
         'other machine',
@@ -171,7 +171,7 @@ describe('TaskReferences beside the chat of another ferret', () => {
       shell(
         <ReferenceSurfaceProvider surface={XENAS}>
           <TaskReferences connection={DAEMON} ferret={ferret} onNavigate={() => undefined} store={storeKnowing([])}>
-            {taskProse('see @src/boats.ts in %terminal:dev and %terminal:shop')}
+            {taskProse('see @src/boats.ts in %terminal:dev and %terminal:shop', 'ferret')}
           </TaskReferences>
         </ReferenceSurfaceProvider>,
         false,
@@ -215,7 +215,7 @@ describe('TaskReferences +project', () => {
     const root = await show(
       shell(
         <TaskReferences connection={DAEMON} onNavigate={() => undefined} store={storeKnowing([])}>
-          {taskProse('Work for +ferretry, +shelved and +ghost; C++ stays')}
+          {taskProse('Work for +ferretry, +shelved and +ghost; C++ stays', 'ferret')}
         </TaskReferences>,
         false,
         'd1',

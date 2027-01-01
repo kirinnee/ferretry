@@ -43,6 +43,8 @@ const escaped = (text: string): string =>
     .replace(/&(?=#?[\p{L}\p{N}]+;)/gu, '&amp;')
     .replace(/</gu, '&lt;')
     .replace(/`/gu, '\\`')
+    // Two of them make a formula, which does not show its own signs (one on lines of its own is drawn with its source: `page-parts.ts`).
+    .replace(/\$/gu, '\\$&')
     // An address with no `http` before it is only words: a page would make a link of it that does not say where it leads.
     .replace(/(?<=www)\./giu, '\\.');
 

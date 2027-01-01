@@ -242,20 +242,6 @@ describe('the reading verbs', () => {
     expect(out.join('')).not.toContain('fy-render');
   });
 
-  test('render guide answers for the task and board types', async () => {
-    const { verbs, out } = harness();
-    expect(await run(verbs['render guide'], [])).toBe(0);
-    expect(out.join('')).toContain('fy render guide task');
-    expect(out.join('')).not.toContain('fy render guide card');
-    out.length = 0;
-    expect(await run(verbs['render guide'], ['task'])).toBe(0);
-    const task = out.join('');
-    expect(task).toContain('`task` and `board` point at tasks on the board');
-    out.length = 0;
-    expect(await run(verbs['render guide'], ['board'])).toBe(0);
-    expect(out.join('')).toBe(task);
-  });
-
   test('search takes task for --kind', async () => {
     const { verbs, calls } = harness({ 'GET /v1/search': { hits: [], total: 0, indexed: { cards: 0, asks: 0 } } });
     expect(await run(verbs.search, ['x'], { kind: 'task' })).toBe(0);

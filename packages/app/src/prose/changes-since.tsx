@@ -20,6 +20,7 @@ import { viewerClock, viewerMoment } from '../shared/viewer-time.ts';
 import { Button } from '../ui/primitives.tsx';
 import { type ChangeBlock, type ChangeSegment, changeSegments } from './change-segments.ts';
 import type { ChangeReads, DocumentChange, DocumentChanges } from './document-versions.ts';
+import type { WhoseWords } from './prose-view.tsx';
 import { WorkProse } from './work-prose.tsx';
 import './changes-since.css';
 
@@ -47,7 +48,9 @@ const wordsOf = (failure: unknown): string =>
 function Moved({
   docKey,
   segment,
+  by,
 }: {
+  readonly by: WhoseWords | undefined;
   readonly docKey: string;
   readonly segment: Extract<ChangeSegment, { kind: 'moved' }>;
 }) {
@@ -58,8 +61,13 @@ function Moved({
           <span aria-hidden="true">{mark}</span> {label}
         </p>
         {blocks.map((text, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a block has no id; the list is replaced whole
-          <WorkProse docKey={`${docKey}:${name}:${index}`} key={index} text={text} />
+          <WorkProse
+            docKey={`${docKey}:${name}:${index}`}
+            // biome-ignore lint/suspicious/noArrayIndexKey: a block has no id; the list is replaced whole
+            key={index}
+            text={text}
+            {...(by === undefined ? {} : { by })}
+          />
         ))}
       </div>
     );
@@ -75,7 +83,9 @@ function Part({
   change,
   of,
   compare,
+  by,
 }: {
+  readonly by: WhoseWords | undefined;
   readonly change: DocumentChange;
   readonly of: string;
   readonly compare: Compare;
@@ -96,7 +106,7 @@ function Part({
       {changeSegments(compare(change.before ?? '', change.after ?? '')).map((segment, index) =>
         segment.kind === 'same' ? null : (
           // biome-ignore lint/suspicious/noArrayIndexKey: segments are replaced whole
-          <Moved docKey={`changes:${of}:${change.key}:${index}`} key={index} segment={segment} />
+          <Moved by={by} docKey={`changes:${of}:${change.key}:${index}`} key={index} segment={segment} />
         ),
       )}
     </section>
@@ -110,7 +120,10 @@ export function ChangesSince({
   reads,
   compare,
   door,
+  by,
 }: {
+  /** Whose words the two versions are (`ProseProps.by`), as the page that shows the text itself says it. */
+  readonly by?: WhoseWords;
   /** Which object it is about, its kind included ("topic:A1"): another subject starts afresh. */
   readonly subject: string;
   /** The object's id, for the ids of the elements. */
@@ -242,7 +255,9 @@ export function ChangesSince({
             {opened.read.changes.length === 0 ? (
               <p className="fy-changes__empty">Nothing in its words differs.</p>
             ) : (
-              opened.read.changes.map(change => <Part change={change} compare={compare} key={change.key} of={id} />)
+              opened.read.changes.map(change => (
+                <Part by={by} change={change} compare={compare} key={change.key} of={id} />
+              ))
             )}
           </>
         ) : null}

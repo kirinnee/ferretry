@@ -153,8 +153,8 @@
   --step-seg-now: #8486e2;
   /* The onboarding progress rail's current segment: the accent, unless a palette names its own step marker (Briefing's pink). */
   --fy-progress-now: var(--accent);
-  /* ---- data-visualisation series (an fy-render `chart`, a Mermaid diagram) ----
-   Eight series colours, read by `fy-render/palette.ts` and never by a payload: an author asks for a slot
+  /* ---- data-visualisation series (a chart, a diagram) ----
+   Eight series colours, read by Durian's theme (`dh-theme.css`) and never by a payload: an author asks for a slot
    or a tone, never a colour. Each slot NAMES a hue the palette already restates per mode and tunes for
    contrast against its own surface, so a new palette gets series that match it without writing any. The
    ORDER is measured, not chosen: in every palette and mode the first five stay at least 60 apart in RGB

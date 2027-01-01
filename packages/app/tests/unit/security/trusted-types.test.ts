@@ -7,7 +7,6 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   createTrustedTypes,
-  fragmentParsingPolicy,
   isDurianWorkerScriptUrl,
   isHighlightMarkup,
   isWorkerScriptUrl,
@@ -54,10 +53,9 @@ describe('the policy names', () => {
 
     const made = factory();
     createTrustedTypes(made.value);
-    fragmentParsingPolicy(made.value);
     const directive = /(?:^|[\s;])trusted-types\s+([^;\n]+)/u.exec(headers)?.[1] ?? '';
     expect(directive.trim().split(/\s+/u).sort()).toEqual([...made.created].sort());
-    expect([...made.created].sort()).toEqual(['fy-fragment', 'fy-highlight', 'fy-worker']);
+    expect([...made.created].sort()).toEqual(['fy-highlight', 'fy-worker']);
   });
 });
 
@@ -306,34 +304,5 @@ describe('the page’s shared policies', () => {
     expect(trustedTypes()).toBe(trustedTypes());
     expect(trustedHighlight('<span class="hljs-keyword">if</span>')).toBe('<span class="hljs-keyword">if</span>');
     expect(trustedWorkerUrl('/sw.verified.js')).toBe('/sw.verified.js');
-  });
-});
-
-describe('fragmentParsingPolicy', () => {
-  it('makes one fy-fragment policy per factory, passing markup through for the sanitizer to judge', () => {
-    // Arrange
-    const created: string[] = [];
-    let rules: { createHTML?: (input: string) => string; createScriptURL?: (input: string) => string } = {};
-    const fake: TrustedTypePolicyFactoryLike = {
-      createPolicy: (name, given) => {
-        created.push(name);
-        rules = given;
-        return given;
-      },
-    };
-
-    // Act
-    const first = fragmentParsingPolicy(fake);
-    const second = fragmentParsingPolicy(fake);
-
-    // Assert — the policy does not judge markup (DOMPurify does) and never makes a script URL.
-    expect(created).toEqual(['fy-fragment']);
-    expect(second).toBe(first);
-    expect(rules.createHTML?.('<p onclick="x">a</p>')).toBe('<p onclick="x">a</p>');
-    expect(() => rules.createScriptURL?.('/x.js')).toThrow(/script URL inside an html fragment/u);
-  });
-
-  it('is absent where the browser has no Trusted Types', () => {
-    expect(fragmentParsingPolicy(undefined)).toBeNull();
   });
 });

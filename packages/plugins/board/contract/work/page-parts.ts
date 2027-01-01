@@ -3,10 +3,12 @@
  * only where there is no doubt about it, and all the rest stays text, letter for letter:
  *
  *  - A DRAWING is a part of Durian Markdown: a closed block at the edge of the page whose words name one (`opensDrawnFence`: a file tree, a chart, a diagram, a
- *    table of tiers …), or tabs and rows that open (`:::tabs`), from their first line to their last. Where a block begins and ends is told by the one
+ *    table of tiers …), a formula between two lines `$$`, or tabs and rows that open (`:::tabs`), from their first line to their last. Where a block begins and ends is told by the one
  *    reader of an approved text (`writtenLines`), so a block that only quotes another stays the code it is. Its `source` is what the page would
  *    show of it as text, and a sign nobody sees stands in it by its number, in the drawing too.
  *  - A PICTURE is a line of its own, `![words](pictures/bed.png)`, that names a picture of this very version.
+ *  - A FILE is such a line in a text that has no pictures of its own (a spec, plans): `![words](media:bed.png)` or `![words](@path)`, a picture of the
+ *    ferret's. Its words and its address always stand under it, so a file that changes, or is gone, hides nothing of what is approved.
  *
  * The page is drawn by it, and `fy` and the daemon ask it which pictures the page would show (`design-pictures.ts`): one rule, never two.
  */
@@ -30,9 +32,14 @@ export type PagePart<P extends Named = DesignPicture> =
       readonly lines: number;
     }
   /** `line`: which line of the page it is, from 1 on. */
-  | { readonly kind: 'picture'; readonly words: string; readonly picture: P; readonly line: number };
+  | { readonly kind: 'picture'; readonly words: string; readonly picture: P; readonly line: number }
+  /** `block`: the line alone, for the reader that draws it. */
+  | { readonly kind: 'file'; readonly words: string; readonly address: string; readonly block: string };
 
 const PICTURE = /^!\[([^[\]]*)\]\(([^()<>"'\\&]+)\)[ \t]*$/u;
+
+/** An address of a file of the ferret's, as every text names one. */
+const FILE = /^(?:media:|@)\S+$/u;
 
 /** Whether a comment of HTML is still open behind this line, which another reader would hide with all that stands in it. */
 const inComment = (line: string, open: boolean): boolean => {
@@ -60,14 +67,28 @@ const boxEnd = (written: readonly WrittenLine[], raw: readonly string[], from: n
   return undefined;
 };
 
+/** The line alone that begins a formula and ends it. */
+const FORMULA = /^\$\$[ \t]*$/u;
+
+/** The place in `written` of the line that ends the formula `from` begins; undefined: none does before an empty line, or nothing stands in it. */
+const formulaEnd = (written: readonly WrittenLine[], raw: readonly string[], from: number): number | undefined => {
+  for (let index = from + 1; index < written.length; index += 1) {
+    const own = raw[written[index]?.at ?? -1] ?? '';
+    if (own.trim() === '') return undefined;
+    if (FORMULA.test(own)) return index > from + 1 ? index : undefined;
+  }
+  return undefined;
+};
+
 export const pageParts = <P extends Named = DesignPicture>(
   markdown: string,
   live: Parameters<typeof letterForLetter>[1],
-  pictures: readonly P[],
+  /** The pictures of this version; undefined: the text has none of its own, and names files of its ferret's. */
+  pictures: readonly P[] | undefined,
 ): readonly PagePart<P>[] => {
   const raw = markdown.split(/\r\n|\r|\n/u);
   const written = writtenLines(markdown, live);
-  const named = new Map(pictures.map(picture => [picture.path, picture]));
+  const named = new Map((pictures ?? []).map(picture => [picture.path, picture]));
   const parts: PagePart<P>[] = [];
   let text: WrittenLine[] = [];
   const endText = (): void => {
@@ -113,18 +134,29 @@ export const pageParts = <P extends Named = DesignPicture>(
       continue;
     }
     const own = raw[line.at] ?? '';
-    const box = hidden || !opensDrawnBox(own) ? undefined : boxEnd(written, raw, index);
+    const box = hidden
+      ? undefined
+      : opensDrawnBox(own)
+        ? boxEnd(written, raw, index)
+        : FORMULA.test(own) && blank(line.at - 1)
+          ? formulaEnd(written, raw, index)
+          : undefined;
     if (box !== undefined) {
       draw(index, box, raw.slice(line.at, (written[box] as WrittenLine).at + 1).join('\n'));
       index = box;
       continue;
     }
     const [, words = '', path = ''] = PICTURE.exec(own) ?? [];
-    const picture =
-      hidden || !blank(line.at - 1) || !blank(line.at + 1) ? undefined : named.get(path.replace(/^\.\//u, ''));
+    const alone = !hidden && blank(line.at - 1) && blank(line.at + 1);
+    const picture = alone ? named.get(path.replace(/^\.\//u, '')) : undefined;
     if (picture !== undefined) {
       endText();
       parts.push({ kind: 'picture', words, picture, line: line.at + 1 });
+      continue;
+    }
+    if (alone && pictures === undefined && FILE.test(path)) {
+      endText();
+      parts.push({ kind: 'file', words, address: path, block: everySignSeen(own.trimEnd()) });
       continue;
     }
     if (line.names !== true) hidden = inComment(own, hidden);

@@ -88,7 +88,7 @@ describe('Avatar', () => {
 
 describe('Prose', () => {
   it('draws a task text with the one Work prose view: bold, code and lists (references: work-prose.test.tsx)', async () => {
-    const root = await show(<Prose text={'**bold** words and `code`\n\n- one\n- two'} />);
+    const root = await show(<Prose by="ferret" text={'**bold** words and `code`\n\n- one\n- two'} />);
     expect(root.querySelector('strong')?.textContent).toBe('bold');
     expect(root.querySelector('code')?.textContent).toBe('code');
     expect([...root.querySelectorAll('li')].map(item => item.textContent)).toEqual(['one', 'two']);
@@ -96,7 +96,7 @@ describe('Prose', () => {
 });
 
 describe('HowToTest', () => {
-  const prose = (value: string) => <Prose text={value} />;
+  const prose = (value: string) => <Prose by="ferret" text={value} />;
 
   it('draws a list as numbered steps, each with its own box', async () => {
     const root = await show(<HowToTest renderProse={prose} text={'1. Open it\n2. Look'} />);

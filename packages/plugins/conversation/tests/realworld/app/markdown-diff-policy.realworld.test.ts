@@ -59,8 +59,7 @@ const LIVE = `(() => {
   if (box === null) return document.querySelector('[data-md-diff-capped] [data-own-view]') !== null ? [] : ['the viewer is not there'];
   const found = [];
   for (const el of box.querySelectorAll('script, object, embed, foreignObject, frame, base, meta, link')) found.push(el.tagName);
-  for (const frame of box.querySelectorAll('iframe'))
-    if (!frame.hasAttribute('data-fy-render-frame') || /allow-same-origin/.test(frame.getAttribute('sandbox') || 'allow-same-origin')) found.push('iframe');
+  if (box.querySelector('iframe') !== null) found.push('iframe');
   for (const el of box.querySelectorAll('*'))
     for (const { name, value } of el.attributes) {
       if (/^on/i.test(name)) found.push(el.tagName + '[' + name + ']');

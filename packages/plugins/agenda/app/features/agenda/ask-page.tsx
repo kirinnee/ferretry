@@ -1101,6 +1101,7 @@ export function AskPage({
     !(itemPage !== undefined && subject.raisedBy === 'agent' && readyRound?.request === undefined);
   /** An item a FERRET raised for itself: only there does a merge card stand among the words, and may a link show its words alone. */
   const ferretsOwn = shown !== undefined && ownTabsDraw(shown, readyRound?.request);
+  const whose = ferretsOwn ? { by: 'ferret' as const } : {};
   /** A held configuration change is opened, never answered here: one button, which opens its Request over the page. */
   const heldChange =
     open && subject !== undefined && isHeldChange({ raiser: subject.raiser, raiseKey: shown?.raiseKey });
@@ -1737,7 +1738,7 @@ export function AskPage({
         // A Got it's own words (the need that says more than the title) stand once, over its button.
         knowWords={
           asksNothingNow && once.need !== undefined ? (
-            <WorkProse docKey={`agenda:${id}:need`} text={once.need} />
+            <WorkProse docKey={`agenda:${id}:need`} text={once.need} {...whose} />
           ) : undefined
         }
         // No words of an ask (never the title again, never made up): no card; the answers stand by themselves.
@@ -1762,7 +1763,7 @@ export function AskPage({
                 <WorkProse
                   docKey={`agenda:${id}:need`}
                   text={once.need}
-                  {...(ferretsOwn ? { mergeCards: true } : {})}
+                  {...(ferretsOwn ? { mergeCards: true, by: 'ferret' as const } : {})}
                 />
               </div>
             )}
@@ -1778,6 +1779,7 @@ export function AskPage({
                   <WorkProse
                     docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
                     text={once.about as string}
+                    {...whose}
                     {...(descriptionTextTarget(shown.type) === undefined
                       ? {}
                       : { postProcessing: descriptionTextTarget(shown.type) })}
@@ -1905,7 +1907,7 @@ export function AskPage({
         <WorkProse
           docKey={`agenda:${id}:need`}
           text={once.need as string}
-          {...(ferretsOwn ? { mergeCards: true } : {})}
+          {...(ferretsOwn ? { mergeCards: true, by: 'ferret' as const } : {})}
         />
       </NowPart>
     );
@@ -1945,7 +1947,7 @@ export function AskPage({
   const askedLine =
     askedElsewhere === undefined ? null : (
       <div className="fy-dock-asked" data-dock-asked="">
-        <WorkProse docKey={`agenda:${id}:asked`} text={askedElsewhere} />
+        <WorkProse docKey={`agenda:${id}:asked`} text={askedElsewhere} {...whose} />
         {/* One press leads to answers that stand neither on the message box nor in this tab; else to the whole of the question. */}
         <button
           className="fy-ask-need__below"
@@ -2223,7 +2225,7 @@ export function AskPage({
                     overPlan={
                       planOn === undefined || !open || yesNote === undefined ? undefined : (
                         <NoteBeforeYes card={noteCard} onSight={setNoteSeen}>
-                          <WorkProse docKey={`agenda:${id}:note`} text={yesNote} />
+                          <WorkProse docKey={`agenda:${id}:note`} text={yesNote} {...whose} />
                         </NoteBeforeYes>
                       )
                     }

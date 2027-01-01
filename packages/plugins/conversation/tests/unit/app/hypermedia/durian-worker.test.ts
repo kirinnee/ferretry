@@ -5,9 +5,8 @@
  * names what makes a real parse slow: the only slow parse is a loop the test wrote.
  */
 import { describe, expect, it } from 'bun:test';
-import { answer } from '../../../../app/hypermedia/durian-answer.ts';
+import { answer, WARM_TEXT, warmUp } from '../../../../app/hypermedia/durian-answer.ts';
 import {
-  type DrawableEntries,
   isReadRequest,
   isWorkerMessage,
   type ReadRequest,
@@ -36,7 +35,7 @@ const request = (source: string, patch: Partial<ReadRequest> = {}): ReadRequest 
   ...patch,
 });
 
-/** A message that exercises every kind of node the reader makes: headings, a reference, a table, parts, a held fence and an fy-render block. */
+/** A message that exercises every kind of node the reader makes: headings, a reference, a table, parts, a held fence and an interactive part. */
 const RICH = [
   '# Plan :zelda',
   '',
@@ -55,11 +54,9 @@ const RICH = [
   'type: line',
   FENCE,
   '',
-  `${FENCE}fy-render`,
-  'type: svg',
-  'alt: A square',
-  '---',
-  '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>',
+  `${FENCE}interactive`,
+  '@html',
+  '<p>1</p>',
   FENCE,
 ].join('\n');
 
@@ -72,15 +69,6 @@ describe('what crosses to and from the worker', () => {
     // And it is JSON: nothing in it needs a class, a function or a React node to come back.
     expect(JSON.parse(JSON.stringify(message))).toEqual(JSON.parse(JSON.stringify(cloned)));
     expect(isWorkerMessage(cloned)).toBe(true);
-  });
-
-  it('carries the drawable fy-render bodies as entries, which are the same bodies the reader draws', () => {
-    const message = answer(request(RICH));
-    if (message.kind !== 'read') throw new Error('the message was not read');
-    expect(message.drawable.length).toBe(1);
-    expect(message.drawable[0]?.[1][0]).toContain('<svg');
-    const entries: DrawableEntries = message.drawable;
-    expect(new Map(entries).size).toBe(1);
   });
 
   it('recognises a well-formed ask, and nothing else', () => {
@@ -104,16 +92,15 @@ describe('what crosses to and from the worker', () => {
       { kind: 'ready' },
       { kind: 'text', id: 1 },
       { kind: 'failed', id: 1 },
-      { kind: 'read', id: 1, doc: mustRead('hi', 'p-').doc, drawable: [] },
+      { kind: 'read', id: 1, doc: mustRead('hi', 'p-').doc },
     ];
     for (const message of good) expect(isWorkerMessage(message)).toBe(true);
     for (const bad of [
       null,
       'ready',
       {},
-      { kind: 'read', id: 1, doc: null, drawable: [] },
-      { kind: 'read', id: 1, doc: {}, drawable: 'no' },
-      { kind: 'read', id: '1', doc: {}, drawable: [] },
+      { kind: 'read', id: 1, doc: null },
+      { kind: 'read', id: '1', doc: {} },
       { kind: 'text' },
       { kind: 'nope', id: 1 },
     ])
@@ -259,5 +246,17 @@ describe('the worker module', () => {
     scope.onmessage?.({ data: request('hello', { id: 2 }) });
     expect(posted.length).toBe(2);
     expect(posted[1]).toMatchObject({ kind: 'read', id: 2 });
+  });
+});
+
+describe('a new worker', () => {
+  it('reads a small text with a chart and a diagram before it is ready, and a text that fails there stops nothing', () => {
+    expect(mustRead(WARM_TEXT, 'p-').doc.blocks.map(block => block.type)).toEqual(['chart', 'state']);
+    const read: string[] = [];
+    warmUp((...args) => {
+      read.push(args[0]);
+      throw new Error('no');
+    });
+    expect(read).toEqual([WARM_TEXT]);
   });
 });
