@@ -86,8 +86,8 @@ export const likeTopic = (like: NearCandidate): string =>
 
 const TOPICS_READ = 'SELECT id, title, why, raiser FROM asks WHERE';
 const OPEN_TOPICS = "kind = 'topic' AND state = 'open' AND raised_by = 'agent' AND raise_key IS NULL";
-/** The open topics `by` raised, newest first (index `asks_raiser`). */
-export const OWN_TOPICS_SQL = `${TOPICS_READ} raiser = ? AND ${OPEN_TOPICS} ORDER BY id DESC LIMIT 50`;
+/** The open topics `by` raised, newest first (index `asks_raiser`): as many as it may have items, so one it has is found by its name again. */
+export const OWN_TOPICS_SQL = `${TOPICS_READ} raiser = ? AND ${OPEN_TOPICS} ORDER BY id DESC LIMIT ${String(MAX_OPEN_PER_FERRET)}`;
 
 /** An open topic as these reads give it. */
 interface TopicRow {
@@ -97,7 +97,7 @@ interface TopicRow {
   readonly raiser: string;
 }
 
-/** What a near check compares a new topic of `by` with: its own open ones, at most 50, newest first. An item and a topic belong to their ferret. */
+/** What a near check compares a new topic of `by` with: its own open ones, newest first. An item and a topic belong to their ferret. */
 export async function nearTopics(ctx: TopicsContext, by: string): Promise<readonly NearCandidate[]> {
   return (await ctx.deps.store.rows<TopicRow>({ sql: OWN_TOPICS_SQL, params: [by] })).map(row => ({
     id: idText(row.id),

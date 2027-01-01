@@ -101,7 +101,7 @@ beforeAll(async () => {
 afterAll(async () => await rig.dispose());
 
 const looks: readonly (readonly [string, number, () => Promise<number>])[] = [
-  ['a new topic', 50, async () => refusal(await topics.nearTopics(LEAD))],
+  ['a new topic', MAX_OPEN_PER_FERRET, async () => refusal(await topics.nearTopics(LEAD))],
   ['a new item', MAX_OPEN_PER_FERRET + 50, async () => refusal(await topics.nearOpen(LEAD))],
   ['the list of its own items', MAX_OPEN_PER_FERRET + 20, async () => (await topics.ownAgendas(LEAD)).length],
   [

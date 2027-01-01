@@ -267,7 +267,8 @@ describe('the answer to a new item', () => {
     const other = await add(who, { title: 'Lamps along the quay' });
     expect(other.hint).toContain('(61), the likeliest first');
     const again = await add(who, { title: 'Ropes for the ferry', topic: 'The ferry' });
-    expect(again).toMatchObject({ id: first.id, existing: true });
+    // Its topic too: no second one with the same name.
+    expect(again).toMatchObject({ id: first.id, existing: true, topic: first.topic });
   });
 
   test('reads its own by an index', async () => {
