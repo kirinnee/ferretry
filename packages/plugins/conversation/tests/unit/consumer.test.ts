@@ -149,6 +149,32 @@ describe('a consumer’s view of Conversation (conversationFor)', () => {
       expect((await view.send(F1, caller, { message: 'y', sendId: 's-2' })).ok).toBe(false);
   });
 
+  test('KCB-S the Git accounts claim is the git-accounts plugin’s alone, and it is the daemon’s voice', async () => {
+    const core = fakeConversation();
+    for (const consumer of [
+      WARDEN_PLUGIN,
+      AGENDA_PLUGIN,
+      LOOPS_PLUGIN,
+      TERMINALS_PLUGIN,
+      BOARD_PLUGIN,
+      'Git accounts',
+      '',
+    ])
+      expect(
+        await conversationFor(consumer, core).send(F1, { kind: 'git-accounts' }, { message: 'x', sendId: 's-1' }),
+      ).toEqual({
+        ok: false,
+        error: { code: 'forbidden', message: 'only the git-accounts plugin may speak as Git accounts' },
+      });
+    expect((await core.sends(F1)).sends).toEqual([]);
+
+    const view = conversationFor('git-accounts', core);
+    expect((await view.send(F1, { kind: 'git-accounts' }, { message: 'x', sendId: 's-1' })).ok).toBe(true);
+    expect((await core.sendRecord(F1, 's-1'))?.senderKind).toBe('daemon');
+    for (const caller of [{ kind: 'warden' }, { kind: 'agenda' }, { kind: 'terminals' }, { kind: 'board' }] as const)
+      expect((await view.send(F1, caller, { message: 'y', sendId: 's-2' })).ok).toBe(false);
+  });
+
   test('KCB-S the owner and a ferret may still be named by any consumer', async () => {
     const view = conversationFor('board', fakeConversation());
     expect((await view.send(F1, { kind: 'owner' }, { message: 'a', sendId: 's-1' })).ok).toBe(true);

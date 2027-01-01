@@ -122,6 +122,11 @@ export type LaunchPart =
        * folder refuses the launch naming `plugin`. `env` may still never name `PATH`.
        */
       readonly pathPrepend?: readonly string[];
+      /**
+       * This ferret's Git is an account of Ferretry, or it had one: the person's own ssh keys are not for it. A harness whose sandbox puts an
+       * ssh of its own in the place of the pane's keeps `~/.ssh` unreadable there. Nothing outside that sandbox changes.
+       */
+      readonly personSshKeys?: 'hidden-in-sandbox';
     }
   /**
    * The PROJECT settings a harness is pinned to (Registry W1d, docs/repo-trust.md): the repository's own settings files as the

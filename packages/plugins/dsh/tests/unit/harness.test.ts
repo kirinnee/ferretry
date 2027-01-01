@@ -20,6 +20,7 @@ import { seconds } from '@ferretry/std';
 import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import daemon from '../../daemon/index.ts';
 import { DSH_VERSION } from '../../contract/index.ts';
+import { DSH_FACTS } from '../../daemon/lib/home.ts';
 import { CURRENT_PATH, ENTRY_IN_RUNTIME, NODE_IN_RUNTIME } from '../../daemon/lib/install.ts';
 
 const SESSION = 'session-b783495e-4400-4b67-8ea3-09c45e2b7e61';
@@ -468,6 +469,10 @@ describe('dsh start.decide', () => {
 });
 
 describe('dsh home, transcript and sending', () => {
+  test('its shell takes every variable with KEY in its name away, so Git’s numbered settings are never asked for', () => {
+    expect(DSH_FACTS).not.toHaveProperty('sandboxKeepsNumberedGitSettingsOnly');
+  });
+
   test('prepareHome writes the instructions, the patch layer and the private folders, in the ferret home only', async () => {
     const f = await fixture();
     const plan = await f.harness.prepareHome({

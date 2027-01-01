@@ -51,6 +51,11 @@ describe('the producers that put a message in the queue', () => {
       { terminals: true as const, notice: true as const, unnamedAgent: false },
       { kind: 'ferretry', feature: 'Terminals' },
     ],
+    [
+      'the git-accounts plugin',
+      { gitAccounts: true as const, notice: true as const, unnamedAgent: false },
+      { kind: 'ferretry', feature: 'Git accounts' },
+    ],
     ['the daemon’s notices', { notice: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Delivery' }],
     ['an agent that names no ferret', { unnamedAgent: true }, { kind: 'ferretry' }],
   ])('should chip %s as the daemon’s own', async (_name, flags, by) => {

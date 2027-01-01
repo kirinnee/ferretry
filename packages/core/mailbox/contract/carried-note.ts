@@ -25,12 +25,18 @@ export const TOPICS_NOTES = {
 export const DRAWING_NOTES = {
   old: 'Mermaid and fy-render are no longer drawn: what you wrote shows as code in your chat. From now on write graph, sequence, state or chart, or interactive for a script of your own (`fy render guide`).',
 } as const;
+/** The Git account of the folder a ferret works in went, or Git works there again. Git accounts says the same words (a row compares them): `back` takes the place of a `gone` that still waits. */
+export const GIT_ACCOUNT_NOTES = {
+  gone: 'Git has no account of Ferretry in this folder any more: `git push` over ssh is refused, and your commits keep the last name and are not signed. If your work needs it, tell the person: once this folder is in one project with a linked account it works again at once, without a restart.',
+  back: 'Git works in this folder now, whatever you were told before about a missing account: commit and push as usual. A push that is closed here says so itself.',
+} as const;
 const EARLIER: readonly string[] = [];
 const PARTS: readonly { readonly part: string; readonly notes: Readonly<Record<string, string>> }[] = [
   { part: 'Agenda', notes: AGENDA_NOTES },
   { part: 'Work', notes: WORK_NOTES },
   { part: 'Topics', notes: TOPICS_NOTES },
   { part: 'Drawings', notes: DRAWING_NOTES },
+  { part: 'Git accounts', notes: GIT_ACCOUNT_NOTES },
 ];
 const NOTES: readonly string[] = [...PARTS.flatMap(({ notes }) => Object.values(notes)), ...EARLIER];
 

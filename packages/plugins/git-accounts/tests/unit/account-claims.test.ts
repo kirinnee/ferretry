@@ -138,7 +138,7 @@ describe('the project that owns the checkout is chosen before the account', () =
 });
 
 describe('a launch in a checkout that configured projects still claim', () => {
-  const spec = { folder: CHECKOUT } as unknown as Omit<LaunchSpec, 'parts' | 'credential'>;
+  const spec = { folder: CHECKOUT, harness: 'claude-code' } as unknown as Omit<LaunchSpec, 'parts' | 'credential'>;
   const KIT = {
     socket: '/run/fy/github-1.sock',
     publicKeyFile: '/run/fy/github-1.pub',
