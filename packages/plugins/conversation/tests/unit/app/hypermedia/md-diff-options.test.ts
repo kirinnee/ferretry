@@ -7,7 +7,6 @@ import {
   namesOf,
   overCharacters,
   viewOptions,
-  withDiagramsDrawn,
 } from '../../../../app/hypermedia/md-diff-options.ts';
 
 describe('the options of the rendered diff', () => {
@@ -54,26 +53,6 @@ describe('the options of the rendered diff', () => {
   it('makes a useId safe for an id', () => {
     expect(namesOf(':r1a:')).toBe('r1a');
     expect(namesOf('«x»')).toBe('x');
-  });
-});
-
-describe('a changed mermaid diagram', () => {
-  const fence = (word: string, body: string): string => `\`\`\`${word}\n${body}\n\`\`\`\n`;
-  const compared = (before: string, after: string) =>
-    withDiagramsDrawn(diffDocuments(before, after, diffOptions('n'))).rows.map(row => row.op);
-
-  it('is the old one and the new one, and not a diff of its lines', () => {
-    expect(compared(fence('mermaid', 'flowchart LR\n  A --> B'), fence('mermaid', 'flowchart LR\n  A --> C'))).toEqual([
-      'stacked',
-    ]);
-  });
-
-  it('leaves the rows of every other code, and of a diagram that is the same, as they are', () => {
-    expect(compared(fence('ts', 'const a = 1;\nconst b = 2;'), fence('ts', 'const a = 1;\nconst b = 3;'))).toEqual([
-      'changed',
-    ]);
-    const same = diffDocuments(fence('mermaid', 'flowchart LR'), fence('mermaid', 'flowchart LR'), diffOptions('n'));
-    expect(withDiagramsDrawn(same)).toBe(same);
   });
 });
 

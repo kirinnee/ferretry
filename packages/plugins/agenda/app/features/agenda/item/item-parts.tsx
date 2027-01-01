@@ -172,11 +172,6 @@ export interface ItemPartsProps {
   readonly onPlanTab?: ((at: PlanTabAt | undefined) => void) | undefined;
   /** The topic is being read for the first time: the row's height is kept free, so its tabs move no answer under a thumb. */
   readonly topicComing?: boolean | undefined;
-  /**
-   * The item's own tabs may DRAW a diagram, a chart or an inline picture. Only an item a ferret raised for itself says so: in an item of the
-   * program ("Approve the spec") the tab's words are what the person says yes to, so a code block stands there as the code it is.
-   */
-  readonly illustrations?: boolean | undefined;
 }
 
 /** The tabs every item may have. A colon cannot be in a tab id, so they never take the name of one the ferret wrote. */
@@ -601,7 +596,6 @@ export function ItemParts({
   todoLeft = 0,
   plan,
   onPlanTab,
-  illustrations = false,
 }: ItemPartsProps) {
   const page = itemPageOf(read);
   const base = useId();
@@ -906,12 +900,7 @@ export function ItemParts({
             />
           </>
         ) : tab.kind === 'own' ? (
-          <WorkProse
-            docKey={`agenda:${read.id}:tab:${tab.id}`}
-            text={tab.body}
-            {...(illustrations ? { illustrations } : {})}
-            {...cards}
-          />
+          <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} {...cards} />
         ) : tab.kind === 'unknown' ? (
           <p className="fy-item__line" data-item-unknown="" role="status">
             Update the app to see this page.

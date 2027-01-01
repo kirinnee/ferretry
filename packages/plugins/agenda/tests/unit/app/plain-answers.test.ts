@@ -73,7 +73,7 @@ describe('answers that may stand on a message box', () => {
   });
 });
 
-describe('which item draws illustrations in its own tabs', () => {
+describe('which item is a ferret’s own', () => {
   const own = { raisedBy: 'agent', raiser: 'ferret-1', raiseKey: undefined, request: undefined } as const;
 
   it('a ferret’s own item does', () => {

@@ -24,6 +24,7 @@ import { citedReferencesFence, REFERENCE_LIST_LIMITS } from '../../contract/cite
 import { PART_LIMITS, plainFences, writtenText } from '../../contract/durian-fences.ts';
 import { FY_RENDER_LIMITS } from '../../contract/fy-render-caps.ts';
 import { parseFyRenderHeaders, validateHtml, validateSvg } from '../../contract/fy-render.ts';
+import { MEDIA_PREFIXES } from '../../contract/media-addresses.ts';
 
 /** One problem: the 1-based line of the message it is on, how bad it is, and what to do. */
 export interface Finding {
@@ -260,6 +261,7 @@ function durianFindings(text: string, as: Checked): Finding[] {
     // Durian's own rule for the ending: a `.dh.md` holds a part. A fixed name, never the path that was typed.
     ...(as === 'file' ? { path: 'page.dh.md' } : {}),
     frontMatter: false,
+    mediaPrefixes: MEDIA_PREFIXES,
     limits: { ...UNTRUSTED_LIMITS, ...PART_LIMITS, ...CHECK_LIMITS, ...(read.cited ? REFERENCE_LIST_LIMITS : {}) },
     blocks: [{ name: 'mermaid' }],
   };

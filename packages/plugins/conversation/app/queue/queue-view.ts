@@ -43,6 +43,8 @@ export interface QueueRow {
   readonly holdUntil?: string;
   /** Who sent it, when it is not the owner: a ferret's name or "Ferretry · Board". Never text in the body. */
   readonly sender?: string;
+  /** The id of the ferret that sent it, when one did and the machine says which. */
+  readonly senderId?: string;
   /** Still changeable: on this device, or queued and not typed yet. */
   readonly editable: boolean;
   /** Nothing proves it arrived, and it has a send of its own to repeat (not a member of a combined turn): "Send again" is offered. */
@@ -101,6 +103,7 @@ export const queueRowOf = (daemonId: string, ferretId: string, ferret: string, m
     ...(message.state === 'unconfirmed' && message.deliveredAs === undefined ? { resendable: true as const } : {}),
     ...(message.waitReason === undefined ? {} : { waitReason: message.waitReason }),
     ...(sender === undefined ? {} : { sender }),
+    ...(message.sender !== 'agent' || message.from === undefined ? {} : { senderId: message.from }),
   };
 };
 

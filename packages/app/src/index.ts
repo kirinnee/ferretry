@@ -597,9 +597,12 @@ export {
 export {
   type PageLink,
   type ReferenceFences,
+  type ReferenceMedia,
+  type ReferenceMediaFile,
   type ReferenceSurface,
   ReferenceSurfaceProvider,
   useReferenceSurface,
+  WrittenBy,
 } from './references/reference-surface.tsx';
 export {
   type BrowserStatus,

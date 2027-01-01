@@ -47,7 +47,12 @@ export const codeReferenceRelativePath = (candidate: string, cwd?: string): stri
 export interface FileProofClient {
   call<Result = unknown>(
     route: string,
-    request?: { readonly params?: Record<string, string>; readonly query?: Record<string, string> },
+    request?: {
+      readonly params?: Record<string, string>;
+      readonly query?: Record<string, string>;
+      readonly headers?: Record<string, string>;
+      readonly signal?: AbortSignal;
+    },
   ): Promise<Result>;
 }
 

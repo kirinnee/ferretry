@@ -9,14 +9,46 @@
  */
 .fy-hm
   .dh-doc
-  ul:not([class], :is(.ftree, .ide-side, .toc-block, .toc-inline, .scn-steps, .scn-legend, .cites, .fx) *) {
+  ul:not(
+    [class],
+    :is(
+        .ftree,
+        .ide-side,
+        .toc-block,
+        .toc-inline,
+        .scn-steps,
+        .scn-legend,
+        .cites,
+        .fx,
+        .gr-list,
+        .map-values,
+        .chart-note-key
+      )
+      *
+  ) {
   list-style: var(--md-ul-marker);
   padding-inline-start: 1.5em;
 }
 
 .fy-hm
   .dh-doc
-  ol:not([class], :is(.ftree, .ide-side, .toc-block, .toc-inline, .scn-steps, .scn-legend, .cites, .fx) *) {
+  ol:not(
+    [class],
+    :is(
+        .ftree,
+        .ide-side,
+        .toc-block,
+        .toc-inline,
+        .scn-steps,
+        .scn-legend,
+        .cites,
+        .fx,
+        .gr-list,
+        .map-values,
+        .chart-note-key
+      )
+      *
+  ) {
   list-style: var(--md-ol-marker);
   padding-inline-start: 1.5em;
 }

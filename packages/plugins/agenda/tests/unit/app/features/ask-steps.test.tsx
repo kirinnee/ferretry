@@ -270,3 +270,19 @@ describe('on a wide screen the arrows stay beside the title', () => {
     expect(labels).not.toContain('Next item');
   });
 });
+
+describe('the title over an item', () => {
+  it('stands letter by letter where somebody says yes to it, and loses its marks everywhere else', async () => {
+    const written = 'Push **all** to feat/__init__';
+    const head = async (asWritten: boolean): Promise<string | null | undefined> => {
+      await mounted?.unmount();
+      mounted = await mountShell(
+        <AskHead asWritten={asWritten} closeLabel="Back" onClose={() => {}} title={written} />,
+        AGENDA_SCREENS,
+      );
+      return mounted.container.querySelector('h1')?.textContent;
+    };
+    expect(await head(true)).toBe(written);
+    expect(await head(false)).toBe('Push all to feat/__init__');
+  });
+});

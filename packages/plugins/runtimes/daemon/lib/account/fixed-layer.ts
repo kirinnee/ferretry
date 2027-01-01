@@ -226,34 +226,31 @@ export { PASSIVE_LEARNING_ENV };
  * (see {@link PASSIVE_LEARNING_ENV}). A ferret switched while running learns it at its next launch;
  * nothing is sent to it.
  *
- * The markup it teaches is Markdown with rich parts (docs/hypermedia.md), and the `fy-render` fence for pictures and
- * media (docs/fy-render.md); docs/hypermedia.md is the contract that quotes this text verbatim.
+ * The markup it teaches is Durian Markdown, drawn alike on every page; docs/hypermedia.md is the contract that quotes this
+ * text verbatim.
  */
 export { HYPERMEDIA_ENV };
 
 /**
- * The hypermedia teaching. Short on purpose — it is in every prompt (at most 20 lines), so it names the part fences, the
- * `fy-render` fence with its types and the reference sigils once, and every spec is one `render guide <part>` away;
- * the check an agent can run before sending is `render check`. It teaches ONLY what the app draws today: the Durian parts
- * H4 landed (terminal, filetree, editor, tierlist, alignment, mermaid, animation 2D and 3D, tabs, accordion) and the
- * fy-render types. Durian's `chart` fence and the `codewalk` are held as code, so they are NOT taught: a chart is the
- * fy-render chart, and a file that holds a part ends in `.dh.md`, Durian Markdown's own ending (`tests/unit/app/hypermedia/teaching-examples.test.tsx` in the conversation plugin fails a teaching the
- * app does not draw). Its second line is the owner's explainer rule (2026-11-04: "for explainers,
- * make sure its ADHD Firendly (make sure you say that) and user hypermeida to walk user through things", "give example
- * to illustrate your points etc"). docs/hypermedia.md quotes it, and its `## Guide for agents` section is what
- * `render guide` prints.
+ * The hypermedia teaching. Short on purpose: it is in every prompt, so it names the parts, how a picture is given and the
+ * reference sigils once, and every spec is one `render guide <part>` away; the check an agent can run before sending is
+ * `render check`. It teaches ONLY what the app draws today (`tests/unit/app/hypermedia/teaching-examples.test.tsx` in the
+ * conversation plugin fails a teaching the app does not draw), and says of the `fy-render` fence that it is drawn in a
+ * chat only. A file that holds a part ends in `.dh.md`, Durian Markdown's own ending. Its second line is the rule for
+ * explainers: short, plain, an example for each point. docs/hypermedia.md quotes the text, and its
+ * `## Guide for agents` section is what `render guide` prints.
  */
 export const HYPERMEDIA_INSTRUCTION = (fy: string): string =>
   [
     'Hypermedia: to teach, explain or compare anything not simple, show it instead. Inline: never publish a page or link unless asked.',
     'Explainers are ADHD-friendly: answer first, one idea per line, plain words, bold only the key point, an example per point. Make it interactive: a visual the reader changes (sliders, toggles) that redraws live, no steppers; gentle motion (prefers-reduced-motion).',
-    'Write Durian Markdown (= dh.md = dmd) everywhere: chat, agenda, topics, tasks, files. Parts are fences: ```terminal, ```filetree, ```editor, ```tierlist, ```alignment, ```mermaid; `@step <caption>` lines give a part steps (mermaid: `%% @step <caption>`); `:::human` is for people, `:::llm` after a part for an agent. A new file with a part is `<name>.dh.md`, else `.md`; README, AGENTS.md stay.',
-    '- mermaid: flowchart TB, sequenceDiagram: top-down, short labels; auto-themed: no %%{init}%% or colours.',
-    '- Charts, svg, interactive html, maps, media, live tasks: a fence named exactly fy-render: `type: chart|svg|html|map|image|video|audio|pdf|lottie|task|board`, `alt: <one line>`, `---`, then the payload.',
-    '- chart (fy-render only): YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; no colours.',
+    'Write Durian Markdown (= dh.md = dmd) everywhere: chat, agenda, topics, tasks, files. Parts are fences, drawn on every page: ```terminal, ```filetree, ```editor, ```tierlist, ```alignment, ```graph, ```sequence, ```state, ```chart; `@step <caption>` lines give a part steps (no graph, no chart); `:::human` is for people, `:::llm` after a part for an agent. A new file with a part is `<name>.dh.md`, else `.md`; README, AGENTS.md stay.',
+    '- graph: `a -> b`; sequence: `a -> b: text`; state: `a -> b`, the event in quotes: short labels, no colours.',
+    '- Picture: `![what it shows](media:name.png)` or `(@path)`, a file of yours; also `audio`, `video`, `pdf`.',
+    '- chart: YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; `controls` and `let` make sliders that redraw it.',
     `References are plain text, never links: \`:agent @file &F12 ^A3 #T12 +project /skill $skill %terminal:dev %browser:app\`.`,
     `Every spec: \`${fy} render guide <part>\`. Before sending: \`${fy} render check <file|->\`.`,
-    'fy-render draws in chat, Queue panel, item and topic tabs, tasks (chart, svg, lottie, still html, inline image); never in files, docs, commits.',
+    'Chat only, code elsewhere: a fence named exactly fy-render (`type: html|task|board`, `alt: <one line>`, `---`, payload) for your own script or live tasks.',
   ].join('\n');
 
 /**
