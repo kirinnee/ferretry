@@ -24,6 +24,7 @@ import { askWhileGone, GONE_RETRIES_MS } from '../../../../app/chat/use-conversa
 import { FRESH_FERRET_MS } from '../../../../app/chat/use-fresh-ferret.ts';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { QueueChanged, turnFileInstruction } from '@ferretry/core-mailbox/contract';
+import { QuestionAsked } from '../../../../contract/index.ts';
 import { TurnPanel } from '../../../../app/toolbar/turn-panel.tsx';
 import { type FakeClient, fakeClient } from '../../../support/app/fake-client.ts';
 import { ferretSummary } from '../../../support/app/ferret-view.ts';
@@ -1125,6 +1126,93 @@ describe('the live event stream, as the screen wires it', () => {
     views.push(view);
     return view;
   };
+
+  /** The page after more than a minute in which nothing moved and its stream was heard: the ferret is asked seldom. */
+  const openAtRest = async (answers: { question?: () => unknown; prompt?: () => unknown }) => {
+    const client = daemon(() => '');
+    client.on(VIEW, call => ferretSummary(call.params['ferretId'] ?? '', { state: 'idle' }));
+    client.on(PROMPT, () => answers.prompt?.() ?? { turnState: 'your-turn' });
+    client.on(QUESTION, () => answers.question?.() ?? { question: null });
+    const emit = withEvents(client);
+    const opened = withSocket(client);
+    const view = await open(client, 'shared');
+    await waitFor(() => opened.length > 0 && client.callsTo(VIEW).length > 0, 'the stream and the first read');
+    const pass = async (ms: number) => {
+      for (let gone = 0; gone < ms; gone += 5_000) {
+        opened.at(-1)?.listeners.onFrame(liveFrame({}));
+        await clock.wait(5_000);
+      }
+    };
+    await pass(45_000);
+    const before = client.callsTo(VIEW).length;
+    await pass(30_000);
+    console.log('TRIAL reads in 30 s ' + String(client.callsTo(VIEW).length - before));
+    return { client, emit, opened, view };
+  };
+
+  test('a question told while the chat is at rest is read and stands there at once, before any beat', async () => {
+    let open = false;
+    const ASKED = {
+      format: 1,
+      toolUseId: 'ask-at-rest',
+      text: 'Shall I go on after the rest?',
+      options: [{ label: 'Yes' }],
+      multiple: false,
+      askedAt: '2026-11-13T18:48:06.695Z',
+    };
+    const { client, emit, view } = await openAtRest({ question: () => ({ question: open ? ASKED : null }) });
+    const reads = client.callsTo(QUESTION).length;
+    open = true;
+    await runAsync(async () => emit(QuestionAsked.name, { ferret: 'shared', toolUseId: 'ask-at-rest' }));
+    await clock.wait(200);
+    expect(client.callsTo(QUESTION).length).toBeGreaterThan(reads);
+    expect(view.container.textContent).toContain('Shall I go on after the rest?');
+  });
+
+  test('TRIAL lost word', async () => {
+    let stands = false;
+    const ASKED = { format: 1, toolUseId: 'ask-lost', text: 'Lost word question?', options: [{ label: 'Yes' }], multiple: false, askedAt: '2026-11-13T18:48:06.695Z' };
+    const { client, opened, view } = await openAtRest({ question: () => ({ question: stands ? ASKED : null }), prompt: () => (stands ? { turnState: 'needs-input', prompt: 'Lost?' } : { turnState: 'your-turn' }) });
+    const q = client.callsTo(QUESTION).length; const p = client.callsTo(PROMPT).length;
+    stands = true;
+    if (process.env['FY_TRIAL_LINE'] === '1') await runAsync(async () => opened.at(-1)?.listeners.onFrame(JSON.stringify({ kind: 'event', event: { sessionId: 'shared', type: 'turn.state' } })));
+    let prompt = -1; let question = -1;
+    for (let ms = 0; ms < 60_000; ms += 500) {
+      if (ms % 5_000 === 0) opened.at(-1)?.listeners.onFrame(liveFrame({}));
+      await clock.wait(500);
+      if (prompt < 0 && client.callsTo(PROMPT).length > p) prompt = ms + 500;
+      if (question < 0 && client.callsTo(QUESTION).length > q) question = ms + 500;
+    }
+    console.log('TRIAL line ' + String(process.env['FY_TRIAL_LINE']) + ' prompt read after ' + prompt + ' ms, question read after ' + question + ' ms, card ' + String(view.container.textContent?.includes('Lost word question?')));
+  });
+
+  test('a permission prompt has no wake-up of its own: the journal’s line alone brings it at once to a chat at rest', async () => {
+    let stands = false;
+    const PERMISSION = {
+      id: '0123456789abcdef',
+      harness: 'claude',
+      tool: 'Bash',
+      action: 'run',
+      what: 'bun test',
+      question: 'Do you want to proceed?',
+      options: [
+        { number: 1, label: 'Yes', kind: 'allow' },
+        { number: 2, label: 'No', kind: 'deny' },
+      ],
+      selected: 1,
+    };
+    const { client, opened } = await openAtRest({
+      prompt: () =>
+        stands ? { turnState: 'needs-input', permissionRequest: PERMISSION } : { turnState: 'your-turn' },
+    });
+    const reads = client.callsTo(PROMPT).length;
+    stands = true;
+    await runAsync(async () =>
+      opened.at(-1)?.listeners.onFrame(JSON.stringify({ kind: 'event', event: { sessionId: 'shared', type: 'turn.state' } })),
+    );
+    await clock.wait(200);
+    expect(client.callsTo(PROMPT).length).toBe(reads + 1);
+  });
 
   test('opens the journal socket for the ferret on screen, asking for the live readout and the transcript signal', async () => {
     const client = daemon(() => '');
