@@ -1,19 +1,24 @@
+import { resolve, dirname } from 'node:path';
 import type { ImportEdge } from '../gen/lib/imports.ts';
 
 /**
- * ONE INTEGRATION FILE RUNS A COMMAND ON A WORKER WITH NOTHING STOOD IN: the real daemon, the real `fy` and the worker's own program. The worker
- * must be enrolled before it starts, so the file writes its key file and the owner's key with the worker's own writers, and signs with the same
- * passkey in software as Remotes' tests. Only this file, and only these four.
+ * THE INTEGRATION FILES WHERE A WORKER COMPUTER IS WHOLE, with nothing stood in: the real daemon, the real `fy` and the worker's own program. The
+ * worker must be enrolled before it starts, so their one support file writes its key file and the owner's key with the worker's own writers, and
+ * signs with the same passkey in software as Remotes' tests. Only these files, and only these four of Remotes.
  */
-const FILE = 'packages/cli/tests/integration/worker-commands-real-daemon.test.ts';
-const SEAMS = new Set([
+export const WORKER_REAL_FILES = [
+  'packages/cli/tests/integration/support/worker-computer.ts',
+  'packages/cli/tests/integration/worker-commands-real-daemon.test.ts',
+  'packages/cli/tests/integration/worker-terminals-real-daemon.test.ts',
+] as const;
+const SEAMS = [
   'agent/key-file.ts',
   'agent/commands/owner.ts',
   'tests/support/owner-passkey.ts',
   'tests/support/real-command-worker.ts',
-]);
+] as const;
 
 export const workerCommandsRealExemption = (edge: ImportEdge): boolean =>
-  edge.from.endsWith(FILE) &&
+  WORKER_REAL_FILES.some(file => edge.from.endsWith(file)) &&
   edge.toPkg?.name === '@ferretry/plugin-remotes' &&
-  SEAMS.has(edge.specifier.replace('../../../plugins/remotes/', ''));
+  SEAMS.some(seam => resolve(dirname(edge.from), edge.specifier).endsWith(`/plugins/remotes/${seam}`));
