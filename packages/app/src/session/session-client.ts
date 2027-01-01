@@ -947,6 +947,8 @@ export class RelayClientSession {
     }
     const id = this.#nextRequestId;
     this.#nextRequestId += 1;
+    ((this as any).marked ??= new Map()).set(id, String((message as any).path));
+    ((globalThis as any).keptMarks ??= []).push([Date.now(), 'asked', String((message as any).path), this.#waitingRequests]);
     // THE CALLER'S DEADLINE IS HONOURED HERE, because nothing else on this path can. A daemon that never
     // answers — a handler that hangs, a Mac asleep behind a relay whose edge still answers the keepalive —
     // used to leave this promise pending for good, and one pending read froze every poll that coalesces
@@ -1659,6 +1661,7 @@ export class RelayClientSession {
         this.#waiting.shift();
         if (next.request !== undefined && !next.part) {
           this.#waitingRequests -= 1;
+          ((globalThis as any).keptMarks ??= []).push([Date.now(), 'left', String((this as any).marked?.get(next.request)), this.#waitingRequests]);
           this.#left(next.request);
         }
         // The mirror of the rule in `#onRecord`: this side owns the SEND counter and nothing else.
