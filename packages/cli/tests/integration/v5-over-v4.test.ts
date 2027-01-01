@@ -225,8 +225,10 @@ describe('fy beside a Ferretry 4 home', () => {
     const root = join(import.meta.dir, '..', '..', '..', '..');
     const named = async (path: string) => [
       ...new Set(
-        (await Bun.file(join(root, path)).text()).match(/(?<=ferretry\/|download\/|tag\/|VERSION=)v4\.\d+\.\d+/gu) ??
-          [],
+        // In a command, in a link and in a plain sentence; 4.291.10 is the first that had the guard, and stays.
+        ((await Bun.file(join(root, path)).text()).match(/(?<![\d.])4\.\d+\.\d+/gu) ?? [])
+          .filter(each => each !== '4.291.10')
+          .map(each => `v${each}`),
       ),
     ];
     const [release] = wayBackLine({ kind: 'unknown', reason: 'x' }).match(/v4\.\d+\.\d+/u) ?? [];
