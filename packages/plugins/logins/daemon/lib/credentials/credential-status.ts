@@ -74,7 +74,7 @@ import {
 } from './usage.ts';
 import type { CredentialStoreResolution, StoredCredentialResolution } from './credentials.ts';
 import { type SeenWindow, seenWindowsOf } from './host-sign-in.ts';
-import type { LoginEndedReason } from '../../../contract/index.ts';
+import { type LoginEndedReason, RESTING_LABEL } from '../../../contract/index.ts';
 
 const epochMilliseconds = z.number().int().nonnegative();
 
@@ -100,8 +100,12 @@ const HOST_SIGNED_OUT_LABEL = 'Signed out — sign in again';
 /** What a login that is a key reads when the key is not stored: there is nothing to sign in to. */
 const KEY_MISSING_LABEL = 'Needs a key';
 
-/** The words a login's status is published with: the product's four, and the host login's and the key's own for a dead one. */
-export function credentialStatusLabel(word: CredentialStatusWord, store: string): string {
+/**
+ * The words a login's status is published with: the product's four, and the host login's and the key's own for a dead one.
+ * `resting` is a Claude login whose access token ran out while it still holds its renewal token: it is not due for anything.
+ */
+export function credentialStatusLabel(word: CredentialStatusWord, store: string, resting = false): string {
+  if (resting) return RESTING_LABEL;
   if (word !== 'needs_sign_in') return CREDENTIAL_STATUS_LABELS[word];
   return store === 'host'
     ? HOST_SIGNED_OUT_LABEL
@@ -489,7 +493,6 @@ export function decideClaudeStatus(input: ClaudeStatusInput): CredentialStatus {
       ? status('needs_sign_in', 'not_signed_in', head)
       : status('needs_sign_in', 'access_expired_no_refresh', head, local.expiresAt);
   }
-  if (local.state === 'refreshable') return status('refresh_due', 'access_expired_refreshable', head, local.expiresAt);
   const conclusion = head.conclusion;
   // THE DIGEST GUARD: a rejection condemns only the credential it was measured against, and only
   // while it is fresh. A login replaced since, or one that is simply old news, is not condemned.
@@ -499,6 +502,8 @@ export function decideClaudeStatus(input: ClaudeStatusInput): CredentialStatus {
     conclusion.fingerprint === local.fingerprint &&
     input.now - conclusion.at <= CREDENTIAL_NEGATIVE_FRESH_MS;
   if (rejected) return status('needs_sign_in', conclusion.reason, head, conclusion.at);
+  // Only after a fresh refusal of THIS sign-in has been looked for: a refused one is not "renews itself".
+  if (local.state === 'refreshable') return status('refresh_due', 'access_expired_refreshable', head, local.expiresAt);
   if (local.state === 'unreadable') return lastKnown(head);
   const accepted = conclusion?.word === 'ready' ? conclusion : undefined;
   // A statusLine reading is acceptance evidence too: Claude only gets rate limits back from a request
