@@ -4,7 +4,7 @@
  * is a clear "All done". The open rows are the page's own read; Done is the closed list.
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { useItemWaits } from '../../hooks/use-item-waits.ts';
 import { useAskList, type ShownAskList } from '../../hooks/use-ask-list.ts';
@@ -14,6 +14,7 @@ import { useRowAnswers } from '../../hooks/use-row-answers.ts';
 import { useSeenRows } from '../../hooks/use-seen-notices.ts';
 import { ferretOf } from '../../lib/ask-answer.ts';
 import { manyFlags } from '../../lib/group-asks.ts';
+import { inPlace, isMoveCard, movingWords } from '../../lib/moving-cards.ts';
 import { refusedFirst } from '../../lib/refused-first.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import { CLOSED_QUERY, countLabel, doneOf, type InboxFilter, inboxRows, olderNotices } from '../../lib/places.ts';
@@ -24,7 +25,7 @@ import { useRowMenu } from '../agenda/row-menu.tsx';
 import { JoinedItems, useJoinedItems } from './joined-items.tsx';
 import { putOffOf } from '../deck/deck-end.ts';
 import { PutOffLine } from '../deck/put-off-line.tsx';
-import { InboxRow } from './inbox-row.tsx';
+import { InboxRow, MovingRow } from './inbox-row.tsx';
 import { NoticePile } from './notice-pile.tsx';
 import { PlaceStatus } from './place-status.tsx';
 import { RefusedAnswers } from './refused-answers.tsx';
@@ -109,6 +110,17 @@ export function InboxPlace({
       ? doneOf(closed.list.rows, open.list.held ? [] : open.list.rows)
       : refusedFirst(inboxRows(open.list.rows, filter), kept);
   const piled = filter === 'updates' ? olderNotices(rows) : filter === 'needs' ? manyFlags(rows) : [];
+  // A move he picked stays in its place until the computer has answered. One that was made goes at once when the same ferret is asked about again.
+  const { moving } = runtime.answers;
+  const allMoving = useSyncExternalStore(moving.subscribe, moving.snapshot, moving.snapshot);
+  const moves =
+    filter === 'needs'
+      ? allMoving.filter(
+          ({ daemonId, row, done }) =>
+            daemonId === runtime.connection.daemonId &&
+            !(done && open.list.rows.some(each => isMoveCard(each) && ferretOf(each) === ferretOf(row))),
+        )
+      : [];
   const pile = filter === 'updates' ? OLDER : FLAGS;
   const cutOpen = typeof open.list.next === 'string';
   const current = piled.length === 0 ? rows : rows.filter(row => !piled.includes(row));
@@ -125,7 +137,13 @@ export function InboxPlace({
     return () => onSortable(undefined);
   }, [filter, sortKey]);
   // Asked only when "All done" is about to be said: a list that is read to its end and holds nothing for you.
-  const clear = filter === 'needs' && rows.length === 0 && open.list.complete && !open.list.held && !open.list.failed;
+  const clear =
+    filter === 'needs' &&
+    rows.length === 0 &&
+    moves.length === 0 &&
+    open.list.complete &&
+    !open.list.held &&
+    !open.list.failed;
   const justAsked = useJustAsked(runtime, clear);
   // Nothing waits, and something is put off: said under it, with the way there.
   const putOff = clear ? putOffOf([...inboxRows(open.list.rows, 'later'), ...requests.parked]) : undefined;
@@ -176,14 +194,39 @@ export function InboxPlace({
         empty={notDone ?? (requests.clear ? EMPTY[filter] : EMPTY_BESIDE_REQUESTS[filter])}
         list={showing.list}
         // A Request put off stands under Later in the fold above this list: the list is not empty to the eye, so it says nothing is put away.
-        none={rows.length === 0 && joined.lines.length === 0 && !(filter === 'later' && requests.parked.length > 0)}
+        none={
+          rows.length === 0 &&
+          moves.length === 0 &&
+          joined.lines.length === 0 &&
+          !(filter === 'later' && requests.parked.length > 0)
+        }
         // An open Request waits on the owner in its own group, so there is nothing to cheer (or to call done) beside it.
         pose={notDone !== undefined || !requests.clear ? undefined : filter === 'needs' ? 'cheer' : 'sit'}
       />
       {putOff === undefined || putOff.count === 0 ? null : <PutOffLine onShow={onLater} putOff={putOff} />}
       <JoinedItems lines={joined.lines} onBack={joined.reload} onOpen={onOpen} runtime={runtime} />
       <ul className="fy-asks__rows" inert={fresh}>
-        {current.map(drawn)}
+        {(moves.length === 0
+          ? current
+          : refusedFirst(
+              inboxRows(
+                moves.reduce((all, each) => inPlace(all, each.row), open.list.rows),
+                'needs',
+              ),
+              kept,
+            ).filter(row => !piled.includes(row))
+        ).map(row => {
+          const move = moves.find(each => each.row.id === row.id);
+          return move === undefined ? (
+            drawn(row)
+          ) : (
+            <MovingRow
+              key={row.id}
+              row={row}
+              words={movingWords(move, ferretLabel(open.names, ferretOf(row)), !open.list.held && !open.list.failed)}
+            />
+          );
+        })}
       </ul>
       {filter === 'updates' || filter === 'needs' ? (
         <NoticePile

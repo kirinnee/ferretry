@@ -38,6 +38,19 @@ export interface InboxRowProps {
   readonly menu: RowMenuDoor | undefined;
 }
 
+/** A move he picked, in the place of its card: what the computer does now, and nothing to press. */
+export function MovingRow({ row, words }: { readonly row: AskRow; readonly words: string }) {
+  return (
+    <li className="fy-ask-row fy-inbox-row" data-ask={row.id} data-moving="" data-urgency={row.urgency}>
+      <div className="fy-inbox-row__main">
+        <span className="fy-ask-row__head" role="status">
+          <span className="fy-ask-row__title">{words}</span>
+        </span>
+      </div>
+    </li>
+  );
+}
+
 export function InboxRow({
   row,
   from,
