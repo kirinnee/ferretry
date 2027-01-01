@@ -53,11 +53,8 @@ function SpecText({
   const changed = diff.sections.filter(section => section.change !== 'same');
   return (
     <div className="fy-item-work__text" data-spec-version={version}>
-      {note === null || note.kind === 'none' ? null : note.kind === 'first' ? (
-        <p className="fy-item-work__changes" data-first="">
-          First time you read it on this device.
-        </p>
-      ) : before === null ? (
+      {/* Of a first time nothing is said: there is nothing to compare with. */}
+      {note === null || note.kind === 'none' || note.kind === 'first' ? null : before === null ? (
         // Opened is not read: nothing is said of a text whose end was never in sight.
         note.kind === 'again' && note.end === true ? (
           <p className="fy-item-work__changes" data-again="">
