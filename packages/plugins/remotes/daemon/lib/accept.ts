@@ -19,6 +19,8 @@ export function acceptLink(deps: {
     if (principal?.kind !== 'device')
       throw new ApiError(403, 'only a registered worker machine may open its link', 'worker_only');
     const workerId = String(principal.holder);
-    return async downstream => new WorkerLink({ ...deps, downstream, workerId });
+    const { arrival } = call.request;
+    const relay = arrival.kind === 'carried' && arrival.carrier === 'relay';
+    return async downstream => new WorkerLink({ ...deps, downstream, workerId, relay });
   };
 }

@@ -41,6 +41,8 @@ const StartIdentitySchema = z.strictObject({
   prompt: z.string().max(200_000).optional(),
   /** `fy start --detach`: answer once the ferret is recorded, launch in the background (a request fact, never stored). */
   detach: z.boolean().optional(),
+  /** No lead: the owner's start is one already, a ferret's waits for the owner's yes (docs/pack-mode.md). */
+  topLevel: z.literal(true).optional(),
 });
 
 /** The wire names the task as `task`; the stored start option uses `card`. */
@@ -128,6 +130,10 @@ const START_NEEDS_FOLDER = 'a start must name the absolute working directory to 
 
 const OPTION_KEYS: ReadonlySet<string> = new Set(Object.keys(StartOptionsSchema.shape));
 
+/** Whether a body that {@link parseStartBody} took asks for a start with no lead. */
+export const asksTopLevel = (value: unknown): boolean =>
+  typeof value === 'object' && value !== null && 'topLevel' in value && value.topLevel === true;
+
 export const parseStartBody = (value: unknown): Omit<StartRequest, 'by'> => {
   const identity: Record<string, unknown> = {};
   const options: Record<string, unknown> = {};
@@ -135,7 +141,7 @@ export const parseStartBody = (value: unknown): Omit<StartRequest, 'by'> => {
   // Today's `start`: a start with no working directory would run the agent wherever the daemon happens to be, which is
   // never what a caller meant (400 `invalid_request`).
   if (body.folder === undefined) throw new ApiError(400, START_NEEDS_FOLDER, 'invalid_request');
-  const { task, ...named } = body;
+  const { task, topLevel: _topLevel, ...named } = body;
   for (const [key, field] of Object.entries({ ...named, ...(task === undefined ? {} : { card: task }) }))
     if (field !== undefined) (OPTION_KEYS.has(key) ? options : identity)[key] = field;
   return {

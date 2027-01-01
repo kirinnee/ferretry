@@ -86,6 +86,13 @@ export interface ChatSession {
   readonly agentProcess?: { readonly startedAt: string; readonly lastTurnAt?: string } | undefined;
 }
 
+/**
+ * Whether the ferret's question is read again with this read of the ferret. That it asked, and that it was answered, is told
+ * once, and a word can be lost: so it is while a live ferret stands on a person, or while a question of it is `shown`.
+ */
+export const questionMayHaveMoved = ({ state }: ChatSession, shown: boolean): boolean =>
+  state.status === 'running' && (shown || state.turnState === 'needs-input');
+
 /** Whether the chat has read this ferret at all (see {@link UNREAD_STATUS}). */
 export const isUnread = (session: ChatSession): boolean => session.state.status === UNREAD_STATUS;
 

@@ -22,7 +22,7 @@ import {
   QuestionAnswered,
   QuestionAsked,
 } from '../../contract/index.ts';
-import { pendingQuestionOf, type PendingQuestion } from '../questions/question-form.tsx';
+import { type PendingQuestion, questionAfterRead } from '../questions/question-form.tsx';
 import { aboveComposerProps } from './above-composer-props.ts';
 import { browserChatCompanionEnvironment } from './browser-refresh-environment.ts';
 import { chatCompanionApi, readQuestion } from './chat-reads.ts';
@@ -30,7 +30,7 @@ import type { ChatCompanionEnvironment } from './chat-companions.ts';
 import { readConversationPage } from './conversation-reads.ts';
 import { readConversationRows } from './conversation-rows.ts';
 import { ConversationProjection } from './conversation-projection.ts';
-import type { ChatSession } from './chat-session.ts';
+import { type ChatSession, questionMayHaveMoved } from './chat-session.ts';
 import { drawConversation, emptyDrawMemory } from './conversation-draw.ts';
 import { openLiveFerretStream } from './live-ferret-stream.ts';
 import type { HeldDraft } from './reply-draft.ts';
@@ -91,6 +91,7 @@ export function followFerret(
   let failed = false;
   let question: PendingQuestion | null = null;
   let questionStatus: string | undefined;
+  let asking = 0;
   let memory = emptyDrawMemory();
 
   const publish = (): void => {
@@ -110,18 +111,26 @@ export function followFerret(
     );
   };
 
-  /** The question is its own read, made when the ferret's status moves (as the chat screen does). */
+  /**
+   * The question is its own read (as the chat screen does): when the ferret's status moves, at a question wake-up, and with
+   * every read of a ferret that stands on a person or has a question shown, for a wake-up can be lost.
+   */
   const readAsked = (): void => {
-    void readQuestion(client, ferretId).then(
-      asked => {
-        question = asked === null ? null : pendingQuestionOf(asked);
-        publish();
-      },
-      () => {
-        // The last answer stays; the next change of status or question wake-up reads again.
-        questionStatus = undefined;
-      },
-    );
+    asking += 1;
+    void readQuestion(client, ferretId)
+      .then(
+        asked => {
+          question = questionAfterRead(question, asked);
+          publish();
+        },
+        () => {
+          // The last answer stays; the next change of status or question wake-up reads again.
+          questionStatus = undefined;
+        },
+      )
+      .finally(() => {
+        asking -= 1;
+      });
   };
 
   /**
@@ -152,7 +161,7 @@ export function followFerret(
           if (seen.value.state.status !== questionStatus) {
             questionStatus = seen.value.state.status;
             readAsked();
-          }
+          } else if (asking === 0 && questionMayHaveMoved(seen.value, question !== null)) readAsked();
         }
         const reason = [seen, page].find(answer => answer.status === 'rejected')?.reason;
         failed = reason !== undefined && !isCarrierOutage(reason);

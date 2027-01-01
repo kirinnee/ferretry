@@ -47,6 +47,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     every: (intervalMs, tick) => kernel.clock.every(milliseconds(intervalMs), tick),
     yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
+    sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     log,
   });
   late.wakeTurnWatch = turnWatch.wake;

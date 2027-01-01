@@ -11,6 +11,7 @@ import { plainWords } from '@ferretry/std';
 import { type ReactNode, useId, useState } from 'react';
 import type { AgendaResponse } from '../../../contract/index.ts';
 import { hasOpenTaskAsk } from '../../../contract/index.ts';
+import { AskParts, type ReadParts, useAskParts, waitsForParts } from './ask-parts.tsx';
 import { answerReasonOf } from './asks-api.ts';
 import {
   type WaitingAsk,
@@ -28,6 +29,8 @@ export interface AskCardProps {
   readonly answer: (ask: WaitingAsk, response: AgendaResponse | undefined) => Promise<void>;
   /** Draws the ferret's name above the question (the list across ferrets); a ferret's own chat leaves it off. */
   readonly ferretLink?: ReactNode;
+  /** Reads what a question of the program lets through; left out, the card holds only its own words. */
+  readonly readParts?: ReadParts;
 }
 
 /** Whether a line only repeats words already on the card. */
@@ -39,8 +42,9 @@ const fullDateOf = (instant: string): string => {
   return Number.isNaN(at.getTime()) ? '' : at.toLocaleString([], { dateStyle: 'full', timeStyle: 'short' });
 };
 
-export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
+export function AskCard({ ask, answer, ferretLink, readParts }: AskCardProps) {
   const { item } = ask;
+  const { parts, again } = useAskParts(ask, readParts);
   const control = controlOf(item);
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -102,6 +106,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
       ) : (
         <WorkProse className="text-cell text-muted" text={item.why} />
       )}
+      <AskParts again={again} parts={parts} />
       {control.kind === 'choice' ? (
         <ul
           aria-label="Your options"
@@ -114,7 +119,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
               <Button
                 busy={busy === option.label}
                 className="min-h-[44px] w-full justify-start text-left"
-                disabled={busy !== null}
+                disabled={busy !== null || waitsForParts(parts, option.label)}
                 onClick={() => send(option.label, choiceResponse(option))}
                 type="button"
                 variant="outline"

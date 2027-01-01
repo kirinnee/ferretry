@@ -233,6 +233,7 @@ export function copilotHarness(
       },
       models,
     },
+    asksFirst: () => config().permissionMode === 'auto',
     discover,
     homeFor: homes.homeFor,
     prepareHome: homes.prepareHome,

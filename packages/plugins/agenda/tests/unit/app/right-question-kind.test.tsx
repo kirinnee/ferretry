@@ -539,6 +539,43 @@ describe('how a yes is drawn', () => {
   });
 });
 
+describe('a start with no lead', () => {
+  it('Start is the strong one and waits for the text; Not now is a no and never waits; the raw call stays folded', async () => {
+    const draw = async (tabsRead: boolean) => {
+      await mounted?.unmount();
+      mounted = await mount(
+        <RightQuestionCard
+          daemon="made-up"
+          ask={{
+            ...(WHOLE.A4 as AskFull),
+            raiser: 'kernel',
+            raiseKey: 'bypass:1',
+            options: [{ label: 'Start' }, { label: 'Not now' }],
+          }}
+          give={async () => 'sent'}
+          onDone={never}
+          onRefresh={never}
+          tabs={[
+            { name: 'What starts', body: 'Look after the garden.' },
+            { name: 'More: the call it sent', body: 'POST /v1/ferrets' },
+          ]}
+          tabsRead={tabsRead}
+        />,
+      );
+      return mounted.container;
+    };
+    const held = (view: Element, label: string) =>
+      view.querySelector<HTMLButtonElement>(`[data-right-question-answer="${label}"]`)?.disabled;
+    const unread = await draw(false);
+    expect([held(unread, 'Start'), held(unread, 'Not now')]).toEqual([true, false]);
+    const view = await draw(true);
+    expect(held(view, 'Start')).toBe(false);
+    expect(view.querySelector('[data-right-question-strong]')?.textContent).toContain('Start');
+    expect(view.querySelector('details')?.textContent).toContain('POST /v1/ferrets');
+    expect(view.querySelector('section')?.textContent).toContain('Look after the garden.');
+  });
+});
+
 describe('a merge in the window', () => {
   const ASK = {
     ...MERGE,

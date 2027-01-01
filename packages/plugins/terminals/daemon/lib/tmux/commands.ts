@@ -27,6 +27,9 @@ export function paneIdentityTableArguments(): readonly string[] {
   return ['list-panes', '-a', '-F', paneIdentityTableFormat];
 }
 
+/** The second every pane's window last drew, in one listing for the whole server; it reads no screen. */
+export const drewAtArguments: readonly string[] = ['list-panes', '-a', '-F', '#{pane_id} #{window_activity}'];
+
 export function hasSessionArguments(session: string): readonly string[] {
   return ['has-session', '-t', sessionTarget(session)];
 }

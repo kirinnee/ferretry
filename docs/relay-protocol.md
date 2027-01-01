@@ -590,7 +590,8 @@ link is not a dead one" below — and the daemon's wait is unchanged.) Two reaso
 a minute, and a mapping that is forgotten never sends a close, so an endpoint waiting for the
 rendezvous's own `× 1.5` eviction would sit on a dead socket for most of a minute. And because the
 auto-responder answers `fy-ping` without waking the Durable Object, the faster cadence costs the
-rendezvous nothing. The daemon's `claim-probe` question (§5) is a separate, much slower cadence — at most one every **5 minutes**, and none while the rendezvous keeps saying `held` — because it does wake the object. A browser also runs an immediate check — one ping, a **4-second** deadline — on
+rendezvous nothing. A **worker** (`fyw`) sends it every **15 seconds** and takes the socket for dead only after **40 seconds** without one
+word in: its output can stand for a while before the ping on a slow line up, and a busy line is not a dead one. The daemon's `claim-probe` question (§5) is a separate, much slower cadence — at most one every **5 minutes**, and none while the rendezvous keeps saying `held` — because it does wake the object. A browser also runs an immediate check — one ping, a **4-second** deadline — on
 every held session when the page comes back to the foreground, the device comes back online, or the
 network type changes, so a phone that wakes with a dead socket learns so in seconds. None of this
 changes the wire: a peer that pings only every thirty seconds is still conforming, and the

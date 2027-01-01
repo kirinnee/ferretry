@@ -29,7 +29,9 @@ const ASKS_AGAIN = ['ctrl+c again to exit', 'ctrl+c again to close'];
 
 export const lifecyclePart = (
   core: ClaudeCore,
-): Serves<'autoLaunchRefusal' | 'discover' | 'resume' | 'resumeRefusal' | 'start' | 'stop' | 'update'> => {
+): Serves<
+  'asksFirst' | 'autoLaunchRefusal' | 'discover' | 'resume' | 'resumeRefusal' | 'start' | 'stop' | 'update'
+> => {
   async function discover(): Promise<HarnessInstall | HarnessMissing> {
     const location = await core.deps.location.locate();
     if (location.outcome === 'absent')
@@ -80,6 +82,9 @@ export const lifecyclePart = (
 
   return {
     discover,
+
+    asksFirst: () =>
+      core.deps.config.file(CLAUDE_CODE_CONFIG as ConfigFileDef<HarnessConfig>)?.permissionMode === 'auto',
 
     async autoLaunchRefusal() {
       const config = core.deps.config.file(CLAUDE_CODE_CONFIG as ConfigFileDef<HarnessConfig>);

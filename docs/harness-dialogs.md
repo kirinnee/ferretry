@@ -116,9 +116,20 @@ cursor — so a cursor moved at the terminal is the same dialog.
 
 The turn watcher reads it with the rest of the turn evidence. While it is on screen the session's
 `turnState` is `needs-input` and `state.harnessDialog` holds it; it rides the session journal
-(`turn.state` / `turn.prompt`, field `harnessDialog`). A pane showing one is never ready, so a send names it
+(`turn.state` / `turn.prompt`, field `harnessDialog`). Once it is recorded, the pages are told with one
+`ferrets.changed`, also where the ferret is `idle` before and after: once when a dialog or a permission prompt appears, once for
+another one, once when it is gone, and never while the same one stands. An open chat reads it then, not on its next slow
+read. A pane showing one is never ready, so a send names it
 as the blocking prompt instead of typing into it — Codex's `› 1. Review hooks` row is shaped like a composer
 line, and before this a launch brief was typed into the hook review.
+
+**How soon.** A terminal that moves is looked at every 2 seconds. One where nothing moves is looked at after 4, 6, 8 and then
+every 10 seconds. In each round, after the looks that are due, the computer asks tmux one question for all its terminals: when
+did each last draw? A quiet one that drew since its last look is looked at in that round, so a permission prompt or a dialog of a ferret that stood quiet is
+known on the next round, and a structured question, which a second look reads, a round or two later. No screen is read for
+this. A terminal that only repaints the same picture brings five such looks in a row and then waits its 10 seconds like a still
+one, until the picture changes or it stands still for a round. So does one whose look failed, until a look succeeds. When tmux does not answer within half a second, or keeps no such time, the 10 seconds stay, and the log says so once. A
+ferret with no tmux terminal is not in that answer: its turn is looked at as before.
 
 ## Answering
 

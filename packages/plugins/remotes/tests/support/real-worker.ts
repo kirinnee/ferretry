@@ -63,7 +63,9 @@ export async function realWorker(options: {
         adapted.onclose = event => ws.close(event.code >= 1000 && event.code < 5000 ? event.code : 1011, event.reason);
       },
       message: (ws, message) => {
-        const bytes = typeof message === 'string' ? new TextEncoder().encode(message) : message;
+        // The edge answers a ping itself; no other text is part of the protocol.
+        if (typeof message === 'string') return void (message === 'fy-ping' && ws.send('fy-pong'));
+        const bytes = message;
         ws.data.adapted?.send(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
       },
       close: ws => ws.data.adapted?.close(),

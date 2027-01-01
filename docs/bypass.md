@@ -50,11 +50,20 @@ itself. It writes its own line in the security log, with the person's name.
 
 A text that holds a kept secret, a command this `gh` has for nobody and a question that already waits carry no line.
 
+## A question in the door's own words
+
+A door that has more to say than an address and a body gives the whole question (`OwnCard`, with `wouldPass`): its title, what a press does, and the parts
+that are drawn as written, before the ferret's reason and the call itself. Its buttons are **Start** and **Not now**. A ferret has one open question of
+such a kind, the newest; it goes when its ferret has ended, and the lead of a helper is told once that it was asked. The one door so far is a
+top-level start ([pack-mode.md](pack-mode.md#a-start-with-the-owners-yes)).
+
+With the Agenda off, or in a place that draws the plain question, the parts of every such question are read beside it, and a yes waits until they stand on the screen.
+
 ## What is kept, and where
 
 - **Only in memory.** A call can hold a value, so it is never written to a file, a log or the Request as it was: there everything that looks like
   a credential reads `•••• (hidden)`, and a long call says how much of it is not shown.
-- **After a restart** of Ferretry its Request is taken away and the ferret is told to run the command again and ask anew.
+- **After a restart** of Ferretry its Request is taken away and the ferret is told to run the same command again at once, which asks anew.
 - The newest 20 refused calls of a ferret are kept until they are asked for. A call over 256 KiB is not kept, and its refusal carries no line.
 - **Twice is once**: the same call asked for again finds its Request; two presses run it once. Another call, or other arguments, is another Request.
 

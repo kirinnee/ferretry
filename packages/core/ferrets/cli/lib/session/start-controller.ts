@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { queuedSentence } from '../../../contract/start-line-words.ts';
 import type { ISessionApi, SessionEnvironment } from './ports.ts';
 import type { SessionPresenter } from './presenter.ts';
@@ -7,8 +8,13 @@ import { buildStartRequest, type StartFlags, startWarnings } from './start-reque
 export interface StartCommandFlags extends StartFlags {
   /** `--request-id`: the idempotency key; a start retried with the same key answers the ferret it already started. */
   readonly requestId?: string;
+  /** `--why`: what the owner reads when a ferret asks for a top-level start. */
+  readonly why?: string;
   readonly json?: boolean;
 }
+
+/** The refusal of a ferret's top-level start carries the code to ask the owner with (docs/bypass.md). */
+const AskableSchema = z.looseObject({ code: z.literal('top_level_asks_owner'), bypass: z.string().min(1) });
 
 /** Starts a ferret: `fy start`. */
 export class StartSessionController {
@@ -52,7 +58,13 @@ export class StartSessionController {
     if (flags.auto === true) await this.showAuto(flags);
     const body = buildStartRequest(flags, this.environment);
     for (const warning of startWarnings(flags)) this.presenter.note(warning);
-    const started = await this.api.start(body, flags.requestId);
+    const started = await this.api.start(body, flags.requestId).catch(async (error: unknown) => {
+      const askable = AskableSchema.safeParse((error as { readonly body?: unknown } | undefined)?.body);
+      if (!askable.success || flags.why === undefined || this.api.askOwner === undefined) throw error;
+      this.presenter.note(await this.api.askOwner(askable.data.bypass, flags.why));
+      return undefined;
+    });
+    if (started === undefined) return;
     const view = await this.api.get(started.id);
     this.presenter.view(view, flags.json === true);
     // The daemon started it, but without something it asked for (fast mode): say so on its own line, on stderr like
