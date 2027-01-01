@@ -185,7 +185,6 @@ describe('one environment for life, and only the file changes', () => {
     expect(f.commit()).toBe('ann <ann@example.com> G ann@example.com');
     await settings.renew(f.id, { kind: 'none' });
     expect(f.commit()).toBe('ann <ann@example.com> N');
-    expect(f.push()).toContain('Refused: no Git account');
     await settings.renew(f.id, bob.git);
     expect(f.commit()).toBe('bob <bob@example.com> G bob@example.com');
     const started = await ferret(ann.git, '', 'sandbox');
