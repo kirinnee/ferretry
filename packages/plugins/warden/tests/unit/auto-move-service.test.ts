@@ -7375,6 +7375,37 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
     should(card.find(login => login.back === true)?.wrapper).equal('claude-a-wrapper');
   });
 
+  it('should not recommend to ANOTHER ferret the login a move just failed onto, and should mark it', async () => {
+    // Arrange: two ferrets on the full login; the first is sent to B, and B fails at its start
+    const r = subject({
+      withdraws: true,
+      holdAfter: true,
+      facts: async () => logins(60, 40, false),
+      landsThenFails: 'the claude of the login ended at its start',
+    });
+    r.recorded.agents.set('s2', 'claude-a-wrapper');
+    await r.sweep();
+    const [first] = r.recorded.proposed;
+    if (first === undefined) throw new Error('nothing was asked');
+    await r.service.approve(first, config(), NOW, 'A1', 'claude-b-wrapper');
+    await settle(r);
+
+    // Act: the second ferret is asked about a minute later
+    const next = subject({
+      withdraws: true,
+      facts: async () => logins(60, 40, false),
+      ledger: r.recorded.ledger,
+      approvals: async () => ({ open: 0, rejected: false }),
+    });
+    await next.sweep(NOW + MINUTE, config(), [limited('s2', 'rate_limited', 'claude-a-wrapper', NOW + 5 * HOUR)]);
+
+    // Assert: B is marked and last, C is the one recommended
+    const card = next.recorded.logins[0] ?? [];
+    should(card.find(login => login.best === true)?.wrapper).equal('claude-c-wrapper');
+    should(card.at(-1)?.wrapper).equal('claude-b-wrapper');
+    should(card.at(-1)?.mark).equal('just failed');
+  });
+
   it('should move the ferret on from where it stands when the person picks another login on the new card', async () => {
     const landed = { n: 0 };
     const r = subject({

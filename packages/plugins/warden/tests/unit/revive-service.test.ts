@@ -106,6 +106,8 @@ const harness = (
     rows?: Map<string, BootRecoveryRow>;
     autoResume?: () => boolean | undefined;
     startsHeld?: () => boolean;
+    /** Whether a question about where the ferret goes (the move card) stands open. */
+    moveCardOpen?: (id: string) => boolean;
     /** Whether the ferret's turn was FINISHED when it ended: true, false, or unknown (undefined; a throw is unknown too). */
     endedBetweenTurns?: (id: string) => boolean | undefined;
     /** Whether the ferret had work of its own open: by default PROVED none; `'absent'` leaves the read out of the ports. */
@@ -136,6 +138,9 @@ const harness = (
   const service = new WardenReviveService({
     current: async id => currentFleet.find(view => view.config.id === id) ?? 'gone',
     startsHeld: options.startsHeld,
+    ...(options.moveCardOpen === undefined
+      ? {}
+      : { moveCardOpen: async (id: string) => options.moveCardOpen?.(id) === true }),
     recovery: {
       owed: async () => [...rows.values()].filter(row => owed.has(row.ferret)),
       close: async row => {
@@ -239,6 +244,23 @@ const run = (h: Harness, fleet: readonly WardenSessionView[], revive?: ReviveSta
 };
 
 describe('auto-revive of a session that died', () => {
+  it('should start nothing, propose nothing and tell of no death while the question where the ferret goes stands', async () => {
+    // Arrange: it died after a move onto a login that fails; the card about where it goes is open
+    const h = harness({ a: [gone()] }, { moveCardOpen: () => true });
+
+    // Act
+    const result = await run(h, [view('a')]);
+
+    // Assert: no start, no second proposal, no notice; one held line
+    should(h.resumed).have.length(0);
+    should(h.moved).have.length(0);
+    should(h.notices).have.length(0);
+    should([...result.revived]).deepEqual([]);
+    should(result.actions).have.length(1);
+    should(result.actions[0]?.outcome).equal('held');
+    should(result.actions[0]?.detail).containEql('a question about where it goes stands');
+  });
+
   it('should start an auto session again, telling it why and to continue, and record the revive', async () => {
     // Arrange
     const h = harness({ a: [gone()] });

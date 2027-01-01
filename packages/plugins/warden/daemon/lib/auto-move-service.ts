@@ -1718,6 +1718,9 @@ export class WardenAutoMoveService {
     }
   >();
 
+  /** A login a move onto it just failed, for every ferret: when. It stands at the end of every card, never recommended, for an hour or until a move onto it has worked. */
+  private readonly loginFailed = new Map<string, number>();
+
   /** The owner's list of targets of the card being drawn (empty: every login). */
   private cardTargets: readonly string[] = [];
 
@@ -1746,10 +1749,18 @@ export class WardenAutoMoveService {
     const seen = await this.freshForCard(subject, wanted, nowMs);
     const failed = this.justFailed.get(subject.id);
     const failedNow = failed !== undefined && nowMs - failed.atMs < FAILED_SAID_MS ? failed : undefined;
-    // The login that just failed is never the one recommended: it stands at the end of the list, and the card is about the next.
+    // The login that just failed is never the one recommended: it stands at the end of the list, and the card is about the next. A login a move
+    // just failed onto is so for EVERY ferret (for an hour, or until a move onto it worked), not only the one that failed.
+    const recentlyFailed = (login: string): boolean => {
+      const at = this.loginFailed.get(login);
+      return at !== undefined && nowMs - at < FAILED_SAID_MS;
+    };
+    const failedLogin =
+      failedNow?.login ??
+      (seen === undefined ? undefined : this.loginRuntimes(subject, seen, wanted).find(runtime => recentlyFailed(runtime.wrapper))?.wrapper);
     const target =
-      failedNow?.login === wanted.wrapper && seen !== undefined
-        ? (this.loginRuntimes(subject, seen, wanted).find(runtime => runtime.wrapper !== failedNow.login) ?? wanted)
+      failedLogin === wanted.wrapper && seen !== undefined
+        ? (this.loginRuntimes(subject, seen, wanted).find(runtime => runtime.wrapper !== failedLogin) ?? wanted)
         : wanted;
     const readingNow = subject.near === undefined && seen !== undefined ? noFreshReading(target, seen) : reading;
     this.lastCard.set(subject.id, {
@@ -1759,7 +1770,7 @@ export class WardenAutoMoveService {
       ...(reading === undefined ? {} : { reading }),
       ...(why === undefined ? {} : { why }),
     });
-    const choices = seen === undefined ? undefined : this.loginChoices(subject, seen, target, failedNow?.login);
+    const choices = seen === undefined ? undefined : this.loginChoices(subject, seen, target, failedLogin);
     const logins =
       choices === undefined || cameFrom === undefined
         ? choices
@@ -2193,6 +2204,7 @@ export class WardenAutoMoveService {
     nowMs: number,
     oldAskId?: string,
   ): void {
+    this.loginFailed.set(landedOn, nowMs);
     const before = this.justFailed.get(subject.id);
     this.justFailed.set(subject.id, {
       login: landedOn,
@@ -2261,6 +2273,7 @@ export class WardenAutoMoveService {
     nowMs: number,
     config: WardenConfig,
   ): void {
+    this.loginFailed.set(login, nowMs);
     const before = this.justFailed.get(proposal.sessionId);
     this.justFailed.set(proposal.sessionId, {
       login,
@@ -3313,6 +3326,7 @@ export class WardenAutoMoveService {
       }
       return { memory: next, action: { ...base, outcome: 'failed', detail }, moved: false, failure };
     }
+    this.loginFailed.delete(target.wrapper);
     const detail =
       `Moved it from ${subject.agent} to ${target.wrapper} because ${because}.` +
       (stopped.length === 0 ? '' : ` Stopped its background jobs first: ${jobList(stopped)}.`) +
