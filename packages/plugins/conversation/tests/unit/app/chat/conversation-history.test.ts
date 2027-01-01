@@ -571,7 +571,7 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
   test('the new rows are drawn behind the kept ones, the "as of" mark stays, and it is asked once', async () => {
     const { history, queries, answers } = asked();
     history.accept(kept(['a', 'b']));
-    expect(queries).toEqual([{ afterId: 'b', max: AHEAD_ROWS }]);
+    expect(queries).toEqual([{ afterId: 'b', max: AHEAD_ROWS, newest: true }]);
     expect(AHEAD_ROWS).toBe(10);
     await answers[0]?.give(page(['c', 'd']));
     expect(ids(history)).toEqual(['a', 'b', 'c', 'd']);
@@ -662,7 +662,53 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
   /** Live rows whose version is that of the last one, as a stream that catches up says it. */
   const live = (ids: string[]): ObjectView => view(ids, (ids.at(-1) as string).charCodeAt(0));
   const drawn = (history: ConversationHistory) => history.get().rows.map(row => (row.kind === 'gap' ? '|' : row.id));
-  /** A chat with more new rows than one ask brings: the newest two are drawn behind a gap. */
+  /** What a machine gives in one answer when more came than that: its newest rows, and it says so. */
+  const last = (rows: ChatLogRow[]): ConversationPage => ({ ...page([], '1.1'), rows, newest: true });
+
+  test('more new rows than that in one answer: the newest stand behind a gap, nothing is asked again, the live rows close it', async () => {
+    const { history, queries, answers } = asked();
+    history.accept(kept(['a', 'b']));
+    await answers[0]?.give(last([row('m'), row('n')]));
+    expect(drawn(history)).toEqual(['a', 'b', '|', 'm', 'n']);
+    expect(queries).toHaveLength(1);
+    history.accept(live(['a', 'b', 'c', 'l', 'm', 'n', 'o']));
+    expect(drawn(history)).toEqual(['a', 'b', 'c', 'l', 'm', 'n', 'o']);
+    expect(history.get().holes.size).toBe(0);
+    expect(queries).toHaveLength(1);
+  });
+
+  test('the last kept row, written again behind a new one, stands there once, also when the live rows have come', async () => {
+    const { history, answers } = asked();
+    history.accept(kept(['a', 'b']));
+    const again = { ...row('b'), version: { epoch: 1, seq: 'd'.charCodeAt(0) } };
+    await answers[0]?.give({ ...page([]), rows: [row('c'), again, row('e')] });
+    expect(drawn(history)).toEqual(['a', 'b', 'c', 'e']);
+    const rows = [row('a'), row('b'), row('c'), row('e')];
+    history.accept({ ...live(['e']), value: JsonValueSchema.parse(rows) });
+    expect(drawn(history)).toEqual(['a', 'b', 'c', 'e']);
+    expect(history.get().holes.size).toBe(0);
+  });
+
+  test('a chat with nothing new stays as it was, by one ask', async () => {
+    const { history, queries, answers } = asked();
+    history.accept(kept(['a', 'b']));
+    const before = history.get();
+    await answers[0]?.give(page([]));
+    expect(history.get()).toBe(before);
+    expect(queries).toHaveLength(1);
+  });
+
+  test('the newest page where the log lost the last kept row: it reaches back past it, so there is no gap and no row stands twice', async () => {
+    const { history, queries, answers } = asked();
+    history.accept(kept(['a', 'c']));
+    const again = { ...row('a'), version: { epoch: 1, seq: 'd'.charCodeAt(0) } };
+    await answers[0]?.give(last([row('b'), again, row('e')]));
+    expect(drawn(history)).toEqual(['a', 'c', 'e']);
+    expect(history.get().holes.size).toBe(0);
+    expect(queries).toHaveLength(1);
+  });
+
+  /** A chat with more new rows than one ask brings, on a machine that does not give the newest by itself: they are asked for. */
   const busy = async () => {
     const chat = asked();
     chat.history.accept(kept(['a', 'b']));
@@ -674,7 +720,7 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
 
   test('more new rows than that lead to exactly one second ask, for the newest, which stand behind a gap', async () => {
     const { history, queries, gap } = await busy();
-    expect(queries).toEqual([{ afterId: 'b', max: AHEAD_ROWS }, { max: AHEAD_ROWS }]);
+    expect(queries).toEqual([{ afterId: 'b', max: AHEAD_ROWS, newest: true }, { max: AHEAD_ROWS }]);
     expect(drawn(history)).toEqual(['a', 'b', '|', 'm', 'n']);
     expect(history.get()).toMatchObject({ status: 'stale', heldAt: 100, error: null });
     // Near the screen a gap asks for itself: not while the live rows are on their way.
