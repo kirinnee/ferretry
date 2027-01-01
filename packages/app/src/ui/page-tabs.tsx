@@ -143,6 +143,7 @@ export function PageTabs({ base, label, tabs, current, onPick, marker, sideways 
       setBeyond(was => (was.start === start && was.end === end ? was : { start, end }));
     };
     const moved = (): void => {
+      if (strip.clientWidth === 0) return;
       const tab = shown();
       // Only a strip as wide as it was: what a new width cut off, no person slid away.
       if (tab !== null && strip.clientWidth === stood.current.width) stood.current.inSight = wholeIn(strip, tab);
@@ -150,10 +151,11 @@ export function PageTabs({ base, label, tabs, current, onPick, marker, sideways 
     };
     // Another width (an arrow or a button that comes, a window that is turned, the row after full screen): the tab that stood in sight stays in sight.
     const resized = (): void => {
+      // Kept while it is hidden too: a browser that brings the row back at its beginning may tell of that slide before it tells of the size.
+      stood.current.width = strip.clientWidth;
       if (strip.clientWidth === 0) return;
       const tab = shown();
       if (tab !== null && stood.current.inSight && !wholeIn(strip, tab)) slideTo(strip, tab, 0);
-      stood.current.width = strip.clientWidth;
       look();
     };
     // The shell's own rule: a row with nothing to scroll, or already at the end the wheel pushes toward, leaves the wheel to the page.
