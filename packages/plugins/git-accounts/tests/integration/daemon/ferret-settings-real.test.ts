@@ -1,5 +1,6 @@
 /** REAL git, ssh-keygen and ssh-agent read the settings file of a ferret while it "runs": one environment, and only the file changes. */
 import { afterAll, describe, expect, test } from 'bun:test';
+import { shippedHarnessFacts } from '../../support/harness-facts.ts';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
@@ -210,6 +211,7 @@ describe('one environment for life, and only the file changes', () => {
     const start = async (harness: string) => {
       const parts = await accountLaunchParts({
         settings,
+        harnessFacts: shippedHarnessFacts,
         commonDirectory: async () => undefined,
         projects: async () => [],
         accounts: async () => [],

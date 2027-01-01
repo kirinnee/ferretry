@@ -53,7 +53,7 @@ const numberedSettings = (settings: readonly GitSetting[]): Record<string, strin
 /**
  * The same settings BOTH ways. `GIT_CONFIG_PARAMETERS` is the one every Git reads, and a sandbox of a harness may put its own in its place (Claude's
  * does, for its proxy) and keep the numbered ones. Git reads the numbered ones first, so with both there the answer is the same.
- * A ferret of another harness is given the first alone: {@link withoutNumbered}.
+ * A harness whose sandbox does not do that is given the first alone: {@link withoutNumbered}.
  */
 export const settingsBothWays = (settings: readonly GitSetting[]): Record<string, string> => ({
   GIT_CONFIG_PARAMETERS: settings.map(([key, value]) => gitParameter(key, value)).join(' '),

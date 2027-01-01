@@ -1,5 +1,5 @@
 /** `launch.parts`: a ferret in a project linked to a Git account gets that account's agent and git settings (r9 B4). */
-import type { LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contract';
+import type { HarnessFacts, HarnessKey, LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contract';
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
@@ -35,6 +35,8 @@ export interface AccountLaunchDeps {
   signingAgent?(account: GitAccountId, project: string, realSocket: string): Promise<string>;
   /** The program Git signs with for a signing-only socket: it names that socket itself, so no environment has to. */
   signingProgram?(socket: string): Promise<string>;
+  /** What a harness says about itself (`FerretsApi.harnessFacts`). `undefined`: nobody can say, and the settings go both ways. */
+  harnessFacts?(harness: HarnessKey): Pick<HarnessFacts, 'sandboxKeepsNumberedGitSettingsOnly'> | undefined;
   /** The ferret's own settings file. Absent, or when it cannot be written, a start hands everything over in the environment. */
   settings?: Pick<FerretSettings, 'start'>;
 }
@@ -176,9 +178,10 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
       const { git, parts, agent, conflict, unread } = await folderGit(deps, spec.folder);
       // A checkout that several configured projects still claim is never started on the machine's own Git identity.
       if (conflict !== undefined) throw new LaunchRefusal(claimedBy(conflict));
-      // The sandbox that needs the numbered settings is Claude's; they are poison for a shell that takes their names away.
+      // Only a sandbox that keeps nothing else needs the numbered settings; they are poison for a shell that takes their names away.
+      const facts = deps.harnessFacts?.(spec.harness);
       const handed = (given: readonly LaunchPart[]): readonly LaunchPart[] =>
-        spec.harness === 'claude-code'
+        facts === undefined || facts.sandboxKeepsNumberedGitSettingsOnly === true
           ? given
           : given.map(part => (part.kind === 'pane-env' ? { ...part, env: withoutNumbered(part.env) } : part));
       const started = await deps.settings?.start(spec.ferret, git, unread);

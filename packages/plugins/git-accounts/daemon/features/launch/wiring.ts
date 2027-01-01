@@ -42,6 +42,7 @@ export interface LaunchNeighbours {
   projects(): { list(): Promise<readonly ProjectInfo[]> } | undefined;
   ferrets():
     | {
+        harnessFacts: NonNullable<AccountLaunchDeps['harnessFacts']>;
         list(filter: { readonly live: true }): Promise<readonly { readonly id: string; readonly state: FerretState }[]>;
       }
     | undefined;
@@ -75,6 +76,7 @@ export function launchWiring(
     ...rest,
     commonDirectory: checkout,
     accounts: () => keys.accounts.list(),
+    harnessFacts: harness => neighbours.ferrets()?.harnessFacts(harness),
     kit: (account, project) => keys.project.launchKit(account, project),
     gpg: account => keys.gpg.launchKit(account),
     signingAgent: (account, project, real) => keys.signing.socketFor(account, project, real),

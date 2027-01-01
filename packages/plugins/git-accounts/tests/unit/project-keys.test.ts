@@ -3,6 +3,7 @@
  * removed with the project, kept in a waiting list when GitHub will not delete it, and handed to a launch by the PROJECT
  * (including a work tree outside the project folder). The private half is never in an environment, an argument or a file.
  */
+import { shippedHarnessFacts } from '../support/harness-facts.ts';
 import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -244,6 +245,7 @@ async function boot(
                   state: options.working?.includes(id) === true ? 'working' : 'idle',
                 })),
               workFolder: async (id: string) => ({ folder: options.running?.[id] }),
+              harnessFacts: shippedHarnessFacts,
             },
           }),
       projects: {
@@ -595,6 +597,10 @@ describe('a launch gets the project’s key', () => {
     const start = async () =>
       (await world.held.source?.parts({ ferret: 'f1', folder: '/work/app', harness: 'claude-code' })) ?? [];
     expect(Object.keys(envOf(await start()) ?? {})).toEqual(ONE_LINE);
+    for (const harness of ['dsh', 'codex']) {
+      const other = await world.held.source?.parts({ ferret: `of-${harness}`, folder: '/work/app', harness });
+      expect(Object.keys(envOf(other ?? []) ?? {})).toEqual(['GIT_CONFIG_PARAMETERS']);
+    }
     expect(file('f1')).toBeUndefined();
 
     (world.projects.list[0] as Project).accounts = [A];

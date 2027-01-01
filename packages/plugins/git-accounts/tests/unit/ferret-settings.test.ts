@@ -5,6 +5,7 @@ import { accountLaunchParts } from '../../daemon/features/launch/parts.ts';
 import { GIT_IS_BACK, gitSettingsRenewal, NO_ACCOUNT_NOW } from '../../daemon/features/launch/renewal.ts';
 import type { GitAccount } from '../../contract/index.ts';
 import { CHECKOUT_UNREAD } from '../../daemon/lib/account-for-folder.ts';
+import { shippedHarnessFacts } from '../support/harness-facts.ts';
 import { account, project } from '../support/launch-key-unavailable.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
 
@@ -429,6 +430,7 @@ describe('the renewal over every ferret that runs', () => {
       const start = async (folder: string, harness: string, servable = true) => {
         const parts = await accountLaunchParts({
           settings: r.settings,
+          harnessFacts: shippedHarnessFacts,
           commonDirectory: fakeCheckouts([linked]),
           projects: async () => [linked],
           accounts: async () => [account(1, 'ann')],
