@@ -45,6 +45,8 @@ export interface RouteEntry {
 export interface RouteMeter {
   entries(): readonly RouteEntry[];
   reset(): void;
+  /** Holds every answer back for so long from now on; 0 lets them go at once. */
+  hold(ms: number): void;
 }
 
 export interface StartedDaemon {
@@ -266,6 +268,7 @@ const METER_KEEP = 20_000;
  */
 export function meterRoutes(host: { readonly dispatcher: Pick<RunningHost['dispatcher'], 'dispatch'> }): RouteMeter {
   let entries: RouteEntry[] = [];
+  let holdMs = 0;
   const { dispatcher } = host;
   const dispatch = dispatcher.dispatch.bind(dispatcher);
   dispatcher.dispatch = async (request, ...rest) => {
@@ -280,6 +283,7 @@ export function meterRoutes(host: { readonly dispatcher: Pick<RunningHost['dispa
       },
     };
     const response = await dispatch(metered, ...rest);
+    if (holdMs > 0) await Bun.sleep(holdMs);
     const answer = finalised(response);
     entries.push({
       route: matched ?? `${request.method} ${request.path}`,
@@ -291,7 +295,7 @@ export function meterRoutes(host: { readonly dispatcher: Pick<RunningHost['dispa
     if (entries.length > METER_KEEP) entries = entries.slice(-METER_KEEP);
     return response;
   };
-  return { entries: () => entries, reset: () => void (entries = []) };
+  return { entries: () => entries, reset: () => void (entries = []), hold: ms => void (holdMs = ms) };
 }
 
 /** Writes `work: on` as the owner (the host's admin token over loopback applies it at once). */
