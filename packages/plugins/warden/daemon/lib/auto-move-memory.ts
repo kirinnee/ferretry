@@ -94,6 +94,10 @@ export function settle(
     const proposedStill =
       session.proposed !== undefined &&
       (!loginOf.has(id) || loginOf.get(id) === undefined || loginOf.get(id) === session.proposed.from);
+    // The card drawn after a move that landed and failed stands while the ferret still stands on the login it landed on.
+    const landedStill =
+      session.landed !== undefined &&
+      (!loginOf.has(id) || loginOf.get(id) === undefined || loginOf.get(id) === session.landed.on);
     // Its resume at that reset stands while it still sits on that same reset (a lagging read), and ends with it.
     const resumedStill =
       session.resumed !== undefined && subject?.resetAt !== undefined && isoFromMs(subject.resetAt) === session.resumed;
@@ -106,6 +110,7 @@ export function settle(
       heldStill === (session.held !== undefined) &&
       failedStill === (session.failedMoves !== undefined) &&
       proposedStill === (session.proposed !== undefined) &&
+      landedStill === (session.landed !== undefined) &&
       resumedStill === (session.resumed !== undefined) &&
       waitingStill === (session.waiting !== undefined)
     )
@@ -121,6 +126,7 @@ export function settle(
         held,
         failedMoves,
         proposed,
+        landed,
         resumed,
         waiting,
         retry,
@@ -134,6 +140,7 @@ export function settle(
         ...(heldStill && held !== undefined ? { held } : {}),
         ...(failedStill && failedMoves !== undefined ? { failedMoves } : {}),
         ...(proposedStill && proposed !== undefined ? { proposed } : {}),
+        ...(landedStill && landed !== undefined ? { landed } : {}),
         ...(resumedStill && resumed !== undefined ? { resumed } : {}),
         ...(waitingStill && waiting !== undefined ? { waiting } : {}),
         ...(retryStill && retry !== undefined ? { retry } : {}),
