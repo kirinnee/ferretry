@@ -2,7 +2,8 @@ import { type Cancel, definePort } from '@ferretry/kernel/contract';
 import type { ChannelKind } from './process-channel.ts';
 import type { ByteLink } from './byte-link.ts';
 import type { LaneName } from './lanes.ts';
-import type { RemoteCapability, RemoteWorker } from './wire.ts';
+import type { CommandsOffer, RemoteCapability, RemoteWorker } from './wire.ts';
+import type { WorkerSaysOfItself, YesProof } from './yes.ts';
 
 /** What this daemon knows of a named worker machine: its link is up, it was seen and is down, or it has never been seen. */
 export type RemoteMachineState = 'online' | 'offline' | 'unknown';
@@ -51,6 +52,95 @@ export interface RemoteOpenOptions {
   readonly started?: (process: RemoteProcess) => void;
 }
 
+/** A command for a worker: the words as they were given, never a line for a shell. */
+export interface RemoteCommandSpec {
+  readonly argv: readonly string[];
+  /** The folder it starts in; the home folder of the worker's user when absent. */
+  readonly dir?: string;
+  /** Names this one run for ever; a worker never runs one id twice. */
+  readonly id: string;
+  /** The ferret whose grant it runs under. The worker holds that grant and refuses a command without one. */
+  readonly ferret: string;
+}
+
+/**
+ * How a command ended. `refused`: NOTHING RAN. `lost`: the link went while it was on its way or running, so what it did is not
+ * known; it is never sent again. Neither is ever told as the other.
+ */
+export type RemoteCommandEnd =
+  | {
+      readonly kind: 'ended';
+      /** `null`: a signal ended it. */
+      readonly code: number | null;
+      readonly signal?: string;
+      /** Bytes of output past the bound, which were not sent. */
+      readonly dropped: number;
+      /** What it started still runs: `ours` ends with the grant, `theirs` belongs to another user there and cannot be ended. */
+      readonly left?: 'ours' | 'theirs';
+    }
+  | { readonly kind: 'refused'; readonly sentence: string }
+  | { readonly kind: 'lost'; readonly started: boolean; readonly sentence: string };
+
+export interface RemoteCommandEvents {
+  readonly started?: () => void;
+  readonly output: (fd: 1 | 2, bytes: Uint8Array) => void;
+}
+
+export interface RemoteCommand {
+  /** Asks the worker to end it and everything it started. The end still comes through `ended`. */
+  stop(): void;
+  /** Settles once. Never rejects. */
+  readonly ended: Promise<RemoteCommandEnd>;
+}
+
+/** A linked worker that was started to take commands. */
+export interface CommandWorker extends CommandsOffer {
+  /** The device id its session proved. */
+  readonly id: string;
+  /** What it calls itself. */
+  readonly name: string;
+  /** Whether its link came through the relay. Commands go over no other. */
+  readonly relay: boolean;
+}
+
+/** What the worker said to a press of the owner's. `lost`: no answer came, so it is not known. */
+export type WorkerSaid<T> =
+  | ({ readonly kind: 'ok' } & T)
+  | { readonly kind: 'denied'; readonly sentence: string }
+  | { readonly kind: 'lost'; readonly sentence: string };
+
+/** A yes as the page made it; the worker counts the signed words itself and takes nothing here on trust. */
+export interface RemoteYes {
+  readonly press: string;
+  readonly ferret: string;
+  readonly minutes: number;
+  readonly why: string;
+  readonly proof: YesProof;
+}
+
+/**
+ * The commands lane of every link that offered one. The worker holds the grants; which ferret asks is this side's word, and
+ * `allowed` is the caller's last one, asked with no await between the answer and the write.
+ */
+export interface RemoteCommandsApi {
+  workers(): readonly CommandWorker[];
+  /** By DEVICE ID only, never by a name. */
+  run(worker: string, spec: RemoteCommandSpec, events: RemoteCommandEvents, allowed: () => boolean): RemoteCommand;
+  /** Whose grants still run on this worker: asked at every new link, and the worker ends every other one. */
+  grantsOn(answer: (worker: string) => readonly string[]): Cancel;
+  /** A number of the worker's for one press of the owner's, with what it says of itself. */
+  number(worker: string, press: string): Promise<WorkerSaid<Omit<WorkerSaysOfItself, 'worker'>>>;
+  yes(worker: string, yes: RemoteYes): Promise<WorkerSaid<{ readonly leftMs: number }>>;
+  reaches(
+    worker: string,
+    change: { readonly press: string; readonly next: string; readonly proof: YesProof },
+  ): Promise<WorkerSaid<object>>;
+  /** Ends a ferret's grant there and everything under it. `false`: the worker is away and was not told. */
+  over(worker: string, ferret: string): boolean;
+  /** Told when a worker ended a grant by itself. */
+  onOver(listener: (worker: string, ferret: string) => void): Cancel;
+}
+
 /** One worker whose link is up, with the way to talk to it. The id is the device id the session proved. */
 export interface LinkedWorker extends RemoteWorker {
   /**
@@ -83,6 +173,8 @@ export interface RemotesApi {
   state(machine: string): RemoteMachineState;
   /** Starts one process of `kind` on the machine. `launch` is the one text that kind's worker program reads. */
   open(machine: string, kind: ChannelKind, launch: string, options?: RemoteOpenOptions): Promise<RemoteOpen>;
+  /** Commands on a worker. Lent to the plugin that holds the grants and absent for every other one. */
+  readonly commands?: RemoteCommandsApi;
 }
 
 export const RemotesPort = definePort<RemotesApi>('remotes');

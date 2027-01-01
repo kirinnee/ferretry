@@ -15,6 +15,8 @@ export interface WorkerLinkDeps {
   readonly downstream: SocketDownstream;
   /** The device id the session PROVED, read from the kernel-stamped principal. */
   readonly workerId: string;
+  /** Whether the kernel stamped the session as come through the relay. */
+  readonly relay: boolean;
   readonly registry: WorkerRegistry;
   readonly clock: Pick<Clock, 'after' | 'now'>;
   readonly log: Log;
@@ -88,6 +90,8 @@ export class WorkerLink implements SocketHandler {
         name: parsed.hello.name,
         capabilities: parsed.hello.capabilities,
         ...(parsed.hello.counts === undefined ? {} : { counts: parsed.hello.counts }),
+        ...(parsed.hello.commands === undefined ? {} : { commands: parsed.hello.commands }),
+        relay: this.deps.relay,
         linkedAt: String(this.deps.clock.now()),
         bytes: this.#stream,
         lane: name => this.#lanes.lane(name),
@@ -113,7 +117,9 @@ export class WorkerLink implements SocketHandler {
       this.deps.log.warn('a worker hello was clipped', { worker: this.deps.workerId, note });
     this.deps.log.info('a worker linked', {
       worker: this.deps.workerId,
-      capabilities: parsed.hello.capabilities.join(','),
+      capabilities: [...parsed.hello.capabilities, ...(parsed.hello.commands === undefined ? [] : ['terminal'])].join(
+        ',',
+      ),
     });
   }
 
