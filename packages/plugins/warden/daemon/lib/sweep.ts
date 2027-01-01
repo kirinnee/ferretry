@@ -3949,7 +3949,7 @@ export class WardenSweepService {
     for (const flag of flagged) {
       const id = flag.sessionId;
       if (!saysItHangs(flag) || taken.has(id)) continue;
-      // Its turn is over: a command it left running behind it is no hang, and the look at long commands tells its lead (`long-process.ts`).
+      // Its turn is over: a command it left running behind it is no hang, and the look at long commands tells its lead (`long-process`).
       if (byId.get(id)?.state.turnState === 'your-turn') continue;
       if (!raise.some(each => each.anomalyKind === flag.kind && each.subjectKey.startsWith(`${id}|`))) continue;
       const before = this.hangsWithLeads.get(id);
