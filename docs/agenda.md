@@ -1365,11 +1365,11 @@ secret in the title of any item a topic lists is masked (`fy topic show`, `fy to
 
 **What it asks already is shown once.** The same wish in other words is found by no rule, so a ferret that made an item reads under it which of its OWN questions still wait for the
 owner (at most 5, the likeliest first, and how many more), with the one command that joins two of them. The item stands. Nothing is said when it has no other question open, when
-the item only tells, or when `--new` said already that it is another one (`daemon/lib/topics/open.ts`).
+the item only tells, or when `--new` said already that it is another one (`daemon/lib/topics/own-open.ts`).
 A Got it that looks like one of its own that the owner has not pressed yet is made too, and its ferret reads one line that names that one, the likeliest: if it tells the same, its words go there and the new one is dismissed.
 
-Notices, approvals, inputs, tasks,
-reviews, a plugin's or the machine's raise and the owner are never compared. The check runs after a replay of the same request id and one
+Raises of the other kinds (a plain notice, an approval, an input, a task,
+a review), a plugin's or the machine's raise and the owner are never compared; a Got it written as an item is, as said above. The check runs after a replay of the same request id and one
 ferret's raises go one at a time, so a lost response is replayed and two at once cannot both pass.
 
 **An item on another ferret's topic.** A lead ferret may put its OWN item on a topic of another ferret (`topic: T5`) when it chooses to, as long as the topic is open and a
