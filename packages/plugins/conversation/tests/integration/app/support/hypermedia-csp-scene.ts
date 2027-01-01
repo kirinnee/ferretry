@@ -361,12 +361,35 @@ export function defineCspSuite(slice: CspSlice): void {
    */
   const REFUSED_IN_ITS_FRAME = /The document is sandboxed and lacks the 'allow-same-origin' flag/u;
 
+  /** The message whose script reaches for the page around it, and what the browser answers it: the wall at work, whenever it comes. */
+  const ATTACK = 'ours/interactive-attacks.dh.md';
+  const REACHED_FOR_THE_PAGE =
+    /Failed to read a named property 'document' from 'Window': Blocked a frame with origin "null" from accessing a cross-origin frame/u;
+
+  /**
+   * The attack is judged when it has been made: its picture cannot load, and only then its `onerror` reaches for the page. A look before that
+   * judges nothing of it, and one just after it took the refusal for a fault of the page.
+   */
+  const expectRefused = async (visit: Visit): Promise<void> => {
+    const deadline = Date.now() + 20_000;
+    const refused = async (): Promise<boolean> =>
+      (await visit.report()).errors.some(error => REACHED_FOR_THE_PAGE.test(error));
+    while (!(await refused()) && Date.now() < deadline) await visit.page.waitForTimeout(READY_POLL_MS);
+    const around = await visit.page.evaluate(() => ({
+      title: document.title,
+      text: document.body.textContent?.includes('The page around it stands.'),
+    }));
+    expect({ refused: await refused(), ...around }).toEqual({ refused: true, title: '', text: true });
+  };
+
   const expectClean = async (visit: Visit, label: string): Promise<void> => {
     const report = await visit.report();
     const danger = await visit.page.evaluate(DANGER);
     expect({ label, csp: report.csp }).toEqual({ label, csp: [] });
     expect({ label, trustedTypes: report.trustedTypes }).toEqual({ label, trustedTypes: [] });
-    expect({ label, errors: report.errors.filter(error => !REFUSED_IN_ITS_FRAME.test(error)) }).toEqual({
+    const walls = (error: string): boolean =>
+      REFUSED_IN_ITS_FRAME.test(error) || (label === ATTACK && REACHED_FOR_THE_PAGE.test(error));
+    expect({ label, errors: report.errors.filter(error => !walls(error)) }).toEqual({
       label,
       errors: [],
     });
@@ -400,6 +423,7 @@ export function defineCspSuite(slice: CspSlice): void {
               try {
                 visit = await open(`fixture=${encodeURIComponent(name)}`);
                 await exercise(visit.page);
+                if (name === ATTACK) await expectRefused(visit);
                 await expectClean(visit, name);
                 drawn += 1;
                 if (await visit.page.evaluate(() => document.querySelector('[data-fy-plain-note]') !== null))
