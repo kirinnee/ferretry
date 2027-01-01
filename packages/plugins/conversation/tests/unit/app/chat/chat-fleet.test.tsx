@@ -185,6 +185,103 @@ describe('useChatFleet', () => {
   });
 });
 
+/** A machine that names its list by a tag and says "unchanged" to a read that brings it. */
+const taggedMachine = () => {
+  const asked: (string | undefined)[] = [];
+  const machine = { rows: [ROW] as unknown[], tag: 'one', refuses: undefined as unknown };
+  const rows = new Map<string, { etag: string; body: unknown; savedAt: number }>();
+  const client = {
+    call: async () => Promise.reject(new Error('read whole')),
+    conditional: async (_route: string, _params: unknown, init: { readonly ifNoneMatch?: string } = {}) => {
+      asked.push(init.ifNoneMatch);
+      if (machine.refuses !== undefined) throw machine.refuses;
+      return init.ifNoneMatch === machine.tag
+        ? { status: 304 }
+        : { status: 200, etag: machine.tag, body: machine.rows };
+    },
+    keeps: () => true,
+    heldStore: {
+      get: async (key: string) => rows.get(key),
+      put: async (key: string, held: { etag: string; body: unknown }) => void rows.set(key, { ...held, savedAt: 1 }),
+      drop: async (key: string) => void rows.delete(key),
+      wipe: async () => rows.clear(),
+    },
+  };
+  return { asked, machine, client: client as never, again: () => ({ ...client }) as never };
+};
+
+describe('the list from one chat to the next', () => {
+  afterEach(() => {
+    seen.length = 0;
+  });
+
+  const open = async (client: never): Promise<void> => {
+    await view?.unmount();
+    seen.length = 0;
+    view = await mount(<Probe client={client} />);
+  };
+
+  test('should stand in the next chat from its first drawing, and never move when nothing changed', async () => {
+    const { asked, client } = taggedMachine();
+    await open(client);
+    await settle();
+    const first = seen.at(-1);
+    should(first?.candidates).have.length(1);
+
+    await open(client);
+    await settle();
+
+    should([...new Set(seen)]).deepEqual([first]);
+    should(seen[0]).equal(first);
+    // The second read brings the tag of the first: the machine answers without the list.
+    should(asked).deepEqual([undefined, 'one']);
+  });
+
+  test('should show a change that came while no chat was open', async () => {
+    const { machine, client } = taggedMachine();
+    await open(client);
+    await settle();
+    machine.rows = [{ ...ROW, state: 'stopped' }];
+    machine.tag = 'two';
+
+    await open(client);
+    should(seen[0]?.candidates[0]?.status).equal('working');
+    await settle();
+
+    should(seen.at(-1)?.candidates[0]?.status).equal('stopped');
+  });
+
+  test('should take what this device holds in a page that was loaded anew, before the machine answers', async () => {
+    const { machine, client, again } = taggedMachine();
+    await open(client);
+    await settle();
+    machine.refuses = new Error('offline');
+
+    await open(again());
+    await settle();
+
+    should(seen[0]).be.undefined();
+    should(seen.at(-1)?.candidates).deepEqual([{ id: 'f1', name: 'aniya', status: 'working' }]);
+  });
+
+  test('should forget it when this device may not read the list any more', async () => {
+    const { machine, client, again } = taggedMachine();
+    await open(client);
+    await settle();
+    machine.refuses = Object.assign(new Error('refused'), { status: 403, code: 'grant_not_granted' });
+
+    await open(client);
+    await settle();
+    should(seen.at(-1)).be.undefined();
+
+    await open(client);
+    should(seen[0]).be.undefined();
+    await open(again());
+    await settle();
+    should(seen.at(-1)).be.undefined();
+  });
+});
+
 describe('chatFleetOf with a ferret on a linked machine', () => {
   test('should name it, with no folder of its to read files from', () => {
     const fleet = chatFleetOf([{ id: 'far', name: 'far', state: 'working', machine: 'h1', machineFolder: 'api' }]);
