@@ -27,10 +27,10 @@ describe('the text in full screen over a real scroller', () => {
         undefined,
         { timeout: 30_000 },
       );
-      // The page without a scroll anchor, as Safari is; the sheet scrolled so that the text's own bar (the button) stands at its top.
+      // The page without a scroll anchor, as Safari is; the sheet scrolled so that the button stands at its top (in the row of tabs, or over the text).
       await page.evaluate(() => {
         const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
-        const panel = document.querySelector<HTMLElement>('.fy-item__panel');
+        const panel = document.querySelector<HTMLElement>('[data-item-full-bar]');
         if (sheet === null || panel === null) throw new Error('no sheet');
         sheet.style.overflowAnchor = 'none';
         sheet.style.scrollBehavior = 'auto';
