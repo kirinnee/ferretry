@@ -79,6 +79,9 @@ export interface LoginChoice {
 /** The last option of a move card: the ferret stays where it is (a No). */
 export const LEAVE_HERE = 'Leave it here';
 
+/** The mark of a login the owner took out of automatic moves: said once in the card's text, never on each login. */
+export const TAKEN_OUT = 'taken out of automatic moves';
+
 /** What the owner is asked, in plain words: one line to decide on, and the facts behind it. */
 export interface MoveProposalWords {
   /** The trigger's own sentence ("claude-a hit its usage limit"): the FIRST line of the approval's details, read back when it is answered. */
@@ -161,7 +164,12 @@ export function proposalWords(
   limitLogin?: string,
 ): MoveProposalWords {
   const limit = limitLogin ?? proposal.from;
-  const card = optionsOf(logins, limit, proposal.trigger === 'login_ended' ? 0 : (standing ?? 0));
+  const card = optionsOf(
+    logins,
+    limit,
+    proposal.trigger === 'login_ended' ? 0 : (standing ?? 0),
+    limitLogin !== undefined && limitLogin !== proposal.from ? proposal.from : undefined,
+  );
   const options = card?.options;
   const leftOut =
     card === undefined || card.leftOut < 1
@@ -208,10 +216,22 @@ export function proposalWords(
       : [
           `${String(standing)} other ferret${standing === 1 ? '' : 's'} stand${standing === 1 ? 's' : ''} on ${clipAtWord(limit, 40)} too and wait behind this question.`,
         ];
+  // A card drawn after a move failed says what is true first ("on-second did not start"), never the limit of a login that did start.
+  const failedFirst =
+    options !== undefined && ranOut !== undefined && !ranOut.startsWith('Your earlier Yes') ? ranOut : undefined;
   const firstLine =
-    proposal.trigger === 'verdict' && because.endsWith(DID_NOT_START)
-      ? `${clipAtWord(because, 60)}.`
-      : LEAD[proposal.trigger];
+    failedFirst !== undefined
+      ? clipAtWord(failedFirst, 160)
+      : proposal.trigger === 'verdict' && because.endsWith(DID_NOT_START)
+        ? `${clipAtWord(because, 60)}.`
+        : LEAD[proposal.trigger];
+  const takenOut = (logins ?? []).filter(login => login.mark === TAKEN_OUT).map(login => clipAtWord(login.wrapper, 40));
+  const takenOutLine =
+    takenOut.length === 0
+      ? []
+      : [
+          `${takenOut.join(', ')} ${takenOut.length === 1 ? 'is' : 'are'} taken out of automatic moves: the Warden would not move a ferret there by itself.`,
+        ];
   return {
     because,
     // A list of logins asks where the ferret goes; only a plain yes or no asks about the one login. What to do stands once, in the way to resolve it.
@@ -232,10 +252,11 @@ export function proposalWords(
             `You can also move it yourself: \`fy ferret move ${proposal.sessionId} -a <runtime>\``,
           ]
         : [
-            ...(ranOut === undefined ? [] : [ranOut]),
+            ...(ranOut === undefined || failedFirst !== undefined ? [] : [ranOut]),
             proposal.trigger === 'verdict'
               ? 'This proposed move needs your approval, even between logins marked allowed.'
               : askedLine(reading, why),
+            ...takenOutLine,
             ...leftOut,
           ],
     recommendation:
@@ -244,13 +265,13 @@ export function proposalWords(
         : logins?.some(login => login.best === true) === true
           ? `Move it to ${clipAtWord(proposal.to, 60)}.`
           : logins?.some(login => login.back === true) === true
-            ? 'Pick a login, or put it back.'
+            ? 'Pick a login, put it back, or leave it.'
             : `Pick a login, or leave it here.`,
     howToResolve:
       options === undefined
         ? `Approve to move it now. Reject to leave it on ${clipAtWord(limit, 60)}.`
         : logins?.some(login => login.back === true) === true
-          ? 'Pick a login to move it now, or put it back on the login it came from.'
+          ? 'Pick a login to move it now, put it back on the login it came from, or leave it where it stands.'
           : `Pick a login to move it now, or "${LEAVE_HERE}" to keep it on ${clipAtWord(limit, 60)}.`,
   };
 }
@@ -277,7 +298,7 @@ const OTHERS_TOO = ' and the other ';
 
 /** The label of the press that moves this ferret AND the others standing on its login (one switch on the card). */
 const withOthers = (login: string, others: number): string =>
-  `${login.slice(0, 90)}${OTHERS_TOO}${String(others)} ferret${others === 1 ? '' : 's'}`;
+  `${login.slice(0, 90)}${OTHERS_TOO}${others === 1 ? 'ferret' : `${String(others)} ferrets`}`;
 
 /** What a pick on the card names: the login it goes to, and whether the other ferrets of its login go too. */
 export const pickOf = (choice: string): { readonly login: string; readonly all: boolean } => {
@@ -290,18 +311,24 @@ const optionsOf = (
   logins: readonly LoginChoice[] | undefined,
   from: string,
   others: number,
+  /** The login the ferret stands on when it is not the one the limit is on (after a move that failed). */
+  stands?: string,
 ): { readonly options: NonNullable<MoveProposalWords['options']>; readonly leftOut: number } | undefined => {
   if (logins === undefined || logins.length === 0) return undefined;
   const best = logins.find(login => login.best === true);
   const backs = logins.filter(login => login.back === true);
   const main = logins.filter(login => login.back !== true);
   // Asks takes twelve lines at most: the fixed ones (the switch for the others, "Leave it here" or "put it back") come first, the logins fill the rest, the best first.
-  const fixed = (best === undefined || others < 1 ? 0 : 1) + (backs.length === 0 ? 1 : backs.length);
+  const fixed = (best === undefined || others < 1 ? 0 : 1) + backs.length + 1;
   const shown = main.slice(0, Math.max(1, CARD_LINES - fixed));
   const options = [
     ...[...shown, ...backs].map(login => ({
       label: login.wrapper.slice(0, 120),
-      description: [login.mostRoom === true ? 'Most room' : undefined, login.room, login.mark]
+      description: [
+        login.mostRoom === true ? 'Most room' : undefined,
+        login.room,
+        login.mark === TAKEN_OUT ? undefined : login.mark,
+      ]
         .filter((part): part is string => part !== undefined)
         .join(' · ')
         .slice(0, 240),
@@ -315,8 +342,14 @@ const optionsOf = (
             description: `${String(others)} other ferret${others === 1 ? '' : 's'} on ${from.slice(0, 80)} follow${others === 1 ? 's' : ''} it there.`,
           },
         ]),
-    // A ferret that stands on a login its move just failed on is not "left here": that would leave it dead. It is put back.
-    ...(backs.length > 0 ? [] : [{ label: LEAVE_HERE, description: `It stays on ${from.slice(0, 120)}.` }]),
+    // Where the ferret stands is a login its move just failed on (a "put it back" stands above), "Leave it here" says so: that login is the one that did not start.
+    {
+      label: LEAVE_HERE,
+      description:
+        backs.length > 0 && stands !== undefined
+          ? `It stays on ${stands.slice(0, 100)}, which did not start (just failed).`
+          : `It stays on ${from.slice(0, 120)}.`,
+    },
   ];
   return { options, leftOut: main.length - shown.length };
 };
