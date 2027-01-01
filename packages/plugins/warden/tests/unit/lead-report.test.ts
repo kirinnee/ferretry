@@ -415,7 +415,9 @@ describe('what a lead is told about a ferret that cannot be moved', () => {
       });
 
       should(report.happened).not.containEql('could not be moved');
-      should(report.happened).containEql(landed === 'ended' ? 'ended at its start' : 'stands on claude-b now');
+      should(report.happened).containEql(
+        landed === 'ended' ? 'ended at its start' : 'was moved to claude-b and was not handed its turn',
+      );
       const message = leadMessage(report);
       should(message).not.containEql('-a claude-b');
       should(message).not.containEql('Try the move again');

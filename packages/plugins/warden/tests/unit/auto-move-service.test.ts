@@ -6925,7 +6925,7 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
       await r.sweep(NOW, config(), ferrets(ids));
 
       should(r.recorded.notices).have.length(2);
-      should(r.recorded.notices[0]?.subject).containEql('stands on claude-b-wrapper now and was not handed its turn');
+      should(r.recorded.notices[0]?.subject).containEql('was moved to claude-b-wrapper and was not handed its turn');
       should(r.recorded.notices[0]?.subject).not.containEql('gave no sign of life');
       should((r.recorded.ledger as AutoMoveMemory).loginFailed).equal(undefined);
       should((r.recorded.moves as { agent: string }[]).map(move => move.agent)).deepEqual([
@@ -6951,14 +6951,16 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
       facts: async () => fleet(),
       ledger: struck.recorded.ledger,
       move: () => {
-        throw new MovePreflightRefusal({ code: 'refused', reason: 'no' }, false);
+        // A refusal about the login the move was going to, from before the pane was let go: no landing, and another login may take it.
+        throw new MovePreflightRefusal({ code: 'failed', reason: 'the relaunch failed' }, false);
       },
     });
     r.recorded.agents.set('s2', 'claude-a-wrapper');
 
     await r.sweep(NOW + MINUTE, config(), ferrets(['s2']));
-    await r.sweep(NOW + 2 * MINUTE, config(), ferrets(['s2']));
+    await r.sweep(NOW + 20 * MINUTE, config(), ferrets(['s2']));
 
+    // B is struck off, so C was the only login left to try: somebody is told, once (else "another login will be tried" for ever).
     should(r.recorded.notices.length).equal(1);
   });
 

@@ -2934,7 +2934,7 @@ export class WardenAutoMoveService {
       const detail = struck
         ? `${target.wrapper} gave no sign of life at its start: the ferret was moved there from ${subject.agent}${standsOn === undefined ? '' : ` and stands on ${standsOn} now`}. The Warden sends no ferret to ${target.wrapper} for an hour. (${failureMessage(error)})`
         : landedNow
-          ? `${subject.id} stands on ${target.wrapper} now and was not handed its turn (${failureMessage(error)}). A word to it lets it go on. Nothing is struck off.`
+          ? `${subject.id} was moved to ${target.wrapper} and was not handed its turn (${failureMessage(error)}). A word to it lets it go on.`
           : never
             ? failureMessage(error)
             : `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${failureMessage(error)}.${another === false ? '' : ' The Warden will try another login.'}`;

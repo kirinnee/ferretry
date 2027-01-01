@@ -602,7 +602,7 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
         return {
           kind: 'cannot_move',
           ferret,
-          happened: `${ferret.name} stands on ${why.to} now and was not handed its turn.`,
+          happened: `${ferret.name} was moved to ${why.to} and was not handed its turn.`,
           why: `It was moved from ${from} because ${because}. ${why.reason}`,
           options: [{ label: 'Send it a word, so that it goes on', commands: [] }, stopIt],
         };
