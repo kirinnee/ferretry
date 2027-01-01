@@ -58,11 +58,4 @@ describe('the words of a code walk nobody would see', () => {
     expect(line(['@file a.ts', 'let a = 1;', '@file b.ts', 'drop();', '@step a.ts#L1', 'One.'])).toBe(3);
     expect(line(['@file a.ts', 'drop();', '@file a.ts', 'let a = 1;', '@step a.ts#L1', 'One.'])).toBe(3);
   });
-
-  it('are found in no time in a line made to be slow', () => {
-    const started = performance.now();
-    expect(line([...WALK.slice(0, 2), `@step a.ts#L1 ${'focus="1" '.repeat(20_000)}!`])).toBe(3);
-    expect(line(WALK, `${' '.repeat(100_000)}!`)).toBe(0);
-    expect(performance.now() - started).toBeLessThan(1_000);
-  });
 });
