@@ -55,6 +55,7 @@ import { useOptionalConversationClient } from '../client.ts';
 import { LargeFileCard } from '../files/large-file-card.tsx';
 import type { StoredFile } from '../../contract/index.ts';
 import { openFileViewer } from '../files/file-viewer-store.ts';
+import { watchNear } from '../watch-near.ts';
 import { sharedFileList, useStoredFileOf } from '../files/stored-file-lookup.ts';
 import { storedFileOf } from '../files/stored-files.ts';
 import { type ConversationCaller, type DaemonConnection, daemonFerretScope } from './seam.ts';
@@ -149,7 +150,8 @@ const useAttachmentCache = (): { cache: DaemonAttachmentBlobCache; load: Attachm
 };
 
 /**
- * True once the element is near the viewport. A DOM without
+ * True once the element is near what is read: measured around the chat's own box, whose soft edge cuts
+ * the distance off when it is measured around the window. Outside a chat it is the window. A DOM without
  * `IntersectionObserver` (and the eager case) reports visible immediately
  * rather than never loading anything.
  */
@@ -159,21 +161,11 @@ const useNearViewport = (ref: RefObject<HTMLElement | null>, eager: boolean): bo
     if (visible || eager) return;
     const element = ref.current;
     if (!element) return;
-    if (typeof IntersectionObserver === 'undefined') {
-      setVisible(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries.some(entry => entry.isIntersecting)) {
-          setVisible(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '320px' },
+    return watchNear(
+      element,
+      { box: element.closest('.fy-transcript'), ahead: '320px' },
+      near => near && setVisible(true),
     );
-    observer.observe(element);
-    return () => observer.disconnect();
   }, [eager, ref, visible]);
   return visible;
 };

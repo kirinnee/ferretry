@@ -752,6 +752,147 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 90_000);
     });
 
+    describe('a chart above what a person reads', () => {
+      const FENCE = '`'.repeat(3);
+      const lines = (from: number): string =>
+        Array.from({ length: 90 }, (_, at) => `Line ${String(from + at)} about the garden and its beds.`).join('\n\n');
+      const text = `${lines(100)}\n\n${FENCE}chart\nkind: bar\ntitle: Water\nx: [North, East, South]\nseries:\n  - { name: Beds, data: [3, 1, 2] }\n${FENCE}\n\n${lines(200)}`;
+      /** Where the first line under the chart stands. */
+      const LINE =
+        "Math.round([...document.querySelectorAll('.dh-doc p')].find(p => p.textContent.startsWith('Line 200 ')).getBoundingClientRect().top)";
+      const PLACE = '.fy-hm-drawing-far';
+
+      for (const [name, size, to] of [
+        ['a phone, the chart just out of sight', PHONE.viewport, -40],
+        ['a phone, its foot in sight', PHONE.viewport, 160],
+        ['a wide window, its foot in sight', { width: 1280, height: 800 }, 160],
+      ] as const)
+        it(`is drawn before it comes into sight, and the line under it goes where the finger takes it (${name})`, async () => {
+          const visit = await open('text=');
+          try {
+            const { page } = visit;
+            await page.setViewportSize(size);
+            await page.evaluate(
+              said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said),
+              text,
+            );
+            expect(await until(page, `document.querySelector('${PLACE}') !== null`, 20_000)).toBe(true);
+            expect(
+              await until(
+                page,
+                "[...document.querySelectorAll('.dh-doc p')].some(p => p.textContent.startsWith('Line 289 '))",
+                20_000,
+              ),
+            ).toBe(true);
+            // Every frame: was the empty place ever in sight?
+            await page.evaluate(place => {
+              const film = window as unknown as { __empty: number };
+              film.__empty = 0;
+              const look = (): void => {
+                const box = document.querySelector(place)?.getBoundingClientRect();
+                if (box !== undefined && box.bottom > 0 && box.top < window.innerHeight) film.__empty += 1;
+                requestAnimationFrame(look);
+              };
+              look();
+            }, PLACE);
+            const from = (await page.evaluate(LINE)) as number;
+            expect(from).toBeLessThan(-1_000);
+            const finger = await page.context().newCDPSession(page);
+            await finger.send('Input.synthesizeScrollGesture', { x: 195, y: 400, yDistance: to - from, speed: 6_000 });
+            expect(await until(page, "document.querySelector('.dh-doc .chart svg') !== null", 10_000)).toBe(true);
+            await page.waitForTimeout(500);
+            const line = (await page.evaluate(LINE)) as number;
+            const empty = await page.evaluate(() => (window as unknown as { __empty: number }).__empty);
+            expect({ off: Math.abs(line - to) <= 4 ? 0 : line - to, empty }).toEqual({ off: 0, empty: 0 });
+          } finally {
+            await visit.close();
+          }
+        }, 60_000);
+    });
+
+    describe('a chart just above what stands when a page is opened', () => {
+      const FENCE = '`'.repeat(3);
+      const lines = (from: number, many: number): string =>
+        Array.from({ length: many }, (_, at) => `Line ${String(from + at)} about the garden.`).join('\n\n');
+      const text = `${lines(100, 40)}\n\n${FENCE}chart\nkind: bar\nx: [North, East]\nseries:\n  - { name: Beds, data: [3, 1] }\n${FENCE}\n\n${lines(200, 28)}`;
+
+      it('is drawn by itself, and not before the words stand and the page is at rest', async () => {
+        const visit = await open('text=');
+        try {
+          const { page } = visit;
+          await page.setViewportSize({ width: 1280, height: 800 });
+          const seen = await page.evaluate(
+            said =>
+              new Promise<{ above: number; after: number }>(tell => {
+                let words = 0;
+                let above = 0;
+                const look = (): void => {
+                  const place = document.querySelector('.fy-hm-drawing-far')?.getBoundingClientRect();
+                  if (place !== undefined) above = Math.round(place.bottom);
+                  const last = [...document.querySelectorAll('.dh-doc p')].at(-1)?.textContent ?? '';
+                  if (words === 0 && last.startsWith('Line 227 ')) words = performance.now();
+                  const chart = document.querySelector('.dh-doc .chart svg') !== null;
+                  if (words > 0 && (chart || performance.now() - words > 5_000))
+                    tell({ above, after: chart ? performance.now() - words : Infinity });
+                  else requestAnimationFrame(look);
+                };
+                look();
+                (window as unknown as { fyStream: (text: string) => void }).fyStream(said);
+              }),
+            text,
+          );
+          expect(seen.above).toBeWithin(-600, 0);
+          expect(seen.after).toBeWithin(400, 5_000);
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+    });
+
+    describe('an interactive part a person used', () => {
+      const FENCE = '`'.repeat(3);
+      const lines = Array.from({ length: 90 }, (_, at) => `Line ${String(at)} about the garden.`).join('\n\n');
+      const text = `${lines}\n\n${FENCE}interactive title="Litres"\n@html\n<button id="more">1</button>\n@script\nmore.onclick = () => { more.textContent = Number(more.textContent) + 1; };\n@fallback\nLitres.\n${FENCE}\n\n${lines}`;
+      const PART = "document.querySelector('.dh-doc [data-fy-interactive]')";
+
+      it('keeps what they did when it is scrolled a little past and back, and is ended far away, also in a box that scrolls sideways', async () => {
+        const visit = await open('text=');
+        try {
+          const { page } = visit;
+          await page.setViewportSize({ width: 1280, height: 800 });
+          await page.addStyleTag({ content: '.fy-hm > * { overflow-x: auto; }' });
+          await page.evaluate(said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said), text);
+          expect(await until(page, `${PART} !== null && ${PART}.getBoundingClientRect().bottom < -1000`, 20_000)).toBe(
+            true,
+          );
+          const finger = await page.context().newCDPSession(page);
+          const bring = async (top: number): Promise<void> => {
+            const at = (await page.evaluate(`${PART}.getBoundingClientRect().top`)) as number;
+            await finger.send('Input.synthesizeScrollGesture', { x: 640, y: 700, yDistance: top - at, speed: 6_000 });
+          };
+          await bring(300);
+          expect(await until(page, "document.querySelector('.dh-doc iframe[data-ready]') !== null", 20_000)).toBe(true);
+          const button = page.frameLocator('.dh-doc iframe').locator('#more');
+          await button.click();
+          await button.click();
+          expect(await button.textContent()).toBe('3');
+          await bring(-400);
+          await page.waitForTimeout(500);
+          expect(await page.evaluate(`${PART}.getBoundingClientRect().bottom < 0`)).toBe(true);
+          expect(await page.evaluate(`${PART}.dataset.fyInteractive`)).toBe('runs');
+          await bring(300);
+          expect(await button.textContent()).toBe('3');
+          expect(
+            await page.evaluate("getComputedStyle(document.querySelector('.fy-hm').firstElementChild).overflowY"),
+          ).toBe('auto');
+          await bring(-3_000);
+          expect(await until(page, `${PART}.dataset.fyInteractive === 'waits'`, 5_000)).toBe(true);
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+    });
+
     describe('the card of a citation in a chat with a composer (phone)', () => {
       const FENCE = '`'.repeat(3);
       const rows = Array.from({ length: 60 }, (_, at) => `Row ${String(at)} says so [@smith2020].`).join('\n\n');

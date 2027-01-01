@@ -1,7 +1,12 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { watchNear } from '../watch-near.ts';
+import { readingBox } from './reading-box.ts';
 
-/** How near to the screen a part is drawn. The chat scrolls inside a box of its own, which only `scrollMargin` widens; a browser without it draws what is on the screen. */
-const NEAR = { rootMargin: '600px', scrollMargin: '600px' } as IntersectionObserverInit;
+/**
+ * How near to what is read a part is drawn: out of sight, so the browser holds the line that is read while the part takes its real height. It is
+ * measured around the box the text is scrolled in (`reading-box.ts`).
+ */
+const NEAR = '600px';
 
 type Draw = () => void;
 /** Those that came near and are not drawn yet, in the order they came, and the one that is drawn now. The page answers a touch before the next. */
@@ -30,8 +35,8 @@ function Turn({ over, children }: { readonly over: () => void; readonly children
 }
 
 /**
- * A PART THAT DURIAN LAYS OUT ON THE PAGE'S OWN THREAD is drawn when it comes near the screen, so a long text costs its opening nothing, and two that
- * come near at once are drawn in two goes. Nobody waits for it and nobody is asked: until then a place holds about its room.
+ * A PART THAT DURIAN LAYS OUT ON THE PAGE'S OWN THREAD is drawn when it comes near the screen, after the words of a page that opens, so a long text
+ * costs its opening nothing, and two that come near at once are drawn in two goes. Nobody waits for it and nobody is asked: until then a place holds about its room.
  */
 export function DrawnNearScreen({ children }: { readonly children: ReactNode }) {
   const place = useRef<HTMLDivElement | null>(null);
@@ -41,22 +46,15 @@ export function DrawnNearScreen({ children }: { readonly children: ReactNode }) 
   useEffect(() => {
     const element = place.current;
     if (element === null) return over;
-    const come = (): void => {
+    let came = false;
+    const leave = watchNear(element, { box: readingBox(element), ahead: NEAR }, near => {
+      if (!near || came) return;
+      came = true;
       coming.push(draw);
       next();
-    };
-    if (typeof IntersectionObserver === 'undefined') {
-      come();
-      return over;
-    }
-    const observer = new IntersectionObserver(entries => {
-      if (!entries.some(entry => entry.isIntersecting)) return;
-      observer.disconnect();
-      come();
-    }, NEAR);
-    observer.observe(element);
+    });
     return () => {
-      observer.disconnect();
+      leave();
       over();
     };
   }, [draw, over]);

@@ -5,9 +5,14 @@ import { heightKey, recallHeight, rememberHeight } from '../running/height-memor
 import { type FrameEnd, InteractiveFrame } from '../running/interactive-frame.tsx';
 import { type PagePaint, pagePaint } from '../running/page-paint.ts';
 import { documentMode, documentThemeName, THEME_ATTRIBUTES } from '../running/page-theme.ts';
+import { watchNear } from '../watch-near.ts';
+import { readingBox } from './reading-box.ts';
 import './interactive.css';
 
-/** Started when it is about a screen away, and ended when it is three screens away: scrolled a little past and back, a page keeps what its reader did. */
+/**
+ * Started when it is about a screen away, and ended when it is three screens away: scrolled a little past and back, a page keeps what its reader did.
+ * Both are measured around the box the text is scrolled in (`reading-box.ts`).
+ */
 const NEAR = '800px 0px';
 const HELD = '2400px 0px';
 
@@ -31,12 +36,15 @@ function useRuns(place: React.RefObject<HTMLElement | null>): boolean {
     }
     const crosses = (entries: readonly IntersectionObserverEntry[]): boolean =>
       entries.some(each => each.isIntersecting);
-    const near = new IntersectionObserver(entries => crosses(entries) && setRuns(true), { rootMargin: NEAR });
-    const held = new IntersectionObserver(entries => crosses(entries) || setRuns(false), { rootMargin: HELD });
-    near.observe(element);
+    const box = readingBox(element);
+    const held = new IntersectionObserver(entries => crosses(entries) || setRuns(false), {
+      root: box,
+      rootMargin: HELD,
+    });
     held.observe(element);
+    const leave = watchNear(element, { box, ahead: NEAR }, near => near && setRuns(true));
     return () => {
-      near.disconnect();
+      leave();
       held.disconnect();
     };
   }, [place]);
