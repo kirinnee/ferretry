@@ -48,7 +48,9 @@ describe('the move question is a choice card with the logins in it', () => {
       expect(shown?.title.startsWith('Where should ')).toBe(true);
       const options = (shown as { options?: { label: string; description?: string }[] } | undefined)?.options ?? [];
       expect(options.map(option => option.label)).toEqual(['claude-b-wrapper', 'claude-c-wrapper', LEAVE_HERE]);
-      expect(options[1]?.description).toContain('taken out of automatic moves');
+      // The mark of a login taken out of automatic moves is said once, in the card's text, and not on each login
+      expect(options[1]?.description).not.toContain('taken out of automatic moves');
+      expect((shown as { context?: string } | undefined)?.context ?? '').toContain('taken out of automatic moves');
       const seen = await w.agenda.moveApprovals('f1', 'claude-a-wrapper', 0);
       expect(seen.open).toBe(1);
       expect(seen.rejected).toBe(false);
