@@ -938,6 +938,25 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
     return { ...view, config: { ...view.config, teammate: 'ada' } } as WardenSessionView;
   };
 
+  it('should raise no stop, and tell nobody, for a ferret that waits on a login that did not start: the login\'s item says it', async () => {
+    // Arrange: claude-a is struck off (a ferret moved there gave no sign of life), and no other login can take this one
+    const door1 = door();
+    const struck: AutoMoveMemory = {
+      ...EMPTY_AUTO_MOVE_MEMORY,
+      loginFailed: { 'claude-a-login': { at: new Date(NOW - MINUTE).toISOString(), reason: 'did not start' } },
+    };
+    const r = rig({ facts: async () => nowhere, stops: door1.port, ledger: struck });
+
+    // Act: two looks
+    await r.run([named(NOW + 2 * HOUR)]);
+    await r.run([named(NOW + 2 * HOUR)], config(), NOW + MINUTE);
+
+    // Assert
+    should(door1.reports).have.length(0);
+    should(r.told).have.length(0);
+    should(r.notices).have.length(0);
+  });
+
   it('should report ONE stop through the door before anybody is told, and tell the lead nothing by the old route', async () => {
     const door1 = door();
     const r = rig({ facts: async () => nowhere, stops: door1.port });

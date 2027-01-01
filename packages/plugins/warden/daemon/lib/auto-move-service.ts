@@ -1580,6 +1580,11 @@ export class WardenAutoMoveService {
           why: { code: 'no_login', tried: triedLine(triedAll) },
           ...resetFacts(subject, config, nowMs),
         };
+        // A ferret that waits on a login that did not start raises no stop of its own, and is told to nobody as "cut at its limit": the
+        // login's one item says it, and nobody reads that the login hit a limit when it did not start. It is looked at again at each look.
+        const standsOn = facts.runtimes.find(runtime => runtime.wrapper === subject.agent);
+        if (standsOn !== undefined && loginFailedNow(memory, standsOn.credential.id, nowMs))
+          return this.hold(subject, memory, nowMs, 'no_target', detail);
         return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config, triedAll);
       }
       // A pause of the ASK (the minute, the hour) must never turn a move between two MARKED logins into a question for the owner:
