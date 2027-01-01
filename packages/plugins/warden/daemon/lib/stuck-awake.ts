@@ -10,11 +10,19 @@ import { instantMs } from './time.ts';
 /** A look is taken every five minutes: when two of them are missing, nobody was there. */
 const GAP_MS = 15 * 60_000;
 
-/** The gaps known at the look `now`: the ones before, and the one that ends with this look. */
-export const asleepAt = (known: readonly Asleep[], lastLook: string | undefined, now: string): readonly Asleep[] => {
+/** The same for looks taken every `intervalMs`. */
+export const gapOf = (intervalMs: number): number => Math.max(GAP_MS, 3 * intervalMs);
+
+/** The gaps known at the look `now`: the ones before, and the one that ends with this look. `gapMs`: for looks the owner may space out. */
+export const asleepAt = (
+  known: readonly Asleep[],
+  lastLook: string | undefined,
+  now: string,
+  gapMs = GAP_MS,
+): readonly Asleep[] => {
   const last = instantMs(lastLook);
   const nowMs = instantMs(now);
-  if (lastLook === undefined || last === undefined || nowMs === undefined || nowMs - last <= GAP_MS) return known;
+  if (lastLook === undefined || last === undefined || nowMs === undefined || nowMs - last <= gapMs) return known;
   return [...known, { from: lastLook, to: now }];
 };
 

@@ -1311,11 +1311,12 @@ and it always has an end:
 
 The word is no touch of the task, and its end is no message. The task goes its usual way: when it stands still, the next lead above the ferret that had it hears it once. After a
 day the lead that was told of it last may say it anew, and then a new day begins. Said again by any other ferret it changes nothing: the lead that was told keeps its ten minutes, and
-then the next one above hears it.
+then the next one above hears it. When several ferrets said it, it holds while one of them still has it.
 
 **From lead to lead.** Whoever is told that a task stands has ten minutes of its own time to say that it has it, to give it to a ferret or to drop it. They never end in the middle
 of a turn, begin anew at the end of its first turn after the message, and two hours are the most (`leadTime` in `packages/plugins/warden/daemon/lib/lead.ts`, the one rule for every such message).
 Then the next lead above hears it, each of them once; with none left it is a line of the one item before the owner.
+Time in which nobody looked does not count for them: of a task nobody works on by the sweep's own looks, of a task that stands by the looks for stuck work.
 A lead that was told that a ferret rests or hangs has heard of every task of that ferret (`ferret-letters.ts` there): it gets no second message about them, and when their time comes the lead above it
 is the next. Something that happens on a task, or a ferret that says it has it, begins anew.
 Once the word that a ferret hangs has gone all the way to the owner it is forgotten, so a lead may hear of a task of that ferret after that.
