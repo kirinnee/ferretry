@@ -35,10 +35,14 @@ export const WorkerCardSchema = z.strictObject({
   name: z.string(),
   user: z.string(),
   reaches: z.string(),
+  /** The end of its id, when another connected computer bears the same name. */
+  sign: z.string().max(8).optional(),
 });
 export type WorkerCard = z.infer<typeof WorkerCardSchema>;
 
 const RefusedSchema = z.strictObject({ kind: z.literal('refused'), sentence: Sentence });
+/** What the owner signed was refused. `byWorker`: the worker looked at it and said no, so another passkey may be the right one. */
+const SignedRefusedSchema = RefusedSchema.extend({ byWorker: z.literal(true).optional() });
 
 // ─── a ferret's side ───────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -59,6 +63,8 @@ export const AskAnswerSchema = z.discriminatedUnion('kind', [
 export type AskAnswer = z.infer<typeof AskAnswerSchema>;
 
 export const MineAnswerSchema = z.strictObject({
+  /** Names of computers whose link ended a moment ago: they come back by themselves. */
+  comingBack: z.array(z.string()),
   workers: z.array(
     WorkerCardSchema.extend({
       /** How it stands for the ferret that asks. */
@@ -191,7 +197,7 @@ export const AnsweredSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('no') }),
   /** It was answered, or is over, elsewhere. */
   z.strictObject({ kind: z.literal('gone') }),
-  RefusedSchema,
+  SignedRefusedSchema,
 ]);
 export type Answered = z.infer<typeof AnsweredSchema>;
 
@@ -202,7 +208,7 @@ export const ReachesRequestSchema = z.strictObject({
 });
 export const ReachesAnswerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('kept') }),
-  RefusedSchema,
+  SignedRefusedSchema,
 ]);
 export type ReachesAnswer = z.infer<typeof ReachesAnswerSchema>;
 

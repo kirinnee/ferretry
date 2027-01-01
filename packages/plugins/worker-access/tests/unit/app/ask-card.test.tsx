@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { footButtons, interact, mount, must } from '@ferretry/app/testing';
-import { signedChallenge } from '@ferretry/plugin-remotes/contract';
+import { REACHES_REFUSED, signedChallenge } from '@ferretry/plugin-remotes/contract';
+import { sayReaches } from '../../../app/lib/yes.ts';
 import { workerAskKind } from '../../../app/request/ask-kind.tsx';
 import type { OpenAsk, PressAnswer, Answered } from '../../../contract/index.ts';
 import { fakePasskeys } from '../../support/passkeys.ts';
@@ -63,10 +64,9 @@ describe('the card', () => {
       'office-box',
       'office network',
       'willow writes“Read why the database is slow.”',
-      'as the user deploy',
-      'with sudo where that user has it',
-      'can stay after the time is over',
-      'Only willow and the ferrets it starts',
+      'Commands run asdeploy on office-box, with sudo if it may',
+      'What they change stays after the time ends.',
+      'Only willow and the ferrets it starts. You can read every command later.',
       'Allow with passkey',
     ])
       expect(text()).toContain(words);
@@ -115,13 +115,38 @@ describe('the card', () => {
     const id = Buffer.from('the-id').toString('base64url');
     expect(JSON.stringify(good.calls)).not.toContain(id);
     expect(good.passkeys.kept()).toEqual({ id });
-    const bad = await card({}, { answer: { kind: 'refused', sentence: 'This computer did not take that yes.' } });
+    const sentence = 'office-box did not accept that passkey.';
+    const bad = await card({}, { answer: { kind: 'refused', sentence, byWorker: true } });
     await bad.press('Allow with passkey');
     expect(JSON.stringify(bad.calls)).not.toContain(id);
     expect(bad.passkeys.kept()).toBeUndefined();
     // The likeliest mistake is the passkey that unlocks: it is said.
-    expect(bad.text()).toContain('take the one named “Ferretry, worker computers”');
+    expect(bad.text()).toContain(`${sentence} Press again and take the one named “Ferretry, worker computers”.`);
     expect(bad.seen).toEqual([]);
+  });
+
+  test('a computer that refuses the remembered passkey: the next press offers every one again, and this device’s own line stays', async () => {
+    const key = { text: 'fyk1_word', mark: '8F2C 11D0 A94E 77B3' };
+    const passkeys = fakePasskeys({ kept: { id: 'b25l', key } });
+    const no = { kind: 'refused', sentence: 'office-box did not accept that passkey.', byWorker: true } as const;
+    const first = await card({}, { answer: no }, passkeys);
+    await first.press('Allow with passkey');
+    expect(first.text()).toContain('Press again and take the one named');
+    const second = await card({}, {}, passkeys);
+    await second.press('Allow with passkey');
+    expect(passkeys.asked.map(({ offered }) => offered)).toEqual([true, false]);
+    // The one that was taken is offered from now on.
+    expect(passkeys.kept()).toEqual({ id: Buffer.from('the-id').toString('base64url'), key });
+  });
+
+  test('a computer that could not be reached says nothing of the passkey: it stays the one that is offered', async () => {
+    const passkeys = fakePasskeys({ kept: { id: 'b25l' } });
+    const sentence = 'That computer did not answer. Look at it again, then press again.';
+    const { press, text } = await card({}, { answer: { kind: 'refused', sentence } }, passkeys);
+    await press('Allow with passkey');
+    expect(text()).toContain(sentence);
+    expect(text()).not.toContain('take the one named');
+    expect(passkeys.kept()).toEqual({ id: 'b25l' });
   });
 
   test('a computer that says something else of itself now gets no signature', async () => {
@@ -156,9 +181,26 @@ describe('the card', () => {
     expect(calls.map(({ route }) => route)).not.toContain('POST /v1/worker-access/asks/:ask/answer');
     expect(seen).toEqual([]);
     expect(text()).toContain('Allow with passkey');
-    expect(root.querySelector('[role="alert"]')?.textContent).toBeTruthy();
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe(
+      'The passkey was not used, so nothing is allowed. Try again, or answer on the device that has the passkey named “Ferretry, worker computers”.',
+    );
     await press('Allow with passkey');
     expect(passkeys.asked).toHaveLength(2);
+  });
+
+  test('another computer bears the name: the end of this one’s id stands beside it', async () => {
+    const { text, card: drawn } = await card({ worker: { ...ASK.worker, sign: 'AAAA' } });
+    expect(text()).toContain('office-box (…AAAA)');
+    expect(drawn.title).toContain('office-box (…AAAA)');
+  });
+
+  test('a line the worker would not keep is refused before the passkey is asked for', async () => {
+    const passkeys = fakePasskeys();
+    const calls: string[] = [];
+    const client = { call: async (route: string) => void calls.push(route) };
+    const said = await sayReaches(client as never, passkeys.ports, ASK.worker, 'my \u{1F469}\u200D\u{1F4BB} laptop');
+    expect(said).toEqual({ kind: 'refused', sentence: REACHES_REFUSED });
+    expect([calls, passkeys.asked]).toEqual([[], []]);
   });
 
   test('no line for what it reaches yet: it says so; another time the ferret asked for is offered', async () => {

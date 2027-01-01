@@ -4,12 +4,15 @@
  */
 import { type BackgroundViewProps, type RequestCard, type RequestKind, useRegisterRequestKind } from '@ferretry/app';
 import { useMemo } from 'react';
-import { WorkerAccessChanged } from '../../contract/index.ts';
+import { calledOf, WorkerAccessChanged } from '../../contract/index.ts';
 import { browserPasskeys, type YesPasskeyPorts } from '../lib/kept-passkey.ts';
 import { sayYes, sentenceOf, type WorkerAccessClient, workerAccessApi } from '../lib/yes.ts';
 import { AskCard } from './ask-card.tsx';
 
 const ANSWERED_STAYS_MS = 4_000;
+/** A browser says the same when the prompt was closed, when its time ran out, and when this device does not have the passkey. */
+const NOT_USED =
+  'The passkey was not used, so nothing is allowed. Try again, or answer on the device that has the passkey named “Ferretry, worker computers”.';
 
 export function workerAskKind(
   client: WorkerAccessClient,
@@ -29,7 +32,7 @@ export function workerAskKind(
           raisedAt: new Date(ask.askedAt).toISOString(),
           // Other words on the card are another thing to say yes to: its buttons wait again.
           version: JSON.stringify([ask.worker, ask.connected]),
-          title: `${ask.ferretName} wants to run commands on ${ask.worker.name}`,
+          title: `${ask.ferretName} wants to run commands on ${calledOf(ask.worker)}`,
           leaveAfterMs: ANSWERED_STAYS_MS,
           render: hooks => (
             <AskCard
@@ -41,7 +44,7 @@ export function workerAskKind(
                 try {
                   return await sayYes(client, mine, ask, minutes);
                 } catch (cause) {
-                  throw new Error(sentenceOf(cause, mine.origin));
+                  throw new Error(sentenceOf(cause, mine.origin, NOT_USED));
                 }
               }}
             />

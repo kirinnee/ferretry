@@ -1,11 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { endTold, MarkedOutput } from '../../cli/lib/printed.ts';
-import { minutesOf, remoteVerbs } from '../../cli/lib/verbs.ts';
+import { openOutFile } from '../../cli/adapters/out-file.ts';
+import { minutesOf, type OutFile, remoteVerbs } from '../../cli/lib/verbs.ts';
 import type { ReadAnswer, RunEnd } from '../../contract/index.ts';
 import { OFFICE } from '../support/world.ts';
 
 type Answer = unknown | (() => unknown);
-function cli(answers: Record<string, Answer[]>) {
+function cli(answers: Record<string, Answer[]>, opens?: (path: string) => Promise<OutFile>) {
   const calls: { route: string; body?: unknown; params?: unknown; query?: unknown }[] = [];
   const [out, err, file] = [[] as string[], [] as string[], [] as Uint8Array[]];
   let hear = (): void => undefined;
@@ -20,7 +24,13 @@ function cli(answers: Record<string, Answer[]>) {
     } as never,
     io: { out: (text: string) => out.push(text), err: (text: string) => err.push(text) } as never,
     once: () => 'run0000000000001',
-    openOutFile: async () => ({ write: async bytes => void file.push(bytes), close: async () => undefined }),
+    openOutFile:
+      opens ??
+      (async () => ({
+        begin: async () => undefined,
+        write: async bytes => void file.push(bytes),
+        close: async () => undefined,
+      })),
     heardInterrupt: listener => {
       hear = listener;
       return () => undefined;
@@ -46,6 +56,20 @@ const read = (over: Partial<ReadAnswer> = {}): ReadAnswer => ({
   ...over,
 });
 const running = { kind: 'running', run: 'run0000000000001', worker: 'office-box' };
+
+describe('fy remote mine', () => {
+  const MINE = 'GET /v1/worker-access/mine';
+  const RUNS = 'GET /v1/worker-access/runs';
+  test('tells a computer that is coming back from none at all', async () => {
+    const back = cli({ [MINE]: [{ comingBack: ['office-box'], workers: [] }], [RUNS]: [{ runs: [] }] });
+    expect(await back.call('remote mine', [])).toBe(0);
+    expect(back.out()).toContain('The link to office-box ended a moment ago.');
+    expect(back.out()).not.toContain('No worker computer');
+    const none = cli({ [MINE]: [{ comingBack: [], workers: [] }], [RUNS]: [{ runs: [] }] });
+    await none.call('remote mine', []);
+    expect(none.out()).toBe('No worker computer that takes commands is connected.\n');
+  });
+});
 
 describe('fy remote run', () => {
   test('sends the words after -- as they are, and marks every line that comes back as the computer’s', async () => {
@@ -101,6 +125,29 @@ describe('fy remote run', () => {
     expect(Buffer.concat(kept.file)).toEqual(Buffer.from([0xff, 0]));
     expect(kept.out()).toBe('');
     expect(kept.err()).toContain('What it printed is in dump.');
+  });
+
+  test('a file that can not be written is said before anything is sent; one that stands is emptied only once it ran', async () => {
+    const closed = cli({ [RUN]: [running] }, async () => {
+      throw new Error('ENOENT: no such file or directory');
+    });
+    expect(await closed.call('remote run', ['office-box', '--', 'x'], { out: 'no/such/file' })).toBe(1);
+    expect(closed.calls).toEqual([]);
+    expect(closed.err()).toContain('Nothing was sent: no/such/file can not be written. ENOENT');
+
+    const root = mkdtempSync(join(tmpdir(), 'fy-out-'));
+    const path = join(root, 'dump');
+    writeFileSync(path, 'what stood here before');
+    const no = cli({ [RUN]: [{ kind: 'refused', sentence: 'No.' }] }, openOutFile);
+    expect(await no.call('remote run', ['office-box', '--', 'x'], { out: path })).toBe(125);
+    expect(readFileSync(path, 'utf8')).toBe('what stood here before');
+    const ran = cli(
+      { [RUN]: [running], [READ]: [read({ pieces: [{ fd: 1, text: 'new\n' }], end: ended })] },
+      openOutFile,
+    );
+    expect(await ran.call('remote run', ['office-box', '--', 'x'], { out: path })).toBe(0);
+    expect(readFileSync(path, 'utf8')).toBe('new\n');
+    rmSync(root, { recursive: true });
   });
 
   test('an answer lost on the way is asked for again under the same id; a refusal is not', async () => {
