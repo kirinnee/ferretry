@@ -10,7 +10,7 @@ describe('passive lessons per ferret', () => {
     daemon.state.ferrets = [{ ferretId: 'a', passive: true, since: AT, setBy: 'default' }];
     let state: PassiveLessonsState | undefined;
     function Probe() {
-      state = usePassiveLessons(daemon.connection, { pollMs: 5 });
+      state = usePassiveLessons(daemon.connection, { which: 'all', pollMs: 5 });
       return null;
     }
     const view = await mount(<Probe />);
@@ -31,7 +31,7 @@ describe('passive lessons per ferret', () => {
     daemon.once('GET /v1/lessons/ferrets', { refuse: { status: 404, code: 'not_found', message: 'not found' } });
     let state: PassiveLessonsState | undefined;
     function Probe() {
-      state = usePassiveLessons(daemon.connection);
+      state = usePassiveLessons(daemon.connection, { which: 'all' });
       return null;
     }
     const view = await mount(<Probe />);
