@@ -2,7 +2,14 @@
 import { Button, Textarea } from '@ferretry/app/ui';
 import { REACHES_MAX } from '@ferretry/plugin-remotes/contract';
 import { useCallback, useEffect, useState } from 'react';
-import { clockTime, itselfTold, type ViewAnswer, WorkerAccessChanged, type WorkerCard } from '../../contract/index.ts';
+import {
+  allowsDoing,
+  clockTime,
+  itselfTold,
+  type ViewAnswer,
+  WorkerAccessChanged,
+  type WorkerCard,
+} from '../../contract/index.ts';
 import { browserPasskeys, type YesPasskeyPorts } from '../lib/kept-passkey.ts';
 import { sayReaches, sentenceOf, type WorkerAccessClient, workerAccessApi } from '../lib/yes.ts';
 import { CommandsList } from './commands-list.tsx';
@@ -130,8 +137,8 @@ export function MachinePanel({ client, worker, passkeys = browserPasskeys }: Mac
       {mine === undefined ? null : (
         <>
           <p className="m-0 text-ui text-muted">
-            Ferrets can ask to run commands here, as the user <span className="font-semibold text-fg">{mine.user}</span>
-            .
+            Ferrets can ask to {allowsDoing(mine.can)} here, as the user{' '}
+            <span className="font-semibold text-fg">{mine.user}</span>.
           </p>
           {itselfTold(mine) === undefined ? null : (
             <p className="m-0 text-ui text-warn" data-worker-calls-itself="">
@@ -155,7 +162,7 @@ export function MachinePanel({ client, worker, passkeys = browserPasskeys }: Mac
               data-worker-grant={grant.ferret}
             >
               <span className="min-w-0 break-words text-ui text-fg">
-                {grant.ferretName} may run commands here until {clockTime(grant.until)}
+                {grant.ferretName} may {allowsDoing(grant.allows)} here until {clockTime(grant.until)}
               </span>
               <Button
                 type="button"

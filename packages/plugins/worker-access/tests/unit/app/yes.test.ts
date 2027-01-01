@@ -17,6 +17,7 @@ const WORKER: WorkerCard = {
   itself: 'office-box',
   user: 'deploy',
   reaches: 'office network',
+  can: ['run'],
 } as WorkerCard;
 const SAYS = { id: OFFICE, name: 'office-box', user: 'deploy', reaches: 'office network' };
 const NUMBER = 'number0000000001';

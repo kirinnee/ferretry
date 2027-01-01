@@ -44,7 +44,7 @@ function worker(own: string) {
       },
       keeper,
     ),
-    owner: { run: async () => ({ ok: true, key: KEY }), stillKnown: () => true } as never,
+    owner: { run: async () => ({ ok: true, key: KEY, allows: ['run'] }), stillKnown: () => true } as never,
     own: `${own}${process.pid}`,
     forward: () => performance.now() + clock.ahead,
     wall: Date.now,

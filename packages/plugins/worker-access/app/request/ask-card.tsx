@@ -9,6 +9,8 @@ import { RequestButtons, type RequestCardHooks } from '@ferretry/app';
 import { ActionRow, Button, SegmentedChoice } from '@ferretry/app/ui';
 import { type ReactNode, useState } from 'react';
 import {
+  allowsTold,
+  allowsNamed,
   type Answered,
   calledOf,
   clockTime,
@@ -17,10 +19,13 @@ import {
   type OpenAsk,
   spanWords,
 } from '../../contract/index.ts';
+import type { YesAllows } from '@ferretry/plugin-remotes/contract';
 import type { Pressed } from '../lib/yes.ts';
 
 export interface AskCardProps {
   readonly ask: OpenAsk;
+  /** What this ferret may do there now and a yes to this card ends at once. */
+  readonly ends?: readonly YesAllows[];
   /** Signs and sends. Rejects with why, in words. */
   readonly onYes: (minutes: number) => Promise<Pressed>;
   readonly onNo: () => Promise<Answered>;
@@ -38,9 +43,10 @@ function Fact({ name, children }: { readonly name: string; readonly children: Re
   );
 }
 
-export function AskCard({ ask, onYes, onNo, hooks }: AskCardProps) {
+export function AskCard({ ask, ends = [], onYes, onNo, hooks }: AskCardProps) {
   const { worker, ferretName } = ask;
   const itself = itselfTold(worker);
+  const allows = allowsTold(worker.can);
   const offered = [...new Set([...OFFERED_MINUTES, ask.minutes])].sort((a, b) => a - b);
   const [minutes, setMinutes] = useState(ask.minutes);
   const [sending, setSending] = useState<'yes' | 'no' | null>(null);
@@ -94,6 +100,15 @@ export function AskCard({ ask, onYes, onNo, hooks }: AskCardProps) {
             </span>
           )}
         </Fact>
+        {allows.length === 0 ? null : (
+          <Fact name="A yes allows">
+            {allows.map(each => (
+              <span className="block" data-worker-yes-allows="" key={each}>
+                {each}
+              </span>
+            ))}
+          </Fact>
+        )}
         <Fact name="What it reaches, in your words">{worker.reaches === '' ? NO_WORDS : worker.reaches}</Fact>
         <Fact name={`${ferretName} writes`}>“{ask.why}”</Fact>
       </dl>
@@ -111,8 +126,16 @@ export function AskCard({ ask, onYes, onNo, hooks }: AskCardProps) {
         </div>
       ) : null}
       <ul className="m-0 flex min-w-0 list-disc flex-col gap-1 pl-5 text-cell text-muted">
+        {ends.length === 0 ? null : (
+          <li className="text-warn" data-worker-yes-ends="">
+            {ferretName} has {allowsNamed(ends)} there now. A yes to this ends them at once.
+          </li>
+        )}
         <li>What they change stays after the time ends.</li>
-        <li>Only {ferretName} and the ferrets it starts. You can read every command later.</li>
+        <li>
+          Only {ferretName} and the ferrets it starts. You can read every command later
+          {worker.can.includes('terminal') ? ', but not what is typed in a terminal' : ''}.
+        </li>
       </ul>
       {ask.connected || taken !== null ? null : (
         <p className="m-0 text-cell text-warn" data-worker-ask-away="">
