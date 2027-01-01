@@ -75,7 +75,8 @@ export default function MarkdownDiff({ oldText, newText, trust, mode, fallback }
   );
   if (!ready)
     return (
-      <p className="m-0 px-3 py-1 text-meta text-muted" data-md-diff-comparing="" role="status">
+      // As tall as the empty place it stands in, so the file below does not come near the screen and draw in the same breath.
+      <p className="m-0 min-h-48 px-3 py-1 text-meta text-muted" data-md-diff-comparing="" role="status">
         Comparing a long file. This can take some seconds.
       </p>
     );
