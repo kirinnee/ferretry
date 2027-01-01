@@ -6,12 +6,12 @@ import { deviceKeyHandle } from './device-key.ts';
 import { keptAlive } from './keep-alive.ts';
 import { identityPath, KeyFileError, loadIdentity } from './key-file.ts';
 import { openLink, refusedForCommands, type RunningLink } from './link.ts';
-import { linkPipe } from './pipe.ts';
+import { type LinkPipe, linkPipe } from './pipe.ts';
 import { FileKeyRotation } from './rotate.ts';
 
 export interface CommandsLane {
   readonly offer: CommandsOffer;
-  readonly serve: (lane: ByteLink) => () => void;
+  readonly serve: (lane: ByteLink, small: LinkPipe['small']) => () => void;
 }
 
 /** What one dial needs from the world. `main.ts` names the real ones; the integration tests name a real rendezvous. */
@@ -137,7 +137,7 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
             lane.onClose(() => {
               if (!over) link.leave();
             });
-            stopCommands = commands.serve(lane);
+            stopCommands = commands.serve(lane, wire?.small ?? (() => undefined));
           }
         }
         if (config.commands !== undefined && asked === undefined)
