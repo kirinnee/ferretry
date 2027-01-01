@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { Question } from '../../../../contract/index.ts';
-import { pendingQuestionOf, questionAnswerApi } from '../../../../app/questions/question-form.tsx';
+import { pendingQuestionOf, questionAfterRead, questionAnswerApi } from '../../../../app/questions/question-form.tsx';
 import { QuestionRenderer, questionAskValue } from '../../../../app/questions/question-renderer.tsx';
 import { fakeClient } from '../../../support/app/fake-client.ts';
 import { withClient } from '../../../support/app/client.tsx';
@@ -36,6 +36,15 @@ describe('the ask:question renderer', () => {
       toolUseId: 'toolu_1',
       questions: [{ question: 'Ship it now?', header: 'Deploy', options: QUESTION.options, multiSelect: false }],
     });
+  });
+
+  test('a read that says the same leaves the standing question itself; another question or none takes its place', () => {
+    const standing = pendingQuestionOf(QUESTION);
+    expect(questionAfterRead(standing, structuredClone(QUESTION))).toBe(standing);
+    expect(questionAfterRead(standing, { ...QUESTION, toolUseId: 'toolu_2' })?.toolUseId).toBe('toolu_2');
+    expect(questionAfterRead(standing, { ...QUESTION, text: 'Ship it later?' })).not.toBe(standing);
+    expect(questionAfterRead(standing, null)).toBeNull();
+    expect(questionAfterRead(undefined, QUESTION)).toEqual(standing);
   });
 
   test('a tabbed form reads as a form of every question it asked, in order', () => {

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
 import {
+  asksTopLevel,
   parseRenameBody,
   parseResumeBody,
   parseStartBody,
@@ -167,4 +168,13 @@ test('W-09 a start may say what the ferret is for, from the fixed list only', ()
   const error = refused(() => parseStartBody({ mode: 'interactive', folder: '/work', purpose: 'chores' }));
   expect(error.status).toBe(400);
   expect(error.validationIssues?.map(issue => issue.path)).toEqual([['purpose']]);
+});
+
+test('a start with no lead is a fact of the request: it is read beside the start and never stored', () => {
+  const body = { folder: '/work', topLevel: true };
+  expect(asksTopLevel(body)).toBe(true);
+  expect(parseStartBody(body)).not.toHaveProperty('topLevel');
+  expect(asksTopLevel({ folder: '/work' })).toBe(false);
+  expect(asksTopLevel(null)).toBe(false);
+  expect(() => parseStartBody({ folder: '/work', topLevel: 'yes' })).toThrow();
 });

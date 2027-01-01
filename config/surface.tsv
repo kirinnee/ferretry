@@ -1087,7 +1087,9 @@ flag	new --stall-kill-after
 flag	new --task
 flag	new --teammate
 flag	new --teammate-fallback
+flag	new --top-level
 flag	new --turn-timeout
+flag	new --why
 flag	new -a
 flag	new -f
 flag	notice follow --json

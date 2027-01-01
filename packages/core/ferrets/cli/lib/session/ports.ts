@@ -39,6 +39,7 @@ export interface StartBody extends Omit<StartOptions, 'card'> {
   readonly task?: string;
   readonly name?: string;
   readonly parent?: string;
+  readonly topLevel?: true;
   readonly pack?: string;
   readonly role?: 'lead' | 'helper';
   readonly harness?: string;
@@ -137,6 +138,8 @@ export interface ISessionApi {
   suggestNames(count: number): Promise<string[]>;
   /** `requestId` is the caller's idempotency key (`--request-id`); omitted, the start mints its own. */
   start(body: StartBody, requestId?: string): Promise<StartAnswer>;
+  /** Asks the owner for the very call that was refused under `code`; answers the sentence the ferret is told. */
+  askOwner?(code: string, why: string): Promise<string>;
   /** What `fy new --auto` would use, said before it starts anything (reads only). Absent on a double or an older daemon. */
   autoPreview?(body: {
     readonly model?: string;

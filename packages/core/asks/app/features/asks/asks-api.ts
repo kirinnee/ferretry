@@ -15,6 +15,7 @@ import { type WaitingAsk, waitingOn } from './asks-model.ts';
 export type AsksClient = Pick<PluginClient, 'call' | 'subscribe'>;
 
 const BOARD_ROUTE = 'GET /v1/ferrets/:ferretId/agenda';
+const DOCUMENT_ROUTE = 'GET /v1/ferrets/:ferretId/agenda/:id/document';
 const ANSWER_ROUTE = 'POST /v1/ferrets/:ferretId/agenda';
 /** The live ferret list: a core route every paired caller reads. */
 export const FERRETS_ROUTE = 'GET /v1/ferrets';
@@ -59,6 +60,22 @@ async function readFerrets(
   options: { readonly quiet: boolean },
 ): Promise<readonly WaitingAsk['ferret'][]> {
   return FerretsSchema.parse(await client.call(FERRETS_ROUTE, { quiet: options.quiet }));
+}
+
+/** One named part of a question, as it was written. */
+export interface AskPart {
+  readonly name: string;
+  readonly body: string;
+}
+
+const PartsSchema = z.looseObject({
+  document: z.looseObject({ tabs: z.array(z.looseObject({ name: z.string(), body: z.string() })) }),
+});
+
+/** The parts of one question that its line on the board does not hold. */
+export async function readAskParts(client: AsksClient, ask: WaitingAsk): Promise<readonly AskPart[]> {
+  const params = { ferretId: ask.ferret.id, id: ask.item.id };
+  return PartsSchema.parse(await client.call(DOCUMENT_ROUTE, { params, quiet: true })).document.tabs;
 }
 
 /** How many boards are read at once. */
