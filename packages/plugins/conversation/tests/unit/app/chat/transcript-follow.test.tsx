@@ -16,6 +16,7 @@ import {
   prependRestoreTarget,
   scrollIsByReader,
   scrollVerdict,
+  turnsUp,
   TRANSCRIPT_INTENT_WINDOW_MS,
   TRANSCRIPT_REENGAGE_PX,
 } from '../../../../app/chat/transcript-follow.ts';
@@ -73,6 +74,34 @@ describe('follow decisions', () => {
     expect(scrollVerdict({ ...up, clientHeight: 150 }, memory, { following: true, byReader: true })).toBe('stay');
     // The viewport GREW and the browser clamped scrollTop to the new maximum: still not a person.
     expect(scrollVerdict({ ...up, clientHeight: 250 }, memory, { following: true, byReader: true })).toBe('stay');
+  });
+
+  test('a turn up leaves the end whatever the layout did in that frame', () => {
+    // Measured in Chrome: a turn of 400 px took the pointer off the last message, and its time line of 18 px went with it.
+    const memory = { lastScrollTop: 14_448, scrollHeight: 15_073, clientHeight: 625 };
+    const turned = { scrollTop: 14_048, scrollHeight: 15_055, clientHeight: 625 };
+    const up = { following: true, byReader: true, turnedUp: true };
+    expect(scrollVerdict(turned, memory, up)).toBe('detach');
+    // A gentle one, shorter than the line: the reader stands at the new end, and turned up all the same.
+    expect(scrollVerdict({ ...turned, scrollTop: 14_430 }, memory, up)).toBe('detach');
+    // The box of a message grows in that frame.
+    expect(scrollVerdict({ ...memory, scrollTop: 14_440, clientHeight: 601 }, memory, up)).toBe('detach');
+    // Nothing moved, or it was long ago.
+    expect(scrollVerdict({ ...memory, scrollTop: 14_448 }, memory, up)).toBe('stay');
+    expect(scrollVerdict(turned, memory, { ...up, byReader: false })).toBe('stay');
+  });
+
+  test('a turn up is the transcript’s own only where no box inside takes it, and never a zoom', () => {
+    const viewport = document.createElement('div');
+    viewport.innerHTML = '<p><b>words</b></p><pre><code>code</code></pre>';
+    const target = must(viewport.querySelector('code'), 'the code');
+    const turn = { deltaY: -4, ctrlKey: false, target };
+    expect(turnsUp(turn, viewport)).toBe(true);
+    must(viewport.querySelector('pre'), 'the box').scrollTop = 30;
+    expect(turnsUp(turn, viewport)).toBe(false);
+    expect(turnsUp({ ...turn, target: viewport.querySelector('b') }, viewport)).toBe(true);
+    expect(turnsUp({ ...turn, target: viewport, ctrlKey: true }, viewport)).toBe(false);
+    expect(turnsUp({ ...turn, target: viewport, deltaY: 4 }, viewport)).toBe(false);
   });
 
   test('re-engages inside the band only when not moving up', () => {
@@ -186,6 +215,11 @@ const readerScroll = async (element: HTMLElement, top: number): Promise<void> =>
   await interact(() => element.dispatchEvent(new Event('wheel')));
   await scrollTo(element, top);
 };
+/** The wheel, up or down, and where the browser stands after it. */
+const wheelTo = async (element: HTMLElement, deltaY: number, top: number): Promise<void> => {
+  await interact(() => element.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true })));
+  await scrollTo(element, top);
+};
 const wait = (ms: number) => clock.wait(ms);
 
 let mounted: Mounted | null = null;
@@ -243,6 +277,81 @@ describe('Transcript follow', () => {
     await interact(() => must(pill(view), 'the pill').click());
     expect(element.scrollTop).toBe(2_600);
     expect(pill(view)).toBeNull();
+  });
+
+  // The last message is a line shorter once the pointer has left it, in the very frame of the turn.
+  const FIRST = rows(4);
+  const atTheEnd = async () => {
+    const { view, element } = await open(FIRST);
+    await scrollTo(element, 1_600);
+    return { view, element };
+  };
+  /** Two messages come; whether the reader stood still. */
+  const twoCome = async (view: Mounted): Promise<void> => {
+    metrics.scrollHeight = 2_600;
+    await view.render(<Transcript daemonId="d" entries={[...FIRST, ...rows(2, 'new')]} sessionId="s" />);
+  };
+
+  test('a turn of the wheel leaves the end although the last message got shorter under it', async () => {
+    const { view, element } = await atTheEnd();
+    metrics.scrollHeight = 1_982;
+    await wheelTo(element, -400, 1_200);
+    await twoCome(view);
+    expect(element.scrollTop).toBe(1_200);
+    expect(must(pill(view), 'the pill').textContent).toBe('2 new — jump to latest');
+  });
+
+  test('so does a gentle turn, shorter than the line that went', async () => {
+    const { view, element } = await atTheEnd();
+    metrics.scrollHeight = 1_982;
+    await wheelTo(element, -5, 1_582);
+    await twoCome(view);
+    expect(element.scrollTop).toBe(1_582);
+  });
+
+  test('so does a key that leads up', async () => {
+    const { view, element } = await atTheEnd();
+    metrics.scrollHeight = 1_982;
+    await interact(() => element.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true })));
+    await scrollTo(element, 1_300);
+    await twoCome(view);
+    expect(element.scrollTop).toBe(1_300);
+  });
+
+  test('a key that leads up somewhere else on the page is not a way up in the chat', async () => {
+    const { view, element } = await atTheEnd();
+    const menu = document.body.appendChild(document.createElement('div'));
+    try {
+      await interact(() => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })));
+      metrics.scrollHeight = 1_982;
+      await scrollTo(element, 1_582);
+      await twoCome(view);
+      expect(element.scrollTop).toBe(2_600);
+    } finally {
+      menu.remove();
+    }
+  });
+
+  test('a slow finger: the first small move may go with the line, the next one leaves the end', async () => {
+    const { view, element } = await atTheEnd();
+    await interact(() => element.dispatchEvent(new Event('pointerdown')));
+    metrics.scrollHeight = 1_982;
+    await scrollTo(element, 1_580);
+    await scrollTo(element, 1_576);
+    await interact(() => window.dispatchEvent(new Event('pointerup')));
+    // The lifted finger has settled: what stands still while it is down is drawn, and a reader at the end is put back there.
+    await interact(() => wait(260));
+    await twoCome(view);
+    expect(element.scrollTop).toBe(1_576);
+  });
+
+  test('a footer that goes just after a turn down leaves the reader at the end', async () => {
+    const { view, element } = await atTheEnd();
+    await wheelTo(element, 40, element.scrollTop);
+    metrics.scrollHeight = 1_900;
+    await scrollTo(element, 1_500);
+    await twoCome(view);
+    expect(element.scrollTop).toBe(2_600);
   });
 
   test('scrolling back into the band re-engages follow and lands on the tail', async () => {
