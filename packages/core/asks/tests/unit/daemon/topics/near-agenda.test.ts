@@ -253,6 +253,28 @@ describe('one yes never stands for two questions', () => {
     expect(await refusedFor(who, question(NEXT))).toStartWith(`The owner answered ^${second.id} `);
   });
 
+  test('one put away in a later round is the same question when it comes back, and what they answered in the round before it is not asked about', async () => {
+    const who = asker();
+    const two = { ...NEXT, title: 'Delete the old orders table?' };
+    const first = await post(who, { item: question({}) });
+    await answerYes(first.id);
+    const { etag } = jsonBody(await send('GET', `/v1/agendas/${first.id}`, human)) as { etag: string };
+    expect((await send('PUT', `/v1/agendas/${first.id}`, who, { etag, item: question(two) })).status).toBe(200);
+    await rig
+      .service()
+      .close(
+        'asks',
+        first.id as never,
+        { reason: 'dismissed' },
+        { requestId: 'away-second-round', by: 'device:phone' },
+      );
+
+    expect(await refusedFor(who, question(two))).toStartWith(`The owner put ^${first.id} «${two.title}» away`);
+
+    // Something else in it is another question.
+    expect((await post(who, { item: question({ ...two, after: 'The table is gone.' }) })).id).not.toBe(first.id);
+  });
+
   test('one put away as not needed comes back only with something else in it', async () => {
     const who = asker();
     const first = await post(who, { item: question() });

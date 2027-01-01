@@ -98,7 +98,8 @@ export async function refusedAsAsked(
     const id = numberOf(item.id as AskId);
     const side = await sideOf(ctx, id);
     // The answer just given is filed with its round only when something is written after it: until then the words of now are the ones they answered.
-    const answered = side.row.state === 'answered' ? 0 : lastAnswered(side.stored.rounds);
+    // And what they put away is what stands there now: it takes no further round, whatever they answered on it before.
+    const answered = side.row.state === 'answered' || item.putAway === true ? 0 : lastAnswered(side.stored.rounds);
     const kept =
       answered === 0 ? undefined : await ctx.deps.store.one<{ content_json: string }>(planWordsAtRound(id, answered));
     if (answered > 0 && kept === undefined) continue;
