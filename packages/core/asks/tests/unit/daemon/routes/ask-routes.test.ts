@@ -25,6 +25,8 @@ const GIVER = 'f-giver';
 const OTHER = 'f-other';
 const LEAD = 'f-lead';
 const SUB = 'f-sub';
+/** Raises items of its own to be counted, and comes under the lead after that (a ferret with a lead raises none). */
+const COUNTED = 'f-counted';
 const REQUEST = '0123456789abcdef0123456789abcdef';
 
 let rig: AsksRig;
@@ -172,6 +174,19 @@ describe('the list is the snapshot the app reads', () => {
     const stored = await rig.db().read<{ id: string }>('SELECT effect_id AS id FROM outbox');
     const effects = stored.ok ? stored.value.map(row => row.id) : [];
     expect(effects).toEqual(expect.arrayContaining(said));
+  });
+
+  test('`count=open` gives the numbers alone: to the owner, the ferret and its lead; a stranger reads an empty board', async () => {
+    const counted = async (who: unknown) => jsonBody(await get(COUNTED, who, '', [['count', 'open']]));
+    for (const subject of ['Paint the door?', 'Paint the gate?'])
+      expect((await send(COUNTED, agentIn(COUNTED), { ...ADD, subject })).status).toBe(200);
+    const off = AgendaSnapshotSchema.parse(jsonBody(await get(COUNTED, human))).items[0]?.id;
+    const until = '2999-01-01T00:00:00.000Z';
+    expect((await send(COUNTED, human, { action: 'snooze', id: off, until })).status).toBe(200);
+    leads.set(COUNTED, LEAD);
+    for (const who of [human, device('phone'), agentIn(COUNTED), agentIn(LEAD)])
+      expect(await counted(who)).toEqual({ open: 1, putOff: 1 });
+    expect(await counted(agentIn(OTHER))).toEqual({ open: 0, putOff: 0 });
   });
 
   test('an option keeps the words the command line gave it (optionDetails), for the page to draw', async () => {
