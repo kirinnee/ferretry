@@ -27,12 +27,16 @@ const CHECKED = 'Checked on this ferret.';
 const REST = { id: 'A5', title: 'The plan', repliedAt: '2026-10-18T01:00:00.000Z' };
 
 test.each([
-  ['a question in the chat alone', agendaNudgeMessage(['Which port?'], { mode: 'interactive' }, 'fy'), QUESTION],
-  ['an answer in the chat alone', answerNudgeMessage('fy'), 'Reminder: answer on the agenda.'],
-  ['a turn that ended without a word', silentNudgeMessage('fy'), 'Reminder: tell it on the agenda.'],
-  ['a reply on an item', discussionNudgeMessage(['A5'], 'fy'), 'Reminder: answer on the agenda.'],
-  ['a reply that rests', restNudgeMessage([REST as never], 'fy'), 'Reminder: answer on the agenda.'],
-  ['a check that is new', '[attention check] Something new.', 'Reminder: look at the agenda.'],
+  [
+    'a question in the chat alone',
+    agendaNudgeMessage(['Which port?'], { mode: 'interactive' }, 'fy'),
+    'Reminder: ask it there.',
+  ],
+  ['an answer in the chat alone', answerNudgeMessage('fy'), 'Reminder: answer there.'],
+  ['a turn that ended without a word', silentNudgeMessage('fy'), 'Reminder: tell it there.'],
+  ['a reply on an item', discussionNudgeMessage(['A5'], 'fy'), 'Reminder: answer there.'],
+  ['a reply that rests', restNudgeMessage([REST as never], 'fy'), 'Reminder: answer there.'],
+  ['a check that is new', '[attention check] Something new.', 'Reminder: look there.'],
   ['the coach', coachMessage(), QUESTION],
   ['a helper that said nothing', overQuestionText('fy'), 'Reminder: say if it is done.'],
   ['the done check', DONE_ASK_MESSAGE, 'Asked if it is done.'],
