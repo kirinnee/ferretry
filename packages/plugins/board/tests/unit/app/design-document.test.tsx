@@ -81,6 +81,9 @@ interface World {
   /** The pages said to be read, "page:text". */
   readonly read: string[];
   now: DesignView | null | Error;
+  /** What this device read before, and whether the machine keeps its answer back until `release`. */
+  before: DesignView | null;
+  late: boolean;
   /** Parts are answered at once, or by `release`: all of them, or the pictures only. */
   hold: boolean | 'pictures';
   readonly release: () => Promise<void>;
@@ -108,6 +111,8 @@ const world = (now: World['now'], texts: readonly string[]): World => {
     approved,
     read,
     now,
+    before: null,
+    late: false,
     hold: false,
     broken: new Set(),
     refuse: false,
@@ -124,9 +129,11 @@ const world = (now: World['now'], texts: readonly string[]): World => {
         startState: async () => own.start,
         designOf: async (_daemon, _id, version) => {
           if (version !== undefined) return own.versions.get(version) ?? null;
+          if (own.late) await new Promise<void>(resolve => waiting.push(resolve));
           if (own.now instanceof Error) throw own.now;
           return own.now;
         },
+        peekDesign: async () => own.before,
         designPart: async (_daemon, _id, wanted): Promise<DesignPart> => {
           const text = known.get(wanted) ?? '';
           parts.push(text);
@@ -268,6 +275,55 @@ describe('a task’s design', () => {
     expect(seen.at(-1)).toEqual(whole);
     await press(must(button('Approve version 1'), 'the yes'));
     expect(w.approved).toEqual([1]);
+  });
+
+  it('stands at the press as this device read it before, with no yes until the machine has answered', async () => {
+    const seen: (SpecSeen | null)[] = [];
+    const w = world(design(3, { rain: 'about rain' }), ['about rain']);
+    w.before = w.now as DesignView;
+    w.late = true;
+    await show(w, { onDesign: each => seen.push(each) });
+    await stoodStill();
+    expect(find('.fy-work-doc__text').textContent).toContain('about rain');
+    expect(button('Approve version 3')).toBeUndefined();
+    expect(seen.every(each => each === null)).toBe(true);
+    await w.release();
+    await settle();
+    await stoodStill();
+    await press(must(button('Approve version 3'), 'the yes'));
+    expect(w.approved).toEqual([3]);
+    // The page that stood is the one that stands: it was asked for once.
+    expect(w.parts).toEqual(['about rain']);
+  });
+
+  it('gives way at once to the newer version the machine names, and to its word on what was read', async () => {
+    const w = world(design(4, { rain: 'much rain', dry: 'about dry' }), ['about rain', 'much rain', 'about dry']);
+    w.before = design(3, { rain: 'about rain' });
+    w.late = true;
+    await show(w);
+    expect(find('.fy-work-doc').dataset.docVersion).toBe('3');
+    await w.release();
+    await settle();
+    expect(find('.fy-work-doc').dataset.docVersion).toBe('4');
+    expect(find('.fy-work-doc__text').textContent).toContain('much rain');
+    expect(document.body.textContent).not.toContain('came while you read');
+  });
+
+  it('is not shown any more on a device that may not read it, and stays with the reason when the machine cannot be reached', async () => {
+    const before = design(3, { rain: 'about rain' });
+    const refused = world(Object.assign(new Error('not for this device'), { status: 403, code: 'grant_not_granted' }), [
+      'about rain',
+    ]);
+    refused.before = before;
+    const root = await show(refused);
+    expect(root.textContent).not.toContain('about rain');
+    expect(find('[role="alert"]').textContent).toContain('not for this device');
+    await view?.unmount();
+    const away = world(new Error('the machine did not answer'), ['about rain']);
+    away.before = before;
+    await show(away);
+    expect(find('.fy-work-doc__text').textContent).toContain('about rain');
+    expect(find('[data-design-unsure]').textContent).toContain('the machine did not answer');
   });
 
   it('fetches the pictures of the open page alone, and holds the yes for one that could not be read, by its name', async () => {

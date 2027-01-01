@@ -248,6 +248,12 @@ browser asks to save data gets nothing ahead (`packages/plugins/conversation/app
 Each new row of a followed chat is a message on the way to the page, and the relay counts messages. So the six are followed only while the page
 is seen: what came stays and is shown at once, and when somebody looks again the same chats are followed again and bring what is new.
 
+## A design that was read before stands at the press
+
+The pages of a design are named by the checksum of their text, so a page this device keeps is never asked for again. Which version counts is
+asked each time; until the machine has said it, the version read before is there to read, and no yes is taken on it
+(`packages/plugins/board/app/hooks/use-design.ts`).
+
 ## A new message draws itself alone
 
 Every message on the screen of a chat draws itself again when its entry is a new object. A turn of a ferret at work is hundreds of rows long,
