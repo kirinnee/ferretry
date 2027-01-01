@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fenced } from '@ferretry/core-ferrets/contract/testing';
@@ -119,7 +119,14 @@ export async function heldWorld(limits: Partial<HeldPipeLimits> = {}, options: H
     supported: true,
     limits: { ...HELD_PIPE_LIMITS, watchEveryMs: 20, ...limits },
     which: options.which ?? (async name => Bun.which(name) ?? undefined),
-    tool: async name => Bun.which(name) ?? undefined,
+    tool: async name => {
+      const late = process.env['FY_TRIAL_LATE'] ?? '0';
+      const real = Bun.which(name) ?? undefined;
+      if (name !== 'sh' || late === '0' || real === undefined) return real;
+      const slow = join(home, 'late-sh');
+      await writeFile(slow, `#!${real}\nsleep ${late}\nexec ${real} "$@"\n`, { mode: 0o755 });
+      return slow;
+    },
     ...(options.punch === undefined ? {} : { punch: options.punch }),
     ...(options.signals === undefined ? {} : { signals: options.signals }),
   };
