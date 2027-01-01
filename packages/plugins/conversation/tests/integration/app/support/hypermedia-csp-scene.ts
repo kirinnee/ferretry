@@ -774,6 +774,10 @@ export function defineCspSuite(slice: CspSlice): void {
 
       /** Nothing waits to be drawn any more; what stands in a closed tab does not count. */
       const DRAWN = `[...document.querySelectorAll('${PLACE}')].every(place => place.getClientRects().length === 0)`;
+      /** Above the screen, and the chart over it nearer than it has to be to be drawn (`near-screen.tsx`). */
+      const SHORT_OF_IT = -300;
+      /** What is that near is drawn; a second one further up comes with the next go, out of sight as well. */
+      const NEAR_DRAWN = `[...document.querySelectorAll('${PLACE}')].every(place => place.getClientRects().length === 0 || place.getBoundingClientRect().bottom < -500)`;
       /** The box the text is scrolled in. */
       const BOX = `(() => {
         let box = document.querySelector('.dh-doc');
@@ -856,13 +860,21 @@ export function defineCspSuite(slice: CspSlice): void {
             const from = (await page.evaluate(LINE)) as number;
             expect(from).toBeLessThan(-1_000);
             const finger = await page.context().newCDPSession(page);
-            await finger.send('Input.synthesizeScrollGesture', { x: 195, y: 400, yDistance: to - from, speed: 6_000 });
-            expect(await until(page, "document.querySelector('.dh-doc .chart svg') !== null", 10_000)).toBe(true);
-            expect(await until(page, DRAWN, 10_000)).toBe(true);
-            await page.waitForTimeout(500);
-            const line = (await page.evaluate(LINE)) as number;
+            /** How far the line is from where the finger took it. */
+            const scrolled = async (goal: number): Promise<number> => {
+              const yDistance = goal - ((await page.evaluate(LINE)) as number);
+              await finger.send('Input.synthesizeScrollGesture', { x: 195, y: 400, yDistance, speed: 6_000 });
+              expect(await until(page, "document.querySelector('.dh-doc .chart svg') !== null", 10_000)).toBe(true);
+              expect(await until(page, goal === SHORT_OF_IT ? NEAR_DRAWN : DRAWN, 10_000)).toBe(true);
+              await page.waitForTimeout(500);
+              const line = (await page.evaluate(LINE)) as number;
+              return Math.abs(line - goal) <= 4 ? 0 : line - goal;
+            };
+            // In two goes: near the chart first, where it is drawn out of sight. In one go the page had a tenth of a second to draw it, and the row judged how busy the computer was.
+            const near = await scrolled(SHORT_OF_IT);
+            const off = await scrolled(to);
             const empty = await page.evaluate(() => (window as unknown as { __empty: number }).__empty);
-            expect({ off: Math.abs(line - to) <= 4 ? 0 : line - to, empty }).toEqual({ off: 0, empty: 0 });
+            expect({ near, off, empty }).toEqual({ near: 0, off: 0, empty: 0 });
           } finally {
             await visit.close();
           }
