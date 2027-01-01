@@ -108,7 +108,7 @@ const openingFrom = (pieces: readonly TranscriptSettledPiece[], room: number): s
   return pieces.at(-WHOLE_PIECES)?.id ?? null;
 };
 /** A chat of at most this many pieces is drawn whole in the end; of a longer one only what is near the reader. */
-const WHOLE_PIECES = 16;
+const WHOLE_PIECES = 32;
 /** The older pieces wait this long after an opening, so the newest words and the news behind them come first. */
 const OLDER_AFTER_MS = 1_000;
 /** One older piece at a time, with room between two for a press. */

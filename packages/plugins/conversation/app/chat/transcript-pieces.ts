@@ -10,6 +10,9 @@ const same = (a: TranscriptItem | undefined, b: TranscriptItem | undefined): boo
 const sameRun = (a: AgentRunMark | undefined, b: AgentRunMark | undefined): boolean =>
   a?.role === b?.role && a?.end === b?.end && a?.open === b?.open;
 
+/** How many rows one piece holds. Few, for an opening draws whole pieces: with 32 it drew up to 64 rows where 20 fill a phone. */
+const PIECE_ROWS = 16;
+
 /** Stable boundaries survive prepends and inserted ledger rows; only the open last piece grows. */
 export class TranscriptPieces {
   #pieces: readonly TranscriptSettledPiece[] = [];
@@ -65,7 +68,7 @@ export class TranscriptPieces {
       const known = owner !== undefined && owner !== part?.id && opened.has(owner) ? undefined : owner;
       if (
         part !== undefined &&
-        ((known !== undefined && known !== part.id) || (known === undefined && part.items.length >= 32))
+        ((known !== undefined && known !== part.id) || (known === undefined && part.items.length >= PIECE_ROWS))
       )
         flush();
       part ??= open(known ?? row);
