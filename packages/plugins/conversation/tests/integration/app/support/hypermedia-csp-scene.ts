@@ -714,6 +714,52 @@ export function defineCspSuite(slice: CspSlice): void {
         "Math.round([...document.querySelectorAll('.dh-doc p')].find(p => p.textContent.startsWith('Line 200 ')).getBoundingClientRect().top)";
       const PLACE = '.fy-hm-drawing-far';
 
+      /** Nothing waits to be drawn any more; what stands in a closed tab does not count. */
+      const DRAWN = `[...document.querySelectorAll('${PLACE}')].every(place => place.getClientRects().length === 0)`;
+      /** Counts how often the page itself sets the place that is read, and not the browser. */
+      const COUNT = `(() => {
+        const own = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+        window.__set = 0;
+        window.__box = document.querySelector('.dh-doc');
+        while (window.__box && !/auto|scroll/.test(getComputedStyle(window.__box).overflowY)) window.__box = window.__box.parentElement;
+        if (window.__box === null) throw new Error('the text is scrolled in no box');
+        Object.defineProperty(Element.prototype, 'scrollTop', { ...own, set(to) { if (this === window.__box) window.__set += 1; own.set.call(this, to); } });
+      })()`;
+
+      it('two in columns are left alone on a page that holds no line while it is put back to its place', async () => {
+        const visit = await open('text=');
+        try {
+          const { page } = visit;
+          await page.setViewportSize(PHONE.viewport);
+          await page.evaluate(
+            said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said),
+            `${lines(100)}\n\n${COLUMNS}\n\n${lines(200)}`,
+          );
+          expect(
+            await until(
+              page,
+              "[...document.querySelectorAll('.dh-doc p')].some(p => p.textContent.startsWith('Line 289 '))",
+              20_000,
+            ),
+          ).toBe(true);
+          expect(await until(page, `document.querySelectorAll('${PLACE}').length === 2`, 20_000)).toBe(true);
+          await page.evaluate(COUNT);
+          await page.evaluate("window.__box.style.overflowAnchor = 'none'");
+          const from = (await page.evaluate(LINE)) as number;
+          await page.evaluate(`window.__box.scrollBy(0, ${String(from + 50)})`);
+          const place = await page.evaluate('Math.round(window.__box.scrollTop)');
+          expect(Math.abs(((await page.evaluate(LINE)) as number) + 50)).toBeLessThanOrEqual(1);
+          expect(
+            await until(page, `${DRAWN} && document.querySelectorAll('.dh-doc .chart svg').length >= 2`, 20_000),
+          ).toBe(true);
+          await page.waitForTimeout(300);
+          const after = await page.evaluate('({ place: Math.round(window.__box.scrollTop), set: window.__set })');
+          expect(after).toEqual({ place, set: 0 });
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+
       for (const [name, size, to, above] of [
         ['a phone, the chart just out of sight', PHONE.viewport, -40, CHART],
         ['a phone, its foot in sight', PHONE.viewport, 160, CHART],
@@ -753,16 +799,21 @@ export function defineCspSuite(slice: CspSlice): void {
               };
               look();
             }, PLACE);
+            await page.evaluate(COUNT);
             const from = (await page.evaluate(LINE)) as number;
             expect(from).toBeLessThan(-1_000);
             const finger = await page.context().newCDPSession(page);
             await finger.send('Input.synthesizeScrollGesture', { x: 195, y: 400, yDistance: to - from, speed: 6_000 });
             expect(await until(page, "document.querySelector('.dh-doc .chart svg') !== null", 10_000)).toBe(true);
-            expect(await until(page, `document.querySelector('${PLACE}') === null`, 10_000)).toBe(true);
+            expect(await until(page, DRAWN, 10_000)).toBe(true);
             await page.waitForTimeout(500);
             const line = (await page.evaluate(LINE)) as number;
-            const empty = await page.evaluate(() => (window as unknown as { __empty: number }).__empty);
+            const { empty, set } = await page.evaluate(() => {
+              const film = window as unknown as { __empty: number; __set: number };
+              return { empty: film.__empty, set: film.__set };
+            });
             expect({ off: Math.abs(line - to) <= 4 ? 0 : line - to, empty }).toEqual({ off: 0, empty: 0 });
+            if (above !== COLUMNS) expect(set).toBe(0);
           } finally {
             await visit.close();
           }
