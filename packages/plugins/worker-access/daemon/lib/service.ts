@@ -456,10 +456,14 @@ export class WorkerAccess {
 
   /** A paired device was taken away: a worker with all it had, or a phone with the yeses it gave. */
   async deviceGone(device: string): Promise<void> {
+    const by = (grant: Grant): EndedBy | undefined =>
+      grant.worker === device ? 'worker' : grant.by === device ? 'device' : undefined;
+    this.#endNow(by);
     await this.#inTurn(async () => {
-      for (const grant of this.#ledger.grants)
-        if (grant.worker === device) await this.#end(grant, 'worker');
-        else if (grant.by === device) await this.#end(grant, 'device');
+      for (const grant of this.#ledger.grants) {
+        const ended = by(grant);
+        if (ended !== undefined) await this.#end(grant, ended);
+      }
       for (const ask of this.#ledger.asks)
         if (ask.worker.id === device) await this.#withdraw(ask, 'That computer was taken away.');
     });
@@ -470,6 +474,7 @@ export class WorkerAccess {
     if (!concerned) return;
     // Its crash, a restart and a move onto another login are no end: it comes back and goes on.
     if ((await this.ports.ferrets.stands(ferret as FerretId)) === 'here') return;
+    this.#endNow(grant => (grant.ferret === ferret ? 'ferret' : undefined));
     await this.#inTurn(async () => {
       for (const grant of this.#ledger.grants) if (grant.ferret === ferret) await this.#end(grant, 'ferret');
       for (const ask of this.#ledger.asks)
@@ -516,6 +521,14 @@ export class WorkerAccess {
         .catch(error => this.ports.warn(`the grants on worker computers could not be looked at: ${String(error)}`))
         .finally(() => this.#look());
     });
+  }
+
+  /** What runs there ends now. Only the paper waits its turn, behind a yes that may still be on its way. */
+  #endNow(why: (grant: Grant) => EndedBy | undefined): void {
+    for (const grant of this.#ledger.grants) {
+      const by = why(grant);
+      if (by !== undefined) this.#endThere(grant, by);
+    }
   }
 
   #endThere(grant: Grant, by: EndedBy): void {
