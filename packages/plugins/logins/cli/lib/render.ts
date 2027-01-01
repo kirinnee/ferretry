@@ -3,7 +3,6 @@ import type {
   LoginBudgetPeriodView,
   LoginDisabled,
   LoginList,
-  LoginUsageWindow,
   LoginView,
   ModelCatalogEntryView,
   ModelCatalogRefreshResult,
@@ -18,9 +17,9 @@ import {
   type SupportedHarnessKey,
   supportedHarnessKeys,
 } from '../../contract/harness-words.ts';
+import { quotaMeaning, type QuotaWindowName, quotaWords } from '../../contract/quota-meaning.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
-import { usageReadAgo } from '../../contract/read-ago.ts';
-import { isResting, REFILLED_WORDS, refilledSince, RESTING_LABEL, RESTING_WORDS } from '../../contract/resting.ts';
+import { isResting, RESTING_LABEL, RESTING_WORDS } from '../../contract/resting.ts';
 import { budgetResetWords } from '../../contract/budget-words.ts';
 import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor } from '../../contract/wire.ts';
 
@@ -47,16 +46,13 @@ const disabledWords = (disabled: LoginDisabled | undefined): string | undefined 
   return `disabled${why}${until}`;
 };
 
-const window = (name: string, usage: LoginUsageWindow): string =>
-  usage.usedPercent === undefined ? `${name} not measured yet` : `${name} ${Math.round(usage.usedPercent)}% used`;
+/** One window as the one function says it: the percent with the age of its reading, or why there is none (refilled, never read). */
+const window = (name: string, login: LoginView, key: QuotaWindowName, now: number): string =>
+  `${name} ${quotaWords(quotaMeaning(login.usage[key], login.usage.at, now, key), now)}`;
 
-/** A login's two windows; a resting one's with their age, and no old number for one that refilled since it was read. */
-function usageLine(login: LoginView, now: number): string {
-  const shown = (name: string, key: 'fiveHour' | 'weekly'): string =>
-    refilledSince(login, key, now) ? `${name} ${REFILLED_WORDS}` : window(name, login.usage[key]);
-  const ago = isResting(login) ? usageReadAgo(login.usage.at, now) : null;
-  return `Usage: ${shown('5-hour', 'fiveHour')} · ${shown('weekly', 'weekly')}${ago === null ? '' : ` (${ago.toLowerCase()})`}`;
-}
+/** A login's two windows, each as the one function says it. */
+const usageLine = (login: LoginView, now: number): string =>
+  `Usage: ${window('5-hour', login, 'fiveHour', now)} · ${window('weekly', login, 'weekly', now)}`;
 
 /** "today $12.40 of $40.00 trigger, $60.00 hard" — one period of a budget. */
 function periodWords(name: string, period: LoginBudgetPeriodView, floor: boolean): string {

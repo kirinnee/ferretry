@@ -5,6 +5,7 @@ import { readHostSignInUsage } from '../adapters/credentials/host-sign-in-usage.
 import { readSignInKinds } from '../adapters/credentials/store-kinds.ts';
 import { housekeepingClient } from '../adapters/credentials/housekeeping-client.ts';
 import { OwnedLoginStore } from '../adapters/credentials/owned-store.ts';
+import { StateLoginRecord } from '../adapters/credentials/state-login-record.ts';
 import { codexTokenRefresh } from '../adapters/credentials/token-refresh.ts';
 import { LoginChanged, LoginsBudget, LoginsQuota, LoginsUsedBy } from '../../contract/index.ts';
 import type { LoginId } from '../../contract/index.ts';
@@ -58,6 +59,8 @@ export default {
           await housekeeping.activeUsage(resolution.harness, store.signInFile(resolution)),
         refresh: codexTokenRefresh(kernel.spawn, clock, async () => await harnessProgram(hooks)('codex')),
         usageIntervalMs: 60_000,
+        // The last free read of each login stays over a restart; read once, before the first list is answered.
+        record: new StateLoginRecord(kernel.state),
         secretNames: vaultNames,
         // A login kept in the terminal is judged from its own file's expiry and shape (never a token kept).
         hostFacts: async () => await readHostClaudeCredential(kernel.roots, kernel.paths.home()),

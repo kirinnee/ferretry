@@ -19,6 +19,8 @@
  * The clock and the zone are parameters, so a row of a test pins the words.
  */
 import { harnessWords } from './harness-words.ts';
+import { isResting } from './resting.ts';
+import { readAge } from './quota-meaning.ts';
 import { chipNames, planOfHarness, type ScreenName, screenNames } from './login-names.ts';
 import type { LoginView, ProviderQuotaWindow } from './wire.ts';
 
@@ -137,6 +139,12 @@ export interface KindTogether {
   readonly refreshes: readonly Refresh[];
 }
 
+/** A number older than this says its own age on its row, and a check is offered for it. */
+export const OLD_NUMBER_MS = 3_600_000;
+
+/** Whether a number read at `at` is old; one whose age nobody knows is not called old. */
+const isOldNumber = (at: number | undefined, now: number): boolean => at !== undefined && now - at > OLD_NUMBER_MS;
+
 /** One login on the Status page: one row, however many runtimes use it. */
 export interface StatusRow {
   readonly id: string;
@@ -168,6 +176,10 @@ export interface StatusRow {
   readonly reason?: LeftOutReason;
   readonly needs?: 'sign-in' | 'key';
   readonly paused?: true;
+  /** "read 3 h ago": only for a login that counts and whose number is older than {@link OLD_NUMBER_MS}. */
+  readonly age?: string;
+  /** Its key has run out, so nothing but a ferret at work brings a new number ({@link isResting}): no check is offered for it. */
+  readonly resting?: true;
   /** How many runtimes use it ("used by 3"): said on a press, never a row of its own. */
   readonly usedBy: number;
 }
@@ -198,6 +210,7 @@ export interface TotalTogether {
   readonly line: string;
   /**
    * When the OLDEST of the counted readings was taken (the daemon keeps a login's last reading, so this is not when the page asked).
+   * A login that is used up until a refill still ahead is left out: its number cannot move before that (unless all of them are).
    * Absent when no login counts, or when any counted one has no known age: the page then says no time rather than a wrong one.
    */
   readonly oldestReadAt?: number;
@@ -655,9 +668,13 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
     group.push({ login, name, facts });
     block.groups.set(key, group);
   });
-  // A key (any environment login) can never be checked: the route answers "nothing to check", so a press never asks it.
+  // A key (any environment login) can never be checked: the route answers "nothing to check", so a press never asks it. Nor is a login
+  // whose key has run out: no read can bring its number before a ferret uses it.
   const canCheck = new Map(
-    logins.map(login => [login.id as string, login.checkNow.available && login.store !== 'environment']),
+    logins.map(login => [
+      login.id as string,
+      login.checkNow.available && login.store !== 'environment' && !isResting(login),
+    ]),
   );
   const kinds: KindTogether[] = [];
   const every: Row[] = [];
@@ -698,6 +715,8 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         ...(login.budget !== undefined && login.budget.level !== 'ok' && why === undefined
           ? { paused: true as const }
           : {}),
+        ...(why === undefined && isOldNumber(facts.at, now) ? { age: `read ${readAge(facts.at, now) ?? ''}` } : {}),
+        ...(isResting(login) ? { resting: true as const } : {}),
         usedBy: login.usedBy.length,
       };
     };
@@ -863,10 +882,14 @@ function totalOf(
               (every.reduce((sum, row) => sum + row.left, 0) + 100 * today.length) / (every.length + today.length),
             ) - percent,
         };
-  const ages = every.map(row => row.entry.facts.at);
+  const moving = every.filter(row => row.left > 0 || (row.entry.facts.resetsAt ?? 0) <= now);
+  const ages = (moving.length === 0 ? every : moving).map(row => row.entry.facts.at);
   const oldestReadAt =
     ages.length === 0 || ages.some(age => age === undefined) ? undefined : Math.min(...(ages as number[]));
-  const checkIds = leftOut.filter(out => CHECKABLE.has(out.reason) && canCheck.get(out.id) === true).map(out => out.id);
+  const old = every.filter(row => isOldNumber(row.entry.facts.at, now)).map(row => row.entry.login.id as string);
+  const checkIds = [...leftOut.filter(out => CHECKABLE.has(out.reason)).map(out => out.id), ...old].filter(
+    id => canCheck.get(id) === true,
+  );
   return {
     ...(percent === undefined ? {} : { percent }),
     counted: every.length,
