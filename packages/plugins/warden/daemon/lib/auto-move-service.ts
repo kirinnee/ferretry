@@ -1556,8 +1556,19 @@ export class WardenAutoMoveService {
         };
         // A ferret that waits on a login that did not start raises no stop of its own, and is told to nobody as "cut at its limit": the
         // login's one item says it, and nobody reads that the login hit a limit when it did not start. It is looked at again at each look.
+        // Only a ferret that ENDED there (the revive's road), or that the Warden's own move put there when it did not start (its last move is
+        // not before the strike: read from the ledger, which a restart keeps): one that lived and worked on the login, and truly reaches its
+        // limit, is told as ever, for nobody may stand still without a word.
         const standsOn = facts.runtimes.find(runtime => runtime.wrapper === subject.agent);
-        if (standsOn !== undefined && loginFailedNow(memory, standsOn.credential.id, nowMs))
+        const struckAt =
+          standsOn === undefined ? undefined : instantMs(memory.loginFailed?.[standsOn.credential.id]?.at ?? '');
+        const movedAt = instantMs(sessionMemory(memory, subject.id).moves.at(-1) ?? '');
+        const cameThere = struckAt !== undefined && movedAt !== undefined && movedAt >= struckAt;
+        if (
+          (subject.struck === true || cameThere) &&
+          standsOn !== undefined &&
+          loginFailedNow(memory, standsOn.credential.id, nowMs)
+        )
           return this.hold(subject, memory, nowMs, 'no_target', detail);
         return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config, triedAll);
       }
@@ -3143,7 +3154,7 @@ export class WardenAutoMoveService {
     }));
     const moved = withoutLoginFailed(observeStay(counted, subject.id, target.wrapper, nowMs), target.credential.id);
     // A ferret that waited on a login that did not start has gone on, by whichever road (its own look, the owner's Yes, a rotation).
-    if (this.waitingOnStruck.size > 0) await this.wentOnFromStruck(subject, nowMs);
+    if (this.waitingOnStruck.size > 0) await this.wentOnFromStruck(subject);
     // A move there worked: the login is no longer left alone, and the owner's item for it closes.
     if (loginFailedNow(memory, target.credential.id, nowMs)) {
       this.waitingOnStruck.delete(target.credential.id);
@@ -3533,11 +3544,13 @@ export class WardenAutoMoveService {
     if (this.itemHidden.has(login)) return false;
     const words = this.waitingWords(w);
     if (!force && w.told === words.key) return true;
-    w.told = words.key;
-    return await this.ports.loginBroken
+    // The words count as told only after the raise went through: where Asks is away they are tried again at the next call.
+    const raised = await this.ports.loginBroken
       .raise(login, wrapper, w.untilMs, words.ferret, words.more, w.again, words.waits)
       .then(() => true)
       .catch(() => false);
+    if (raised) w.told = words.key;
+    return raised;
   }
 
   /** A login did not start with this ferret on it: the item names it (or counts it), whoever asked for the move. True when the item stands. */
@@ -3556,20 +3569,17 @@ export class WardenAutoMoveService {
       again: 0,
     };
     if (old === undefined) this.waitingOnStruck.set(login, entry);
-    else {
-      this.advanceWaiting(entry, nowMs);
-      entry.seen.add(subject.id);
-    }
+    // An owner's Yes has its own clock: only a round (a sweep, the revive's looks) advances the look, this one puts its ferret in.
+    else entry.seen.add(subject.id);
     return await this.raiseWaiting(login, target.wrapper, entry, old === undefined);
   }
 
   /** A ferret has gone on from a login that did not start: its words say so at once. */
-  private async wentOnFromStruck(subject: AutoMoveSubject, nowMs: number): Promise<void> {
+  private async wentOnFromStruck(subject: AutoMoveSubject): Promise<void> {
     const known = await this.ports.facts().catch(() => undefined);
     const from = known?.runtimes.find(runtime => runtime.wrapper === subject.agent);
     const entry = from === undefined ? undefined : this.waitingOnStruck.get(from.credential.id);
     if (from === undefined || entry === undefined) return;
-    this.advanceWaiting(entry, nowMs);
     entry.ids.delete(subject.id);
     entry.seen.delete(subject.id);
     if (subject.id === entry.firstId) entry.firstGone = true;
