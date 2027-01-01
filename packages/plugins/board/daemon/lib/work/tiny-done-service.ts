@@ -7,6 +7,7 @@ import { effectiveAssignee } from '../board/index.ts';
 import type { OwnItem } from './job-result.ts';
 import { isNotCommitted } from './not-committed.ts';
 import type { RealChange } from './real-change.ts';
+import { ShortList } from './short-list.ts';
 import { sinceStepBack } from './step-back.ts';
 import { isToldOnItsItem, toldAtWork, workBegan, workIsThere } from './tiny-done.ts';
 
@@ -35,7 +36,7 @@ export interface TinyDonePorts {
 const QUIET_MS = 30_000;
 
 export class TinyDoneService {
-  private readonly waiting = new Set<TaskId>();
+  private readonly waiting = new ShortList();
   private readonly ended = new Map<string, number>();
   private started = false;
 
@@ -43,22 +44,22 @@ export class TinyDoneService {
 
   async turnEnded(ferret: string): Promise<void> {
     this.ended.set(ferret, this.ports.now());
-    for (const id of await this.ports.heldBy(ferret)) this.waiting.add(id);
+    for (const id of await this.ports.heldBy(ferret)) this.waiting.note(id);
   }
 
   /** On the Board's clock. Never rejects. */
   async tidy(): Promise<void> {
     if (!this.started) {
       try {
-        for (const task of await this.ports.atWork()) if (isToldOnItsItem(task)) this.waiting.add(task.id);
+        for (const task of await this.ports.atWork()) if (isToldOnItsItem(task)) this.waiting.note(task.id);
         this.started = true;
       } catch (error) {
         this.ports.warn(`the tiny tasks at work were not looked at after the start: ${String(error)}`);
       }
     }
-    for (const id of [...this.waiting])
+    for (const { id, settled } of this.waiting.taken())
       try {
-        if (await this.look(id)) this.waiting.delete(id);
+        if (await this.look(id)) settled();
       } catch (error) {
         // It stays on the list: the clock tries again.
         this.ports.warn(`whether ${formatTaskRef({ id })} is finished was not looked at: ${String(error)}`);

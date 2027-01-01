@@ -48,13 +48,13 @@ import { useListDaemon } from './use-list-daemon.ts';
 import { useListOffline } from './list-offline.tsx';
 import { useListFreeze, useSettledRows } from './settled-rows.ts';
 import { useListExtras } from './use-list-extras.ts';
+import { useLeadTitles } from './use-lead-titles.ts';
 import { useListPlace } from './use-list-place.ts';
 import { NewFerretButton } from '../new-ferret/new-machine-menu.tsx';
 import { ListOptions } from '../restart-outdated/restart-outdated-menu.tsx';
 import { restartFerrets } from '../restart-outdated/restart-outdated-api.ts';
 import { useRestartOutdated } from '../restart-outdated/restart-outdated.tsx';
 import { displayCallsign } from '../../lib/callsign.ts';
-import { ferretTitles } from '../../lib/ferret-title.ts';
 import { FerretRow } from './ferret-row.tsx';
 import {
   emptyMessage,
@@ -123,6 +123,7 @@ export function FerretListBody({
   const asking = useFerretsAsking(client, read.kind === 'ready' ? ferrets : undefined);
   const { device, set } = useDeviceControls();
   const showStopped = device.showStopped;
+  const leadTitle = useLeadTitles(client, ferrets, showStopped);
   // The branches the reader flipped from how they would open by themselves (`openByDefault`). Kept while the list lives.
   const [flipped, setFlipped] = useState<ReadonlySet<string>>(() => new Set());
   const restart = useRestartOutdated(
@@ -209,8 +210,10 @@ export function FerretListBody({
       return next;
     });
   const node =
-    (groupPath?: string, startedBy?: string) =>
+    (groupPath?: string) =>
     ({ ferret, children }: FerretNode): ReactNode => {
+      // Said on every helper, nested or not: one whose lead is pinned, waits on the owner, ended or works in another folder stands at the top.
+      const startedBy = leadTitle(ferret);
       const waiting: FerretNeedsYou | undefined = needing.get(ferret.id);
       const waits = asking.has(ferret.id);
       const branch =
@@ -239,7 +242,7 @@ export function FerretListBody({
           {...(waits ? { asking: true as const } : {})}
           {...navigation}
         >
-          {children.length === 0 ? undefined : children.map(node(groupPath, ferretTitles(ferret).title))}
+          {children.length === 0 ? undefined : children.map(node(groupPath))}
         </FerretRow>
       );
     };

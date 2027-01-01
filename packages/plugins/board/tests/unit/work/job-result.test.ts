@@ -344,6 +344,10 @@ const rig = (task: Task | undefined = job()) => {
     task: task as Task | undefined,
     now: Date.parse(T(3)) + 1_000,
     working: true,
+    /** What happens once while a task is read: after its stage was, before the answer is there. */
+    meanwhile: undefined as (() => void) | undefined,
+    /** What happens while a result is put on a task. */
+    putMeanwhile: undefined as ((task: TaskId) => void) | undefined,
     withoutLoop: false,
     reviewed: false,
     own: [] as OwnItem[],
@@ -382,7 +386,13 @@ const rig = (task: Task | undefined = job()) => {
   const make = () => {
     const door = road.door();
     return new ResultService({
-      get: async id => (world.tasks === undefined ? world.task : world.tasks[id]),
+      get: async id => {
+        const read = world.tasks === undefined ? world.task : world.tasks[id];
+        const { meanwhile } = world;
+        world.meanwhile = undefined;
+        meanwhile?.();
+        return read;
+      },
       finished: async () => {
         world.scans += 1;
         if (world.scanFails) throw new Error('the board is busy');
@@ -429,9 +439,10 @@ const rig = (task: Task | undefined = job()) => {
           if (world.storyFails) throw new Error('the board is busy');
           return world.unread;
         },
-        put: async (_task, line, toRead, key) => {
+        put: async (task, line, toRead, key) => {
           if (world.storyFails) throw new Error('the board is busy');
           world.left.push({ line, toRead, key });
+          world.putMeanwhile?.(task);
         },
         end: async (_task, why) => void world.over.push(why),
       },
@@ -1019,6 +1030,61 @@ describe('when the result of a job is looked for', () => {
     world.task = job();
     await ended(world, service);
     should(world.left).eql([]);
+  });
+  it('should be told when the task was finished while a look still read it at work', async () => {
+    const { world, service } = rig(job('work', [staged('work', 1)]));
+    world.working = false;
+    service.moved(ID);
+    world.meanwhile = () => {
+      world.task = job();
+      service.moved(ID);
+    };
+    await service.tidy();
+    should(world.left).eql([]);
+    await service.tidy();
+    should(world.left).have.length(1);
+  });
+  it('should be told for the second finish when that came while the look still wrote about another task', async () => {
+    const { world, service } = rig();
+    world.working = false;
+    const other = { ...job(), id: 'F2' } as Task;
+    world.tasks = { F1: job(), F2: other };
+    service.moved(ID);
+    service.moved('F2' as TaskId);
+    world.now = Date.parse(T(5));
+    world.putMeanwhile = task => {
+      if (task !== 'F2') return;
+      world.putMeanwhile = undefined;
+      world.now = Date.parse(T(9));
+      world.tasks = {
+        F1: job('built', [staged('work', 1), staged('built', 3), staged('work', 6), staged('built', 8)]),
+        F2: other,
+      };
+      service.moved(ID);
+    };
+    await service.tidy();
+    should(world.left).have.length(2);
+    await service.tidy();
+    should(world.left.map(({ key }) => key)).eql([
+      ENTRY,
+      ENTRY.replace('F1', 'F2'),
+      `result:F1:${String(Date.parse(T(8)))}`,
+    ]);
+  });
+  it('should be told for the second finish when that came while the first was seen on an item', async () => {
+    const { world, service } = rig();
+    world.working = false;
+    world.own = [itsItem({ tasks: [] })];
+    service.moved(ID);
+    world.now = Date.parse(T(9));
+    world.meanwhile = () => {
+      world.task = job('built', [staged('work', 1), staged('built', 3), staged('work', 6), staged('built', 8)]);
+      service.moved(ID);
+    };
+    await service.tidy();
+    should(world.left).eql([]);
+    await service.tidy();
+    should(world.left).have.length(1);
   });
   it('should be tried again when it could not be raised', async () => {
     const { world, service } = rig();
