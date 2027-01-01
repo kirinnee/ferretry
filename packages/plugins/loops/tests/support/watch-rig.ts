@@ -106,12 +106,16 @@ export async function timerRig(
   let mode: LeadMode = 'free';
   /** The walls of the lead's runtime: `open` (none) unless a test says otherwise. */
   let walls: 'walls' | 'open' | 'unknown' = 'open';
+  /** The one ferret whose walls they are; absent, everybody's. */
+  let walledOnly: string | undefined;
   /** What the Board says of each task: set by the test; `off` answers nothing, `throws` is a Board that cannot be read. */
   const taskEnds = new Map<string, TaskRead>();
   let board: 'on' | 'off' | 'throws' = 'on';
   const boardAsked: string[] = [];
   /** The tasks whose topic is closed. */
   const closed = new Set<string>();
+  /** Whether the lead is still at the last message of a watch: it never is unless a test says so. */
+  let hearing = (): boolean => false;
   const deps: TimerDeps = {
     store,
     runner,
@@ -126,9 +130,10 @@ export async function timerRig(
     },
     folderOf,
     leadStanding: async () => standing,
+    hearing: async () => hearing(),
     leadAlive: async () => alive,
     leadMode: async () => mode,
-    walled: async () => walls,
+    walled: async ferret => (walledOnly === undefined || walledOnly === ferret ? walls : 'open'),
     taskEnd: async task => {
       boardAsked.push(task);
       if (board === 'throws') throw new Error('the Board is not running');
@@ -172,12 +177,16 @@ export async function timerRig(
     setAlive: (next: 'alive' | 'ended' | 'waiting' | 'unknown') => {
       alive = next;
     },
+    setHearing: (next: () => boolean) => {
+      hearing = next;
+    },
     setMode: (next: LeadMode) => {
       mode = next;
     },
     leadMode: async () => mode,
-    setWalls: (next: 'walls' | 'open' | 'unknown') => {
+    setWalls: (next: 'walls' | 'open' | 'unknown', only?: string) => {
       walls = next;
+      walledOnly = only;
     },
     walled: async () => walls,
     /** What the Board says of a task, as the service and the timer ask it. */
