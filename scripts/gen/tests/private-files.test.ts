@@ -215,6 +215,8 @@ const SWEEP: readonly Entry[] = [
   ['logins', 'credentials', true],
   ['warden', 'dialog-frames', true],
   ['warden', 'episode-key.json', false],
+  ['worker-access', 'ledger.json', false],
+  ['worker-access', 'commands', true],
 ].map(([plugin, path, folder]) => ({ plugin: plugin as string, path: path as string, folder: folder as boolean }));
 
 const declared = (list: readonly Entry[]): string[] => list.map(entry => `${entry.plugin}/${entry.path}`).sort();

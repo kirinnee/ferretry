@@ -190,8 +190,13 @@ function startText({ asked, settled, asker, lead, project, secure }: TopLevelFac
   return [...facts, '', 'The whole first message it gets:', '', signedBrief(asked.prompt ?? '', asker)].join('\n');
 }
 
+const capital = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1);
+
+/** What stands where the button was, once it runs: who it is now, so the person finds it in the list. */
+export const startedLine = (name: string): string => `Started: ${capital(name)}`;
+
 export function topLevelCard(facts: TopLevelFacts): OwnCard {
-  const name = facts.asker.charAt(0).toUpperCase() + facts.asker.slice(1);
+  const name = capital(facts.asker);
   return {
     title: `${name} asks to start a top-level ferret`,
     why: 'Start runs exactly this, once, as you. It has no lead, so what gets stuck there comes to you.',

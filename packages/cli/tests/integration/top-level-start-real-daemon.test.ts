@@ -40,6 +40,9 @@ describe('a ferret asks for a top-level ferret', () => {
     expect(fresh).toHaveLength(1);
     expect(fresh[0]?.parent).toBeUndefined();
     expect(JSON.stringify(fresh[0])).toContain('interactive');
+    // Who pressed reads the name of the ferret that runs now, as the list shows it.
+    const name = String(fresh[0]?.name);
+    expect(first.text + second.text).toContain(`"did":"Started: ${name.charAt(0).toUpperCase()}${name.slice(1)}"`);
     // What the login last saved does not count: the question said nothing of fast mode.
     expect(fresh[0]?.fast).toBe(false);
     expect(await open(ASKER.id)).toEqual([]);

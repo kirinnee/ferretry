@@ -1,7 +1,8 @@
 /**
- * (FIVE FILES `hypermedia-csp*.visual.test.ts` EACH CALL `defineCspSuite` WITH ONE SLICE: the fixtures are 184 now and one file took 51 s, more
+ * (SEVEN FILES `hypermedia-csp*.visual.test.ts` EACH CALL `defineCspSuite` WITH ONE SLICE: the fixtures are 184 now and one file took 51 s, more
  * than the 30 s a test file may take. `format1` / `format2` are the halves of Durian's 92 format fixtures, `parts1` / `parts2` the halves of its 21
- * hostile ones, the 68 of its parts' own and three of ours, and `claims` the tests about one part.)
+ * hostile ones, the 68 of its parts' own and three of ours. The tests about one part are three slices: `above` what is drawn above the line that is
+ * read, `handled` what a person moves, and `claims` the others.)
  *
  * EVERY DURIAN PART UNDER THE APP'S REAL POLICY, in real Chromium (r12 H4).
  *
@@ -97,12 +98,14 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.woff2': 'font/woff2',
 };
 
-/** The slices: each half of the format fixtures, each half of the rest (hostile, parts, ours), and the claims. A half takes every second fixture of its list. */
-export type CspSlice = 'format1' | 'format2' | 'parts1' | 'parts2' | 'claims';
+/** The slices: each half of the format fixtures, each half of the rest (hostile, parts, ours), and the claims in three. A half takes every second fixture of its list. */
+export type CspSlice = 'format1' | 'format2' | 'parts1' | 'parts2' | ClaimSlice;
+type ClaimSlice = 'claims' | 'above' | 'handled';
+const isClaims = (slice: CspSlice): slice is ClaimSlice => ['claims', 'above', 'handled'].includes(slice);
 
 /** Which fixtures of a kind a slice draws. */
 const wanted = (slice: CspSlice, kind: string): boolean =>
-  slice === 'claims'
+  isClaims(slice)
     ? kind === 'ours'
     : slice.startsWith('format')
       ? kind === 'format'
@@ -163,7 +166,7 @@ export function defineCspSuite(slice: CspSlice): void {
       if (wanted(slice, kind))
         for (const file of (await readdir(folder)).filter(name => name.endsWith('.dh.md')).sort())
           listed.push({ name: `${kind}/${file}`, file: join(folder, file) });
-    FIXTURES.push(...listed.filter((_, index) => slice === 'claims' || index % 2 === (slice.endsWith('1') ? 0 : 1)));
+    FIXTURES.push(...listed.filter((_, index) => isClaims(slice) || index % 2 === (slice.endsWith('1') ? 0 : 1)));
 
     server = Bun.serve({
       hostname: '127.0.0.1',
@@ -371,7 +374,7 @@ export function defineCspSuite(slice: CspSlice): void {
     expect({ label, wide }).toEqual({ label, wide: false });
   };
 
-  if (slice !== 'claims')
+  if (!isClaims(slice))
     describe(`Durian’s fixtures (${slice}) inside a transcript, under the real policy`, () => {
       it('has its half of the fixtures of the pinned version (92 + 92: a bump that adds or drops one is a review)', () => {
         expect(FIXTURES.length).toBe(HALF_SIZE);
@@ -415,8 +418,13 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 300_000);
     });
 
-  if (slice === 'claims') {
-    describe('an interactive part runs in our frame, under the page’s real policy', () => {
+  if (isClaims(slice)) {
+    /** The tests of one slice: nothing in the files of the others. */
+    const only = (at: ClaimSlice, name: string, tests: () => void): void => {
+      if (slice === at) describe(name, tests);
+    };
+
+    only('claims', 'an interactive part runs in our frame, under the page’s real policy', () => {
       it('its script moves its own page and nothing of ours, and its shell comes from this origin', async () => {
         const mid = ledger.length;
         const visit = await open('fixture=ours/interactive.dh.md');
@@ -455,7 +463,7 @@ export function defineCspSuite(slice: CspSlice): void {
       });
     });
 
-    describe('a cited list of references, under the real policy', () => {
+    only('claims', 'a cited list of references, under the real policy', () => {
       it('is drawn with its marks, opens a card on a tap, and a link in it leaves by the app’s own rule', async () => {
         const visit = await open('fixture=ours/references.dh.md');
         try {
@@ -498,7 +506,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('a formula in a sentence (phone)', () => {
+    only('claims', 'a formula in a sentence (phone)', () => {
       it('scrolls in itself where it is wider than its column, and stands on its line as Durian sets it where it is not', async () => {
         const visit = await open('fixture=ours/references.dh.md');
         try {
@@ -538,7 +546,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('a code walk whose files are written in it (phone)', () => {
+    only('claims', 'a code walk whose files are written in it (phone)', () => {
       it('shows the lines of a step, folds the others, and goes to the next step at a press, with nothing beside the edge', async () => {
         const lines = Array.from(
           { length: 12 },
@@ -588,7 +596,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('a letter at rest (phone)', () => {
+    only('claims', 'a letter at rest (phone)', () => {
       const FENCE = '`'.repeat(3);
       const CHART = `${FENCE}chart\nkind: bar\nx: [Roses, Herbs]\nseries:\n  - name: Litres\n    data: [12, 4]\n${FENCE}`;
       const LETTERS: Readonly<Record<string, string>> = {
@@ -638,7 +646,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('a chart whose slider is moved', () => {
+    only('handled', 'a chart whose slider is moved', () => {
       const FENCE = '`'.repeat(3);
       const text = `${FENCE}chart\nkind: bar\ntitle: Water\ncontrols:\n  - slider: litres\n    label: Litres\n    min: 1\n    max: 10\n    value: 2\nlet:\n  days: range(1, 3)\n  each: litres * days\nx: days\nseries:\n  - name: roses\n    data: each\n${FENCE}`;
       const LOOK = `[...document.querySelectorAll('.dh-doc .chart svg rect[data-key]')].map(bar => ({
@@ -714,7 +722,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('many charts in one answer (phone)', () => {
+    only('handled', 'many charts in one answer (phone)', () => {
       const FENCE = '`'.repeat(3);
       const chart = (kind: string, name: string): string =>
         `${FENCE}chart\nkind: ${kind}\ntitle: ${name}\nx: [Mon, Tue, Wed, Thu, Fri, Sat, Sun]\nseries:\n  - { name: Roses, data: [12, 4, 8, 9, 3, 5, 7] }\n  - { name: Herbs, data: [2, 6, 3, 1, 8, 4, 2] }\n${FENCE}`;
@@ -752,7 +760,199 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 90_000);
     });
 
-    describe('the card of a citation in a chat with a composer (phone)', () => {
+    only('above', 'a chart above what a person reads', () => {
+      const FENCE = '`'.repeat(3);
+      const lines = (from: number): string =>
+        Array.from({ length: 90 }, (_, at) => `Line ${String(from + at)} about the garden and its beds.`).join('\n\n');
+      const CHART = `${FENCE}chart\nkind: bar\ntitle: Water\nx: [North, East, South]\nseries:\n  - { name: Beds, data: [3, 1, 2] }\n${FENCE}`;
+      const TABS = `:::tabs\n#### One\n${CHART}\n#### Two\n${CHART}\n:::`;
+      const COLUMNS = `:::columns\n### One\n${CHART}\n---\n### Two\n${CHART}\n:::`;
+      /** Where the first line under the chart stands. */
+      const LINE =
+        "Math.round([...document.querySelectorAll('.dh-doc p')].find(p => p.textContent.startsWith('Line 200 ')).getBoundingClientRect().top)";
+      const PLACE = '.fy-hm-drawing-far';
+
+      /** Nothing waits to be drawn any more; what stands in a closed tab does not count. */
+      const DRAWN = `[...document.querySelectorAll('${PLACE}')].every(place => place.getClientRects().length === 0)`;
+      /** The box the text is scrolled in. */
+      const BOX = `(() => {
+        let box = document.querySelector('.dh-doc');
+        while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+        return box;
+      })()`;
+
+      it('two in columns are left alone on a page that holds no line while it is put back to its place', async () => {
+        const visit = await open('text=');
+        try {
+          const { page } = visit;
+          await page.setViewportSize(PHONE.viewport);
+          await page.evaluate(
+            said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said),
+            `${lines(100)}\n\n${COLUMNS}\n\n${lines(200)}`,
+          );
+          expect(
+            await until(
+              page,
+              "[...document.querySelectorAll('.dh-doc p')].some(p => p.textContent.startsWith('Line 289 '))",
+              20_000,
+            ),
+          ).toBe(true);
+          expect(await until(page, `document.querySelectorAll('${PLACE}').length === 2`, 20_000)).toBe(true);
+          const before = (await page.evaluate(
+            `(() => { const box = ${BOX}; box.style.overflowAnchor = 'none'; return Math.round(box.scrollTop); })()`,
+          )) as number;
+          const way = ((await page.evaluate(LINE)) as number) + 50;
+          await page.mouse.move(195, 400);
+          await page.mouse.wheel(0, way);
+          expect(
+            await until(page, `${DRAWN} && document.querySelectorAll('.dh-doc .chart svg').length >= 2`, 20_000),
+          ).toBe(true);
+          await page.waitForTimeout(300);
+          expect(await page.evaluate(`Math.round(${BOX}.scrollTop)`)).toBeWithin(before + way - 1, before + way + 2);
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+
+      for (const [name, size, to, above] of [
+        ['a phone, the chart just out of sight', PHONE.viewport, -40, CHART],
+        ['a phone, its foot in sight', PHONE.viewport, 160, CHART],
+        ['a wide window, its foot in sight', { width: 1280, height: 800 }, 160, CHART],
+        ['a phone, one in tabs and one as it is', PHONE.viewport, 160, `${TABS}\n\n${CHART}`],
+        // Columns are a size container: in there the browser does not hold the line by itself.
+        ['a phone, two in columns, the last one’s foot in sight', PHONE.viewport, 160, COLUMNS],
+        ['a wide window, two in columns, their foot in sight', { width: 1280, height: 800 }, 160, COLUMNS],
+      ] as const)
+        it(`is drawn before it comes into sight, and the line under it goes where the finger takes it (${name})`, async () => {
+          const visit = await open('text=');
+          try {
+            const { page } = visit;
+            await page.setViewportSize(size);
+            await page.evaluate(
+              said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said),
+              `${lines(100)}\n\n${above}\n\n${lines(200)}`,
+            );
+            expect(await until(page, `document.querySelector('${PLACE}') !== null`, 20_000)).toBe(true);
+            expect(
+              await until(
+                page,
+                "[...document.querySelectorAll('.dh-doc p')].some(p => p.textContent.startsWith('Line 289 '))",
+                20_000,
+              ),
+            ).toBe(true);
+            // Every frame: was the empty place ever in sight?
+            await page.evaluate(place => {
+              const film = window as unknown as { __empty: number };
+              film.__empty = 0;
+              const look = (): void => {
+                for (const each of document.querySelectorAll(place)) {
+                  const box = each.getBoundingClientRect();
+                  if (box.bottom > 0 && box.top < window.innerHeight) film.__empty += 1;
+                }
+                requestAnimationFrame(look);
+              };
+              look();
+            }, PLACE);
+            const from = (await page.evaluate(LINE)) as number;
+            expect(from).toBeLessThan(-1_000);
+            const finger = await page.context().newCDPSession(page);
+            await finger.send('Input.synthesizeScrollGesture', { x: 195, y: 400, yDistance: to - from, speed: 6_000 });
+            expect(await until(page, "document.querySelector('.dh-doc .chart svg') !== null", 10_000)).toBe(true);
+            expect(await until(page, DRAWN, 10_000)).toBe(true);
+            await page.waitForTimeout(500);
+            const line = (await page.evaluate(LINE)) as number;
+            const empty = await page.evaluate(() => (window as unknown as { __empty: number }).__empty);
+            expect({ off: Math.abs(line - to) <= 4 ? 0 : line - to, empty }).toEqual({ off: 0, empty: 0 });
+          } finally {
+            await visit.close();
+          }
+        }, 60_000);
+    });
+
+    only('above', 'a chart just above what stands when a page is opened', () => {
+      const FENCE = '`'.repeat(3);
+      const lines = (from: number, many: number): string =>
+        Array.from({ length: many }, (_, at) => `Line ${String(from + at)} about the garden.`).join('\n\n');
+      const text = `${lines(100, 40)}\n\n${FENCE}chart\nkind: bar\nx: [North, East]\nseries:\n  - { name: Beds, data: [3, 1] }\n${FENCE}\n\n${lines(200, 28)}`;
+
+      it('is drawn by itself, and not before the words stand and the page is at rest', async () => {
+        const visit = await open('text=');
+        try {
+          const { page } = visit;
+          await page.setViewportSize({ width: 1280, height: 800 });
+          const seen = await page.evaluate(
+            said =>
+              new Promise<{ above: number; after: number }>(tell => {
+                let words = 0;
+                let above = 0;
+                const look = (): void => {
+                  const place = document.querySelector('.fy-hm-drawing-far')?.getBoundingClientRect();
+                  if (place !== undefined) above = Math.round(place.bottom);
+                  const last = [...document.querySelectorAll('.dh-doc p')].at(-1)?.textContent ?? '';
+                  if (words === 0 && last.startsWith('Line 227 ')) words = performance.now();
+                  const chart = document.querySelector('.dh-doc .chart svg') !== null;
+                  if (words > 0 && (chart || performance.now() - words > 5_000))
+                    tell({ above, after: chart ? performance.now() - words : Infinity });
+                  else requestAnimationFrame(look);
+                };
+                look();
+                (window as unknown as { fyStream: (text: string) => void }).fyStream(said);
+              }),
+            text,
+          );
+          expect(seen.above).toBeWithin(-600, 0);
+          expect(seen.after).toBeWithin(400, 5_000);
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+    });
+
+    only('handled', 'an interactive part a person used', () => {
+      const FENCE = '`'.repeat(3);
+      const lines = Array.from({ length: 90 }, (_, at) => `Line ${String(at)} about the garden.`).join('\n\n');
+      const text = `${lines}\n\n${FENCE}interactive title="Litres"\n@html\n<button id="more">1</button>\n@script\nmore.onclick = () => { more.textContent = Number(more.textContent) + 1; };\n@fallback\nLitres.\n${FENCE}\n\n${lines}`;
+      const PART = "document.querySelector('.dh-doc [data-fy-interactive]')";
+
+      it('keeps what they did when it is scrolled a little past and back, and is ended far away, also in a box that scrolls sideways', async () => {
+        const visit = await open('text=');
+        try {
+          const { page } = visit;
+          await page.setViewportSize({ width: 1280, height: 800 });
+          await page.addStyleTag({ content: '.fy-hm > * { overflow-x: auto; }' });
+          await page.evaluate(said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said), text);
+          expect(await until(page, `${PART} !== null && ${PART}.getBoundingClientRect().bottom < -1000`, 20_000)).toBe(
+            true,
+          );
+          const finger = await page.context().newCDPSession(page);
+          const bring = async (top: number): Promise<void> => {
+            const at = (await page.evaluate(`${PART}.getBoundingClientRect().top`)) as number;
+            await finger.send('Input.synthesizeScrollGesture', { x: 640, y: 700, yDistance: top - at, speed: 6_000 });
+          };
+          await bring(300);
+          expect(await until(page, "document.querySelector('.dh-doc iframe[data-ready]') !== null", 20_000)).toBe(true);
+          const button = page.frameLocator('.dh-doc iframe').locator('#more');
+          await button.click();
+          await button.click();
+          expect(await button.textContent()).toBe('3');
+          await bring(-400);
+          await page.waitForTimeout(500);
+          expect(await page.evaluate(`${PART}.getBoundingClientRect().bottom < 0`)).toBe(true);
+          expect(await page.evaluate(`${PART}.dataset.fyInteractive`)).toBe('runs');
+          await bring(300);
+          expect(await button.textContent()).toBe('3');
+          expect(
+            await page.evaluate("getComputedStyle(document.querySelector('.fy-hm').firstElementChild).overflowY"),
+          ).toBe('auto');
+          await bring(-3_000);
+          expect(await until(page, `${PART}.dataset.fyInteractive === 'waits'`, 5_000)).toBe(true);
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+    });
+
+    only('claims', 'the card of a citation in a chat with a composer (phone)', () => {
       const FENCE = '`'.repeat(3);
       const rows = Array.from({ length: 60 }, (_, at) => `Row ${String(at)} says so [@smith2020].`).join('\n\n');
       const text = `${rows}\n\n${FENCE}references\n- id: smith2020\n  author: Smith, Jane\n  title: A study of marks\n  year: 2020\n${FENCE}`;
@@ -822,7 +1022,7 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
-    describe('a message is read in the Durian worker, under the real policy', () => {
+    only('claims', 'a message is read in the Durian worker, under the real policy', () => {
       /** Records every animation frame and a 10 ms timer on the MAIN thread, from before the page's own script. */
       const PROBE = `(() => {
     const frames = [];

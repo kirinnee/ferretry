@@ -47,7 +47,7 @@ type Asker = 'owner' | 'ferret' | { readonly use: boolean; readonly configure: b
 
 export interface GraphWorld {
   readonly h: TestHost;
-  readonly approve: (raiseKey: string) => Promise<'applied' | { readonly refused: string }>;
+  readonly approve: (raiseKey: string) => Promise<'applied' | { readonly did: string } | { readonly refused: string }>;
   readonly provider: SavedLoginsProvider;
   readonly idOf: (account: string) => SignInSummary['id'];
   readonly as: (next: Asker) => void;

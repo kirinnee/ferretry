@@ -338,6 +338,9 @@ describe('Vault’s request kind: a sign-in in the dialog', () => {
     expect(inputCard(client, saving).leaveAfterMs).toBe(SAVE_ANSWERED_STAYS_MS);
     expect(inputCard(client, asking).leaveAfterMs).toBeUndefined();
     expect(inputCard(client, secretCard()).leaveAfterMs).toBeUndefined();
+    // Answered on another device, its window closes at once, whatever was pressed here.
+    for (const each of [secretCard(), codeCard(), saving, asking])
+      expect(inputCard(client, each)).not.toHaveProperty('staysForAnswer');
   });
 
   it('should title a sign-in "signs in" at every step, not "needs a password", with the ferret name when there is one', () => {

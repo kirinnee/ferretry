@@ -1,3 +1,4 @@
+import { useViewPlace } from '@ferretry/app';
 import { implementApp, type PluginClient } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
 import manifest from '../manifest.ts';
@@ -9,7 +10,8 @@ import { MachinesTab } from './machines-tab.tsx';
  */
 export const machinesTab = (client: PluginClient) =>
   function MachinesSettingsTab() {
-    return createElement(MachinesTab, { client });
+    const daemon = useViewPlace()?.daemon;
+    return createElement(MachinesTab, { ...(daemon === undefined ? {} : { daemon }), client });
   };
 
 export default implementApp(manifest, { build: ({ client }) => ({ settings: { machines: machinesTab(client) } }) });

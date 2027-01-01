@@ -15,6 +15,7 @@ import {
   transcriptLoginEnded,
   limitIsOfNow,
   limitKeyOf,
+  limitPatch,
   transcriptUsageLimit,
   type UsageLimit,
 } from '../peers/turn.ts';
@@ -32,6 +33,8 @@ export type TurnFacts = Pick<
   | 'turnPrompt'
   | 'permissionRequest'
   | 'harnessDialog'
+  // the limit recorded for it, if one is: a turn that passed without one lets it go
+  | 'quota'
   // when the ferret was last launched: a limit written before it belongs to an earlier login (see `limitIsOfNow`)
   | 'startedAt'
   | 'launchedAt'
@@ -246,6 +249,14 @@ export function stepTurn(
   // the turn carries the limit itself, once the look after has confirmed the turn ended.
   const freshLimit =
     observation?.limitKey !== undefined && observation.limitKey !== previous?.limitKey && next !== 'working';
+  // And a turn that passed UNSEEN without a limit ends the one on record: the provider took it, and no look will ever say so again.
+  // Never because a limit is only GONE: one whose reset passed with no turn keeps its ferret at the limit, and the Warden sets that one
+  // going again. So the transcript's own end is asked, not the limit of now, and the writer's rule whether there is one to let go.
+  const limitOver =
+    passed.passed !== undefined &&
+    look?.transcript !== undefined &&
+    transcriptUsageLimit(look.transcript) === undefined &&
+    limitPatch(facts, observation?.dialog, passed.passed, { limit: undefined, to: next }) !== undefined;
   const prompt = settleTurnPrompt(facts.turnPrompt, next, observation);
   const request = settlePermissionRequest(facts.permissionRequest, next, observation);
   const dialog = settleHarnessDialog(facts.harnessDialog, next, observation);
@@ -254,6 +265,7 @@ export function stepTurn(
   if (
     !hint &&
     !freshLimit &&
+    !limitOver &&
     next === facts.turnState &&
     prompt === facts.turnPrompt &&
     request?.id === facts.permissionRequest?.id &&
@@ -300,6 +312,7 @@ export function turnFactsOf(state: SessionState): TurnFacts {
     ...(state.turnPrompt === undefined ? {} : { turnPrompt: state.turnPrompt }),
     ...(state.permissionRequest === undefined ? {} : { permissionRequest: state.permissionRequest }),
     ...(state.harnessDialog === undefined ? {} : { harnessDialog: state.harnessDialog }),
+    ...(state.quota === undefined ? {} : { quota: state.quota }),
     ...(state.startedAt === undefined ? {} : { startedAt: state.startedAt }),
     ...(state.launchedAt === undefined ? {} : { launchedAt: state.launchedAt }),
   };

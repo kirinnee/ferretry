@@ -4,7 +4,7 @@
  * for long, a cause that ended stops covering, a lead cannot close the owner's question, and an answer left out never freezes the default.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { RequestInput, RequestRaiseInput } from '../../../../contract/v2/index.ts';
+import type { AppliedAnswer, RequestInput, RequestRaiseInput } from '../../../../contract/v2/index.ts';
 import { agentIn, human } from '../routes/support.ts';
 import { CHOICE, bodyOf, minutes, type RequestsRig, requestsRig } from './support.ts';
 
@@ -200,7 +200,7 @@ describe('a refusal and an expiry are never a yes (moved from the probe files)',
 });
 
 describe('an answer left out never freezes the default (class: a round answering for too long is settled in-process, as at a restart)', () => {
-  type Apply = (applying: { readonly ask: string }) => Promise<'applied' | { readonly refused: string }>;
+  type Apply = (applying: { readonly ask: string }) => Promise<AppliedAnswer>;
   let apply: Apply = async () => 'applied';
   let calls = 0;
   const source = () =>
@@ -233,6 +233,15 @@ describe('an answer left out never freezes the default (class: a round answering
     await r.requests.expireDue();
     expect((await read(made.id)).state).toBe('answered');
     expect(JSON.stringify(await feed(made.id))).not.toContain('expired:');
+    r.at -= minutes(11);
+  });
+
+  test('… and a yes that says what came of it is a yes there too, never read as a refusal', async () => {
+    const made = await stuckAnswer('k-ov-did');
+    r.at += minutes(11);
+    apply = async () => ({ did: 'Started: Wren' });
+    await r.requests.expireDue();
+    expect((await read(made.id)).state).toBe('answered');
     r.at -= minutes(11);
   });
 
