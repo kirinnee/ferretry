@@ -149,6 +149,11 @@ export interface WardenRevivePorts {
   spendHeld?(login: string): Promise<string | undefined>;
   /** A person, question or proposal holding this ferret. Unreadable holds; checked before proposing and again before resume. */
   ownerHold?(sessionId: string): Promise<string | undefined>;
+  /**
+   * Whether a question about WHERE this ferret goes (the Warden's move card) stands open: a ferret that died after a move onto a login that fails is
+   * not started again, nor asked about anew, while that card stands. Total: unreadable says no. Absent: no such hold.
+   */
+  moveCardOpen?(sessionId: string): Promise<boolean>;
   /** The masked, still-open shell call from this ferret's own transcript. A failed or ambiguous read says nothing. */
   cutCommand?(sessionId: string): Promise<CutCommand | undefined>;
   /**
@@ -1102,6 +1107,17 @@ export class WardenReviveService {
           revived: false,
         };
     }
+    // The question where it goes stands: nothing starts the ferret, proposes a second way or tells of a death meanwhile; the answer decides.
+    if ((await this.ports.moveCardOpen?.(planned.id).catch(() => false)) === true)
+      return {
+        state,
+        action: {
+          ...base,
+          outcome: 'held',
+          detail: `Not started again after ${causeText(planned.cause)}: a question about where it goes stands, and nothing starts it until it is answered.`,
+        },
+        revived: false,
+      };
     if (planned.move && planned.login !== undefined) {
       const moved = await this.proposeMove(planned, planned.login, input);
       if (moved !== undefined)

@@ -1,7 +1,7 @@
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import type { AskRef } from '@ferretry/core-asks/contract/v2';
-import { daemonNotices, wardenAsks } from '../support/asks.ts';
+import { daemonNotices, moveAnswer, wardenAsks } from '../support/asks.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
 import {
   FerretConfigFile,
@@ -181,7 +181,7 @@ function world(
     proposals: async () =>
       await Promise.all(
         (await findAll(asks, { state: ['open'] }))
-          .filter(ask => ask.type === 'permission')
+          .filter(ask => ask.type === 'permission' || ask.type === 'choice')
           .map(async ask => ({
             ref: ask.id as AskRef,
             title: ask.title,
@@ -190,15 +190,15 @@ function world(
       ),
     /** The owner answers: as the host's admin token, the only caller whose answer the Warden's apply accepts as theirs. */
     approve: async (ref: AskRef, requestId = 'approve-1') =>
-      await store.view('asks').answer(ref, { effect: 'approve' }, { requestId, by: 'host' }),
+      await store.view('asks').answer(ref, await moveAnswer(asks, ref, true), { requestId, by: 'host' }),
     /** The owner says No. */
     reject: async (ref: AskRef, requestId = 'reject-1') =>
-      await store.view('asks').answer(ref, { effect: 'reject' }, { requestId, by: 'host' }),
+      await store.view('asks').answer(ref, await moveAnswer(asks, ref, false), { requestId, by: 'host' }),
     /** What was typed to a ferret. */
     typedTo: async (ferret: string) => (await conversation.sends(ferretId(ferret))).sends.map(send => send.message),
     /** Anyone else answering the same ask. */
     approveAs: async (ref: AskRef, by: string) =>
-      await store.view('asks').answer(ref, { effect: 'approve' }, { requestId: `as-${by}`, by }),
+      await store.view('asks').answer(ref, await moveAnswer(asks, ref, true), { requestId: `as-${by}`, by }),
     /** A new daemon process: nothing in memory, the same state on disk. */
     restart: () => {
       subsystem = mount();
@@ -291,7 +291,7 @@ describe('Warden reads the current launch through the composed Ferrets port', ()
     should(await w.port.launchFacts(ferretId('f1'))).eql({ model: 'pane-model', effort: 'low' });
     await w.sweep();
     const [ask] = await w.proposals();
-    should(ask?.title).containEql('claude-c-wrapper');
+    should(ask?.key).containEql('.claude-c-wrapper.');
     await w.approve(ask!.ref);
     should(w.ferrets.moves.map(move => [move.runtime, move.options.keep])).eql([
       ['claude-c-wrapper', { model: 'pane-model', effort: 'low' }],
@@ -302,7 +302,7 @@ describe('Warden reads the current launch through the composed Ferrets port', ()
     const w = await liveWorld();
     await w.sweep();
     const [ask] = await w.proposals();
-    should(ask?.title).containEql('claude-b-wrapper');
+    should(ask?.key).containEql('.claude-b-wrapper.');
     w.switched();
     await w.approve(ask!.ref).catch(() => undefined);
     should(w.ferrets.moves).eql([]);
@@ -321,7 +321,7 @@ describe('Warden reads the current launch through the composed Ferrets port', ()
     w.switched();
     await w.sweep();
     const [ask] = await w.proposals();
-    should(ask?.title).containEql('claude-c-wrapper');
+    should(ask?.key).containEql('.claude-c-wrapper.');
     w.unreadable();
     await w.approve(ask!.ref).catch(() => undefined);
     should(w.ferrets.moves).eql([]);
@@ -381,7 +381,7 @@ describe('the warden moving a ferret whose login hit its limit', () => {
     // Assert: one approval, asked once however many sweeps see the limit; the ferret is still on its own login.
     should(w.ferrets.moves).eql([]);
     should(asked).have.length(1);
-    should(asked[0]?.title).containEql('claude-b-wrapper');
+    should(asked[0]?.key).containEql('.claude-b-wrapper.');
     should(asked[0]?.key).startWith('warden-move.f1.claude-a-wrapper.claude-b-wrapper.rate_limited.');
     should(status.actions.some(action => action.outcome === 'held' && action.actor === 'auto')).equal(true);
     should(status.actions.some(action => action.outcome === 'done')).equal(false);
@@ -896,7 +896,7 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
   const readyLogins = (at = '2026-11-07T12:00:00.000Z') => ({
     list: async () => ({
       logins: ['a', 'b', 'c'].map(id =>
-        credential('claude-' + id + '-login', {
+        credential(`claude-${id}-login`, {
           allowAutoMove: true,
           usage: { at, fiveHour: { usedPercent: 5 }, weekly: {} },
         }),
@@ -923,7 +923,7 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
   });
 
   for (const code of ['keep_changed', 'unusable']) {
-    it('preserves typed ' + code + ' across the core port and retries after the normal pause', async () => {
+    it(`preserves typed ${code} across the core port and retries after the normal pause`, async () => {
       let readAt = '2026-11-07T12:00:00.000Z';
       const w = world({
         runtimes: [runtime('claude-a'), runtime('claude-b', exact(['high']))],
@@ -946,7 +946,7 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
   }
 
   for (const lead of [true, false]) {
-    it('tells the ' + (lead ? 'lead' : 'owner quietly') + ' once after three unreadable looks', async () => {
+    it(`tells the ${lead ? 'lead' : 'owner quietly'} once after three unreadable looks`, async () => {
       let readable = false;
       const w = world({ lead, live: { launchFacts: async () => (readable ? { model: 'exact-model' } : undefined) } });
       await w.sweep();
@@ -1066,7 +1066,7 @@ describe('a ferret at its limit that no login can take: the stops ladder, on the
 const marked = () => ({
   list: async () => ({
     logins: ['a', 'b', 'c'].map(id =>
-      credential('claude-' + id + '-login', {
+      credential(`claude-${id}-login`, {
         allowAutoMove: true,
         usage: { at: '2026-11-07T12:00:00.000Z', fiveHour: { usedPercent: 5 }, weekly: {} },
       }),
@@ -1160,7 +1160,8 @@ describe('a browser page and the owner’s Approve, on the composed Warden', () 
     );
     should(answer).be.instanceOf(Error);
     should(String((answer as Error).message)).containEql('Not moved yet:');
-    should(String((answer as Error).message)).containEql('press Approve again');
+    // The question is a card with the logins in it (no Approve on it): the same hold says "pick again".
+    should(String((answer as Error).message)).containEql('pick again');
     should(String((answer as Error).message)).not.containEql('cannot be proved');
     should(w.ferrets.moves).be.empty();
     should(await w.proposals()).have.length(1);

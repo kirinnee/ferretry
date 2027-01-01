@@ -60,12 +60,33 @@ export function proposalOfKey(key: string | undefined): MoveProposal | undefined
   return { sessionId, from, to, trigger: named, episode };
 }
 
+/** One login the owner may pick in the card, as the Warden knows it: how much is left, and why it may not be a place the Warden itself would choose. */
+export interface LoginChoice {
+  /** The login's runtime wrapper, as a proposal names it (the label of its option, and what an answer is read back by). */
+  readonly wrapper: string;
+  /** What is left of it, in words ("37% left", "no number, last read 25 h ago"). */
+  readonly room: string;
+  /** Set when the Warden would not pick it by itself: it is taken out of automatic moves, or its last move off here just failed. */
+  readonly mark?: string;
+  /** The login the Warden would take: first in the list, and never one that just failed. */
+  readonly best?: true;
+  /** The login with the most left of all on the card ("Most room" is said only where it is true). */
+  readonly mostRoom?: true;
+  /** The login the ferret came from, when a move landed and then failed: "put it back" is a pick of it, and stands where "Leave it here" would leave a dead ferret. */
+  readonly back?: true;
+}
+
+/** The last option of a move card: the ferret stays where it is (a No). */
+export const LEAVE_HERE = 'Leave it here';
+
 /** What the owner is asked, in plain words: one line to decide on, and the facts behind it. */
 export interface MoveProposalWords {
   /** The trigger's own sentence ("claude-a hit its usage limit"): the FIRST line of the approval's details, read back when it is answered. */
   readonly because?: string;
   /** The rest of the details, one point per line. */
   readonly details?: readonly string[];
+  /** The logins the owner may pick in the card itself (best first), and "Leave it here" last: with them the question is a choice, not a yes or no. */
+  readonly options?: readonly { readonly label: string; readonly description: string }[];
   readonly title: string;
   readonly why: string;
   readonly recommendation: string;
@@ -77,7 +98,20 @@ export const HOUR_MARK = '-hour';
 
 /** Whether the question of this raise key was asked only because the hour ran: it says itself that the Warden goes on without an answer. */
 export const askedInTheHour = (raiseKey: string | undefined): boolean =>
-  /-hour(-w\d+)?$/u.test(proposalOfKey(raiseKey)?.episode ?? '');
+  /-hour(-soft)?(-f\d+)?(-w\d+)?$/u.test(proposalOfKey(raiseKey)?.episode ?? '');
+
+/** Ends the episode of a question asked for a reason that can pass by itself: a switch that was off, an old number, two addresses. */
+export const SOFT_MARK = '-soft';
+
+/** Follows {@link SOFT_MARK} on the card that comes back after a pick that failed: a key of its own, so Asks takes it as a new question. */
+export const failedMark = (count: number): string => `-f${String(count)}`;
+
+/** What a login is marked with in the list when the move to it was just tried and failed. */
+export const JUST_FAILED = 'just failed';
+
+/** Whether the question of this raise key was asked for a reason that can pass by itself: it is looked at again when it does, and goes away. */
+export const askedSoftly = (raiseKey: string | undefined): boolean =>
+  /-soft(-f\d+)?(-w\d+)?$/u.test(proposalOfKey(raiseKey)?.episode ?? '');
 
 /** Why the Warden asks at all, as one line of the details. */
 const askedLine = (reading: string | undefined, why: AskedWhy | undefined): string => {
@@ -85,6 +119,10 @@ const askedLine = (reading: string | undefined, why: AskedWhy | undefined): stri
     return why.from === undefined
       ? 'Automatic moves begin one hour after the notice about them. Without an answer the Warden decides by itself from then on.'
       : `Automatic moves begin ${pacificOf(why.from)}. Without an answer the Warden decides by itself from then on.`;
+  // The owner's own switch is the real reason, whatever else is true of the pair (an old number says nothing against it).
+  if (why?.code === 'off') return 'A login of this move is taken out of automatic moves, so the Warden asks you.';
+  if (why?.code === 'room')
+    return 'No login has the room the settings ask for, so the Warden asks you. What is left stands beside each.';
   if (reading !== undefined) return 'The new login has no fresh usage reading, so the Warden needs your approval.';
   return why?.code === 'address'
     ? 'The two logins go to different addresses, so the Warden asks you before a conversation goes from one to the other.'
@@ -114,12 +152,23 @@ export function proposalWords(
   ranOut?: string,
   /** Set when both logins have the switch on and the Warden asks all the same. */
   why?: AskedWhy,
+  /** The logins the owner may pick in the card (best first). Given: the card is a choice, with no command line and no queue of other ferrets. */
+  logins?: readonly LoginChoice[],
+  /** The login the LIMIT (or the end) is on, when the card is drawn from where a ferret stands after a move that failed: the words speak of it, and of the ferrets still on it. */
+  limitLogin?: string,
 ): MoveProposalWords {
+  const limit = limitLogin ?? proposal.from;
+  const card = optionsOf(logins, limit, proposal.trigger === 'login_ended' ? 0 : (standing ?? 0));
+  const options = card?.options;
+  const leftOut =
+    card === undefined || card.leftOut < 1
+      ? []
+      : [`${String(card.leftOut)} more login${card.leftOut === 1 ? ' is' : 's are'} on the Move page.`];
   const who = clipAtWord(ferretInTitle(ferret), 22);
   const to = clipAtWord(proposal.to, 18);
   // A login that ended is ONE question for every ferret that stands on it: a Yes moves them all, each once, a No leaves them all.
   if (proposal.trigger === 'login_ended') {
-    const from = clipAtWord(proposal.from, 22);
+    const from = clipAtWord(limit, 22);
     const count =
       standing === undefined || standing < 1
         ? 'Ferrets stand on it.'
@@ -127,14 +176,26 @@ export function proposalWords(
     return {
       because,
       title: `Move ${from} ferrets to ${to}?`,
-      why: `${clipAtWord(proposal.from, 40)} ended and needs signing in again. ${count} They move to ${clipAtWord(proposal.to, 40)} once you approve.`,
-      details: [
-        readyWords(proposal.to, reading),
-        askedLine(reading, why),
-        'This is one question for all of them. You can also move one yourself: `fy ferret move <ferret> -a <runtime>`',
-      ],
-      recommendation: `Approve, so the ferrets on ${clipAtWord(proposal.from, 60)} carry on from where they stopped on ${clipAtWord(proposal.to, 60)}.`,
-      howToResolve: `Approve to move all of them, each once. Reject to leave them all on ${clipAtWord(proposal.from, 60)} until it is signed in again.`,
+      why: `${clipAtWord(limit, 40)} ended and needs signing in again. ${count} They move to ${clipAtWord(proposal.to, 40)} once you approve.`,
+      ...(options === undefined ? {} : { options }),
+      details:
+        options === undefined
+          ? [
+              readyWords(proposal.to, reading),
+              askedLine(reading, why),
+              'This is one question for all of them. You can also move one yourself: `fy ferret move <ferret> -a <runtime>`',
+            ]
+          : [askedLine(reading, why), 'One answer moves all of them, each once.'],
+      recommendation:
+        options === undefined
+          ? `Approve, so the ferrets on ${clipAtWord(limit, 60)} carry on from where they stopped on ${clipAtWord(proposal.to, 60)}.`
+          : `Move them to ${clipAtWord(proposal.to, 60)}, the login with the most room.`,
+      howToResolve:
+        options === undefined
+          ? `Approve to move all of them, each once. Reject to leave them all on ${clipAtWord(limit, 60)} until it is signed in again.`
+          : logins?.some(login => login.back === true) === true
+            ? 'Pick a login to move all of them, each once, or put this one back on the login it came from.'
+            : `Pick a login to move all of them, each once, or "${LEAVE_HERE}" to keep them all on ${clipAtWord(limit, 60)} until it is signed in again.`,
     };
   }
   // One question per login: the others on it wait behind THIS answer, and the owner is told how many they are.
@@ -142,23 +203,49 @@ export function proposalWords(
     standing === undefined || standing < 1
       ? []
       : [
-          `${String(standing)} other ferret${standing === 1 ? '' : 's'} stand${standing === 1 ? 's' : ''} on ${clipAtWord(proposal.from, 40)} too and wait behind this question.`,
+          `${String(standing)} other ferret${standing === 1 ? '' : 's'} stand${standing === 1 ? 's' : ''} on ${clipAtWord(limit, 40)} too and wait behind this question.`,
         ];
   return {
     because,
-    title: `Move ${who} to ${to}?`,
-    why: `${LEAD[proposal.trigger]} It moves to ${clipAtWord(proposal.to, 40)} once you approve.`,
-    details: [
-      ...(ranOut === undefined ? [] : [ranOut]),
-      readyWords(proposal.to, reading),
-      ...others,
-      proposal.trigger === 'verdict'
-        ? 'This proposed move needs your approval, even between logins marked allowed.'
-        : askedLine(reading, why),
-      `You can also move it yourself: \`fy ferret move ${proposal.sessionId} -a <runtime>\``,
-    ],
-    recommendation: `Approve, so ${who} carries on from where it stopped on ${clipAtWord(proposal.to, 60)}.`,
-    howToResolve: `Approve to move it now. Reject to leave it on ${clipAtWord(proposal.from, 60)}.`,
+    // A list of logins asks where the ferret goes; only a plain yes or no asks about the one login. What to do stands once, in the way to resolve it.
+    title: options === undefined ? `Move ${who} to ${to}?` : `Where should ${who} go?`,
+    why:
+      options === undefined
+        ? `${LEAD[proposal.trigger]} It moves to ${clipAtWord(proposal.to, 40)} once you approve.`
+        : LEAD[proposal.trigger],
+    ...(options === undefined ? {} : { options }),
+    details:
+      options === undefined
+        ? [
+            ...(ranOut === undefined ? [] : [ranOut]),
+            readyWords(proposal.to, reading),
+            ...others,
+            proposal.trigger === 'verdict'
+              ? 'This proposed move needs your approval, even between logins marked allowed.'
+              : askedLine(reading, why),
+            `You can also move it yourself: \`fy ferret move ${proposal.sessionId} -a <runtime>\``,
+          ]
+        : [
+            ...(ranOut === undefined ? [] : [ranOut]),
+            proposal.trigger === 'verdict'
+              ? 'This proposed move needs your approval, even between logins marked allowed.'
+              : askedLine(reading, why),
+            ...leftOut,
+          ],
+    recommendation:
+      options === undefined
+        ? `Approve, so ${who} carries on from where it stopped on ${clipAtWord(proposal.to, 60)}.`
+        : logins?.some(login => login.best === true) === true
+          ? `Move it to ${clipAtWord(proposal.to, 60)}.`
+          : logins?.some(login => login.back === true) === true
+            ? 'Pick a login, or put it back.'
+            : `Pick a login, or leave it here.`,
+    howToResolve:
+      options === undefined
+        ? `Approve to move it now. Reject to leave it on ${clipAtWord(limit, 60)}.`
+        : logins?.some(login => login.back === true) === true
+          ? 'Pick a login to move it now, or put it back on the login it came from.'
+          : `Pick a login to move it now, or "${LEAVE_HERE}" to keep it on ${clipAtWord(limit, 60)}.`,
   };
 }
 
@@ -176,3 +263,58 @@ const readyWords = (login: string, reading: string | undefined): string =>
   reading === undefined
     ? `\`${login}\` is ready and has room.`
     : `\`${login}\` is ready, but it has ${reading}, so it is not known how much room it has.`;
+
+/** Asks takes twelve lines on a card at most (its MAX_OPTIONS): a row over the real Asks holds the two numbers together. */
+const CARD_LINES = 12;
+
+const OTHERS_TOO = ' and the other ';
+
+/** The label of the press that moves this ferret AND the others standing on its login (one switch on the card). */
+const withOthers = (login: string, others: number): string =>
+  `${login.slice(0, 90)}${OTHERS_TOO}${String(others)} ferret${others === 1 ? '' : 's'}`;
+
+/** What a pick on the card names: the login it goes to, and whether the other ferrets of its login go too. */
+export const pickOf = (choice: string): { readonly login: string; readonly all: boolean } => {
+  const at = choice.indexOf(OTHERS_TOO);
+  return at < 0 ? { login: choice, all: false } : { login: choice.slice(0, at), all: true };
+};
+
+/** The card's options: every login the owner may pick (best first), then "Leave it here". None without logins (the old yes or no card). */
+const optionsOf = (
+  logins: readonly LoginChoice[] | undefined,
+  from: string,
+  others: number,
+): { readonly options: NonNullable<MoveProposalWords['options']>; readonly leftOut: number } | undefined => {
+  if (logins === undefined || logins.length === 0) return undefined;
+  const best = logins.find(login => login.best === true);
+  const backs = logins.filter(login => login.back === true);
+  const main = logins.filter(login => login.back !== true);
+  // Asks takes twelve lines at most: the fixed ones (the switch for the others, "Leave it here" or "put it back") come first, the logins fill the rest, the best first.
+  const fixed = (best === undefined || others < 1 ? 0 : 1) + (backs.length === 0 ? 1 : backs.length);
+  const shown = main.slice(0, Math.max(1, CARD_LINES - fixed));
+  const options = [
+    ...[...shown, ...backs].map(login => ({
+      label: login.wrapper.slice(0, 120),
+      description: [login.mostRoom === true ? 'Most room' : undefined, login.room, login.mark]
+        .filter((part): part is string => part !== undefined)
+        .join(' · ')
+        .slice(0, 240),
+    })),
+    // The switch "the other ferrets on this login too": one more press for the login with the most room, the others follow by themselves.
+    ...(best === undefined || others < 1
+      ? []
+      : [
+          {
+            label: withOthers(best.wrapper, others),
+            description: `${String(others)} other ferret${others === 1 ? '' : 's'} on ${from.slice(0, 80)} follow${others === 1 ? 's' : ''} it there.`,
+          },
+        ]),
+    // A ferret that stands on a login its move just failed on is not "left here": that would leave it dead. It is put back.
+    ...(backs.length > 0 ? [] : [{ label: LEAVE_HERE, description: `It stays on ${from.slice(0, 120)}.` }]),
+  ];
+  return { options, leftOut: main.length - shown.length };
+};
+
+/** The episode of a question without the mark of why it was asked ({@link SOFT_MARK}): what a Yes, a No and a wait are kept under, so they hold for the end or the limit and not for the way it was asked. */
+export const bareEpisode = (episode: string): string =>
+  episode.replace(/-soft(?=(?:-f\d+)?(?:-w\d+)?$)/u, '').replace(/-f\d+(?=(?:-w\d+)?$)/u, '');
