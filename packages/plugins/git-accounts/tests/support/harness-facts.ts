@@ -1,13 +1,14 @@
-/** What the shipped harnesses say about themselves: their own facts, never a copy. */
+/**
+ * The one fact of each harness that decides how Git's settings are handed over. Each harness's own unit tests pin what it really says
+ * (`facts.test.ts` of Claude Code and Codex, `harness.test.ts` of dsh): a plugin does not reach into another one.
+ */
 import type { HarnessFacts, HarnessKey } from '@ferretry/core-ferrets/contract';
-import { CLAUDE_CODE_FACTS } from '../../../claude-code/daemon/lib/harness/facts.ts';
-import { CODEX_FACTS } from '../../../codex/daemon/lib/facts.ts';
-import { DSH_FACTS } from '../../../dsh/daemon/lib/home.ts';
 
-const FACTS: Readonly<Record<string, HarnessFacts>> = {
-  'claude-code': CLAUDE_CODE_FACTS,
-  codex: CODEX_FACTS,
-  dsh: DSH_FACTS,
+type Fact = Pick<HarnessFacts, 'sandboxKeepsNumberedGitSettingsOnly'>;
+const FACTS: Readonly<Record<string, Fact>> = {
+  'claude-code': { sandboxKeepsNumberedGitSettingsOnly: true },
+  codex: {},
+  dsh: {},
 };
 
-export const shippedHarnessFacts = (harness: HarnessKey): HarnessFacts | undefined => FACTS[harness];
+export const shippedHarnessFacts = (harness: HarnessKey): Fact | undefined => FACTS[harness];
