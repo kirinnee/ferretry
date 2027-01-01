@@ -287,12 +287,15 @@ function WorkTab({
   read,
   daemon,
   tab,
+  bar,
   renderAsked,
   renderAct,
 }: {
   readonly read: AgendaRound;
   readonly daemon: string;
   readonly tab: Extract<ItemTab, { kind: 'work' }>;
+  /** Stands right over the document, in the row of its version. */
+  readonly bar: ReactNode;
   readonly renderAsked: ItemPartsProps['renderAsked'];
   readonly renderAct: ItemPartsProps['renderAct'];
 }) {
@@ -300,13 +303,19 @@ function WorkTab({
   const [seen, setSeen] = useState<SpecSeen | null>(null);
   const { work } = tab;
   if (!usable)
-    return <WorkProse docKey={`agenda:${read.id}:work:${tab.id}`} text={`See the ${tab.work} of &${tab.task}`} />;
+    return (
+      <>
+        {bar}
+        <WorkProse docKey={`agenda:${read.id}:work:${tab.id}`} text={`See the ${tab.work} of &${tab.task}`} />
+      </>
+    );
   // The slot keeps a panel by its place, not by its props: a key of item, tab, task and kind makes the next tab a new panel.
   return (
     <Fragment key={`${read.id}:${tab.id}:${tab.task}:${tab.work}`}>
       {(work === 'spec' || work === 'design') && seen?.canApprove === true
         ? renderAsked?.({ kind: work, task: tab.task, version: seen.version }, seen.asks)
         : null}
+      {bar}
       <PanelSlot
         daemon={daemon}
         props={
@@ -803,6 +812,38 @@ export function ItemParts({
     tab !== undefined &&
     (tab.kind === 'own' || tab.kind === 'work' || (byPanel !== undefined && tab.id === byPanel.id));
   const full = useFullScreen(readable, panel);
+  /** The task whose document is on show: its icon stands beside "Full screen". */
+  const original =
+    tab === undefined
+      ? undefined
+      : plan !== undefined && tab === byPanel
+        ? { task: plan.plan.task, tab: taskTab(plan.plan.kind) }
+        : tab.kind === 'work'
+          ? { task: tab.task, tab: taskTab(tab.work) }
+          : undefined;
+  const bar = readable ? (
+    <div className="fy-item__full-bar" data-item-full-bar="" data-over-doc={original === undefined ? undefined : ''}>
+      {full.on ? <span className="fy-item__full-name">{tab === undefined ? '' : nameOf(tab)}</span> : null}
+      {original === undefined ? null : (
+        <OpenTask daemon={daemon} ferret={ferret} tab={original.tab} task={original.task} />
+      )}
+      <Button
+        aria-label={full.on ? 'Back to the item' : 'Full screen'}
+        aria-pressed={full.on}
+        className="fy-item__full-button"
+        data-item-full={full.on ? 'on' : 'off'}
+        onClick={full.toggle}
+        size="sm"
+        title={full.on ? 'Back to the item (Esc)' : 'Read full screen'}
+        type="button"
+        variant="quiet"
+      >
+        {full.on ? <Minimize2 aria-hidden="true" size={16} /> : <Maximize2 aria-hidden="true" size={16} />}
+        {/* Over a document of a task both are icons, in the row of its version. */}
+        {full.on ? <span>Back</span> : original === undefined ? <span>Full screen</span> : null}
+      </Button>
+    </div>
+  ) : null;
   const asksBoard =
     boardHere && task !== undefined ? (
       <DocumentsOf daemon={daemon} onDocuments={onDocuments} read={read} task={task} />
@@ -850,25 +891,7 @@ export function ItemParts({
         ref={panel}
         {...(count < 2 ? {} : { 'aria-labelledby': pageTabId(base, current), role: 'tabpanel' })}
       >
-        {readable ? (
-          <div className="fy-item__full-bar" data-item-full-bar="">
-            {full.on ? <span className="fy-item__full-name">{tab === undefined ? '' : nameOf(tab)}</span> : null}
-            <Button
-              aria-label={full.on ? 'Back to the item' : 'Full screen'}
-              aria-pressed={full.on}
-              className="fy-item__full-button"
-              data-item-full={full.on ? 'on' : 'off'}
-              onClick={full.toggle}
-              size="sm"
-              title={full.on ? 'Back to the item (Esc)' : 'Read full screen'}
-              type="button"
-              variant="quiet"
-            >
-              {full.on ? <Minimize2 aria-hidden="true" size={16} /> : <Maximize2 aria-hidden="true" size={16} />}
-              <span>{full.on ? 'Back' : 'Full screen'}</span>
-            </Button>
-          </div>
-        ) : null}
+        {original === undefined ? bar : null}
         {parts.map(each => (
           <div className="fy-item__part" data-item-pane={each.id} hidden={each.id !== selected} key={each.id}>
             {each.node}
@@ -877,7 +900,7 @@ export function ItemParts({
         {plan !== undefined && tab !== undefined && (tab === byPanel || copies.includes(tab)) ? overPlan : null}
         {tab === undefined ? null : plan !== undefined && tab === byPanel ? (
           <>
-            <OpenTask daemon={daemon} ferret={ferret} tab={taskTab(plan.plan.kind)} task={plan.plan.task} />
+            {bar}
             <PlanTab daemon={daemon} plan={plan} read={read} />
           </>
         ) : plan !== undefined && isPlanCopy(tab) && tab.kind === 'own' ? (
@@ -911,10 +934,15 @@ export function ItemParts({
           // One key per item and tab: a choice made inside one topic page (a view's Table, say) is never carried to the next.
           <Fragment key={`${read.id}:${tab.id}`}>{renderTopicTab(tab.topicTab)}</Fragment>
         ) : (
-          <Fragment key={tab.id}>
-            <OpenTask daemon={daemon} ferret={ferret} tab={taskTab(tab.work)} task={tab.task} />
-            <WorkTab daemon={daemon} read={read} renderAct={renderAct} renderAsked={renderAsked} tab={tab} />
-          </Fragment>
+          <WorkTab
+            bar={bar}
+            daemon={daemon}
+            key={tab.id}
+            read={read}
+            renderAct={renderAct}
+            renderAsked={renderAsked}
+            tab={tab}
+          />
         )}
       </div>
     </div>

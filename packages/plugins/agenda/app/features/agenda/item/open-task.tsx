@@ -1,6 +1,6 @@
 /**
  * THE WAY FROM A TASK'S DOCUMENT IN AN ITEM TO THE TASK ITSELF (owner, 28 Dec 2026: "have an icon so we know it IS embeded and we can click to open the origianl
- * in the side panel too"), at the right of its first line, as "Open topic" stands on a page of a topic. The task opens as a tab of the side column, on this
+ * in the side panel too"): an icon at the right of its first line, beside "Full screen". The task opens as a tab of the side column, on this
  * same document, and the item stays, as with a `&F1` pressed in its text. Where there is no such column (a phone, a narrow window, a page that is no chat) the press goes
  * to the chat with the task open, and Back brings the item again.
  */
@@ -32,8 +32,16 @@ export function OpenTask({
     );
   };
   return (
-    <Button className="fy-item__open" data-open-task={task} onClick={open} type="button" variant="quiet">
-      <TaskMark /> Open task
+    <Button
+      aria-label="Open task"
+      className="fy-item__open"
+      data-open-task={task}
+      onClick={open}
+      title="Open task"
+      type="button"
+      variant="quiet"
+    >
+      <TaskMark />
     </Button>
   );
 }
