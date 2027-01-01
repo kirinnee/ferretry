@@ -1,6 +1,6 @@
 /**
  * HOW MUCH OF A TEXT LIES UNDER THE ROW THAT STICKS AT THE FOOT of the same box (the yes to a design or a spec): written on the box both stand in as `--fy-foot-over`, so that what
- * sticks at the foot of the text inside it (a phone's small card of a chart, `dh-theme.css` of the conversation part) stands over that row and not behind it.
+ * sticks at the foot of the text inside it (a phone's small card of a chart, `cards-in-sight.css` of the conversation part) stands over that row and not behind it.
  */
 import { type RefObject, useLayoutEffect } from 'react';
 
