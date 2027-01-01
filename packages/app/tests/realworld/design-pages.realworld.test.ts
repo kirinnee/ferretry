@@ -411,6 +411,42 @@ const listAtLeft = async (page: Page, what: string): Promise<void> => {
 
 test('in its item the answers stay in sight while the pages are read', async () => {
   const itemUrl = await itemAddress();
+  for (let n = 0; n < 12; n += 1) for (const { page } of windows) {
+    const width = page.viewportSize()?.width ?? 0;
+    await page.goto(itemUrl);
+    const answers = page.locator('.fy-ask-foot [data-answer="approve"], .fy-ask-reply [data-answer="approve"]');
+    await answers.waitFor({ timeout: 90_000 });
+    const tabs = page.locator('[data-item-tab]');
+    await tabs.filter({ hasText: 'Discovery' }).waitFor({ timeout: 90_000 });
+    await answers.and(page.locator(':enabled')).waitFor({ timeout: 15_000 });
+    await page.evaluate(() => {
+      const w = window as unknown as { seen: string[] };
+      w.seen = [];
+      const began = performance.now();
+      const mid = (what: string): string => {
+        const b = [...document.querySelectorAll(what)].find(e => e.getClientRects().length > 0)?.getBoundingClientRect();
+        return b === undefined ? '-' : String(Math.round(b.y + b.height / 2));
+      };
+      const scrolled = (): string => [...document.querySelectorAll('*')].filter(e => e.scrollTop > 0).map(e => e.className.toString().split(' ')[0] + ':' + Math.round(e.scrollTop)).join(',') || '0';
+      const look = (): void => {
+        const row = [mid('.fy-work-doc__head .kt-badge'), mid('[data-open-task]'), mid('[data-item-full]'), mid('[data-item-tab]'), scrolled()].join(' ');
+        if (w.seen.at(-1)?.split(' ms ')[1] !== row) w.seen.push(Math.round(performance.now() - began) + ' ms ' + row);
+        if (performance.now() - began < 9000) requestAnimationFrame(look);
+      };
+      look();
+    });
+    await tabs.nth(2).click();
+    await tabs.nth(2).and(page.locator('[aria-selected="true"]')).waitFor({ timeout: 15_000 });
+    await tabs.nth(2).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
+    for (const colorScheme of ['dark', 'light'] as const) { await page.emulateMedia({ colorScheme }); await shot(page, `probe-${width}`); }
+    const read = async (what: string): Promise<number> => { const b = await page.locator(what).first().boundingBox(); return Math.round((b?.y ?? -999) + (b?.height ?? 0) / 2); };
+    const one = [await read('.fy-work-doc__head .kt-badge'), await read('[data-open-task]'), await read('[data-item-full]')];
+    const at = await page.evaluate(() => performance.now());
+    await sleep(4000);
+    const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+    const apart = seen.filter(each => { const [b, a, c] = (each.split(' ms ')[1] ?? '').split(' ').map(Number); return Number.isFinite(b) && (Math.abs((a ?? 0) - (b ?? 0)) > 8 || Math.abs((c ?? 0) - (b ?? 0)) > 8); });
+    console.log('ROW ' + n + ' at ' + width + ' one by one ' + one.join(' ') + (Math.abs((one[0] ?? 0) - (one[1] ?? 0)) > 8 ? ' DIFFER' : '') + ' frames apart ' + apart.length + ' | ' + seen.join(' | '));
+  }
   for (const { page } of windows) {
     const width = page.viewportSize()?.width ?? 0;
     await page.goto(itemUrl);
