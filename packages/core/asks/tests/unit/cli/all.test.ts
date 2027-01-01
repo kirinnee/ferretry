@@ -1003,6 +1003,9 @@ describe('what the daemon really gives, and what is left out', () => {
       route === 'GET /v1/ferrets/:ferretId/agenda-rules' ? { inForce } : await client.call(route, request),
   });
   const AT = '2026-12-24T20:00:00.000Z';
+  const topicsWith = (items: Item[]): Fake['topics'] => [
+    { id: 'A700', title: 'Night work', at: '2026-12-23T21:00:00.000Z', items },
+  ];
 
   test('rules the ferret only noted stand under their own heading, which says they are not the owner’s', async () => {
     const { client } = world(SIX);
@@ -1034,6 +1037,37 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(at('  R4  ')).toBeLessThan(at('  R3  '));
     expect(page).toContain('(set by the owner)  "no plastic cups"');
     expect(page).not.toContain('(set by the owner)  "answer in plain words"');
+  });
+
+  const ruleOf = (id: string, words: string) => ({ id, words, at: AT, source: 'owner-message', writtenBy: 'owner' });
+
+  test('a long rule stands by its beginning, and the ferret is told to read it whole; short ones say nothing more', async () => {
+    const { client } = world(SIX);
+    const long = await agendaAll(withRules(client, [ruleOf('R1', `${'a'.repeat(1_999)}z`)]), options());
+    expect(long).toContain(`"${'a'.repeat(200)}`);
+    expect(long).not.toContain('a'.repeat(300));
+    expect(long).toContain(
+      'NOT ALL OF YOUR RULES STAND HERE: 1 stands here only by the beginning. They hold too: run `fy agenda rules` and read them whole before you go on.',
+    );
+    const short = await agendaAll(withRules(client, [ruleOf('R1', 'no plastic cups')]), options());
+    expect(short).not.toContain('NOT ALL OF YOUR RULES');
+  });
+
+  test('two hundred long rules never push out what was answered, and the page stays within 8 KB: the newest stand, the rest are counted', async () => {
+    const answered = topicsWith([
+      { id: 'A701', title: 'Rename it?', waiting: 'ferret', answer: { effect: 'choose', choice: 'keep' } },
+    ]);
+    const { client } = world(answered);
+    const rules = Array.from({ length: 200 }, (_each, at) => ruleOf(`R${at + 1}`, `${at + 1}-${'w'.repeat(1_990)}`));
+    const page = await agendaAll(withRules(client, rules), options());
+    expect(page).toContain('his answer: choose "keep"');
+    expect(page).not.toContain('Not shown');
+    expect(Buffer.byteLength(page)).toBeLessThanOrEqual(ALL_MAX_BYTES);
+    expect(page).toContain('  R200  ');
+    expect(page).not.toContain('  R1  ');
+    const shown = [...page.matchAll(/^ {2}R\d+ {2}/gmu)].length;
+    expect(shown).toBeGreaterThan(5);
+    expect(page).toContain(`${200 - shown} of 200 are left out, ${shown} stand here only by the beginning`);
   });
 
   /** The same world, with the answer to the topic read changed by `change`. */

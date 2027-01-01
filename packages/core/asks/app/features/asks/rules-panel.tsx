@@ -1,7 +1,7 @@
 /**
  * RULES, a tab of a ferret's side panel (`ferret.side`) like Terminal and Browser: the standing words the ferret kept from the owner
  * (`fy agenda rule add`), one card each. The sentence is large; under it, small, its number with who wrote it, and the day in Pacific (the whole
- * time is its title): side by side where there is room, else two lines. At their end a Change (one text field, 240 characters) and a Remove that asks once, both quieter than the sentence.
+ * time is its title): side by side where there is room, else two lines. At their end a Change (one text field, 2,000 characters) and a Remove that asks once, both quieter than the sentence.
  * Two lists, never one: the rules that are the owner's (their own words, or set by them here) and, apart, the ferret's own notes,
  * which are NOT confirmed by the owner and allow nothing. After each act the list is what the daemon answered; a refusal is drawn as the
  * owner's sentence when the page words that refusal (by its code, see `refusalText`), otherwise
@@ -67,7 +67,7 @@ export const shownWords = (words: string): string => words.replace(INVISIBLE, ''
 export function refusalText(error: unknown): string {
   const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
   if (code === RULE_TOO_LONG_CODE)
-    return `Not saved. Write one sentence of at most ${String(RULE_WORDS_MAX)} characters.`;
+    return `Not saved. Write one plain line of at most ${String(RULE_WORDS_MAX)} characters.`;
   return error instanceof Error ? error.message : String(error);
 }
 

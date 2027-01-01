@@ -37,7 +37,7 @@ asks:asks.sqlite#ask_versions.content_json	column	1	0	3450cb7578a12bf012a23af246
 asks:asks.sqlite#asks.answer_json	column	1	0	fd9baa8c6eaa1254fc250e2194241f33c82574bf22ad46c9b5cc87e7b7186b30	wider
 asks:asks.sqlite#asks.fields_json	column	1	0	1578e3d702ab84501093f066dc172b59ea468bd1c3214301394c673e29b31ff4	initial
 asks:asks.sqlite#asks.options_json	column	1	0	6fae93d1b891211698c7b87990e22c89a49b0c87d7bb0f426de87374f5026563	initial
-asks:rules/*.json	json	1	0	0723b5b2ccc35b356459292fd4aa82dae3daa2973fdf20717e0ef0f0af3fe600	initial
+asks:rules/*.json	json	2	0	980a82d66c5435d0f1336a03c5a0295bffc08acb864e39dba471b8877a1b5d1f	step 1→2
 board:answers.json	json	1	0	95663b64bb5c6957b9ed0ee3723ed38b5cf93f5f611d874a68afa68d17b59e23	initial
 board:board.sqlite	sqlite	1	41	dcbc3b33036ed0ec01056e350ce843ab91948d0f4321264bca782a3071ed68ca	initial
 board:board.sqlite#card_events.data	column	1	0	f42a8db8424b92de4ab689c1c7cf2be9783186498187786921763e4adfef3fa6	initial

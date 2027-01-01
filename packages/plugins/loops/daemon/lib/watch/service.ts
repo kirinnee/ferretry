@@ -4,8 +4,9 @@
  *
  *  - START: a watch SIMPLY STARTS, nobody is asked. A person holding fleet.configure (and terminal.use for a command or file probe) starts one on any task (one who
  *    does not hold them makes a watch that waits and never runs: the old yes, kept for the next piece); a
- *    ferret starts one that wakes and runs as ITSELF, on a task of its own or of a ferret below it (see {@link WatchService.refusalFor}): it runs with that ferret's
- *    folder and rights, never another's. Anyone else is refused in one sentence, and nothing is stored waiting;
+ *    ferret starts one that wakes itself or a ferret below it, on a task of its own or of a ferret below it, or (a lead) on any task of its project (see
+ *    {@link WatchService.refusalFor}): it runs with the folder and rights of the ferret it wakes, never another's. A second start on a task that is already
+ *    watched takes the place of that watch and says so. Anyone else is refused in one sentence (a helper is told to ask its lead), and nothing is stored waiting;
  *  - APPROVE: only an older watch that still waits (stored before a watch simply started) is approved here, by the same {@link mayApprove};
  *  - HEARD: the owner, or the lead it wakes: what was told is forgotten, nothing else;
  *  - STOP: the owner, the ferret that started it, or the lead it wakes;
@@ -30,10 +31,12 @@ import type { WatchSpec } from '../../../contract/index.ts';
 import { isLook, type LeadMode, NewPages, RESTART_HINT } from './look.ts';
 import type { GithubReader } from './probes.ts';
 import { endFacts } from './window-end.ts';
-import { DAY_MS } from './step.ts';
+import { wallsOfBoth } from './lead-state.ts';
 import type { WatchRecord, WatchStore } from './store.ts';
 
 const RECENT = 20;
+/** The one line a start says when it took the place of a watch that was already on the task. */
+const REPLACED = 'The watch that was on this task is replaced by this one: its Log and its checks start anew.';
 /** The most active watches one pass of the owner's items reads. */
 const RECENT_WATCHES = 200;
 
@@ -61,6 +64,16 @@ export interface WatchServiceDeps {
    * ferrets it started, however far down). A Board that cannot be read is no.
    */
   readonly taskIsOwnedBy: (task: string, ferret: FerretId) => Promise<boolean>;
+  /** Whether this task is on the board of the project the ferret works in. A Board that cannot be read is no. Absent: no. */
+  readonly taskInProjectOf?: (task: string, ferret: FerretId) => Promise<boolean>;
+  /**
+   * Where ferrets stand to each other: `isLead` is a ferret that no other started; `below(a, b)` is whether `b` is `a` or one it started, however far down. A
+   * registry that cannot be read says no. Absent: nobody leads and nobody is above anybody.
+   */
+  readonly lineage?: {
+    readonly isLead: (ferret: FerretId) => Promise<boolean>;
+    readonly below: (ancestor: FerretId, ferret: FerretId) => Promise<boolean>;
+  };
   /**
    * Whether the lead's runtime has WALLS the check runs outside of (Codex on Auto; see `leadWallsOf`). Such a ferret's watch does not simply start yet: it waits, and the
    * owner is asked as ever, until the check runs inside the same walls or the owner is asked once in true words at the start. Absent: no walls.
@@ -100,7 +113,9 @@ export class WatchService {
         `${task} ${over === 'done' ? 'is done' : `was ${over}`}, and a watch ends with its task: start it on a task that is still open.`,
         'task-ended',
       );
-    if ((await this.deps.store.countActive()) >= MAX_WATCHES)
+    // The watch already on this task, if any: a start on it takes its place, so it adds none to the count.
+    const earlier = await this.deps.store.get(task);
+    if (earlier?.state !== 'active' && (await this.deps.store.countActive()) >= MAX_WATCHES)
       throw new ApiError(409, `this machine already holds ${String(MAX_WATCHES)} watches: stop one first`, 'full');
     const lead = await this.deps.resolveFerret(spec.wake);
     if (lead.kind === 'ambiguous') throw new ApiError(409, lead.message, 'ambiguous');
@@ -114,7 +129,6 @@ export class WatchService {
     const startedAt = this.deps.clock.nowMs();
     // This start's generation is the one the store will give it (the row is never deleted, so the counter only goes up). If another
     // start slips in between, the stored approval simply does not match the stored generation and the watch waits for the owner.
-    const earlier = await this.deps.store.get(task);
     const generation = (earlier?.generation ?? 0) + 1;
     const folder = this.deps.folderOf(lead.id);
     // NOBODY IS ASKED: a start is made or refused in one sentence, never stored waiting. The same binding digest as ever stands for it, so a spawn still goes
@@ -128,20 +142,32 @@ export class WatchService {
       if (folder === undefined)
         throw new ApiError(409, "the lead's folder cannot be read now, so no watch can start on it", 'unavailable');
       // A No or a stop by a person bars, whatever came before it: in doubt it bars (the owner can start it).
-      const refusal = await this.refusalFor(caller.ferret, lead.id, task, spec, earlier?.approvedBy === BARRED);
+      const refusal = await this.refusalFor(
+        caller.ferret as FerretId,
+        lead.id,
+        task,
+        spec,
+        earlier?.approvedBy === BARRED,
+      );
       if (refusal !== undefined) throw new ApiError(403, refusal, 'forbidden');
       // A runtime with walls keeps the question of today (stored waiting, the owner asked) until the check runs inside the same walls, EXCEPT a look: a file in its own
       // folder without a secret, or a public page (five new addresses a day), as in the round before. A look at GitHub goes through Ferretry's account: no walls either.
-      const walls =
-        spec.probe.kind === 'github'
-          ? 'open'
-          : ((await this.deps.walled?.(lead.id).catch(() => 'unknown' as const)) ?? 'open');
+      // The walls of the starter count as those of the one it wakes: it typed the command.
+      const walls = spec.probe.kind === 'github' ? 'open' : await wallsOfBoth(this.deps.walled, lead.id, caller.ferret);
       const look =
         walls !== 'open' &&
         isLook(spec, folder) &&
         (spec.probe.kind !== 'http' || this.pages.take(lead.id, spec.probe.target));
       approvedBy = walls === 'open' || look ? 'self' : null;
     }
+    const replaces = await this.replacedGeneration(asker, earlier);
+    // One that has to wait for a yes never takes the place of one that runs: nothing would watch the task until then.
+    if (replaces !== undefined && approvedBy === null && earlier !== undefined && this.runs(earlier))
+      throw new ApiError(
+        409,
+        `${task} is already watched, and the new watch would wait for the owner's yes: the one that runs stays. A look at a file of your folder or at a public page needs no yes.`,
+        'exists',
+      );
     const placed = await this.deps.store.start(callerKey(caller), requestId, {
       task,
       spec,
@@ -154,47 +180,71 @@ export class WatchService {
           : bindingDigest({ spec, lead: lead.id, folder: folder as string, startedAt, generation }),
       approvedBy,
       startedAt,
-      // A ferret that needs its older waiting watch simply starts it anew: the old row and its question go in the same write.
-      replacesWaiting:
-        approvedBy === 'self' &&
-        earlier?.state === 'active' &&
-        earlier.approvedDigest === null &&
-        earlier.approvedBy === null,
+      // A second start on a watched task takes the place of the watch that is there: the old row, its Log, what it owed and its question go in the same write.
+      ...(replaces === undefined ? {} : { replaces }),
     });
     // A person stopped it (or turned its question away) between the look and the write: the write itself kept the bar, and the ferret hears the same sentence as before.
     if (placed === 'exists' && caller.kind === 'ferret' && (await this.deps.store.get(task))?.approvedBy === BARRED)
       throw new ApiError(403, `the owner stopped the watch of ${task}: only the owner starts it again`, 'forbidden');
     if (placed === 'exists') throw new ApiError(409, `${task} is already watched: stop that watch first`, 'exists');
+    // The probe of the watch that was replaced may still be running: its result is never written into the new one (the generation), and it is killed now.
+    if (replaces !== undefined) this.deps.abort(task);
     this.deps.started(task);
     this.deps.changed?.(task);
-    return await this.read(task);
+    const row = await this.read(task);
+    return replaces === undefined ? row : { ...row, note: [REPLACED, row.note].filter(Boolean).join(' ') };
+  }
+
+  /** Whether this row is a watch with a yes for this very start. */
+  private runs(row: WatchRecord): boolean {
+    return row.state === 'active' && row.approvedDigest !== null && row.approvedDigest === this.digestOf(row);
   }
 
   /**
-   * WHY A FERRET MAY NOT START THIS WATCH, in one sentence, or `undefined` when it may. A watch is of the ferret that starts it: it wakes that ferret and
-   * runs with that ferret's folder and rights (a ferret does no more through a watch than it does by itself, and a command it may not run unasked is
-   * asked by ITS runtime when it types `fy watch start`, not by us). So: the one it wakes is the starter; the task is the starter's own or a ferret
-   * below it has it; a person did not stop the watch of this task (only a person starts it again); a look through the person's GitHub account is one the person
-   * allows, on the project's own repository. No count, no length of time, no `gh` in the words: the check runs with a closed GitHub login whatever the words say.
+   * The generation of the watch this start takes the place of, or `undefined` when it replaces none. A person replaces any; a ferret replaces the watch it started, the one
+   * that wakes it, or one that wakes a ferret below it (it could stop those). A watch of somebody else stays: the old sentence, stop that watch first.
+   */
+  private async replacedGeneration(asker: Asker, earlier: WatchRecord | undefined): Promise<number | undefined> {
+    if (earlier?.state !== 'active') return undefined;
+    const { caller } = asker;
+    if (caller.kind === 'owner' || caller.ferret === earlier.creator || caller.ferret === earlier.lead)
+      return earlier.generation;
+    const below = await this.deps.lineage
+      ?.below(caller.ferret as FerretId, earlier.lead as FerretId)
+      .catch(() => false);
+    return below === true ? earlier.generation : undefined;
+  }
+
+  /**
+   * WHY A FERRET MAY NOT START THIS WATCH, in one sentence, or `undefined` when it may. A watch runs as the ferret it wakes (its folder and rights: a ferret does no
+   * more through a watch than it does by itself, and a command it may not run unasked is asked by ITS runtime when it types `fy watch start`, not by us). So: the one
+   * it wakes is the starter or a ferret below it; the task is the starter's own or a ferret below it has it, or the starter is a lead (no ferret started it) and the
+   * task is of its project; a person did not stop the watch of this task (only a person starts it again); a look through the person's GitHub account is one the person
+   * allows. A helper that is refused is told to ask its lead. No count, no length of time, no `gh` in the words: the check runs with a closed GitHub login whatever
+   * the words say.
    */
   private async refusalFor(
-    starter: string,
+    starter: FerretId,
     lead: FerretId,
     task: string,
     spec: WatchSpec,
     barred: boolean,
   ): Promise<string | undefined> {
-    if (starter !== lead)
-      return 'a watch runs as the ferret it wakes: start it from that ferret (wake yourself), or ask the owner to start one for another';
+    const isLead = (await this.deps.lineage?.isLead(starter).catch(() => false)) === true;
+    const ask = isLead ? 'the owner' : 'your lead';
+    if (starter !== lead && !(await this.deps.lineage?.below(starter, lead).catch(() => false)))
+      return `a watch runs as the ferret it wakes: wake yourself or a ferret below you, or ask ${ask} to start one for another`;
     if (barred) return `the owner stopped the watch of ${task}: only the owner starts it again`;
-    if (!(await this.deps.taskIsOwnedBy(task, lead).catch(() => false)))
-      return `${task} is not a task of yours or of a ferret below you, so you cannot start a watch on it`;
-    if (spec.probe.kind === 'github') {
-      if (!(await this.deps.github?.own?.(spec.probe.target, lead).catch(() => false)))
-        return 'a look at GitHub starts only on a repository of this project: use the repository of this project';
-      if ((await this.deps.leadMode(lead, spec).catch(() => 'unknown' as const)) !== 'free')
-        return "the owner's setting for reading GitHub does not allow a look now: ask the owner to switch it on";
-    }
+    const ownTask = await this.deps.taskIsOwnedBy(task, starter).catch(() => false);
+    if (!ownTask && !(isLead && (await this.deps.taskInProjectOf?.(task, starter).catch(() => false)) === true))
+      return isLead
+        ? `${task} is not a task of your project, so you cannot start a watch on it`
+        : `${task} is not a task of yours or of a ferret below you: ask your lead to start a watch on it`;
+    if (
+      spec.probe.kind === 'github' &&
+      (await this.deps.leadMode(lead, spec).catch(() => 'unknown' as const)) !== 'free'
+    )
+      return "the owner's setting for reading GitHub does not allow a look now: ask the owner to switch it on";
     return undefined;
   }
 
@@ -373,7 +423,6 @@ export class WatchService {
       }))(windowState(row.spec, this.deps.clock.now(), row.stats)),
       ...(row.approvedBy === 'self' ? { startedAlone: true } : {}),
       ...(await this.noteOf(row)),
-      messagesToday: (await this.deps.store.messages(task, this.deps.clock.nowMs() - DAY_MS)).told,
       recent: [...(await this.deps.store.recent(task, RECENT))],
     };
   }
