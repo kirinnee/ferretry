@@ -28,6 +28,7 @@ import {
   AskRefusedError,
   type AskRow,
   type AskSourceV2,
+  tookAnswer,
   type AskTab,
   type AskVersion,
   type AsksApiV2,
@@ -343,8 +344,7 @@ export class StubAsksV2 implements AsksApiV2 {
         };
         // The raiser's world moves first; a refusal leaves the ask open, and nothing below runs.
         const applied = await store.sources.get(ask.raiser)?.apply?.(applying);
-        if (applied !== undefined && applied !== 'applied')
-          throw new AskRefusedError(applied.refused, 'source_refused');
+        if (!tookAnswer(applied)) throw new AskRefusedError(applied.refused, 'source_refused');
         store.sequence += 1;
         store.answers.push({ ...applying, sequence: store.sequence });
         store.answered.push({ ask: ref, answerId, raiser: ask.raiser });
