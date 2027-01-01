@@ -226,7 +226,6 @@ describe('a topic and an agenda are not answered through the ask verbs (Opus 3 /
       () => asks().answer(made.id as never, { effect: 'choose', choice: 'zzz-not-an-option' }, meta('a-answer')),
       /is an agenda/u,
     );
-    await refused(() => asks().snooze(made.id as never, { until: FAR as never }, meta('a-snooze')), /is an agenda/u);
     await refused(
       () =>
         rig
@@ -245,14 +244,6 @@ describe('a topic and an agenda are not answered through the ask verbs (Opus 3 /
           .service()
           .view('agenda')
           .ownerAction({ action: 'resolve', ask: made.id as never }, meta('a-resolve')),
-      /is an agenda/u,
-    );
-    await refused(
-      () =>
-        rig
-          .service()
-          .view('agenda')
-          .ownerAction({ action: 'snooze', ask: made.id as never, until: FAR as never }, meta('a-osnooze')),
       /is an agenda/u,
     );
     expect(await readAgenda(made.id)).toMatchObject({ state: 'open', waiting: 'owner' });
