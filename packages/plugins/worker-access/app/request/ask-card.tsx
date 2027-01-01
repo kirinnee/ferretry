@@ -4,6 +4,8 @@
  *
  * ONE PROMPT, AFTER THE PRESS. The worker draws a number, this page signs what it shows, and the worker itself says whether it holds. A worker
  * that is away can not, so there is no Allow then, and it is said.
+ *
+ * THE TIME STANDS ON THE BUTTON. The buttons are always in sight, and what stands above them may be longer than a phone.
  */
 import { RequestButtons, type RequestCardHooks } from '@ferretry/app';
 import { ActionRow, Button, SegmentedChoice } from '@ferretry/app/ui';
@@ -153,7 +155,7 @@ export function AskCard({ ask, onYes, onNo, hooks }: AskCardProps) {
                   type="button"
                   variant="primary"
                 >
-                  Allow with passkey
+                  Allow for {spanWords(minutes)} with passkey
                 </Button>
               ) : undefined
             }
