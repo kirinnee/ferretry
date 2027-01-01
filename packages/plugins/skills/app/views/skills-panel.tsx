@@ -16,7 +16,7 @@ import {
   PanelSlot,
   type Read,
   type ReadCall,
-  useRead,
+  useKeptRead,
 } from '@ferretry/app';
 import {
   Button,
@@ -221,7 +221,11 @@ function FerretSkills({
   const [chip, setChip] = useState<SkillChip>('all');
   const [opened, setOpened] = useState<SkillEntry | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const read = useRead(call => api.ferretInventory({ ...call, params: { ferretId } }), [api, ferretId]);
+  const read = useKeptRead(
+    client,
+    (from, call) => endpointsClient(SkillsEndpoints, from).ferretInventory({ ...call, params: { ferretId } }),
+    [ferretId],
+  );
   const loadFile = useCallback(
     (path: string, call: ReadCall) => api.file({ ...call, query: { path, ferretId } }),
     [api, ferretId],

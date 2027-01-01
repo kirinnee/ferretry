@@ -57,7 +57,7 @@ describe('Settings › Lessons', () => {
     const broken = await mount(<LessonsSettingsSurface connection={daemon.connection} />);
     await waitForText(broken.container, 'lessons.yaml is invalid');
     expect(must(broken.container.querySelector<HTMLButtonElement>('[role="switch"]'), 'switch').disabled).toBe(true);
-    await waitForText(broken.container, 'No ferrets on this machine yet.');
+    await waitForText(broken.container, 'No ferret runs on this machine now.');
     await broken.unmount();
 
     const refusing = fakeLessonsDaemon();
@@ -79,6 +79,32 @@ describe('Settings › Lessons', () => {
     await click(must(view.container.querySelector('[role="switch"]'), 'switch'));
     await waitForText(view.container, 'fleet.configure is closed');
     await view.unmount();
+  });
+
+  it('asks for the ferrets that ended only when a person presses for them, and switches one there', async () => {
+    const daemon = fakeLessonsDaemon();
+    daemon.state.ferrets = [
+      { ferretId: 'ferret-hadi', name: 'hadi', passive: true, since: AT, setBy: 'default' },
+      { ferretId: 'ferret-kofi', name: 'kofi', passive: true, since: AT, setBy: 'default' },
+    ];
+    daemon.state.ended = ['ferret-kofi'];
+    const asked = () => daemon.calls.filter(call => call.route === 'GET /v1/lessons/ferrets').map(call => call.query);
+    const view = await mount(<LessonsSettingsSurface connection={daemon.connection} />);
+    try {
+      await waitForText(view.container, 'Hadi');
+      expect(textOf(view.container)).not.toContain('Kofi');
+      expect(asked()).toEqual([{ which: 'running' }]);
+
+      await click(byText(view.container, 'button', 'Show them'));
+      await waitForText(view.container, 'Kofi');
+      expect(asked()).toHaveLength(2);
+      // The one that runs stands above, once.
+      expect(view.container.querySelectorAll('[data-lessons-ferret="ferret-hadi"]')).toHaveLength(1);
+      await click(byText(view.container, '[data-lessons-ferret="ferret-kofi"] button', 'Turn off'));
+      await waitForText(view.container, 'Re-instructed; it costs one turn.');
+    } finally {
+      await view.unmount();
+    }
   });
 
   it('B5-24 shows the default switch and a ferret’s Turn on/off as working while the daemon answers', async () => {

@@ -43,6 +43,7 @@ export function ActionsPanel({ client, subject, canControl = true, contributions
       client={client}
       contributions={contributions}
       ferret={read.ferret}
+      kept={read.kept === true}
       reload={reload}
     />
   );
@@ -51,12 +52,15 @@ export function ActionsPanel({ client, subject, canControl = true, contributions
 function ActionsBar({
   client,
   ferret,
+  kept,
   reload,
   canControl,
   contributions,
 }: {
   readonly client: LiveFerretsClient;
   readonly ferret: FerretSummary;
+  /** Read before, and asked again now: whether it can be resumed is not known yet. */
+  readonly kept: boolean;
   readonly reload: () => Promise<unknown>;
   readonly canControl: boolean;
   readonly contributions: readonly FerretActionContribution<CoreActionContext>[];
@@ -65,7 +69,7 @@ function ActionsBar({
   const [form, setForm] = useState<string | null>(null);
   const actions = useFerretActions(client, ferret, reload, { canControl, contributions });
   const { context, daemon, name, report } = actions;
-  const resumable = reviveOffer(ferret, canControl).offered;
+  const resumable = !kept && reviveOffer(ferret, canControl).offered;
 
   return (
     <div
