@@ -78,6 +78,22 @@ const MoreWords = () => (
   </>
 );
 
+/** The tab stands whole in the strip, or as much of it as the strip has room for. */
+const wholeIn = (strip: HTMLElement, tab: HTMLElement): boolean => {
+  const [box, at] = [strip.getBoundingClientRect(), tab.getBoundingClientRect()];
+  return at.left >= box.left - 1 && at.right <= box.right + 1;
+};
+/** Slides the strip alone (scrollIntoView would move every box around it, the sheet too) until the tab stands in it with `room` left at the end. */
+const slideTo = (strip: HTMLElement, tab: HTMLElement, room: number): void => {
+  const [box, at] = [strip.getBoundingClientRect(), tab.getBoundingClientRect()];
+  strip.scrollLeft +=
+    at.left < box.left
+      ? at.left - box.left
+      : at.right > box.right - room
+        ? Math.min(at.right - box.right + room, at.left - box.left)
+        : 0;
+};
+
 /** A drag shorter than this is still a press on a tab. */
 const DRAG_PX = 4;
 
@@ -89,6 +105,8 @@ export function PageTabs({ base, label, tabs, current, onPick, marker, sideways 
     end: false,
   });
   const drag = useRef<{ readonly x: number; readonly left: number; moved: boolean } | null>(null);
+  /** The tab on show stood whole in the strip when a person last moved it, and how wide the strip was then: a smaller strip may cut it, a person may slide it away. */
+  const stood = useRef<{ inSight: boolean; width: number }>({ inSight: true, width: 0 });
   const ruler = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [size, setSize] = useState(UNMEASURED);
@@ -117,9 +135,26 @@ export function PageTabs({ base, label, tabs, current, onPick, marker, sideways 
   useEffect(() => {
     const strip = list.current;
     if (!sideways || strip === null) return undefined;
+    const shown = (): HTMLElement | null => document.getElementById(pageTabId(base, current));
     const look = (): void => {
+      // A row that is hidden has no ends: its arrows stay, so it comes back as it was.
+      if (strip.clientWidth === 0) return;
       const { start, end } = scrollEdges(strip);
-      setBeyond(held => (held.start === start && held.end === end ? held : { start, end }));
+      setBeyond(was => (was.start === start && was.end === end ? was : { start, end }));
+    };
+    const moved = (): void => {
+      const tab = shown();
+      // Only a strip as wide as it was: what a new width cut off, no person slid away.
+      if (tab !== null && strip.clientWidth === stood.current.width) stood.current.inSight = wholeIn(strip, tab);
+      look();
+    };
+    // Another width (an arrow or a button that comes, a window that is turned, the row after full screen): the tab that stood in sight stays in sight.
+    const resized = (): void => {
+      if (strip.clientWidth === 0) return;
+      const tab = shown();
+      if (tab !== null && stood.current.inSight && !wholeIn(strip, tab)) slideTo(strip, tab, 0);
+      stood.current.width = strip.clientWidth;
+      look();
     };
     // The shell's own rule: a row with nothing to scroll, or already at the end the wheel pushes toward, leaves the wheel to the page.
     const wheel = (event: WheelEvent): void => {
@@ -129,33 +164,25 @@ export function PageTabs({ base, label, tabs, current, onPick, marker, sideways 
       strip.scrollLeft += by;
     };
     look();
-    strip.addEventListener('scroll', look, { passive: true });
+    strip.addEventListener('scroll', moved, { passive: true });
     strip.addEventListener('wheel', wheel, { passive: false });
-    const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(look);
+    const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(resized);
     watch?.observe(strip);
     return () => {
-      strip.removeEventListener('scroll', look);
+      strip.removeEventListener('scroll', moved);
       strip.removeEventListener('wheel', wheel);
       watch?.disconnect();
     };
-  }, [sideways, tabs]);
+  }, [sideways, tabs, base, current]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the row moves when the tab on show changes
   useEffect(() => {
     if (!sideways) return;
-    // The row alone is moved (scrollIntoView would move every box around it, the sheet too).
     const strip = list.current;
     const element = document.getElementById(pageTabId(base, current));
     if (strip === null || element === null) return;
-    const box = strip.getBoundingClientRect();
-    const at = element.getBoundingClientRect();
     // Room for an arrow at the end (44 px with a finger, two of them when the tab is far in the row): the tab does not slide under one that comes after.
-    const room = 88;
-    strip.scrollLeft +=
-      at.left < box.left
-        ? at.left - box.left
-        : at.right > box.right - room
-          ? Math.min(at.right - box.right + room, at.left - box.left)
-          : 0;
+    slideTo(strip, element, 88);
+    stood.current.inSight = true;
   }, [sideways, base, current, tabs.length]);
   if (tabs.length < 2) return null;
   const scrollBy = (direction: 1 | -1): void => {
