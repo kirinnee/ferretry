@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, mount, must, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import MarkdownDiff from '../../../../app/hypermedia/md-diff.tsx';
-import { MAX_DIFF_CHARACTERS } from '../../../../app/hypermedia/md-diff-options.ts';
+import { LONG_DIFF_CHARACTERS } from '../../../../app/hypermedia/md-diff-options.ts';
 
 const OURS = <p data-own-view="">our view</p>;
 const draw = async (oldText: string | undefined, newText: string | undefined, mode?: 'split' | 'unified') =>
@@ -155,10 +155,37 @@ describe('a link that a part draws itself', () => {
 
 describe('the length of the text', () => {
   it('draws our own view and says why, for one very long line, without drawing the viewer', async () => {
-    const { container, unmount } = await draw('old\n', `${'word '.repeat(MAX_DIFF_CHARACTERS / 5)}\n`);
-    expect(container.querySelector('[data-md-diff-capped]')?.textContent).toContain('more than 300,000 characters');
+    const { container, unmount } = await draw('old\n', `${'word '.repeat(LONG_DIFF_CHARACTERS / 5)}\n`);
+    expect(container.querySelector('[data-md-diff-capped]')?.textContent).toContain(
+      'a line of more than 100,000 characters',
+    );
     expect(container.querySelector('[data-own-view]')).not.toBeNull();
     expect(container.querySelector('[data-md-diff]')).toBeNull();
     await unmount();
   });
+
+  it('compares the whole of a long file: says so first, then the one change with its own line, the rest folded', async () => {
+    const beds = Array.from(
+      { length: 300 },
+      (_, bed) => `Bed ${bed}. ${'The beans climb over the wall. '.repeat(20)}\n`,
+    );
+    const before = beds.join('\n');
+    const after = before.replace('Bed 150. The beans', 'Bed 150. The roses');
+    expect(before.length + after.length).toBeGreaterThan(LONG_DIFF_CHARACTERS);
+    const { container, unmount } = await draw(before, after, 'unified');
+    expect(container.textContent).toBe('Comparing a long file. This can take some seconds.');
+    await interact(async () => {
+      // The frame that draws the words, and the task behind it.
+      await new Promise(done => requestAnimationFrame(() => setTimeout(done, 1)));
+    });
+    expect(container.querySelector('[data-md-diff-comparing], [data-own-view]')).toBeNull();
+    expect(container.querySelector('.dh-stats')?.textContent).toBe('1 changed');
+    expect(container.querySelector('.dh-ins')?.textContent).toContain('roses');
+    expect(container.querySelector('.dh-tint-ins')?.getAttribute('data-src-new')).toBe('301-301');
+    expect([...container.querySelectorAll('.dh-gap-btn')].map(each => each.textContent)).toEqual([
+      '148 unchanged blocks',
+      '147 unchanged blocks',
+    ]);
+    await unmount();
+  }, 30_000);
 });

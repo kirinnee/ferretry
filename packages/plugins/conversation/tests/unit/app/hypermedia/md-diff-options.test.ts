@@ -1,9 +1,13 @@
 /** D — what Durian's diff viewer is asked for: nothing about its look, and what keeps a stranger's text safe; every view has its own names. */
 import { describe, expect, it } from 'bun:test';
+import { UNTRUSTED_LIMITS } from 'durian-markdown';
 import { diffDocuments } from 'durian-markdown/diff';
 import {
   diffOptions,
+  isLongDiff,
+  LONG_DIFF_CHARACTERS,
   MAX_DIFF_CHARACTERS,
+  MAX_DIFF_LINE,
   namesOf,
   overCharacters,
   viewOptions,
@@ -39,6 +43,9 @@ describe('the options of the rendered diff', () => {
     const options = diffOptions('n');
     expect(options.limits).toBe('untrusted');
     expect(options.parse?.urlPolicy?.('https://example.com/p.png', 'image')).toBeNull();
+    // The parse of each side keeps the caps for untrusted text; only the length is the daemon's.
+    expect(options.parse?.limits).toEqual({ ...UNTRUSTED_LIMITS, maxInputBytes: 1_048_576 });
+    expect(UNTRUSTED_LIMITS.maxInputBytes).toBeLessThan(1_048_576);
   });
 
   it('gives two views on one page no id in common', () => {
@@ -58,12 +65,30 @@ describe('the options of the rendered diff', () => {
 
 describe('the characters the diff viewer may be handed', () => {
   it('says nothing for two sides together at the limit, and says why one character over', () => {
-    expect(overCharacters('a'.repeat(MAX_DIFF_CHARACTERS - 10), 'b'.repeat(10))).toBeUndefined();
-    expect(overCharacters('a'.repeat(MAX_DIFF_CHARACTERS - 10), 'b'.repeat(11))).toBe('more than 300,000 characters');
+    const text = (length: number): string => 'a bed of beans\n'.repeat(Math.ceil(length / 15)).slice(0, length);
+    expect(overCharacters(text(MAX_DIFF_CHARACTERS - 10), 'b'.repeat(10))).toBeUndefined();
+    expect(overCharacters(text(MAX_DIFF_CHARACTERS - 10), 'b'.repeat(11))).toBe('more than 800,000 characters');
     expect(overCharacters(undefined, undefined)).toBeUndefined();
   });
 
-  it('counts a file of one long line, which the line limits never see', () => {
-    expect(overCharacters(`x ${'[a](https://example.com/a) '.repeat(12_000)}`, 'x')).toBeDefined();
+  it('says so for one long line, which the line limits of the package never see, wherever it stands', () => {
+    const rest = 'a bed\n'.repeat(40_000);
+    const reason = 'a line of more than 100,000 characters';
+    expect(overCharacters(`x ${'[a](https://example.com/a) '.repeat(12_000)}`, 'x')).toBe(reason);
+    const line = 'x'.repeat(MAX_DIFF_LINE);
+    for (const [before, after] of [
+      ['', rest],
+      [rest, ''],
+    ] as const) {
+      expect(overCharacters(rest, `${before}${line}\n${after}`)).toBeUndefined();
+      expect(overCharacters(`${before}${line}x\n${after}`, rest)).toBe(reason);
+      expect(overCharacters(rest, `${before}${line}x${after === '' ? '' : `\n${after}`}`)).toBe(reason);
+    }
+  });
+
+  it('compares a file of today’s length as before, its long line too, and calls one over it long', () => {
+    const half = 'x'.repeat(LONG_DIFF_CHARACTERS / 2);
+    expect([overCharacters(half, half), isLongDiff(half, half)]).toEqual([undefined, false]);
+    expect(isLongDiff(half, `${half}x`)).toBe(true);
   });
 });

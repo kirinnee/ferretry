@@ -1,4 +1,5 @@
 import type { MarkdownDiffProps } from '@ferretry/app';
+import { UNTRUSTED_LIMITS } from 'durian-markdown';
 import type { DiffOptions } from 'durian-markdown/diff';
 import type { DiffViewOptions } from 'durian-markdown/diff/view';
 import { DiffLink } from './md-diff-link.tsx';
@@ -28,7 +29,12 @@ export const namesOf = (id: string): string => id.replace(/[^\w-]/gu, '');
  */
 export const diffOptions = (names: string): DiffOptions => ({
   limits: 'untrusted',
-  parse: { urlPolicy: hypermediaUrlPolicy, idPrefix: `dh-${names}-` },
+  parse: {
+    // A file as long as the daemon gives one (1 MiB): the package's own cap is a little under it, and it would show no text at all.
+    limits: { ...UNTRUSTED_LIMITS, maxInputBytes: 1024 * 1024 },
+    urlPolicy: hypermediaUrlPolicy,
+    idPrefix: `dh-${names}-`,
+  },
 });
 
 /** What `renderDiff` is given. No `mode`: the package's own choice, two columns where there is room for them. */
@@ -46,15 +52,44 @@ export const viewOptions = (
 });
 
 /**
- * HOW MUCH TEXT THE VIEWER MAY BE HANDED. The package caps blocks and lines, not characters, and a file of one long line (or of
- * links in one line) held the whole page still for seconds while it was drawn (measured: 1 MB in one line 9 s, 1 MB of links 19 s).
- * Over this many characters, the two sides together, the caller's own view stands and the package is not called at all.
- * Just under it a file of text and tables is there within a second or two, and the worst found, 150 changed diagrams, in about 15 s.
+ * HOW MUCH TEXT THE VIEWER IS HANDED: always the whole file, with its own line numbers, headings and folds, or none of it. The package caps
+ * blocks and lines, not characters. Reading and comparing are quick at any length (two sides of 380,000 characters each: 0.2 s); what
+ * costs is the drawing, and the package draws the unchanged blocks of a closed fold too. So the time grows with the file, and a phone that is
+ * four times slower than a computer needs about ten seconds at this many characters, the two sides together. Over it the caller's own view
+ * stands and the package is not called at all.
  */
-export const MAX_DIFF_CHARACTERS = 300_000;
+export const MAX_DIFF_CHARACTERS = 800_000;
+
+/** Over this many characters, the two sides together, the page says that it compares before it does: the drawing holds it still for seconds. */
+export const LONG_DIFF_CHARACTERS = 300_000;
+
+/**
+ * One line may not be longer than this in a file over {@link LONG_DIFF_CHARACTERS}. A changed line is drawn whole and in pieces of a few
+ * words, so one line costs many times what the same text costs in paragraphs (a changed line of 1 MB held the page for most of a minute).
+ */
+export const MAX_DIFF_LINE = 100_000;
+
+const sizeOf = (oldText: string | undefined, newText: string | undefined): number =>
+  (oldText?.length ?? 0) + (newText?.length ?? 0);
+
+/** Whether the comparing takes long enough to say so first. */
+export const isLongDiff = (oldText: string | undefined, newText: string | undefined): boolean =>
+  sizeOf(oldText, newText) > LONG_DIFF_CHARACTERS;
+
+const hasLineOver = (text: string, most: number): boolean => {
+  for (let from = 0; from + most < text.length; ) {
+    const end = text.indexOf('\n', from);
+    if (end === -1 || end - from > most) return true;
+    from = end + 1;
+  }
+  return false;
+};
 
 /** The sentence's reason when the two sides are too long to draw, or `undefined` when they are not. */
 export const overCharacters = (oldText: string | undefined, newText: string | undefined): string | undefined => {
-  const size = (oldText?.length ?? 0) + (newText?.length ?? 0);
-  return size > MAX_DIFF_CHARACTERS ? `more than ${MAX_DIFF_CHARACTERS.toLocaleString('en-US')} characters` : undefined;
+  if (sizeOf(oldText, newText) > MAX_DIFF_CHARACTERS)
+    return `more than ${MAX_DIFF_CHARACTERS.toLocaleString('en-US')} characters`;
+  if (isLongDiff(oldText, newText) && [oldText, newText].some(text => hasLineOver(text ?? '', MAX_DIFF_LINE)))
+    return `a line of more than ${MAX_DIFF_LINE.toLocaleString('en-US')} characters`;
+  return undefined;
 };
