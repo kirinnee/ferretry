@@ -98,7 +98,7 @@ export async function turnObserved(
     const state: FerretState = turn === 'working' ? 'working' : 'idle';
     if (record.state === state) {
       // A turn that moved INSIDE idle (`your-turn` ↔ `needs-input`) moves nothing the registry keeps, but whoever reads a
-      // stored prompt only after a change (Conversation's prompt watch) must still hear of it. Told, not written: the record,
+      // stored prompt only after a change (Conversation's prompt watch, a page that draws the card) must still hear of it. Told, not written: the record,
       // its `stateAt` and ferret.json stay as they were.
       if (state === 'idle') ports.changed({ ferret, state, previous: state, change: 'state' });
       return;
