@@ -550,7 +550,7 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
           ),
           'a page',
         ),
-      () => undefined,
+      undefined,
       { ahead: true },
     ),
   approveDesign: async (_daemon, id, version) =>
