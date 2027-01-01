@@ -155,6 +155,8 @@ describe('the answer to a new item', () => {
     expect(next.hint).toContain('(2), the likeliest first');
   });
 
+  /** The lines that name another item; the one on a topic that has this very name already is not of them. */
+  const likeLines = (hint = ''): readonly string[] => hint.split('\n').filter(line => !line.startsWith('#T'));
   const PRICES = {
     title: 'The prices of the market are in',
     box: 'Apples cost 3 now.',
@@ -194,7 +196,7 @@ describe('the answer to a new item', () => {
     for (const id of ids) await reply(id, { type: 'got-it' });
     const after = await add(who, PRICES);
     expect(ids).not.toContain(after.id);
-    expect(after.hint).toBeUndefined();
+    expect(likeLines(after.hint)).toEqual([]);
   });
 
   test('a notice that looks like one they have not read names that one, once; another ferret’s, a question and one that is not alike are never named', async () => {
@@ -205,7 +207,7 @@ describe('the answer to a new item', () => {
     expect(first.hint).toBeUndefined();
     const like = await add(who, { ...PRICES, title: 'The new prices of the market are in', box: 'Apples cost 4 now.' });
     expect(like.id).not.toBe(first.id);
-    expect(like.hint?.split('\n')).toEqual([
+    expect(likeLines(like.hint)).toEqual([
       `${like.id} looks like your ^${first.id} «${PRICES.title}», which the owner has not read yet. If it tells the same: write what is new there (fy agenda show ${first.id} --yaml > f; edit f; fy agenda put ${first.id} --file f), then fy agenda dismiss ${like.id} --note "now in ^${first.id}"`,
     ]);
     expect((await add(who, { title: 'The roof was mended', tells: true })).hint).toBeUndefined();
