@@ -3,6 +3,7 @@ import { useState } from 'react';
 import {
   WorkspaceInstancesProvider,
   useWorkspaceInstanceList,
+  useWorkspaceTabMark,
 } from '../../../src/shell/workspace-instances-context.tsx';
 import { WorkspaceInstances } from '../../../src/shell/workspace-instances.ts';
 import { usePanelIntent } from '../../../src/shell/panel-intent.ts';
@@ -117,6 +118,32 @@ describe('workspace instance adapters', () => {
       expect(view.container.querySelector('[data-selected]')?.getAttribute('data-selected')).toBe('two');
       expect(first.list().map(item => item.key)).toEqual(['terminals.terminals:two']);
       expect(second.list()).toHaveLength(2);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('a mark from outside opens the tab without going to it, goes by itself, and leaves the tab', async () => {
+    const subject = new WorkspaceInstances();
+    subject.open({ key: 'terminals.console', panel: 'terminals.console', label: 'Console' });
+    subject.select('terminals.console');
+    const Marked = ({ status }: { readonly status: 'error' | undefined }) => {
+      useWorkspaceTabMark('asks.rules', 'Rules', status);
+      return null;
+    };
+    const at = (status: 'error' | undefined) => (
+      <WorkspaceInstancesProvider store={subject}>
+        <Marked status={status} />
+      </WorkspaceInstancesProvider>
+    );
+    const view = await mount(at(undefined));
+    try {
+      expect(subject.list().map(tab => tab.key)).toEqual(['terminals.console']);
+      await view.render(at('error'));
+      expect(subject.list()[1]).toEqual({ key: 'asks.rules', panel: 'asks.rules', label: 'Rules', status: 'error' });
+      expect(subject.active()).toBe('terminals.console');
+      await view.render(at(undefined));
+      expect(subject.list()[1]).toEqual({ key: 'asks.rules', panel: 'asks.rules', label: 'Rules' });
     } finally {
       await view.unmount();
     }

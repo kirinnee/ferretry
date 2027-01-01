@@ -25,6 +25,7 @@ export const DEFAULT_LAYOUT = LayoutSchema.parse({
     'ferret.side': [
       'topic',
       'ferret-agenda',
+      'rules',
       'queue',
       'cards-of-ferret',
       'project-side',
