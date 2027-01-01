@@ -17,7 +17,7 @@ import { useMedia } from './use-media.ts';
 import { useDurianReading } from './use-durian-reading.ts';
 import { useWideTables } from './use-wide-tables.ts';
 import { fileUrlPolicy, hypermediaUrlPolicy } from './url-policy.ts';
-import { withMergeCards } from './with-merge-cards.ts';
+import { withLiveBoxes } from './with-live-boxes.ts';
 import { REFERENCE_INLINE } from './with-references.ts';
 import { VoicePieces } from './voice-pieces.tsx';
 import { withIdPrefix } from './with-id-prefix.ts';
@@ -89,7 +89,7 @@ export interface HypermediaProseProps {
   readonly strangers?: ProseProps['strangers'];
   /** What a person typed, where `text` is made of it for the reader (`as-typed.ts`): shown wherever the text itself is, and searched for references. */
   readonly typed?: string;
-  /** A ferret's own words: `%merge:owner/repo#7` alone in a paragraph is a card (`with-merge-cards.ts`). Not while the text is still arriving. */
+  /** A ferret's own words: `%merge:owner/repo#7` alone in a paragraph is a card, `[[task:F12]]` the live task (`with-live-boxes.ts`). Not while the text is still arriving. */
   readonly mergeCards?: boolean;
   /** Whose words they are (see `ProseProps`): whether an interactive part in them runs. */
   readonly by?: ProseProps['by'];
@@ -123,7 +123,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
   // Before any plugin changes a word: no plugin's text makes a card. A token still being written would name another pull request.
   const cards = mergeCards && !arriving && strangers === undefined && fileKey === undefined;
   const carded = useMemo(
-    () => (cards && read !== null ? { ...read, doc: withMergeCards(read.doc) } : read),
+    () => (cards && read !== null ? { ...read, doc: withLiveBoxes(read.doc) } : read),
     [cards, read],
   );
   const { rich, box, line } = usePluginProse(carded, plugins, arriving);

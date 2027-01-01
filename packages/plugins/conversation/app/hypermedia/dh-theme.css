@@ -348,8 +348,9 @@
   }
 }
 
-/* A merge card stands in the text like a paragraph, not as far apart as a chart. Its "Open the changes" is a button, so the link rules below leave it. */
-.fy-hm .dh-doc .part-fy-merge-card {
+/* A merge card and a live task stand in the text like a paragraph, not as far apart as a chart. Its "Open the changes" is a button, so the link rules below leave it. */
+.fy-hm .dh-doc .part-fy-merge-card,
+.fy-hm .dh-doc .part-fy-task-box {
   margin-block: var(--flow-paragraph);
 }
 

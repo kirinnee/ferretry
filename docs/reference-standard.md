@@ -110,6 +110,10 @@ it: title, branches, files, checks and the button, everything read from GitHub b
 sentence, a quote, a list, a table, a tab, a fence, code, a file, a page, a comment of a stranger) it is what `%pull:octo/demo#7` is, and it never
 names a file. A surface draws merge boxes only when it says that a text is the ferret's own (`mergeCards`); a text still arriving draws none.
 
+**`[[task:F12]]` is the live task, `[[board:F12]]` the tasks under it in their lanes**, in the same two places and by the same rule (`with-live-boxes.ts`). This is Durian's
+own way to name a part that its host keeps, with words in quotes behind the number if there are any. The Board draws it (`reference:&board`), read-only, from its own read of the
+task, and it follows the board while it stands there. Anywhere else it is the letters it is: `&F12` is the link.
+
 Both skill sigils are accepted because the harnesses differ: Claude invokes a skill as `/name` and
 Codex as `$name`. Whichever you type is what the reader keeps seeing — a reference is never rewritten
 into "the canonical form" behind your back.

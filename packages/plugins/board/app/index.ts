@@ -80,7 +80,7 @@ export default provideToShell(
           | 'item-work'
           | 'who-has-it',
       ) => lazyComponent<PanelProps>(async () => (await surfacesOf()).panels[id] as AppComponent<PanelProps>);
-      const renderer = (key: 'reference:&') =>
+      const renderer = (key: 'reference:&' | 'reference:&board') =>
         lazyComponent<RendererProps>(async () => (await surfacesOf()).renderers[key] as AppComponent<RendererProps>);
       return {
         screens: { board: screen('board'), task: screen('task'), card: screen('card') },
@@ -101,9 +101,7 @@ export default provideToShell(
         },
         renderers: {
           'reference:&': renderer('reference:&'),
-          // The block of tasks a chat once drew is gone. Its name stays in the manifest until that changes for another reason: taken out alone, it
-          // would close every plugin that reads the Board on a page that is open while its computer updates.
-          'reference:&board': () => null,
+          'reference:&board': renderer('reference:&board'),
         },
       };
     },

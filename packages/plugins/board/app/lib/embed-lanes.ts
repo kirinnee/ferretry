@@ -1,5 +1,5 @@
 /**
- * THE LANES OF A MINI BOARD, as an agenda item and a topic show it, built from tasks read one by one.
+ * THE LANES OF A MINI BOARD, as an agenda item, a topic and a ferret's message show it, built from tasks read one by one.
  *
  * The Board is handed what to show (`EmbedSpec`) and nothing anybody typed about a task: the
  * title, lane and progress are read from the board. A board that lists tasks draws what a `parent:` block draws:
@@ -16,6 +16,15 @@ export type EmbedSpec =
   | { readonly kind: 'card'; readonly id: string }
   | { readonly kind: 'cards'; readonly ids: readonly string[] }
   | { readonly kind: 'children'; readonly parent: string };
+
+/** What a text asked for, as Conversation hands it over (`with-live-boxes.ts`), or `null` for any other value: nothing is drawn that cannot be named. */
+export const embedSpecOf = (value: unknown): EmbedSpec | null => {
+  const spec = value as { readonly kind?: unknown; readonly id?: unknown; readonly parent?: unknown };
+  if (spec === null || typeof spec !== 'object') return null;
+  if (spec.kind === 'card' && typeof spec.id === 'string') return { kind: 'card', id: spec.id };
+  if (spec.kind === 'children' && typeof spec.parent === 'string') return { kind: 'children', parent: spec.parent };
+  return null;
+};
 
 export interface EmbedLane {
   readonly key: string;

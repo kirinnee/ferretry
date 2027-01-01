@@ -32,7 +32,7 @@ the page for what is drawn; so what is drawn is bounded: 1,000 values a chart, 1
 chart and an animation to the same numbers (`PART_LIMITS` in `contract/durian-fences.ts`). One that does not read as a chart, or
 is past that, is the code it is, that one alone. An `svg` fence, which Durian refuses,
 and a `codewalk`, which reads the files of a repository, are the code they are, and so are a `mermaid` and an `fy-render` fence, which older texts hold; a formula in
-dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are
+dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are (but for [a live task](reference-standard.md))
 (`@ferretry/std/drawn-parts`; a test fails when a release adds a part nobody decided about). A ferret that writes one of the two old fences is told what to
 write instead: in the answer of the command that took its item, task, spec, design, plan, comment or topic, which keeps the text as it is
 (`packages/cli/src/lib/old-drawings-line.ts`), and once in its chat ([a note that goes with the next message](message-delivery.md#a-note-that-goes-with-the-next-message)). The [`interactive`](#the-interactive-part) part is the one
@@ -126,7 +126,7 @@ A message is Durian Markdown (`dh.md` and `dmd` mean the same): Markdown (GitHub
 
 A picture is Markdown's own: `![what it shows](media:bed.png)`, a file of your own (see `### media`). Durian Markdown has more parts than are taught here, and all of them draw: `gantt`, `timeline`, `sankey`, `stats`, `trace`, `math`, `class`, `er`, `gallery`, `map`.
 
-For something no part does, an `interactive` fence runs a script of yours: see `### interactive`. A task or an item you name (`&F12`, `^A3`) is a link; it needs no part.
+For something no part does, an `interactive` fence runs a script of yours: see `### interactive`. A task or an item you name (`&F12`, `^A3`) is a link; it needs no part. To show a task LIVE (its lane, progress and pull requests) write `[[task:F12]]` alone in a paragraph of your message or your own agenda item; `[[board:F12]]` shows the tasks under it, in their lanes.
 
 Raw HTML in Markdown is shown as text. A link may go to `https://`, `mailto:` or a heading of the same message, and nothing else. A message has no front matter: a first line `---` is just a line. A message over 300,000 bytes is shown as text. Run `fy render check` on what you wrote first.
 

@@ -20,6 +20,7 @@ import { LateAnimation, LateChart, LateDiagram, LatePart } from './late-part.tsx
 import { HumanSegment, UndrawnPart, withLlmText } from './llm-text.tsx';
 import { MERGE_CARD_COMPONENT_BLOCK } from './merge-card-block.tsx';
 import { HYPERMEDIA_SLOTS } from './slots.tsx';
+import { TASK_BOX_COMPONENT_BLOCK } from './task-box-block.tsx';
 
 /**
  * THE PARTS A MESSAGE DRAWS, and the policy each one is drawn under (r12 H4). `durian-markdown/react/strict` is the
@@ -109,10 +110,11 @@ export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   codewalk: UndrawnPart,
 };
 
-/** The host blocks a message is drawn with: the interactive part, a card for a pull request, and the parts held as code. Module-level: Durian keys its settings on the identity of this array. */
+/** The host blocks a message is drawn with: the interactive part, a card for a pull request, a live task, and the parts held as code. Module-level: Durian keys its settings on the identity of this array. */
 export const HYPERMEDIA_COMPONENT_BLOCKS = [
   INTERACTIVE_COMPONENT_BLOCK,
   MERGE_CARD_COMPONENT_BLOCK,
+  TASK_BOX_COMPONENT_BLOCK,
   ...HELD_COMPONENT_BLOCKS,
 ] as const;
 

@@ -16,7 +16,7 @@ A message is Durian Markdown (\`dh.md\` and \`dmd\` mean the same): Markdown (Gi
 
 A picture is Markdown's own: \`![what it shows](media:bed.png)\`, a file of your own (see \`### media\`). Durian Markdown has more parts than are taught here, and all of them draw: \`gantt\`, \`timeline\`, \`sankey\`, \`stats\`, \`trace\`, \`math\`, \`class\`, \`er\`, \`gallery\`, \`map\`.
 
-For something no part does, an \`interactive\` fence runs a script of yours: see \`### interactive\`. A task or an item you name (\`&F12\`, \`^A3\`) is a link; it needs no part.
+For something no part does, an \`interactive\` fence runs a script of yours: see \`### interactive\`. A task or an item you name (\`&F12\`, \`^A3\`) is a link; it needs no part. To show a task LIVE (its lane, progress and pull requests) write \`[[task:F12]]\` alone in a paragraph of your message or your own agenda item; \`[[board:F12]]\` shows the tasks under it, in their lanes.
 
 Raw HTML in Markdown is shown as text. A link may go to \`https://\`, \`mailto:\` or a heading of the same message, and nothing else. A message has no front matter: a first line \`---\` is just a line. A message over 300,000 bytes is shown as text. Run \`fy render check\` on what you wrote first.
 

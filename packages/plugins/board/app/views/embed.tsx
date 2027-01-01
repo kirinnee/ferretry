@@ -1,5 +1,5 @@
 /**
- * A SMALL LIVE BOARD, read-only, in an item of the agenda and on a topic's page: the Board's own task and lane.
+ * A SMALL LIVE BOARD, read-only, in an item of the agenda, on a topic's page and in a ferret's message (`[[task:F12]]`, `[[board:F12]]`): the Board's own task and lane.
  *
  * It is handed what to show (an `EmbedSpec`); everything drawn is read from the board, so it can never say something the board does not. The task is the real `BoardTask` and
  * the lane header the real `BoardLane`, the same ones the Board page, the phone and the Tasks tab draw.
@@ -32,6 +32,7 @@ import { navigateTo } from '../lib/navigate.ts';
 import { taskPagePath } from '../lib/paths.ts';
 import { BoardTask } from './board-task.tsx';
 import { BoardLane } from './board-lane.tsx';
+import './embed.css';
 
 /** At most so many tasks are drawn; the rest are counted, not drawn. */
 const EMBED_CHILDREN = 24;
