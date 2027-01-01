@@ -5,7 +5,7 @@
  * names what makes a real parse slow: the only slow parse is a loop the test wrote.
  */
 import { describe, expect, it } from 'bun:test';
-import { answer } from '../../../../app/hypermedia/durian-answer.ts';
+import { answer, WARM_TEXT, warmUp } from '../../../../app/hypermedia/durian-answer.ts';
 import {
   isReadRequest,
   isWorkerMessage,
@@ -246,5 +246,17 @@ describe('the worker module', () => {
     scope.onmessage?.({ data: request('hello', { id: 2 }) });
     expect(posted.length).toBe(2);
     expect(posted[1]).toMatchObject({ kind: 'read', id: 2 });
+  });
+});
+
+describe('a new worker', () => {
+  it('reads a small text with a chart and a diagram before it is ready, and a text that fails there stops nothing', () => {
+    expect(mustRead(WARM_TEXT, 'p-').doc.blocks.map(block => block.type)).toEqual(['chart', 'state']);
+    const read: string[] = [];
+    warmUp((...args) => {
+      read.push(args[0]);
+      throw new Error('no');
+    });
+    expect(read).toEqual([WARM_TEXT]);
   });
 });

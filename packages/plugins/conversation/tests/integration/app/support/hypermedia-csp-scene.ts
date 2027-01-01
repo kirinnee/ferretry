@@ -28,6 +28,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { sharedChromium } from '@ferretry/app/testing/browser';
+import { PARSE_BUDGET_MS } from '../../../../app/hypermedia/durian-reader.ts';
 import { drawnStyles } from '../../../../app/vite-durian.ts';
 import { buildWorkerChunk } from '../../../support/vite-scene.ts';
 import { fyRenderIntegrationFixture } from './fy-render-integration-fixture.ts';
@@ -667,13 +668,16 @@ export function defineCspSuite(slice: CspSlice): void {
     window.__probe = { frames, timers };
   })();`;
 
+      /** The time a text has, a tenth of it: the page's own rule runs, and the row does not take ten seconds. */
+      const HURRY = `(() => { const set = window.setTimeout; window.setTimeout = (run, ms, ...rest) => set(run, ms === ${String(PARSE_BUDGET_MS)} ? ms / 10 : ms, ...rest); })();`;
+
       const SLOW_TEXT = '# Slow\n\nFY-SLOW-PARSE and some words.';
 
       // `it.serial`: it reads the page's own frame and timer gaps, which other pages drawing at the same time would stretch.
       it.serial(
         'ends a parse that never returns: the message is plain text with a note within the budget, and the page never stops',
         async () => {
-          const visit = await open('text=', { slow: true, init: PROBE });
+          const visit = await open('text=', { slow: true, init: PROBE + HURRY });
           try {
             const outcome = await visit.page.evaluate(
               text =>
@@ -703,9 +707,9 @@ export function defineCspSuite(slice: CspSlice): void {
                 ),
               SLOW_TEXT,
             );
-            // The worker starts, says ready, is asked, and is ended at the 500 ms budget: ~500 ms plus the worker's start.
-            expect(outcome.ms).toBeLessThan(1000);
-            expect(outcome.ms).toBeGreaterThan(450);
+            // The worker is ended at its budget (500 ms here), a second one reads the text once more, and is ended too.
+            expect(outcome.ms).toBeLessThan(2_500);
+            expect(outcome.ms).toBeGreaterThan(950);
             expect(outcome).toMatchObject({ reason: 'slow', plain: SLOW_TEXT, note: 'shown as plain text' });
             // The main thread never stopped: no frame, and no 10 ms timer, waited a long time for the thread.
             const probe = await visit.page.evaluate(() => {
