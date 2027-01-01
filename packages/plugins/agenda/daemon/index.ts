@@ -436,6 +436,7 @@ export default implementDaemon(manifest, {
         },
         // A ferret's round ended: only one that finished its work is checked (an interrupted or failed round said nothing).
         'turn.ended': ({ ferret, outcome }) => {
+          console.error(`REMINDER ${new Date().toISOString()} turn.ended ${ferret} ${outcome}`);
           if (outcome !== 'completed') return;
           void turnNudge
             .check(ferret)

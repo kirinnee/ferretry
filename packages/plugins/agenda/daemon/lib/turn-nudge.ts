@@ -734,23 +734,30 @@ export class AgendaTurnNudge {
 
   /** Checks the ferret's turn that just ended; whether a nudge was sent. */
   async check(ferret: string): Promise<boolean> {
-    if (!this.ports.enabled()) return false;
+    const say = (what: string, more: unknown = ''): false => {
+      console.error(`REMINDER ${new Date().toISOString()} ${what} ${JSON.stringify(more)}`);
+      return false;
+    };
+    say('check called');
+    if (!this.ports.enabled()) return say('OUT switched off');
     const subject = await this.ports.subject(ferret);
-    if (subject === undefined || subject.parent) return false;
+    if (subject === undefined || subject.parent) return say('OUT subject', subject);
     await this.ports.pause(AGENDA_NUDGE_SETTLE_MS);
     const mark = await this.ports.mark(ferret);
     const sends = await this.ports.sends(ferret);
-    if (nudgeSpent(mark, sends)) return false;
+    say('mark and sends', { mark, sends: sends.map(each => ({ ...each, message: each.message.slice(0, 60) })) });
+    if (nudgeSpent(mark, sends)) return say('OUT spent');
     let finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL), sends);
-    if (finished === undefined) return false;
+    if (finished === undefined) return say('OUT no finished turn');
+    say('finished', { ...finished, opener: finished.opener.slice(0, 120), reply: finished.reply.slice(0, 120) });
     if (finished.reply === '') {
       // On a busy computer the last words may reach the transcript later than the first wait: look once more before telling a ferret that
       // its turn ended with no word. Words there are an ordinary turn.
       await this.ports.pause(AGENDA_NUDGE_SETTLE_MS);
       finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL), sends);
-      if (finished === undefined) return false;
+      if (finished === undefined) return say('OUT no finished turn, second look');
     }
-    if ((await this.ports.working?.(ferret)) === true) return false;
+    if ((await this.ports.working?.(ferret)) === true) return say('OUT it works again');
     const own = agendaSends(sends);
     const pointer = parseHandoffPointer(finished.opener);
     const named = pointer?.kind === 'turn' && sends.some(send => !send.agenda && send.turn === pointer.turn);
@@ -760,6 +767,7 @@ export class AgendaTurnNudge {
     const byOwner =
       openedByOwner(finished.opener, sends, subject.mode, documents) ||
       (typedOn !== undefined && (await answeredWithTypedWords(words, item => typedOn(ferret, item))));
+    say('judged', { byOwner, asked: askedSomething(words), receives: onlyReceives(words, finished), words: words.slice(0, 80), subject });
     const nudge = attentionNudge(
       finished,
       subject,
@@ -769,9 +777,10 @@ export class AgendaTurnNudge {
       this.ports.topicsLive?.() ?? true,
       askedSomething(words) && !onlyReceives(words, finished),
     );
-    if (nudge === undefined) return false;
+    if (nudge === undefined) return say('OUT nothing to say');
     const sendId = agendaNudgeSendId(ferret, finished.reply, own.count);
-    if (!(await this.ports.reserve(ferret, { sendId, at: this.ports.now() }, mark?.sendId))) return false;
+    if (!(await this.ports.reserve(ferret, { sendId, at: this.ports.now() }, mark?.sendId))) return say('OUT not reserved');
+    say('SENDS', sendId);
     try {
       await this.ports.send(ferret, sendId, nudge.message);
     } catch (error) {

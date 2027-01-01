@@ -43,6 +43,7 @@ export class TurnBoundaries {
   /** One look at a ferret's phase. Emits when a round that was working has ended. */
   look(ferret: string, phase: TurnPhase, at: string): void {
     const before = this.#held.get(ferret);
+    console.error(`REMINDER ${new Date().toISOString()} look ${ferret} ${before?.phase ?? 'none'} to ${phase}`);
     if (phase === 'working') {
       this.#held.set(ferret, { phase, began: before?.phase === 'working' ? before.began : at });
       return;
