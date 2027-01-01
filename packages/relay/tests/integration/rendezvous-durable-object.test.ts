@@ -1959,9 +1959,17 @@ describe('hosted reservations a rendezvous lost without a close', () => {
     const hosted = await hostedRelay();
     const handing = '?features=claim-probe,claim-handover';
     const first = await claimThroughWorker(hosted, undefined, { query: handing });
+    /** The next minute, in which every socket still held has answered its heartbeat. */
+    const aMinuteLater = () => {
+      hosted.advance(CONNECTION_RATE_WINDOW_SECONDS * 1_000);
+      for (const held of hosted.objectState.sockets)
+        hosted.objectState.lastSeen.set(held, new Date(hosted.runtime.clock));
+    };
     const fill = async (): Promise<FakeSocket[]> => {
       const clients: FakeSocket[] = [];
       for (let client = 0; client < ADMITTED_SESSIONS_PER_RENDEZVOUS; client += 1) {
+        // A full rendezvous holds more clients than one minute lets in, so the rest arrive with the next minute.
+        if (client === CONNECTION_RATE_LIMIT) aMinuteLater();
         const dialled = await hosted.dial(first.identity.daemonId, 'client');
         if (!dialled.admitted || dialled.socket === undefined) throw new Error(`client ${client} was not admitted`);
         should(dialled.socket.closed).be.null();
@@ -2012,17 +2020,17 @@ describe('hosted reservations a rendezvous lost without a close', () => {
   it('should replay the 2026-10-19 lockout and let the daemon back in on the next sweep', async () => {
     const hosted = await hostedRelay();
     const identity = await newDaemonIdentity();
-    // Six times over: the daemon holds the slot with three phones on it, then Cloudflare resets the
+    // Twelve times over: the daemon holds the slot with three phones on it, then Cloudflare resets the
     // object — every socket gone, and not one `webSocketClose` delivered. Each reset strands four.
-    for (let reset = 0; reset < 6; reset += 1) {
+    for (let reset = 0; reset < 12; reset += 1) {
       await claimThroughWorker(hosted, identity);
       for (let phone = 0; phone < 3; phone += 1)
         should((await hosted.dial(identity.daemonId, 'client')).admitted).be.true();
       hosted.objectState.sockets.length = 0;
       hosted.relay.object = new RendezvousDurableObject(hosted.objectState, hosted.value, hosted.runtime);
-      hosted.advance(4_000);
+      hosted.advance(7_000);
     }
-    should(hosted.counts()).deepEqual({ global: 24, reservations: 24 });
+    should(hosted.counts()).deepEqual({ global: 48, reservations: 48 });
 
     hosted.advance(4_000);
     should(await hosted.dial(identity.daemonId, 'daemon')).match({

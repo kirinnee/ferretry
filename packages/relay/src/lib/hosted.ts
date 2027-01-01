@@ -68,8 +68,8 @@ const GIBIBYTE = 1024 * MEBIBYTE;
  * bytes relayed. docs/relay-protocol.md §13 carries the sizing.
  */
 export const DEFAULT_HOSTED_RELAY_LIMITS: HostedRelayLimits = {
-  // Every client session a rendezvous admits (16), the daemon, four unproved daemon sockets, and room for a redial.
-  maxConcurrentConnectionsPerDaemon: 24,
+  // Every client session a rendezvous admits (40), the daemon, four unproved daemon sockets, and room for a redial.
+  maxConcurrentConnectionsPerDaemon: 48,
   maxConcurrentConnectionsGlobal: 512,
   maxBytesPerMinutePerDaemon: 512 * MEBIBYTE,
   maxBytesPerMinuteGlobal: 4 * GIBIBYTE,
@@ -99,6 +99,15 @@ export const SUPERSEDED_HOSTED_RELAY_LIMITS: readonly HostedRelayLimits[] = [
   },
   {
     maxConcurrentConnectionsPerDaemon: 16,
+    maxConcurrentConnectionsGlobal: 512,
+    maxBytesPerMinutePerDaemon: 512 * MEBIBYTE,
+    maxBytesPerMinuteGlobal: 4 * GIBIBYTE,
+    maxBytesPerDayPerDaemon: 20 * GIBIBYTE,
+    maxBytesPerDayGlobal: 200 * GIBIBYTE,
+    maxTrackedDaemons: 10_000,
+  },
+  {
+    maxConcurrentConnectionsPerDaemon: 24,
     maxConcurrentConnectionsGlobal: 512,
     maxBytesPerMinutePerDaemon: 512 * MEBIBYTE,
     maxBytesPerMinuteGlobal: 4 * GIBIBYTE,
