@@ -1007,7 +1007,7 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
       picked it up." in place of "no ferret is assigned".
     - There is no sentence under the notice telling the owner what the buttons do; the buttons say it.
   - `warden:input-stuck` — one item naming every ferret idle with a message of Ferretry's own typed in its box and
-    never submitted, after the Warden's Enter did not submit it (the `input_stuck` flag,
+    never submitted, after the Warden's Enter did not submit it (the Warden's own "are you still there?" counts only once the ferret sits at its prompt; the `input_stuck` flag,
     [message-delivery.md](message-delivery.md#b144-a-ferret-idle-behind-its-own-unsent-message)). A ferret leaves it
     once it takes a turn again; the item resolves when the list is empty.
   - `warden:inbox-stuck` — one item naming every ferret whose messages wait in Ferretry's own queue far past due,

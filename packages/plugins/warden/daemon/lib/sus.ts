@@ -18,7 +18,7 @@ export type LivenessSignal =
   | 'paneChange'
   | 'meaningfulPane';
 
-const LEDGER_FIELDS: Readonly<Record<LivenessSignal, keyof WardenLivenessLedger>> = {
+const LEDGER_FIELDS: Readonly<Record<LivenessSignal, Exclude<keyof WardenLivenessLedger, 'commandHeld'>>> = {
   transcript: 'lastTranscriptAt',
   counterAdvance: 'lastCounterAdvanceAt',
   tokenAdvance: 'lastTokenAdvanceAt',
@@ -39,6 +39,9 @@ export interface HostLoad {
 const EXTENDED_QUIET_FACTOR = 2;
 /** ... but never past this: a command that quiet for an hour with the same screen is hung, whatever the pane still says. */
 const EXTENDED_QUIET_CAP_SECONDS = 3_600;
+
+/** The longest the judge of long commands waits from one look to the next (`LONG_WINDOWS_MINUTES`). */
+const LONGEST_LOOK_SECONDS = 3_600;
 
 /** The most a loaded host stretches a threshold: past four times, a wedge is waited out by the other checks. */
 export const MAX_LOAD_FACTOR = 4;
@@ -128,7 +131,10 @@ export function waitingOnOwner(turnState: SessionTurnState | undefined, commandR
  *
  * - `sus_thinking` — only mid-turn: a work indicator advanced within the last two ticks, the token
  *   counter did NOT (climbing tokens are certain progress and are exempt however long the think runs),
- *   and the transcript has not grown for `susThinkingSeconds`.
+ *   and the transcript has not grown for `susThinkingSeconds`. While a real tool command is seen running this is not called: a build that
+ *   writes nothing for a quarter of an hour is no thought, and the command's own clock below decides. Only when that clock cannot (a command in
+ *   the background that starts anew all the time) and the whole ferret has been quiet for longer than a command may be, it is called after all.
+ *   While the judge of long commands waits for its look at the command (`commandHeld`) neither is called.
  * - `sus_subprocess` — STUCK MID-TURN: a tool command has run continuously for `susSubprocessSeconds`
  *   AND nothing moved for that long — no transcript growth, no token advance, no MEANINGFUL screen
  *   change (the spinner, the elapsed clock and the status line are masked out, or a wedged command
@@ -169,7 +175,19 @@ export function susFindings(ledger: WardenLivenessLedger, nowMs: number, options
   const thinkingNow = ages.counterAdvance <= activeWithin;
   const tokensClimbing = ages.tokenAdvance <= activeWithin;
   const midTurn = options.turnState === undefined || options.turnState === 'working';
-  if (midTurn && thinkingNow && !tokensClimbing && ages.transcript >= thinkingSeconds) {
+  const commandRuns = commandRunningNow && !backgroundAtRest;
+  // Quiet is measured from the episode's start at the earliest: what moved before the command began says nothing about whether it is stuck.
+  const commandSeconds = commandRuns ? Math.floor(Math.max(0, nowMs - episodeStart) / 1_000) : 0;
+  const quietFor = Math.min(ages.transcript, ages.tokenAdvance, ages.meaningfulPane);
+  const held = ledger.commandHeld === true;
+  const isStuck = commandRuns && !held && commandSeconds >= quietLimit && quietFor >= quietLimit;
+  // Beside a command it is a thought only when most of the quiet lies BEFORE that command: one that starts anew all the time. Such a one never
+  // gets its first look, so a held command keeps the thought back for the longest wait between two looks more, and not for ever.
+  const thoughtIsLong = commandRuns
+    ? commandSeconds < quietFor / 2 &&
+      quietFor >= Math.max(thinkingSeconds, quietLimit + (held ? LONGEST_LOOK_SECONDS : 0))
+    : ages.transcript >= thinkingSeconds;
+  if (midTurn && thinkingNow && !tokensClimbing && thoughtIsLong) {
     const forSeconds = Number.isFinite(ages.transcript) ? Math.floor(ages.transcript) : undefined;
     findings.push({
       kind: 'sus_thinking',
@@ -180,22 +198,15 @@ export function susFindings(ledger: WardenLivenessLedger, nowMs: number, options
     });
   }
 
-  if (commandRunningNow && !backgroundAtRest) {
-    const forSeconds = Math.floor(Math.max(0, nowMs - episodeStart) / 1_000);
-    // Quiet is measured from the episode's start at the earliest: what moved before the command began
-    // says nothing about whether the command is stuck.
-    const episodeAge = forSeconds;
-    const quietSeconds = Math.min(ages.transcript, ages.tokenAdvance, ages.meaningfulPane, episodeAge);
-    if (forSeconds >= quietLimit && quietSeconds >= quietLimit) {
-      const background = options.turnState === 'your-turn' ? ' after its turn ended' : '';
-      findings.push({
-        kind: 'sus_subprocess',
-        forSeconds,
-        detail: `a tool command has run for ${minutes(forSeconds)}m${background} with nothing moving for ${minutes(
-          Math.floor(quietSeconds),
-        )}m — no transcript growth, no token advance, no screen change beyond the spinner`,
-      });
-    }
+  if (isStuck) {
+    const background = options.turnState === 'your-turn' ? ' after its turn ended' : '';
+    findings.push({
+      kind: 'sus_subprocess',
+      forSeconds: commandSeconds,
+      detail: `a tool command has run for ${minutes(commandSeconds)}m${background} with nothing moving for ${minutes(
+        Math.floor(Math.min(quietFor, commandSeconds)),
+      )}m — no transcript growth, no token advance, no screen change beyond the spinner`,
+    });
   }
 
   return findings;
