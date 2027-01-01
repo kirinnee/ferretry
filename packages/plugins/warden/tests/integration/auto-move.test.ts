@@ -1160,7 +1160,8 @@ describe('a browser page and the owner’s Approve, on the composed Warden', () 
     );
     should(answer).be.instanceOf(Error);
     should(String((answer as Error).message)).containEql('Not moved yet:');
-    should(String((answer as Error).message)).containEql('press Approve again');
+    // The question is a card with the logins in it (no Approve on it): the same hold says "pick again".
+    should(String((answer as Error).message)).containEql('pick again');
     should(String((answer as Error).message)).not.containEql('cannot be proved');
     should(w.ferrets.moves).be.empty();
     should(await w.proposals()).have.length(1);
