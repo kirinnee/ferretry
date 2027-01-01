@@ -10,7 +10,8 @@
  *
  * It looks at a command after 15 minutes, then 30, then 60 (growing); a known long one (a build, a test run, a server, a watcher, or
  * one the ferret declared) starts at 30. One look gives a reading, never a verdict: a loop or a dead command is SURE only when two
- * looks in a row agree. A sure one is told to its lead, once, with the facts. A reading that is not sure is the old flag's
+ * looks in a row agree. A sure one is told to its lead, once, with the facts, unless the ferret itself works on beside it ({@link worksOn}):
+ * a program it left running is no news then. A reading that is not sure is the old flag's
  * (Jev). While it waits for a look the flag is held back and the quiet clock runs on ({@link LongVerdict}). Nothing here ends a program.
  *
  * Pure: facts and clock arrive through the arguments.
@@ -94,6 +95,8 @@ const MAX_LOOKS = 6;
 const PARK_MS = 10 * MINUTE_MS;
 /** A command may have run this long before the judge heard of it (it began behind an older one): its first look counts from then, never from longer ago. */
 const HEARD_LATE_MS = 2 * MINUTE_MS;
+/** A ferret whose model wrote this lately works on, whatever stands beside it. As long as a command may be quiet before its ferret is told as hanging. */
+const WORKS_ON_MS = 20 * MINUTE_MS;
 /** How many parked commands one ferret keeps. */
 const MAX_PARKED = 6;
 /** A kept answer is good this long after the last whole look (a ferret at rest has a whole look every 60 s). */
@@ -201,6 +204,10 @@ export function readLook(previous: LongLook | undefined, facts: LongFacts): Long
   if (cpuUsed === undefined || keys === undefined) return 'unknown';
   return 'dead';
 }
+
+/** Whether the ferret itself goes on: its model wrote lately. A look that read no time of the model proves nothing, and is no work. */
+const worksOn = (model: LivenessSample['model'], nowMs: number): boolean =>
+  model?.at !== undefined && nowMs - Date.parse(model.at) < WORKS_ON_MS;
 
 const minutes = (ms: number): number => Math.max(1, Math.round(ms / MINUTE_MS));
 
@@ -379,7 +386,10 @@ export class LongProcessService {
       /** When its command began, as the monitor saw it. */
       readonly commandSinceMs?: number;
     },
-    sample: Pick<LivenessSample, 'subprocessKey' | 'subprocessAlive' | 'pane' | 'treeCpuMs' | 'subprocessName'>,
+    sample: Pick<
+      LivenessSample,
+      'subprocessKey' | 'subprocessAlive' | 'pane' | 'treeCpuMs' | 'subprocessName' | 'model'
+    >,
     nowMs: number,
     declared: boolean,
   ): Promise<LongVerdict> {
@@ -441,7 +451,7 @@ export class LongProcessService {
       readonly turnState?: string;
       readonly commandSinceMs?: number;
     },
-    sample: Pick<LivenessSample, 'subprocessKey' | 'pane' | 'treeCpuMs' | 'subprocessName'>,
+    sample: Pick<LivenessSample, 'subprocessKey' | 'pane' | 'treeCpuMs' | 'subprocessName' | 'model'>,
     nowMs: number,
     declared: boolean,
   ): Promise<LongVerdict> {
@@ -492,6 +502,13 @@ export class LongProcessService {
         this.states.set(target.id, step.state);
         return verdictOf(step);
       }
+      const { told: _unsent, ...open } = step.state;
+      // Nobody waits for it: no word, and it is not marked told. Should the ferret stop and wait for it, the next look says it.
+      if (worksOn(sample.model, nowMs)) {
+        this.ports.noteState?.('warden: long-process word', { ferret: target.id, key, why: 'the ferret works on' });
+        this.states.set(target.id, open);
+        return 'quiet';
+      }
       const told = await this.ports
         .tell({
           sessionId: target.id,
@@ -501,7 +518,6 @@ export class LongProcessService {
         })
         .catch(() => false);
       // A line that was not taken is tried again at the next look: the command is not marked told.
-      const { told: _unsent, ...open } = step.state;
       this.states.set(target.id, told ? step.state : open);
       return 'quiet';
     } catch (error) {

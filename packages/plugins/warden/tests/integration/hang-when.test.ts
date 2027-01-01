@@ -106,18 +106,30 @@ describe('the minute a lead hears of a command that stands still', () => {
     should(await lettersOf(command, 100)).eql([]);
   });
 
-  it('should never call a ferret still that works on beside a program it left running: a short command and a new line every three minutes', async () => {
+  it('should tell nobody anything of a program left running while its ferret works on: a short command and a new line every three minutes', async () => {
     const left = {
       name: 'tail',
       cpu: still,
       passes: (second: number) => second % 180 < 60,
       writes: (second: number) => second % 180 === 0,
     };
-    const { w, letters } = await watched(left, 100);
-    should(letters.filter(([, letter]) => letter.includes(SAYS))).eql([]);
+    // Long enough for the judge's second, third and fourth look at the program.
+    const { w, letters } = await watched(left, 170);
+    should(letters).eql([]);
     should(await w.everItems()).eql([]);
-    // The judge's own word about the program, once, as ever: it says to look before stopping it, and nothing about the ferret.
-    should(letters.length).be.within(0, 1);
-    for (const [, letter] of letters) should(letter).containEql('look before you stop it');
+  });
+
+  it('should tell once, and not twice, when the ferret stops working and waits for the program it left running', async () => {
+    const lastLine = 42 * 60;
+    const left = {
+      name: 'tail',
+      cpu: still,
+      writes: (second: number) => second <= lastLine && second % 180 === 0,
+    };
+    // The judge's second look, at 45, finds the ferret at work; its third, at 105, finds the hang told.
+    const { letters } = await watched(left, 120);
+    should(letters).have.length(1);
+    should(letters[0]?.[0]).be.within(62, 69);
+    should(letters[0]?.[1]).containEql(SAYS);
   });
 });
