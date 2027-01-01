@@ -375,13 +375,17 @@
 }
 /* ON A PHONE AN OPEN CARD IS IN SIGHT WHOLE. Durian keeps it at the lower edge only when its place in the text would pass the edge of the SCREEN; here the text ends
    higher, over the answers and the message box, and a card that opened between the two lay under them. So an open one always sticks to the edge of the box that
-   scrolls, over the row that sticks there itself (`--fy-foot-over`, `use-foot-over.ts` of the Board and the Agenda), and stands in its own place as soon as that
-   is in sight. */
+   scrolls, over the row that sticks there itself (`--fy-foot-over`, `use-foot-over.ts` of the Board and the Agenda), and stands in its own
+   place as soon as that is in sight. `>` matters: the cards nobody sees stand one box deeper, and one of them as a child would leave an empty strip over the text. */
 .dh-doc .part .dh-pop-slot:has(> .dh-pop-slotted) {
   position: sticky;
   bottom: var(--fy-foot-over, calc(var(--fy-doc-under, 0px) * -1));
   z-index: 6;
   background: var(--surface);
+}
+/* In a chat that is scrolled up, over its `Jump to latest` button. Said here and not by a variable on the chat: a whole long chat would be styled again each time the button comes. */
+.fy-transcript-shell:has(> .fy-jump-latest-shell) .dh-pop-slot:has(> .dh-pop-slotted) {
+  bottom: calc(var(--flow-2) + max(var(--target-floor, 0px), 40px));
 }
 /* The text scrolls under it, and it is about to go (`cards-go-on-scroll.ts`). */
 .dh-doc .dh-pop[data-fy-card-going] {
