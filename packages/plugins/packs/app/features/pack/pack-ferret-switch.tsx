@@ -14,15 +14,15 @@
 
 import { endpointsClient } from '@ferretry/kernel/manifest';
 import { plainReading, pressedLine, pressMode } from '@ferretry/plugin-conversation/contract';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PacksEndpoints } from '../../../contract/endpoints.ts';
 import { type PacksClient, refusalSentence } from '../../lib/client.ts';
-import { ActionButton, cn, daemonOfClient, pageLines } from '../../ui.ts';
+import { ActionButton, cn, daemonOfClient, keptFirst, pageLines, useAhead } from '../../ui.ts';
 
 export interface PackFerretSwitch {
   /** Whether one ferret may delegate, as the daemon said it last; `undefined` until it was read. */
   readonly onFor: (ferretId: string) => boolean | undefined;
-  /** Reads one ferret's switch (an answer already given wins). */
+  /** Reads one ferret's switch, what this device keeps of it first; what a press here was answered wins over both. */
   readonly read: (ferretId: string) => Promise<void>;
   /** Switches one ferret. The answer and a refusal are both said on the page's line. */
   readonly tap: (ferretId: string, next: boolean) => Promise<void>;
@@ -34,12 +34,18 @@ export function usePackFerretSwitch({ client }: { readonly client: PacksClient }
 
   const onFor = useCallback((ferretId: string) => answered.get(ferretId), [answered]);
 
+  const pressedHere = useRef(new Set<string>());
+  const ahead = useAhead();
   const read = useCallback(
     async (ferretId: string) => {
-      const { enabled } = await api.readSwitch({ params: { ferretId } });
-      setAnswered(current => (current.has(ferretId) ? current : new Map(current).set(ferretId, enabled)));
+      const show = ({ enabled }: { readonly enabled: boolean }): void => {
+        if (!pressedHere.current.has(ferretId))
+          setAnswered(current => (current.get(ferretId) === enabled ? current : new Map(current).set(ferretId, enabled)));
+      };
+      const readFrom = (from: PacksClient) => endpointsClient(PacksEndpoints, from).readSwitch({ params: { ferretId } });
+      show(await keptFirst(client, readFrom, show, { ahead }));
     },
-    [api],
+    [client, ahead],
   );
 
   const tap = useCallback(
@@ -61,7 +67,10 @@ export function usePackFerretSwitch({ client }: { readonly client: PacksClient }
         read: async () => plainReading('Pack mode', (await api.readSwitch({ params: { ferretId } })).enabled),
       });
       const { enabled } = pressed;
-      if (enabled !== undefined) setAnswered(current => new Map(current).set(ferretId, enabled));
+      if (enabled !== undefined) {
+        pressedHere.current.add(ferretId);
+        setAnswered(current => new Map(current).set(ferretId, enabled));
+      }
       pageLines.say(about, pressedLine(pressed));
     },
     [api, client],
