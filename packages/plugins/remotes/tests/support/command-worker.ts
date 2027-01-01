@@ -180,9 +180,13 @@ export function commandWorker() {
     const [daemonEnd, workerEnd] = pipePair();
     // A link that takes nothing for a while, as a slow one does.
     const wakes = new Set<() => void>();
-    const goes = { shut: false, write: workerEnd.write };
+    const goes = { shut: false, left: Number.POSITIVE_INFINITY, write: workerEnd.write };
     Object.assign(workerEnd, {
-      write: (bytes: Uint8Array) => (goes.shut ? 0 : goes.write(bytes)),
+      write: (bytes: Uint8Array) => {
+        const taken = goes.shut ? 0 : Math.min(bytes.length, goes.left);
+        goes.left -= taken;
+        return taken === 0 ? 0 : goes.write(bytes.subarray(0, taken));
+      },
       onWritable: (heard: () => void) => {
         wakes.add(heard);
         return () => wakes.delete(heard);
@@ -192,11 +196,23 @@ export function commandWorker() {
       goes.shut = shut;
       if (!shut) for (const wake of [...wakes]) wake();
     };
+    /** From now on the link takes so many bytes and no more, until it is told again. */
+    const takes = (bytes: number): void => {
+      goes.left = bytes;
+      hold(false);
+    };
     const heard: CommandWorkerFrame[] = [];
     const frames = new FrameLink<CommandWorkerFrame, CommandHostFrame>(daemonEnd, CommandWorkerFrameSchema);
     frames.onFrame(frame => heard.push(frame));
     const stop = server.serve(workerEnd);
-    return { heard, hold, raw: daemonEnd as ByteLink, tell: (frame: CommandHostFrame) => frames.send(frame), stop };
+    return {
+      heard,
+      hold,
+      takes,
+      raw: daemonEnd as ByteLink,
+      tell: (frame: CommandHostFrame) => frames.send(frame),
+      stop,
+    };
   };
   /** Moves both clocks (or one) and lets what was due run. */
   const pass = async (ms: number, which: 'both' | 'wall' = 'both') => {

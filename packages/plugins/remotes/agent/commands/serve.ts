@@ -27,6 +27,8 @@ import type { TerminalChild, TerminalSpec, TerminalStart } from './terminal.ts';
 
 /** Past this much unsent output the worker stops reading its commands, which then wait as they would for a slow pipe. */
 const WAITING_MAX_BYTES = 1_048_576;
+/** While a live terminal is open on the link, so much goes at a time and no more waits: what is typed there is seen soon, also beside a command that prints a lot. */
+const TURN_BYTES = 16 * 1024;
 const WAIT_MS = 20;
 /** How long the last output of a command may still come once it has ended. Time in which WE hold it back for the link is not counted. */
 const LAST_OUTPUT_MS = 1_000;
@@ -287,6 +289,8 @@ class ServedLink {
   readonly #running = new Map<number, () => void>();
   /** The live terminals among them, once they have started. */
   readonly #terminals = new Map<number, TerminalChild>();
+  /** Who has output for the link, in the order it came. Kept to while a live terminal is open. */
+  readonly #line: object[] = [];
   #over = false;
 
   constructor(
@@ -477,21 +481,21 @@ class ServedLink {
   /** One stream, to its end. Past the bound, and once the end was told, it is still read (and let go), so nothing there stands still. */
   async #pump(ch: number, fd: 1 | 2, stream: AsyncIterable<Uint8Array>, count: Output, what: YesAllows): Promise<void> {
     // A terminal stands for hours and is looked at now: no end to all it prints, and little of it waits for a slow link.
-    const [most, waits] =
-      what === 'run' ? [COMMAND_OUTPUT_MAX_BYTES, WAITING_MAX_BYTES] : [Number.POSITIVE_INFINITY, COMMAND_CHUNK_BYTES];
+    const most = what === 'run' ? COMMAND_OUTPUT_MAX_BYTES : Number.POSITIVE_INFINITY;
     try {
       for await (const chunk of stream) {
         if (count.told) continue;
         const kept = chunk.subarray(0, count.cut ? 0 : Math.max(0, most - count.sent));
         count.sent += kept.length;
         count.dropped += chunk.length - kept.length;
-        for (let at = 0; at < kept.length; at += COMMAND_CHUNK_BYTES) {
-          await this.#room(count, waits);
+        for (let at = 0; at < kept.length; ) {
+          await this.#room(count);
           if (count.cut) {
             count.dropped += kept.length - at;
             break;
           }
-          const part = kept.subarray(at, at + COMMAND_CHUNK_BYTES);
+          const part = kept.subarray(at, at + (this.#terminals.size > 0 ? TURN_BYTES : COMMAND_CHUNK_BYTES));
+          at += part.length;
           this.#frames.send({ t: 'out', ch, fd, b64: Buffer.from(part).toString('base64') });
         }
       }
@@ -500,12 +504,22 @@ class ServedLink {
     }
   }
 
-  /** Waits until the link takes more. */
-  async #room(count: Output, waits: number): Promise<void> {
-    if (this.#frames.waitingBytes <= waits) return;
+  /**
+   * Waits until the link takes more. While a live terminal is open everybody has one turn after the other, or a command that prints without
+   * end would hold the link for itself until its bound is reached.
+   */
+  async #room(count: Output): Promise<void> {
+    const mine = {};
+    const takes = (): boolean =>
+      this.#terminals.size > 0
+        ? this.#frames.waitingBytes <= TURN_BYTES && (this.#line[0] ?? mine) === mine
+        : this.#frames.waitingBytes <= WAITING_MAX_BYTES;
+    if (takes()) return;
     count.held += 1;
     count.waited = true;
-    while (!this.#over && !count.cut && this.#frames.waitingBytes > waits) await this.#pause(WAIT_MS);
+    this.#line.push(mine);
+    while (!this.#over && !count.cut && !takes()) await this.#pause(WAIT_MS);
+    this.#line.splice(this.#line.indexOf(mine), 1);
     count.held -= 1;
   }
 

@@ -156,6 +156,49 @@ describe('the worker’s end of the commands', () => {
       expect(world.server.running).toEqual({ run: 0, terminal: 0 });
     });
 
+    /** A terminal (channel 1) beside a command (channel 2), on a link that takes 40,000 bytes a second. */
+    const beside = async () => {
+      const world = await both();
+      world.link.tell(openFrame());
+      world.link.tell(runFrame({ ch: 2 }));
+      await settle();
+      const sent = (ch: number): string => text(world.link.heard.filter(frame => frame.t === 'out' && frame.ch === ch));
+      const second = async (): Promise<void> => {
+        world.link.takes(40_000);
+        await world.pass(1_000);
+      };
+      world.link.takes(0);
+      const [terminal, command] = world.started;
+      return { ...world, command, second, sent, terminal };
+    };
+
+    test('what is typed there is seen within two seconds, also beside a command that prints without end over a slow link', async () => {
+      const { command, link, pass, second, sent, terminal } = await beside();
+      command?.say(1, new Uint8Array(COMMAND_OUTPUT_MAX_BYTES + 5));
+      for (let each = 0; each < 5; each += 1) await second();
+      for (const word of ['one', 'two', 'three']) {
+        terminal?.say(1, word);
+        await second();
+        await second();
+        expect(sent(1)).toEndWith(word);
+      }
+      // The command has lost nothing by it: all of it within its bound is sent, and the rest is counted.
+      command?.exit({ code: 0 });
+      link.takes(Number.POSITIVE_INFINITY);
+      await pass(1_000);
+      expect(link.heard.at(-1)).toEqual({ t: 'ended', ch: 2, code: 0, dropped: 5 });
+      expect(sent(2)).toHaveLength(COMMAND_OUTPUT_MAX_BYTES);
+    });
+
+    test('a terminal that prints without end keeps no command from its turn', async () => {
+      const { command, second, sent, terminal } = await beside();
+      terminal?.say(1, new Uint8Array(3_000_000));
+      await second();
+      command?.say(1, 'here I am');
+      for (let each = 0; each < 3; each += 1) await second();
+      expect(sent(2)).toBe('here I am');
+    });
+
     test.each(['stop', 'over', 'a narrower yes', 'the link'] as const)('%s ends it and hangs up', async how => {
       const world = await both();
       world.link.tell(openFrame());
