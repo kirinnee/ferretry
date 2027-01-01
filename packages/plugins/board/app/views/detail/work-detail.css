@@ -1,5 +1,6 @@
 /* ONE DOCUMENT OF THE WORK (work-document.tsx). Narrow (a phone, the column beside a chat): version, what is asked, the row with the menu button, the
-   text, the host's buttons at the foot; the list of pages is a panel from the left. Wide: the buttons beside the version and the pages as a column at the left. The width is the VIEW's own. */
+   text, the host's buttons at the foot; the list of pages is a panel from the left. Wide: the buttons beside the version. Wider, where the text keeps 640px
+   next to it (880px, and 1160px with comments beside the page): the pages as a column at the left. The width is the VIEW's own. */
 .fy-work-doc {
   min-width: 0;
   container-type: inline-size;
@@ -373,6 +374,20 @@
     grid-row: 1;
     grid-column: 2;
   }
+  .fy-work-doc__bar {
+    grid-column: 1 / -1;
+  }
+  /* A foot that stays in sight stands under the text, not beside the version: nothing else may slip into that place. */
+  .fy-work-doc[data-foot='always'] .fy-work-doc__head {
+    grid-column: 1 / -1;
+  }
+  .fy-work-doc[data-foot='always'] .fy-work-doc__actions {
+    grid-row: auto;
+    grid-column: 1 / -1;
+  }
+}
+/* THE PAGES AS A COLUMN, only where the text keeps its width: 13rem of names, the gap, 640px of text. Under that the row with the menu button stands. */
+@container (min-width: 880px) {
   .fy-work-doc[data-pages] .fy-work-doc__grid {
     grid-template-columns: 13rem minmax(0, 1fr) auto;
     column-gap: calc(var(--space-unit) * 6);
@@ -390,12 +405,7 @@
   .fy-work-doc[data-pages] .fy-work-doc__main {
     grid-column: 2 / -1;
   }
-  /* A foot that stays in sight stands under the text, not beside the version: nothing else may slip into that place. */
-  .fy-work-doc[data-foot='always'] .fy-work-doc__head {
-    grid-column: 1 / -1;
-  }
-  .fy-work-doc[data-foot='always'] .fy-work-doc__actions {
-    grid-row: auto;
+  .fy-work-doc[data-pages][data-foot='always'] .fy-work-doc__head {
     grid-column: 1 / -1;
   }
   .fy-work-doc[data-pages][data-foot='always'] .fy-work-doc__actions {
@@ -418,6 +428,32 @@
     align-self: start;
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+}
+
+/* With comments beside the page there is room for one column only: the comments keep theirs and the pages stay behind the menu button. */
+@container (min-width: 880px) and (max-width: 1159.98px) {
+  .fy-work-doc[data-pages][data-comments] .fy-work-doc__grid {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--gap-md);
+  }
+  .fy-work-doc[data-pages][data-comments] .fy-work-doc__head {
+    grid-column: 1;
+  }
+  .fy-work-doc[data-pages][data-comments] .fy-work-doc__actions {
+    grid-column: 2;
+  }
+  .fy-work-doc[data-pages][data-comments] .fy-work-doc__main {
+    grid-column: 1 / -1;
+  }
+  .fy-work-doc[data-pages][data-comments][data-foot='always'] :is(.fy-work-doc__head, .fy-work-doc__actions) {
+    grid-column: 1 / -1;
+  }
+  .fy-work-doc[data-comments] .fy-work-doc__bar {
+    display: flex;
+  }
+  .fy-work-doc[data-comments] .fy-work-doc__pages {
+    display: none;
   }
 }
 

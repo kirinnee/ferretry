@@ -14,6 +14,36 @@
   gap: var(--gap-sm);
   min-height: 2rem;
 }
+/* OVER A DOCUMENT OF A TASK: one row. The bar lies over the end of the document's own first line (its version), which leaves that much room free. Where the
+   document has no such line (it is still being read, or has no version) the bar is a row of its own. */
+.fy-item__full-bar[data-over-doc] {
+  gap: 0;
+}
+.fy-item:not([data-reading-full]) .fy-item__full-bar[data-over-doc]:has(+ .fy-slot .fy-work-doc__head) {
+  position: relative;
+  /* Over the document, under the item's own head. */
+  z-index: 2;
+  height: 2.75rem;
+  align-self: flex-end;
+  margin-block-end: calc(-2.75rem - var(--gap-md));
+}
+.fy-item:not([data-reading-full]) .fy-item__full-bar[data-over-doc] + .fy-slot .fy-work-doc__head {
+  display: flex;
+  min-height: 2.75rem;
+  flex-direction: column;
+  justify-content: center;
+  padding-inline-end: calc(2 * 2.75rem + var(--gap-sm));
+}
+/* Wide, what the yes starts stands at the end of that same row. */
+@container (min-width: 640px) {
+  .fy-item:not([data-reading-full]) .fy-item__full-bar[data-over-doc] + .fy-slot .fy-work-doc__actions {
+    padding-inline-end: calc(2 * 2.75rem + var(--gap-sm));
+  }
+}
+/* In full screen it is the slim line at the very top, whatever stands before the document. */
+.fy-item[data-reading-full] .fy-item__full-bar[data-over-doc] {
+  order: -1;
+}
 .fy-item__full-name {
   flex: 1 1 auto;
   min-width: 0;
