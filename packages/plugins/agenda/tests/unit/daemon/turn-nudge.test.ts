@@ -1082,6 +1082,58 @@ describe('an answer that stands only in the chat', () => {
     expect(sent).toHaveLength(1);
   });
 
+  const RULE = 'From now on write every date as day, month, year.';
+  const keeps = call('Bash', { command: 'fy agenda rule add "write every date as day, month, year"' }, 'rule');
+  test.each<[string, string, TranscriptEvent[], string, number]>([
+    ['a rule written down, and said so', RULE, [keeps], 'It is written down.', 0],
+    [
+      'after a look at the rules',
+      RULE,
+      [call('Bash', { command: 'fy agenda rules' }, 'look'), keeps],
+      'Written down.',
+      0,
+    ],
+    ['a question beside the rule', `${RULE} Is the list done?`, [keeps], 'It is written down.', 1],
+    ['work beside the rule', RULE, [call('Bash', { command: 'sed -i s/a/b/ list.md' }, 'edit'), keeps], 'Done.', 1],
+    ['work in the same command', RULE, [call('Bash', { command: 'make dates && fy agenda rule add "x"' })], 'Done.', 1],
+    [
+      'a long answer beside it',
+      RULE,
+      [keeps],
+      'It is written down. I also looked through the list and found four dates that are wrong.',
+      1,
+    ],
+    ['work on the next line', RULE, [call('Bash', { command: 'fy agenda rule add "x"\nmake dates' })], 'Done.', 1],
+    [
+      'work behind a pipe',
+      RULE,
+      [call('Bash', { command: 'fy agenda rules | make dates' }, 'look'), keeps],
+      'Done.',
+      1,
+    ],
+    [
+      'the words on more than one line, a semicolon in them',
+      RULE,
+      [call('Bash', { command: "fy agenda rule add - <<'EOF'\nday, month, year; always\nin every list\nEOF" })],
+      'It is written down.',
+      0,
+    ],
+    [
+      'work after the words',
+      RULE,
+      [call('Bash', { command: "fy agenda rule add - <<'EOF'\nday, month, year\nEOF\nmake dates" })],
+      'Done.',
+      1,
+    ],
+    ['a rule that was refused', RULE, [keeps, result('rule', true)], 'It is written down.', 1],
+  ])('%s', async (_name, order, calls, reply, checks) => {
+    const { sent } = await run({
+      events: [said('user', order), ...calls, said('assistant', reply)],
+      sends: [ownerSend(order)],
+    });
+    expect(sent).toHaveLength(checks);
+  });
+
   test('the check says that an order is never written back to the owner', () => {
     for (const topics of [true, false]) {
       expect(answerNudgeMessage('fy', topics)).toContain('Never write their own order back to them as an item.');
