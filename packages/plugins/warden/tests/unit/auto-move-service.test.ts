@@ -193,6 +193,8 @@ function subject(
     /** From when jobs may be stopped, as the port says it. Left out: the port does not say (always). */
     readonly stopsFrom?: () => Promise<number | undefined>;
     readonly move?: () => Promise<void> | void;
+    /** The move LANDS (the ferret is on the new login) and then fails, as the real port answers it: a refusal coded "failed", the pane let go. */
+    readonly landsThenFails?: (agent: string) => string | undefined;
     /** What the Asks port answers a proposal with (default: it is raised). */
     readonly propose?: (
       proposal: MoveProposal,
@@ -316,6 +318,8 @@ function subject(
       recorded.keeps.push(keep);
       recorded.moves.push({ sessionId, ...moved });
       recorded.agents.set(sessionId, request.agent);
+      const lands = options.landsThenFails?.(request.agent);
+      if (lands !== undefined) throw new MovePreflightRefusal({ code: 'failed', reason: lands }, true);
     },
     ...(options.waits === undefined
       ? {}
@@ -6839,5 +6843,63 @@ describe('a login whose number is old is read anew before the Warden asks anybod
     should(asked).have.length(1);
     should(movedTo(rig)).deepEqual(['claude-b-wrapper', 'claude-b-wrapper']);
     should(rig.recorded.proposed).deepEqual([]);
+  });
+});
+
+describe('WardenAutoMoveService: a move that LANDS on a login whose claude does not come up', () => {
+  const brokenB = (agent: string) =>
+    agent === 'claude-b-wrapper' ? 'the ferret was relaunched, but its new turn could not be typed into its pane' : undefined;
+  const fleet = () =>
+    facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+      credentials: [
+        credential('claude-a-login', { allowAutoMove: true }),
+        credential('claude-b-login', { allowAutoMove: true, usage: { fiveHour: { usedPercent: 40 }, weekly: {} } }),
+        credential('claude-c-login', { allowAutoMove: true, usage: { fiveHour: { usedPercent: 60 }, weekly: {} } }),
+      ],
+      tools: [tool('claude', true)],
+    });
+  const ferrets = (ids: readonly string[]) => ids.map(id => limited(id, 'rate_limited', 'claude-a-wrapper', NOW + 5 * HOUR));
+
+  it('should send at most the first ferret to the login that does not come up, and the other three to the good one', async () => {
+    // Arrange: four ferrets on the full login A; B looks best and its claude ends at its start; C is good; the Warden moves by itself
+    const r = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+    const ids = ['f1', 'f2', 'f3', 'f4'];
+    for (const id of ids) r.recorded.agents.set(id, 'claude-a-wrapper');
+
+    // Act
+    await r.sweep(NOW, config(), ferrets(ids));
+    await r.sweep(NOW + MINUTE, config(), ferrets(ids.filter(id => r.recorded.agents.get(id) === 'claude-a-wrapper')));
+
+    // Assert
+    const moves = r.recorded.moves as { sessionId: string; agent: string }[];
+    should(moves.filter(move => move.agent === 'claude-b-wrapper')).have.length(1);
+    should(moves.filter(move => move.agent === 'claude-c-wrapper').length).be.aboveOrEqual(2);
+  });
+
+  it('should tell the owner ONCE, naming the ferret and where it stands, and keep the login out across a restart', async () => {
+    const r = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+    await r.sweep(NOW, config(), ferrets(['s1']));
+    await r.sweep(NOW + MINUTE, config(), []);
+
+    should(r.recorded.notices).have.length(1);
+    should(r.recorded.notices[0]?.subject).containEql('claude-b-wrapper did not start');
+    should(r.recorded.notices[0]?.subject).containEql('stands on claude-b-wrapper');
+    should((r.recorded.ledger as AutoMoveMemory).loginFailed?.['claude-b-wrapper']).not.equal(undefined);
+
+    // Ferretry starts again: a new service over the same ledger; another ferret on A is not sent to B
+    const again = subject({ facts: async () => fleet(), landsThenFails: brokenB, ledger: r.recorded.ledger });
+    again.recorded.agents.set('s9', 'claude-a-wrapper');
+    await again.sweep(NOW + 2 * MINUTE, config(), ferrets(['s9']));
+
+    should((again.recorded.moves as { agent: string }[]).map(move => move.agent)).deepEqual(['claude-c-wrapper']);
+  });
+
+  it('should count the move that landed (it did happen), and not take it back out of the hour', async () => {
+    const r = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+
+    await r.sweep(NOW, config(), ferrets(['s1']));
+
+    should((r.recorded.ledger as AutoMoveMemory).sessions.s1?.moves).have.length(1);
   });
 });

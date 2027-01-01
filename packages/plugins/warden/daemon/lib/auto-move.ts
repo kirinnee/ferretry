@@ -593,7 +593,33 @@ export interface AutoMoveMemory {
    * so a new key. Forgotten after two days. Absent: none.
    */
   readonly loginNo?: Readonly<Record<string, { readonly at: string }>>;
+  /**
+   * The logins a move LANDED on and failed on, by login (its runtime wrapper): the Warden moves nobody there by itself, whichever ferret, for an hour
+   * or until a move there works. A person may still pick it. Absent: none.
+   */
+  readonly loginFailed?: Readonly<Record<string, { readonly at: string; readonly reason: string }>>;
 }
+
+/** How long a login a move landed on and failed on is no target of the Warden's own moves. */
+const LOGIN_FAILED_MS = HOUR_MS;
+
+/** Whether a move onto `login` landed and failed within the hour before `nowMs`. */
+export const loginFailedNow = (memory: AutoMoveMemory, login: string, nowMs: number): boolean => {
+  const failed = memory.loginFailed?.[login];
+  return failed !== undefined && nowMs - (instantMs(failed.at) ?? 0) < LOGIN_FAILED_MS;
+};
+
+export const withLoginFailed = (memory: AutoMoveMemory, login: string, reason: string, nowMs: number): AutoMoveMemory => ({
+  ...memory,
+  loginFailed: { ...memory.loginFailed, [login]: { at: new Date(nowMs).toISOString(), reason } },
+});
+
+export const withoutLoginFailed = (memory: AutoMoveMemory, login: string): AutoMoveMemory => {
+  if (memory.loginFailed?.[login] === undefined) return memory;
+  const { [login]: _gone, ...rest } = memory.loginFailed;
+  const { loginFailed: _old, ...others } = memory;
+  return Object.keys(rest).length === 0 ? others : { ...others, loginFailed: rest };
+};
 
 /** The key of {@link AutoMoveMemory.loginYes}: the login the ferret stands on and the end it is in (its episode without a stay suffix). */
 export const loginYesKey = (from: string, episode: string): string =>
@@ -725,8 +751,12 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
   const loginNo = Object.fromEntries(
     Object.entries(memory.loginNo ?? {}).filter(([, no]) => nowMs - (instantMs(no.at) ?? 0) < 48 * HOUR_MS),
   );
+  const loginFailed = Object.fromEntries(
+    Object.entries(memory.loginFailed ?? {}).filter(([, failed]) => nowMs - (instantMs(failed.at) ?? 0) < LOGIN_FAILED_MS),
+  );
   return {
     sessions,
+    ...(Object.keys(loginFailed).length === 0 ? {} : { loginFailed }),
     ...(Object.keys(ends).length === 0 ? {} : { ends }),
     ...(Object.keys(loginYes).length === 0 ? {} : { loginYes }),
     ...(Object.keys(loginNo).length === 0 ? {} : { loginNo }),
@@ -754,6 +784,7 @@ const AutoMoveMemorySchema = z.object({
   ends: z.record(z.string(), LoginEndRecordSchema).optional(),
   loginYes: z.record(z.string(), z.object({ to: z.string().min(1), at: Instant })).optional(),
   loginNo: z.record(z.string(), z.object({ at: Instant })).optional(),
+  loginFailed: z.record(z.string(), z.object({ at: Instant, reason: z.string() })).optional(),
   sessions: z.record(
     z.string(),
     z.object({
