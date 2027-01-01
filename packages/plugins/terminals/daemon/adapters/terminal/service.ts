@@ -80,10 +80,10 @@ function key(ownerId: string, terminalId: string): string {
   return `${ownerId}\n${terminalId}`;
 }
 
-/** Stateful lifecycle adapter; terminal process and session authority are injected ports. */
 /** How many ended terminals are remembered. */
 const GONE_KEPT = 200;
 
+/** Stateful lifecycle adapter; terminal process and session authority are injected ports. */
 export class ManagedTerminalService {
   private readonly records = new Map<string, TerminalRecord>();
   /** Who opened the terminals that ended lately, oldest first: a start can outlive the terminal it was typed in. */

@@ -10,6 +10,7 @@ export {
   TERMINAL_OF_FERRET_CODE,
   TERMINAL_QUERY,
   type TerminalHand,
+  type TerminalName,
   terminalNameOf,
 } from './terminal-hand.ts';
 export {

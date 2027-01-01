@@ -12,7 +12,7 @@ export interface TerminalRootsSource {
   roots(): Promise<readonly string[]>;
   /** Exclude new shell/runner launches until removal settles; drain earlier launches before sampling roots. */
   withRemoval<T>(path: string, remove: () => Promise<T>): Promise<T>;
-  /** Whose hand the terminal of this name (`terminalNameOf`) is in, or was in last; `undefined` when nobody knows. */
+  /** Whose hand the terminal or job of this name (`terminalNameOf`) is in, or was in last; `undefined` when nobody knows. */
   handOf?(name: string): Promise<TerminalHand | undefined>;
 }
 

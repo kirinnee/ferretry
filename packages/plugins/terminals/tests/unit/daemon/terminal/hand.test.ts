@@ -1,7 +1,7 @@
 /** Whose hand a terminal is in when a start is typed there (docs/pack-mode.md): looked up at that moment, from its own name. */
 import { describe, expect, it } from 'bun:test';
 import { terminalNameOf } from '@ferretry/core-ferrets/contract';
-import { SURFACE_EVENT_TYPES, type SurfaceControlView } from '../../../../contract/index.ts';
+import { type JobStartedBy, SURFACE_EVENT_TYPES, type SurfaceControlView } from '../../../../contract/index.ts';
 import { ManagedTerminalService } from '../../../../daemon/adapters/terminal/service.ts';
 import type { TerminalRecord, TerminalRuntimePort } from '../../../../daemon/lib/terminal/contracts.ts';
 import { handOfTerminal, type KnownTerminal } from '../../../../daemon/lib/terminal/hand.ts';
@@ -22,15 +22,18 @@ const hand = async (
     readonly handed?: readonly unknown[];
     readonly history?: readonly { readonly type: string; readonly data: unknown }[];
     readonly name?: string;
+    /** The name is a job's, started by this one; `gone` is one that is not kept. */
+    readonly job?: JobStartedBy | 'gone';
   } = {},
 ) =>
   await handOfTerminal(
     {
       terminal: async (owner, id) => (owner === OWNER && id === ID ? terminal : undefined),
+      job: async (owner, id) => (owner === OWNER && id === ID && over.job !== 'gone' ? over.job : undefined),
       view: async () => ({ takeovers: over.takeovers ?? [], handed: over.handed ?? [] }) as never as SurfaceControlView,
       history: async () => over.history ?? [],
     },
-    over.name ?? terminalNameOf(OWNER, ID),
+    over.name ?? terminalNameOf({ daemon: 'fy_daemon_a', owner: OWNER, id: ID, job: over.job !== undefined }),
   );
 
 describe('a terminal that runs', () => {
@@ -49,6 +52,17 @@ describe('a terminal that runs', () => {
   it('should be the person’s while they hold it, whoever opened it', async () => {
     expect(await hand(BY_FERRET, { takeovers: [taken] })).toEqual({ by: 'person' });
     expect(await hand(BY_PERSON, { handed: [given], takeovers: [taken] })).toEqual({ by: 'person' });
+  });
+});
+
+describe('a job', () => {
+  it('should be whoever started it, whatever a terminal of the same id says, and nobody’s once it is not kept', async () => {
+    expect(await hand(BY_PERSON, { job: { by: 'agent', sessionId: 'kai-1' } })).toEqual({
+      by: 'ferret',
+      ferret: 'kai-1',
+    });
+    expect(await hand(BY_FERRET, { job: { by: 'person' } })).toEqual({ by: 'person' });
+    expect(await hand(BY_PERSON, { job: 'gone' })).toBeUndefined();
   });
 });
 
@@ -74,7 +88,7 @@ describe('a terminal that is gone', () => {
     expect(await hand(undefined)).toBeUndefined();
     const other = { ...opened, data: { ...opened.data, id: 'another' } };
     expect(await hand(undefined, { history: [other] })).toBeUndefined();
-    for (const name of ['', 'wren-1', '/0123', 'a/b/c', '../x/y', 'a b/c'])
+    for (const name of ['', 'wren-1', '/0123', 'a/b', 'a/b/c/d', 'a/b/job/', '../x/y/z', 'a b/c'])
       expect(await hand(BY_FERRET, { name })).toBeUndefined();
   });
 });

@@ -74,6 +74,7 @@ const presserOf = ({ credential }: CallContext): AuditActor =>
 
 function register(f: FerretsContext): FeatureContribution | undefined {
   const {
+    kernel,
     hooks,
     registry,
     service,
@@ -224,6 +225,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         const topLevel = asksTopLevel(json);
         if (own === undefined && !callerIsAgent(call))
           await refuseFerretsTerminal(call, topLevel, {
+            daemonId: kernel.identity.daemonId,
             handOf: hooks.contributions(TerminalRoots).find(entry => entry.item.handOf !== undefined)?.item.handOf,
             nameOf: id => registry.get(id as FerretId)?.name,
           });

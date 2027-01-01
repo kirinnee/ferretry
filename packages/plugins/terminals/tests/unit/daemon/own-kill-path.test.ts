@@ -11,9 +11,8 @@ import { composePath, ownKillPath } from '../../../daemon/lib/terminal/own-kill-
 import { ScriptedTmux } from '../../support/daemon/half.ts';
 
 const FOLDER = '/state/ferrets/downloads';
-/** What a launch puts in the surroundings, without the name every terminal gets (`terminal-environment.test.ts`). */
 const entries = (argv: readonly string[]): string[] =>
-  argv.flatMap((word, at) => (argv[at - 1] === '-e' && !word.startsWith('FY_TERMINAL=') ? [word] : []));
+  argv.flatMap((word, at) => (argv[at - 1] === '-e' ? [word] : []));
 const lastOpen = (tmux: ScriptedTmux): string[] =>
   entries(tmux.calls.findLast(call => call[0] === 'new-session') ?? []);
 const shell = { shell: async () => '/bin/sh' };

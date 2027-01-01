@@ -4,6 +4,7 @@ import { judgeLoosening } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import { TerminalsConfigSchema, terminalsLoosens, type TerminalsConfig } from '../../../contract/index.ts';
+import { TmuxJobRuntime } from '../../../daemon/adapters/jobs/tmux-job-runtime.ts';
 import { TmuxTerminalRuntime } from '../../../daemon/adapters/terminal/tmux-terminal-runtime.ts';
 import { buildTerminals } from '../../../daemon/index.ts';
 import manifest from '../../../manifest.ts';
@@ -17,12 +18,11 @@ const PREVIEW_ENV = {
   FY_URL: 'http://127.0.0.1:7458',
 };
 
-/** The one entry every terminal gets: its own name, the ferret it stands under and its id. */
-const NAMED = /^FY_TERMINAL=[^/]+\/[0-9a-f]{12}$/u;
-const ITS_NAME = 'FY_TERMINAL=session-a/0123456789ab';
-
 const entries = (argv: readonly string[]): string[] =>
   argv.flatMap((word, at) => (argv[at - 1] === '-e' ? [word] : []));
+
+/** What a shell Ferretry opens holds as its own name: the Ferretry it is of, the ferret it stands under, and its id. */
+const NAMED = new RegExp(`^FY_TERMINAL=fy_daemon_[\\w-]+/${FERRET}/[0-9a-f]{12}$`, 'u');
 
 describe('the terminal environment: the runtime', () => {
   const create = {
@@ -48,14 +48,12 @@ describe('the terminal environment: the runtime', () => {
 
       const argv = tmux.calls[0] as readonly string[];
       expect(argv[0]).toBe('new-session');
-      expect(entries(argv)).toEqual([
-        ...Object.entries(PREVIEW_ENV).map(([name, value]) => `${name}=${value}`),
-        ITS_NAME,
-      ]);
+      expect(entries(argv)).toEqual(Object.entries(PREVIEW_ENV).map(([name, value]) => `${name}=${value}`));
       // the shell, last before the chained commands, is never a joined string
-      expect(argv.slice(argv.indexOf('30') + 1 + 2 * (Object.keys(PREVIEW_ENV).length + 1), argv.indexOf(';'))).toEqual(
-        ['/bin/sh', '-l'],
-      );
+      expect(argv.slice(argv.indexOf('30') + 1 + 2 * Object.keys(PREVIEW_ENV).length, argv.indexOf(';'))).toEqual([
+        '/bin/sh',
+        '-l',
+      ]);
     }
   });
 
@@ -74,20 +72,43 @@ describe('the terminal environment: the runtime', () => {
     current = { B: '2' };
     await runtime.create(create);
 
-    expect(entries(tmux.calls[0] as readonly string[])).toEqual(['A=1', ITS_NAME]);
-    expect(entries(tmux.calls[1] as readonly string[])).toEqual(['B=2', ITS_NAME]);
+    expect(entries(tmux.calls[0] as readonly string[])).toEqual(['A=1']);
+    expect(entries(tmux.calls[1] as readonly string[])).toEqual(['B=2']);
   });
 
-  it('adds its own name alone when nothing is configured, and never a configured one in its place', async () => {
+  it('adds no -e at all when nothing is configured', async () => {
     const tmux = new ScriptedTmux();
     await new TmuxTerminalRuntime(tmux, () => 1_000, { shell: async () => '/bin/sh' }).create(create);
-    expect(entries(tmux.calls[0] as readonly string[])).toEqual([ITS_NAME]);
-    const other = new ScriptedTmux();
+    expect((tmux.calls[0] as readonly string[]).includes('-e')).toBe(false);
+  });
+
+  it('gives a terminal and a job the name it is told, and never a configured one in its place', async () => {
+    const shell = { shell: async () => '/bin/sh' };
     const forged = () => ({ FY_TERMINAL: 'another/0' });
-    await new TmuxTerminalRuntime(other, () => 1_000, { shell: async () => '/bin/sh' }, undefined, forged).create(
-      create,
-    );
-    expect(entries(other.calls[0] as readonly string[])).toEqual([ITS_NAME]);
+    const nameOf = (owner: string, id: string) => `${owner}+${id}`;
+    const tmux = new ScriptedTmux();
+    await new TmuxTerminalRuntime(
+      tmux,
+      () => 1_000,
+      shell,
+      undefined,
+      forged,
+      undefined,
+      undefined,
+      undefined,
+      nameOf,
+    ).create(create);
+    expect(entries(tmux.calls[0] as readonly string[])).toEqual(['FY_TERMINAL=session-a+0123456789ab']);
+    const jobs = new ScriptedTmux();
+    await new TmuxJobRuntime(jobs, shell, undefined, forged, undefined, undefined, undefined, nameOf).start({
+      owner: 'session-a',
+      id: 'abcdef012345',
+      dir: '/state/j',
+      cwd: '/work',
+      command: 'true',
+      limited: false,
+    });
+    expect(entries(jobs.calls[0] as readonly string[])).toEqual(['FY_TERMINAL=session-a+abcdef012345']);
   });
 });
 

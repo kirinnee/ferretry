@@ -135,11 +135,7 @@ function abandonOnAbort<T>(call: Promise<T>, signal: AbortSignal): Promise<T> {
 const abortError = (): Error =>
   Object.assign(new Error('the read was abandoned at the deadline'), { name: 'AbortError' });
 
-/**
- * The ferret verbs' daemon side, over the shell's guarded client. Every method is one route and a parse of its answer
- * against the contract's schema where the contract has one; the decisions live in the controllers.
- */
-/** The terminal a `fy` outside every ferret was typed in, and where a line for the person goes. */
+/** The terminal or job a `fy` outside every ferret was typed in, and where a line for the person goes. */
 export interface TypedIn {
   readonly terminal: string;
   readonly say: (line: string) => void;
@@ -152,6 +148,10 @@ const FerretsTerminalSchema = z.looseObject({
   ferret: z.string().min(1),
 });
 
+/**
+ * The ferret verbs' daemon side, over the shell's guarded client. Every method is one route and a parse of its answer
+ * against the contract's schema where the contract has one; the decisions live in the controllers.
+ */
 export class ClientSessionApi
   implements ISessionApi, ISessionSubtree, IStopSessionGateway, ISessionPinGateway, ISessionCredentialGateway, ITagApi
 {

@@ -15,7 +15,7 @@ import { handOfTerminal } from './lib/terminal/hand.ts';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { ferretOf } from '@ferretry/core-gate/contract';
-import type { FerretsApi } from '@ferretry/core-ferrets/contract';
+import { type FerretsApi, terminalNameOf } from '@ferretry/core-ferrets/contract';
 import {
   type InputFieldValue,
   InputFieldRaiseSchema,
@@ -466,6 +466,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       refusedAround('terminal', message => new TerminalRuntimeError(message)),
       undefined,
       agentOwnKill,
+      (owner, id) => terminalNameOf({ daemon: kernel.identity.daemonId, owner, id, job: false }),
     );
   // Who holds each terminal (takeovers, driving markers): built first, because the service asks it who is in a terminal.
   const surfaceEvents = new StateSurfaceEvents(kernel.state, terminalsState, endedPanes);
@@ -811,6 +812,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         undefined,
         refusedAround('job', message => new JobRuntimeError(message)),
         agentOwnKill,
+        (owner, id) => terminalNameOf({ daemon: kernel.identity.daemonId, owner, id, job: true }),
       ),
     attachmentStore,
     {
@@ -1185,6 +1187,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
               await handOfTerminal(
                 {
                   terminal: async (owner, id) => await service.known(owner, id),
+                  job: async (owner, id) => await jobService.startedBy(owner, id),
                   view: async owner => await control.view(owner, 'terminal'),
                   history: async owner => await surfaceEvents.history(owner),
                 },

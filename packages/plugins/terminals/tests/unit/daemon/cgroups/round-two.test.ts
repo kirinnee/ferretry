@@ -71,8 +71,7 @@ test('regression: a terminal in the Warden session keeps the ordinary opener’s
     openedBy: { by: 'agent', sessionId: 'agent-session' },
   });
   const argv = commands[0] as string[];
-  // Behind the terminal's own name, its one variable here.
-  const words = argv.slice(argv.indexOf('-e') + 2, argv.indexOf(';'));
+  const words = argv.slice(argv.indexOf('30') + 1, argv.indexOf(';'));
   expect(words[0]).toBe('systemd-run');
   expect(words).toContain('--slice=ferretry_fleet-agent\\x2dsession.slice');
 });

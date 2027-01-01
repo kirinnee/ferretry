@@ -1,5 +1,6 @@
 import { parseTerminalName, type TerminalHand } from '@ferretry/core-ferrets/contract';
 import {
+  type JobStartedBy,
   SURFACE_EVENT_TYPES,
   type SurfaceControlView,
   SurfaceHandbackSchema,
@@ -18,6 +19,8 @@ export interface KnownTerminal {
 interface HandPorts {
   /** The terminal now, or as it was when it ended; `undefined` for one this daemon never saw. */
   readonly terminal: (owner: string, id: string) => Promise<KnownTerminal | undefined>;
+  /** Who started this job, for as long as it is kept; nobody can take a job over. */
+  readonly job: (owner: string, id: string) => Promise<JobStartedBy | undefined>;
   /** Who holds the ferret's surfaces now. */
   readonly view: (owner: string) => Promise<Pick<SurfaceControlView, 'takeovers' | 'handed'>>;
   /** What was written down of them, oldest first: it outlives the terminal. */
@@ -54,7 +57,7 @@ function lastHand(
 }
 
 /**
- * Whose hand the terminal of this name is in. A ferret's: it opened it, or a person handed it over. A person's: they opened it, or they took it
+ * Whose hand the terminal of this name is in. A job's is whoever started it, always. A ferret's: it opened it, or a person handed it over. A person's: they opened it, or they took it
  * over and did not give it back. One that is gone is in its last known hand, so a start that outlives its terminal changes nothing. `undefined`
  * when nobody knows: the name is none of ours, or the terminal ended before this daemon started and nothing was written of it.
  */
@@ -62,6 +65,11 @@ export async function handOfTerminal(ports: HandPorts, name: string): Promise<Te
   const named = parseTerminalName(name);
   if (named === undefined) return undefined;
   const { owner, id } = named;
+  if (named.job) {
+    const startedBy = await ports.job(owner, id);
+    if (startedBy === undefined) return undefined;
+    return startedBy.by === 'agent' ? { by: 'ferret', ferret: startedBy.sessionId } : PERSON;
+  }
   const terminal = await ports.terminal(owner, id);
   const opener: TerminalHand | undefined =
     terminal === undefined

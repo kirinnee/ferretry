@@ -1,4 +1,4 @@
-import { TERMINAL_NAME_ENV, terminalNameOf } from '@ferretry/core-ferrets/contract';
+import { TERMINAL_NAME_ENV } from '@ferretry/core-ferrets/contract';
 import type { TerminalSize } from '../../../contract/index.ts';
 import type { TerminalRecord, TerminalRuntimePort } from '../../lib/terminal/contracts.ts';
 import type { LoginShellPort } from '../../lib/terminal/login-shell.ts';
@@ -108,6 +108,8 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       await new Promise(resolve => setTimeout(resolve, ms)),
     /** Ferretry's own `pkill` and `killall` first on the `PATH` of what an AGENT opened (never of the person's own); never refuses an open. */
     private readonly ownKill: OwnKillPath = NO_OWN_KILL,
+    /** A terminal's own name, never a ferret's: whose hand it is in is looked up when a start is typed in it (docs/pack-mode.md). */
+    private readonly nameOf?: (owner: string, id: string) => string,
   ) {}
 
   /** Destructive evidence: never turn an unreachable (possibly moved) socket into an empty server. */
@@ -274,8 +276,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
     const environment = {
       ...this.ownKill.into(folder, base),
       ...this.ownKill.functions(folder),
-      // Its own name, and never a ferret's: whose hand it is in is looked up when a start is typed in it.
-      [TERMINAL_NAME_ENV]: terminalNameOf(input.ownerId, input.id),
+      ...(this.nameOf === undefined ? {} : { [TERMINAL_NAME_ENV]: this.nameOf(input.ownerId, input.id) }),
     };
     const result = await this.tmux.execute([
       'new-session',

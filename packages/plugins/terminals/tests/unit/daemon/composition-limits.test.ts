@@ -171,7 +171,7 @@ const launched = (calls: (readonly string[])[]) => {
   const from = argv.indexOf('-y') + 2;
   // Behind the size stands the one variable every terminal gets, its own name.
   expect(argv[from]).toBe('-e');
-  expect(argv[from + 1]).toStartWith(`FY_TERMINAL=${FERRET}/`);
+  expect(argv[from + 1]).toMatch(new RegExp(`^FY_TERMINAL=[^/]+/${FERRET}/[0-9a-f]{12}$`, 'u'));
   return argv.slice(from + 2, argv.indexOf(';'));
 };
 
