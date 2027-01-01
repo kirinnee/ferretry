@@ -8,6 +8,7 @@ import {
   REVIVE_TMUX_WAIT_TRIES,
   type ReviveEvent,
   type ReviveState,
+  parseWardenRuntimeState,
   type RebootRead,
   type LeadRequest,
   WARDEN_LABEL,
@@ -92,6 +93,7 @@ const harness = (
     /** Absent: no "go on" step. Present: what the mover answers for a ferret that died on a login struck off. */
     goOn?: (
       id: string,
+      nowMs: number,
     ) => { readonly kind: 'moved' | 'not_struck' } | { readonly kind: 'held'; readonly reason: string };
     /** Absent: no wait is counted. Present: whether the login the ferret died on is struck off right now. */
     loginStruck?: () => boolean;
@@ -209,7 +211,7 @@ const harness = (
         }),
     ...(options.goOn === undefined
       ? {}
-      : { goOn: async (seen: WardenSessionView) => options.goOn?.(seen.config.id) as never }),
+      : { goOn: async (seen: WardenSessionView, _config: WardenConfig, nowMs: number) => options.goOn?.(seen.config.id, nowMs) as never }),
     ...(options.loginStruck === undefined ? {} : { loginStruck: async () => options.loginStruck?.() === true }),
     ...(options.moveLogin === undefined
       ? {}
@@ -242,6 +244,10 @@ const harness = (
     tmuxProbes: () => probes,
   };
 };
+
+/** What the Warden's state file does to the record between two looks: written as JSON and read back by its own schema. */
+const throughTheFile = (revive: ReviveState): ReviveState =>
+  (parseWardenRuntimeState({ revive: JSON.parse(JSON.stringify(revive)) }) as { revive: ReviveState }).revive;
 
 const run = (h: Harness, fleet: readonly WardenSessionView[], revive?: ReviveState, cfg: WardenConfig = config()) => {
   h.setFleet(fleet);
@@ -580,7 +586,11 @@ describe('auto-revive of a session that died', () => {
           { a: [gone(new Date(NOW).toISOString())] },
           {
             loginStruck: () => true,
-            goOn: () => (free ? { kind: 'moved' } : { kind: 'held', reason: 'no login could take it' }),
+            // its reason carries an age that is new at every look
+            goOn: (_id, nowMs) =>
+              free
+                ? { kind: 'moved' }
+                : { kind: 'held', reason: `no login could take it (last read ${String(Math.round((nowMs - NOW) / 60_000))} min ago)` },
           },
         );
         const fleet = [view('a', { agent: 'work', finishedAt: new Date(NOW).toISOString() })];
@@ -596,14 +606,15 @@ describe('auto-revive of a session that died', () => {
         // a look every 4 minutes (a longer silence is counted as a gap, not as a wait for a login)
         for (const minutes of Array.from({ length: 13 }, (_, i) => 1 + i * 4)) {
           const result = await runAt(minutes, state);
-          state = result.revive;
+          state = throughTheFile(result.revive);
           outcomes.push(result.actions.map(action => action.outcome).join(','));
         }
         free = true;
         const last = await runAt(53, state);
 
         // Assert: held every time (never 'too old'), moved on when a login could take it, planned ONCE
-        should(outcomes).deepEqual(Array.from({ length: 13 }, () => 'held'));
+        // ONE line for the whole wait (its reason carries an age that is new at every look), never one at each look
+        should(outcomes).deepEqual(['held', ...Array.from({ length: 12 }, () => '')]);
         should(last.actions.map(action => action.outcome)).deepEqual(['done']);
         should(h.emitted.filter(entry => entry.type === 'warden.revive_planned')).have.length(1);
         should(h.resumed).deepEqual([]);
@@ -629,6 +640,7 @@ describe('auto-revive of a session that died', () => {
               h.persist,
             )
           ).revive;
+          state = throughTheFile(state as ReviveState);
         }
         struck = false;
 
@@ -657,6 +669,7 @@ describe('auto-revive of a session that died', () => {
           state = (
             await h.service.run({ fleet, config: config(), revive: state, nowMs: NOW + minutes * 60_000 }, h.persist)
           ).revive;
+          state = throughTheFile(state as ReviveState);
         }
 
         // Assert: an ordinary death of 20 minutes, past the window of 15: not started
