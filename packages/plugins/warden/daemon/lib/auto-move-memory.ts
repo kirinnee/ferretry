@@ -223,9 +223,10 @@ export function questionAboutLogin(
   let found: 'open' | 'no' | undefined;
   for (const [id, entry] of Object.entries(memory.sessions)) {
     const asked = entry.proposed;
-    if (id === subject.id || asked === undefined || asked.from !== subject.agent) continue;
+    // A card drawn from where a ferret stands after a move that failed belongs to the login the LIMIT is on (`limitLogin`), and stands as long as it is open.
+    if (id === subject.id || asked === undefined || (asked.limitLogin ?? asked.from) !== subject.agent) continue;
     if (asked.rejected !== true) {
-      if (stillThere.has(id)) return 'open';
+      if (stillThere.has(id) || asked.limitLogin !== undefined) return 'open';
       continue;
     }
     const episode = proposalOfKey(asked.raiseKey)?.episode;
