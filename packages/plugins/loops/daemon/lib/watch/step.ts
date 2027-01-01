@@ -8,23 +8,24 @@
  *  - a tick the counter already holds is not run again (a retried step is a no-op);
  *  - a check counts for the tick it started on only if the probe finished within its own timeout (plus the kill grace);
  *  - "probe broken" wakes once per episode: the flag is set by the first, cleared by the next good check;
- *  - one thing that happened wakes ONCE, however many checks still see it ({@link sameThing}).
+ *  - one thing that happened wakes ONCE, however many checks still see it ({@link sameThing}), and once an hour while it comes and goes ({@link comesAndGoes}).
  */
 import { epochMs, type Instant } from '@ferretry/std';
 import {
   type Decision,
   decideWatch,
   dueTick,
-  MAX_WATCH_MESSAGES,
   nextRunAt,
   type Observation,
   recordCheck,
   type TimeFormatter,
+  type WatchCheckRow,
   type WatchSpec,
   type WatchStats,
   wakeLine,
 } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
+import { CHANGED } from '../../../contract/watch/rules.ts';
 import type { Verdicts } from './filters.ts';
 import { KILL_GRACE_MS } from './probes.ts';
 
@@ -60,21 +61,28 @@ export interface Settled {
   readonly reason: string;
 }
 
-export const DAY_MS = 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 /**
- * How a Log line that found something ends, so that the messages of a day can be counted from the lines alone. Only a line that ENDS in {@link TOLD} or
+ * How a Log line that found something ends, so the Log says which checks sent a message. Only a line that ENDS in {@link TOLD} or
  * {@link TOLD_HEARD} was a message.
  */
 export const TOLD = ' (told)';
-/** The lead heard and cured it (`fy watch heard`): the next finding is new ({@link sameThing}), but the message was sent and counts. */
-export const TOLD_HEARD = ' (told, heard)';
-/** Found, and kept without a message: the messages of today are used up. */
-export const HELD = ' (waits in the Log)';
+/** The lead heard and cured it (`fy watch heard`): the next finding is new ({@link sameThing}), and the message was sent. */
+const TOLD_HEARD = ' (told, heard)';
 /** Its message went out as one with a later one: it was none of its own. */
 export const FOLDED = ' (told with a later one)';
 /** The lead must know that silence does not mean it is over, and how to hear of it at once after a cure. */
-export const once = (task: string): string =>
-  `While the checks find only this, you hear of it once a day. Cured? \`${SHOWN_COMMANDS.watchHeard(task)}\`: then you hear at once if it comes back.`;
+const once = (task: string): string =>
+  `While the checks find only this, you hear of it once a day; if it comes and goes, once an hour. Cured? \`${SHOWN_COMMANDS.watchHeard(task)}\`: then you hear at once if it comes back.`;
+/** A check that could not say: the lead is told what to do, for only another rule ends it. */
+const cannotSay = (spec: WatchSpec): string =>
+  spec.decisionApi || spec.modelFilter
+    ? 'No rule of this watch could judge this answer, and the model it asks gave no clear word. If that goes on, start the watch again with a rule that fits.'
+    : 'No rule of this watch could judge this answer: start the watch again with a rule that fits, or let the check print less.';
+/** The API or the model says "wake" in the same words each time, so it is no finding that can be told apart from the last. */
+const modelSays = (task: string): string =>
+  `While it says so, you hear of it once an hour at most. Cured? \`${SHOWN_COMMANDS.watchHeard(task)}\`: then you hear the next one at once.`;
+const isModelWake = ({ code }: Decision['reason']): boolean => code === 'api-wake' || code === 'model-wake';
 const SEEN = ' (already reported)';
 /** Heard, on a line that was no message. */
 const HEARD = ' (heard)';
@@ -84,16 +92,26 @@ const without = (reason: string, ends: readonly string[]): string => {
 };
 /** The Log line of the last check, once its lead said "I cured it". A message stays a message: hearing it never gives another one. */
 export const heardReason = (reason: string): string => {
-  if (reason.endsWith(TOLD_HEARD) || reason.endsWith(HEARD) || reason.endsWith(HELD)) return reason;
+  if (reason.endsWith(TOLD_HEARD) || reason.endsWith(HEARD)) return reason;
   const quietly = [SEEN, FOLDED].some(end => reason.endsWith(end));
   return `${without(reason, [SEEN, FOLDED, TOLD])}${quietly ? HEARD : TOLD_HEARD}`;
 };
+/** One line of the Log, as the rules for what is told read it. */
+type LogLine = Pick<WatchCheckRow, 'tickAt' | 'reason'>;
+const HOUR_MS = 60 * 60 * 1000;
+/** Which finding a Log line is about: how often a broken probe failed in a row makes no new one. */
+const findingOf = (reason: string): string =>
+  reason.startsWith('probe-broken: ') ? 'probe-broken' : without(reason, [SEEN, FOLDED, TOLD, TOLD_HEARD, HEARD]);
+const timesSaid = (times: number): string => (times === 1 ? 'once' : `${String(times)} times`);
+/** What the lead is told of a finding that came back. */
+const cameBack = (times: number): string => ` It came back ${timesSaid(times)} since you were last told of it.`;
+
 const reasonOf = ({ reason }: Decision): string => `${reason.code}: ${reason.detail}`.slice(0, 300 - FOLDED.length);
 
 /**
  * Whether this check only sees again what the check before already told: that one woke the lead too (no quiet run stands between them) for the same rules,
- * and a number is still past its limit, or the probe answered word for word the same. A probe that answers something else (another run that failed in another way,
- * a new line in a log) is a new thing. What cannot be compared is new: a wake too many costs little. Nothing was told yet while a wake is still owed
+ * and with the same finding (the rule that was passed, the exit code). The message says no word of what the probe answered, so another line in it (the time a test run
+ * took) makes no new thing; only a watch for what CHANGED compares the whole answer. Nothing was told yet while a wake is still owed
  * (the lead was away): each finding is kept, and the lead gets them as one message. A thing that goes on is told again once a day.
  */
 const sameThing = (
@@ -103,17 +121,53 @@ const sameThing = (
     observation,
     tick,
     owed,
-    last,
-  }: Pick<SettleInput, 'spec' | 'stats' | 'observation' | 'tick' | 'owed' | 'last'>,
+    log,
+  }: Pick<SettleInput, 'spec' | 'stats' | 'observation' | 'tick' | 'owed' | 'log'>,
   decision: Decision,
 ): boolean => {
+  const last = log?.[0]?.reason;
   if (owed === true || last === undefined || without(last, [SEEN, FOLDED, TOLD]) !== reasonOf(decision)) return false;
-  if (decision.reason.code !== 'rule-hit' || stats.checks === 0 || stats.quietRun > 0 || stats.failuresInARow > 0)
+  const { code } = decision.reason;
+  if ((code !== 'rule-hit' && code !== 'doubt') || stats.checks === 0 || stats.quietRun > 0 || stats.failuresInARow > 0)
     return false;
   const day = (at: Instant): number => Math.floor((epochMs(at) - epochMs(stats.startedAt)) / DAY_MS);
   if (stats.lastTickAt === undefined || day(tick) > day(stats.lastTickAt)) return false;
-  if (observation.fingerprint !== undefined && observation.fingerprint === stats.lastFingerprint) return true;
-  return spec.rules.every(rule => rule.kind === 'threshold');
+  // A check that cannot say has nothing to compare: it is the same thing until a rule can read the answer.
+  if (code === 'doubt' || !spec.rules.some(rule => rule.kind === 'changed')) return true;
+  return observation.fingerprint !== undefined && observation.fingerprint === stats.lastFingerprint;
+};
+
+/**
+ * A finding that was told and then CAME BACK (a good check or another finding stood between): `hush` while the hour since it was told runs, then the times it
+ * came back. A lead that said "heard" since then works on it and wants to know: told at once. Never told, or never away: `undefined`, and the other rules say.
+ * An answer that CHANGED is new each time. What the API or the model says is at most one message an hour also when it says so at every check.
+ */
+const comesAndGoes = (
+  log: readonly LogLine[],
+  decision: Decision,
+  tick: Instant,
+): { readonly hush: boolean; readonly said: string } | undefined => {
+  const { code, detail } = decision.reason;
+  if (code === 'rule-hit' && detail.includes(CHANGED)) return undefined;
+  const model = isModelWake(decision.reason);
+  const finding = findingOf(reasonOf(decision));
+  let times = 0;
+  let away = false;
+  for (const { reason, tickAt } of log) {
+    if (reason.endsWith(HEARD) || reason.endsWith(TOLD_HEARD)) return undefined;
+    if (findingOf(reason) !== finding) {
+      away = true;
+      continue;
+    }
+    const told = reason.endsWith(TOLD) || reason.endsWith(FOLDED);
+    if (model ? !told : away) times += 1;
+    away = false;
+    if (!told) continue;
+    const hush = epochMs(tick) - epochMs(tickAt) < HOUR_MS;
+    if (!model) return times === 0 ? undefined : { hush, said: cameBack(times) };
+    return { hush, said: times === 0 ? '' : ` It said so ${timesSaid(times)} more since you were last told.` };
+  }
+  return undefined;
 };
 
 export interface SettleInput {
@@ -126,10 +180,8 @@ export interface SettleInput {
   readonly brokenAfter: number;
   /** A wake of this watch still waits to be sent. */
   readonly owed?: boolean;
-  /** The messages this watch sent in the 24 hours before this check. */
-  readonly told: number;
-  /** What the Log says of the check before: the rules that hit then are read from it. */
-  readonly last?: string | undefined;
+  /** The Log, newest first: what was told, when, and what the lead heard is read from it. */
+  readonly log?: readonly LogLine[];
   readonly format: TimeFormatter;
   /** What the decision API and the cheap model said (E13); absent is doubt. Part D's chain decides how far each is believed. */
   readonly verdicts?: Verdicts;
@@ -142,18 +194,22 @@ export const settle = (input: SettleInput): Settled => {
   // A verdict the watch did not switch on, or a doubtful one, is ignored by Part D's chain: doubt wakes.
   const decision = decideWatch(spec, observation, stats, input.verdicts?.api, input.verdicts?.model, brokenAfter);
   const broken = decision.reason.code === 'probe-broken';
-  const repeat = (broken && input.brokenReported) || sameThing(input, decision);
+  // While a wake is owed nothing was told yet: each finding is kept, and the lead gets them as one message.
+  const back = input.owed === true ? undefined : comesAndGoes(input.log ?? [], decision, input.tick);
+  const repeat = (broken && input.brokenReported) || (back === undefined ? sameThing(input, decision) : back.hush);
   const outcome = decision.outcome;
-  // The messages of a day are used up: it is kept in the Log, and a broken probe counts as not said yet.
-  const held = outcome === 'wake' && !repeat && input.told >= MAX_WATCH_MESSAGES;
-  const stillBroken = observation.status === 'ok' ? false : input.brokenReported || (broken && !held);
-  const told = wakeLine(stats, observation, decision, input.format);
-  const line =
-    outcome !== 'wake' || repeat || held
-      ? undefined
-      : decision.reason.code === 'rule-hit'
-        ? `${told} ${once(input.task)}`
-        : told;
+  const stillBroken = observation.status === 'ok' ? false : input.brokenReported || (broken && !repeat);
+  const told = `${wakeLine(stats, observation, decision, input.format)}${back === undefined ? '' : back.said}`;
+  const { code } = decision.reason;
+  const after =
+    code === 'rule-hit'
+      ? [once(input.task)]
+      : code === 'doubt'
+        ? [cannotSay(spec), once(input.task)]
+        : isModelWake(decision.reason)
+          ? [modelSays(input.task)]
+          : [];
+  const line = outcome !== 'wake' || repeat ? undefined : [told, ...after].join(' ');
   return {
     // D8: the tick passed is `dueTick`'s, so the grid never skips.
     stats: recordCheck(stats, observation, outcome, input.tick),
@@ -161,6 +217,6 @@ export const settle = (input: SettleInput): Settled => {
     outcome,
     wake: line,
     brokenReported: stillBroken,
-    reason: `${reasonOf(decision)}${outcome !== 'wake' ? '' : repeat ? SEEN : held ? HELD : TOLD}`,
+    reason: `${reasonOf(decision)}${outcome !== 'wake' ? '' : repeat ? SEEN : TOLD}`,
   };
 };
