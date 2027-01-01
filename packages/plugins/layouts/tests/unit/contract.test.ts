@@ -2,9 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import {
   BUILT_IN_LAYOUTS,
   BUILT_IN_THEMES,
+  COMPACT_LAYOUT,
+  DEFAULT_LAYOUT,
+  LATER_SIDE_PANELS,
   LayoutSchema,
   LayoutSelectionSchema,
+  SIDE_OFF,
   ThemeSchema,
+  withLaterPanels,
 } from '../../contract/index.ts';
 import { fakeLayouts, layoutsConformance } from '../../contract/testing/index.ts';
 import manifest from '../../manifest.ts';
@@ -42,6 +47,33 @@ describe('layouts contract', () => {
         expect(route.capability?.axis).toBe('configure');
       }
     }
+  });
+
+  test('a side panel younger than a person’s own list stands in it where the default layout has it, until they switch it off', () => {
+    const own = (side: string[], off?: string[]) =>
+      withLaterPanels(
+        LayoutSchema.parse({
+          id: 'own',
+          nav: { side: 'left', items: ['ferrets'] },
+          panels: { 'ferret.side': side, ...(off === undefined ? {} : { [SIDE_OFF]: off }) },
+        }),
+      ).panels['ferret.side'];
+    expect(own(['topic', 'queue', 'files'])).toEqual(['topic', 'rules', 'queue', 'files']);
+    expect(own(['topic'])).toEqual(['topic', 'rules']);
+    expect(own([])).toEqual(['rules']);
+    expect(own(['files', 'rules'])).toEqual(['files', 'rules']);
+    expect(own(['files', 'asks.rules'])).toEqual(['files', 'asks.rules']);
+    expect(own(['topic', 'queue'], ['asks.rules'])).toEqual(['topic', 'queue']);
+    expect(withLaterPanels(COMPACT_LAYOUT).panels['ferret.side']).toEqual([
+      'rules',
+      'queue',
+      'ferret-info',
+      'ferret-runtime',
+    ]);
+    expect(withLaterPanels(DEFAULT_LAYOUT)).toBe(DEFAULT_LAYOUT);
+    const bare = LayoutSchema.parse({ id: 'bare', nav: { side: 'left', items: [] } });
+    expect(withLaterPanels(bare)).toBe(bare);
+    for (const { id } of LATER_SIDE_PANELS) expect(DEFAULT_LAYOUT.panels['ferret.side']).toContain(id);
   });
 
   test('the default layout lists the Files panel, or the side column would never show a ferret’s files', () => {
