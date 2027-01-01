@@ -21,24 +21,32 @@ import {
   stoppedChip,
 } from './ferret-why-model.ts';
 
-const FERRETS_ROUTE = 'GET /v1/ferrets' as const;
+/** The one ferret the header is about: read every few seconds, so never the list of them all, which grows with the machine. */
+const FERRET_ROUTE = 'GET /v1/ferrets/:ferretId' as const;
 const CAUSES_ROUTE = 'GET /v1/ferrets/:ferretId/causes' as const;
-const FerretsSchema = z.array(FerretSummarySchema);
-
 /** A header chip changes on a ferret's own pace, seconds apart at the quickest. */
 const WHY_POLL_MS = 15_000;
 
 /** One failed read is a blip and the last chip stays; this many in a row and it is stale, so it goes. */
 const FAILED_READS_BEFORE_CLEAR = 2;
 
+const isNotThere = (failure: unknown): boolean => (failure as { readonly status?: unknown } | null)?.status === 404;
+
 /** One read: the ferret's state, then the cause or the step that goes with it. `null` is nothing to say. */
 export async function readFerretWhy(client: PluginClient, ferret: string): Promise<FerretWhy | null> {
-  const row = FerretsSchema.parse(await client.call<unknown>(FERRETS_ROUTE)).find(candidate => candidate.id === ferret);
+  const params = { ferretId: ferret };
+  const row = await client.call<unknown>(FERRET_ROUTE, { params }).then(
+    answer => FerretSummarySchema.parse(answer),
+    (failure: unknown) => {
+      if (isNotThere(failure)) return undefined;
+      throw failure;
+    },
+  );
   if (row === undefined) return null;
   if (row.state === 'stopped') {
     // It never got going, and the chat under this header says so with the reason: a sentence that long is not said twice.
     if (row.cause?.kind === 'start_failed') return null;
-    const answer = CausesAnswerSchema.parse(await client.call<unknown>(CAUSES_ROUTE, { params: { ferretId: ferret } }));
+    const answer = CausesAnswerSchema.parse(await client.call<unknown>(CAUSES_ROUTE, { params }));
     // A stop that is the NEWEST line still holds (it can follow a clean exit, or a stop that threw): it is the answer. Otherwise an
     // end nobody chose (a crash, a signal) is the ferret's latest end and outranks an older stop from before a revive.
     const ended = answer.causes.at(-1)?.act === 'stop' ? undefined : endedWhy(row.cause);
