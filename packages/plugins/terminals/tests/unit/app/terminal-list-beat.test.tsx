@@ -39,13 +39,15 @@ const settle = async (): Promise<void> => {
   });
 };
 
+type Told = (event: { readonly ferret: string; readonly terminal: string; readonly change: string }) => void;
+
 /** The deck as a ferret's page mounts it, with the events the daemon tells its client; `reads` counts the listings asked for. */
 const deckBeside = async (tab: string) => {
   let reads = 0;
   let shells: ReturnType<typeof terminalView>[] = [];
-  const told = new Set<(event: { ferret: string; terminal: string; change: string }) => void>();
+  const told = new Set<Told>();
   const client = {
-    subscribe: (_event: unknown, listener: (event: never) => void) => {
+    subscribe: (_event: unknown, listener: Told) => {
       told.add(listener);
       return () => told.delete(listener);
     },
