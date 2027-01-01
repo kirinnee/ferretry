@@ -197,6 +197,7 @@ describe('the mark of a hang that was told', () => {
           },
         },
         signs: async () => ({ onLadder: false, runs: true, atRest: false, ...signs }),
+        itemOpen: async () => false,
         nowIso: () => now,
       });
       await told.mark('kid', 'seen');
