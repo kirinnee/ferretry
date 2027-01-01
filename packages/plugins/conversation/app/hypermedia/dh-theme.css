@@ -281,9 +281,7 @@
   --tip-radius: var(--hm-radius, 9px);
   --tip-shadow: var(--fyhm-shadow-lg);
   --ring-hot: 0 0 0 4px color-mix(in srgb, var(--err) 18%, transparent);
-  --dur-fast: var(--motion-fast);
-  --dur: var(--motion-base);
-  --dur-slow: var(--motion-slow);
+  /* How long a movement takes is not here: that is Durian's own, in every style. */
 }
 
 /* ---- the document reads like the app's prose, not a page ---- */

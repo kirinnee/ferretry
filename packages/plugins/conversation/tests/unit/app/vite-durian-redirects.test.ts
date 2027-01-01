@@ -178,6 +178,16 @@ describe('the drawing of a state, class or ER diagram', () => {
   });
 });
 
+describe('the chart', () => {
+  it('moves from one state to the next by Durian’s own function: nothing of ours stands in for it', () => {
+    const painter = join(src, 'engine/charts/paint.tsx');
+    const taken = importsOf(readFileSync(painter, 'utf8')).filter(({ names }) => names.includes('tweenFrames'));
+    expect(taken.map(({ from }) => from)).toEqual(['../render/svg']);
+    expect(redirectedImport('../render/svg', painter, root)).toBeNull();
+    expect(graph(['react/chart.tsx']).files).toContain('engine/render/svg.tsx');
+  });
+});
+
 describe('redirectedImport', () => {
   it('touches no import of another module, of another package or of a file outside Durian', () => {
     expect(redirectedImport('./scene', join(src, 'core/dh-lib.ts'), root)).toBe(shim('held-engines.ts'));

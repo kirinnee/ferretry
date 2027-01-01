@@ -106,7 +106,6 @@ function installedPackage(): Installed {
 const insideDurian = (importer: string, root: string): boolean => importer.startsWith(root + sep);
 
 /** Our stand-ins for Durian's own modules (`hypermedia/durian-shims/`, headers there). Each path is written whole: knip follows no built one. */
-const CHART_GLIDE = fileURLToPath(new URL('./hypermedia/durian-shims/chart-glide.ts', import.meta.url));
 const DIAGRAM_SCENE = fileURLToPath(new URL('./hypermedia/durian-shims/diagram-scene.ts', import.meta.url));
 const FRAME_BOX = fileURLToPath(new URL('./hypermedia/durian-shims/frame-box.ts', import.meta.url));
 const HELD_ENGINES = fileURLToPath(new URL('./hypermedia/durian-shims/held-engines.ts', import.meta.url));
@@ -117,7 +116,10 @@ const UNDRAWN_PARTS = fileURLToPath(new URL('./hypermedia/durian-shims/undrawn-p
 const PARSER_FILES = ['core/dh-lib.ts', 'document.ts', 'core/doccheck.ts', 'core/narration.ts'];
 const ENGINES = ['core/scene', 'core/stage', 'core/stage-part', 'engine/page', 'engine/bridge'];
 
-/** Every import of Durian's that is resolved to a stand-in: its importers, what they import (under `src/`), and the stand-in. */
+/**
+ * Every import of Durian's that is resolved to a stand-in: its importers, what they import (under `src/`), and the stand-in. NONE OF THEM IS SEEN:
+ * what a person sees, and how it moves, is Durian's own. So the chart has the stage renderer with it, for the one function that moves it.
+ */
 const REDIRECTS: readonly (readonly [importers: readonly string[], targets: readonly string[], standIn: string])[] = [
   [PARSER_FILES, ENGINES, HELD_ENGINES],
   // A state, class or ER diagram is read here and laid out on the page (header of the stand-in).
@@ -126,8 +128,6 @@ const REDIRECTS: readonly (readonly [importers: readonly string[], targets: read
   [['refs.ts'], ['core/interactive'], HELD_ENGINES],
   // The alignment grid's chip widths import the scene compiler for ONE function (+81 KB gzip of every first load without this).
   [['core/chipw.ts', 'core/stage-core.ts'], ['core/scene'], TEXT_WIDTH],
-  // The chart takes one function of the stage renderer, which holds the whole animation engine.
-  [['engine/charts/paint.tsx'], ['engine/render/svg'], CHART_GLIDE],
   // The room inside a bordered box, measured and written again for every message: it styled each one twice (header of the stand-in).
   [['react/table-more.ts'], ['ui/frame-box'], FRAME_BOX],
   // The strict entry names every part, and the package says some of them have effects: a bundler keeps them, with the 3D engine.

@@ -33,6 +33,14 @@ const NAMED =
   /(?<![\w-])(?:white|black|red|green|blue|yellow|orange|purple|pink|gr[ae]y|silver|maroon|navy|teal|aqua|lime|olive|fuchsia|brown|gold|indigo|violet|crimson|cyan|magenta)(?![\w-])/u;
 const LITERAL = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/u;
 
+describe('how long a movement takes', () => {
+  it('is Durian’s own in every style: the theme names none of its times', () => {
+    const times = /--(?:dur(?:-fast|-slow)?|ease(?:-in-out)?|stagger)\s*:/gu;
+    expect(readFileSync(join(durian, 'src/ui/theme.css'), 'utf8').match(times)?.length ?? 0).toBeGreaterThan(4);
+    expect(theme.match(times)).toBeNull();
+  });
+});
+
 describe('the hypermedia folder draws no colour of its own', () => {
   const sources = readdirSync(folder).filter(name => /\.(?:css|tsx?)$/u.test(name));
   it('has the files it is checking', () => {
