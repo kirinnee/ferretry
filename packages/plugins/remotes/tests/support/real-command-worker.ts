@@ -20,11 +20,16 @@ export const FERRET = 'mabc1234-0011aabb';
 type Change = (bytes: Uint8Array) => readonly Uint8Array[];
 
 /**
- * THE REAL `fyw run --offer terminal` AS A PROCESS, linked through the real rendezvous to this side's real commands, with an owner's passkey in
+ * THE REAL `fyw run` AS A PROCESS, started for commands unless a row says otherwise, linked through the real rendezvous to this side's real commands, with an owner's passkey in
  * software. Every byte that passes the rendezvous is kept (`relay.bytes`) and can be changed on its way (`relay.toWorker`), which is all a
  * relay that turned against its users could do.
  */
-export async function realCommandWorker(options: { readonly env?: Readonly<Record<string, string>> } = {}) {
+export async function realCommandWorker(
+  options: {
+    readonly env?: Readonly<Record<string, string>> /** What it is started for. */;
+    readonly offer?: string;
+  } = {},
+) {
   const cleanups: (() => void | Promise<void>)[] = [];
   const stopAll = async (): Promise<void> => {
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -92,7 +97,7 @@ export async function realCommandWorker(options: { readonly env?: Readonly<Recor
 
   const output: string[] = [];
   const start = (): ChildProcess => {
-    const child = spawn(process.execPath, ['--preload', PRELOAD, MAIN, 'run', '--offer', 'terminal'], {
+    const child = spawn(process.execPath, ['--preload', PRELOAD, MAIN, 'run', '--offer', options.offer ?? 'terminal'], {
       env: {
         PATH: process.env['PATH'],
         HOME: root,
