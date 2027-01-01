@@ -190,6 +190,25 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
     should(request?.title).not.containEql('could not switch');
   });
 
+  it('should say the same for several ferrets that were moved and have not started', async () => {
+    const raised: { ref: string; request: MachineRaise }[] = [];
+    const machine: MachineAgendaPort = {
+      raiseOrUpdate: async (ref, request) => void raised.push({ ref, request }),
+      resolve: async () => undefined,
+    };
+    const list = new AutoMoveFailures(
+      new Members(),
+      machine,
+      { current: async () => ({ agent: 'claude-b-wrapper' }), candidate: async () => undefined },
+      () => '2026-11-06T09:00:00.000Z',
+    );
+
+    await list.note('s1', 'Moved to claude-b-wrapper and was not handed its turn.', false, { kind: 'failed', landed: true });
+    await list.note('s2', 'Moved to claude-b-wrapper and was not handed its turn.', false, { kind: 'failed', landed: true });
+
+    should(raised.at(-1)?.request.title).containEql('2 ferrets were moved and have not started');
+  });
+
   it('should drop a ferret from the list once the owner is asked to approve its move, and close the item when it was the last', async () => {
     // Arrange
     const closed: string[] = [];
