@@ -177,6 +177,7 @@ export class ConversationHistory {
     const previous = this.#object;
     this.#object = object;
     if (object.status === 'live') this.#aheadOver = true;
+    ((globalThis as any).keptMarks ??= []).push([Date.now(), 'chat', object.status + (object.value === undefined ? ' no rows' : ' rows'), 0]);
     const { absent, missing } = this.#view;
     // A reader that has only just started has the log and no row of it yet: that is not the log being back.
     if (
