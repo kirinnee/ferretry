@@ -81,7 +81,10 @@ function world(...specs: readonly Spec[]) {
       return true;
     },
     stillHangs: async ferret => w.hangs.has(ferret),
-    leadSent: async (lead, ferret, since) => (w.acted.get(`${lead}>${ferret}`) ?? -1) >= since,
+    leadSent: async (lead, ferret, after) => {
+      const sent = w.acted.get(`${lead}>${ferret}`);
+      return sent !== undefined && sent > after ? sent : undefined;
+    },
     mask: async text => text.replaceAll('hidden', '[masked]'),
     memory: {
       read: async () => stored,
@@ -507,18 +510,16 @@ describe('to the parent, then to the parent', () => {
     should(w.sent.filter(each => each.lead === 'chat')).have.length(1);
   });
 
-  it('should count an act of the lead from the first try, before it was known that it has the word', async () => {
-    const w = world(CHAT, { id: 'kid', parent: 'chat' });
+  it('should count that time from what the lead sent, not from when it was looked up', async () => {
+    const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss' }, { id: 'kid', parent: 'chat' });
     w.hangs.add('kid');
-    w.answer = 'busy';
     await w.leads.take({ lead: 'chat', message: 'kid does not answer', hang: hang('kid') });
-    await minutes(w, 2);
+    await minutes(w, 3);
     w.acted.set('chat>kid', w.now);
-    w.answer = 'took';
-    await minutes(w, 18);
-    should([w.logged, w.hung]).eql([['warden.chat_lead_told'], []]);
-    await minutes(w, 15);
-    should(w.hung).eql(['kid hangs']);
+    await minutes(w, 9);
+    should(w.sent.map(each => each.lead)).eql(['chat']);
+    await minutes(w, 3);
+    should(w.sent.map(each => each.lead)).eql(['chat', 'boss']);
   });
 
   it('should throw nothing away and go to nobody while the records are still read just after a start', async () => {

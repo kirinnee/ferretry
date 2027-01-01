@@ -220,9 +220,9 @@ describe('one ferret that hangs is one case', () => {
     await watch(w, 25);
     should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
     await w.leadSends();
-    await watch(w, 15);
+    await watch(w, 5);
     should(await w.items()).eql([]);
-    await watch(w, 20);
+    await watch(w, 15);
     should(await w.everItems()).have.length(1);
     should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
   });

@@ -259,7 +259,7 @@ describe('the words of the latest step at the leads', () => {
       owner: async () => true,
       ownerHang: async notice => (w.hung.push(notice.subject), true),
       stillHangs: async () => true,
-      leadSent: async () => false,
+      leadSent: async () => undefined,
       mask: async text => text,
       memory: {
         read: async () => stored,

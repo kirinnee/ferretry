@@ -199,13 +199,16 @@ export const hangsNow =
     return stillHangs(stored, ferret, runs, refTellsOfStop(sourceRef), await marked(ferret));
   };
 
-/** Whether a lead sent its ferret something since an instant, from the ferret's own sends. */
+/** When a lead last sent its ferret something after an instant, from the ferret's own sends. */
 export const leadSent =
   (conversation: Pick<WardenHost['conversation'], 'sends'>) =>
-  async (lead: string, ferret: string, sinceMs: number): Promise<boolean> =>
-    (await conversation.sends(ferret as FerretId)).sends.some(
-      send => send.from === lead && Date.parse(send.acceptedAt) >= sinceMs,
-    );
+  async (lead: string, ferret: string, afterMs: number): Promise<number | undefined> => {
+    const sent = (await conversation.sends(ferret as FerretId)).sends
+      .filter(send => send.from === lead)
+      .map(send => Date.parse(send.acceptedAt))
+      .filter(at => at > afterMs);
+    return sent.length === 0 ? undefined : Math.max(...sent);
+  };
 
 export function createWardenShared(host: WardenHost) {
   const late = {} as WardenBindings;
