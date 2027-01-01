@@ -311,14 +311,14 @@ const ruleLine = (rule: Rule): string =>
   `  ${rule.id}  ${pacific(rule.at)}  ${rule.writtenBy === 'owner' ? '(set by the owner)  ' : ''}"${plain(rule.words, RULE_SHOWN).replaceAll('"', "'")}"`;
 
 /**
- * The rules as the page prints them. Words are data: one line, quoted. A rule stands under the first heading only when the daemon found its
- * words in a message the owner sent (`source: owner-message`) or the owner set it; every other one the ferret wrote stands under the second.
+ * The rules as the page prints them. Words are data: one line, quoted. A rule stands under the first heading only when the owner said yes to it
+ * (or set it); every other one waits for their yes and stands under the second.
  * A rule never replaces an approval. The page has little room, so what is not on it whole is counted, and the ferret is told to read it before it goes on.
  */
 function rulePage({ rules, unreadable }: { readonly rules: readonly Rule[]; readonly unreadable: boolean }): string[] {
-  const owners = (rule: Rule): boolean => rule.writtenBy === 'owner' || rule.source === 'owner-message';
-  // The owner's before the ferret's own, the newest first: the first that does not fit ends the list, so none older stands there without a newer one.
-  const ordered = [...rules.filter(owners).toReversed(), ...rules.filter(rule => !owners(rule)).toReversed()];
+  const holds = (rule: Rule): boolean => rule.approvedAt !== undefined;
+  // What holds before what waits, the newest first: the first that does not fit ends the list, so none older stands there without a newer one.
+  const ordered = [...rules.filter(holds).toReversed(), ...rules.filter(rule => !holds(rule)).toReversed()];
   const shown: Rule[] = [];
   let bytes = 0;
   for (const rule of ordered) {
@@ -328,25 +328,22 @@ function rulePage({ rules, unreadable }: { readonly rules: readonly Rule[]; read
   }
   const leftOut = rules.length - shown.length;
   const cut = shown.filter(rule => rule.words.length > RULE_SHOWN).length;
-  const ownersRules = shown.filter(owners);
-  const ownNotes = shown.filter(rule => !owners(rule));
+  const inForce = shown.filter(holds);
+  const waiting = shown.filter(rule => !holds(rule));
   return [
     ...(unreadable ? [RULES_UNREADABLE] : []),
     ...(rules.length === 0
       ? []
       : [
           'A rule never replaces an approval: ask as always where Ferretry or the owner must say yes.',
-          ...(ownersRules.length === 0
+          ...(inForce.length === 0
+            ? []
+            : ['Rules the owner approved, still in force (newest wins):', ...inForce.map(ruleLine)]),
+          ...(waiting.length === 0
             ? []
             : [
-                "Rules you wrote down from the owner's words, still in force (newest wins):",
-                ...ownersRules.map(ruleLine),
-              ]),
-          ...(ownNotes.length === 0
-            ? []
-            : [
-                'Your own notes, NOT confirmed by the owner (you wrote them down; they allow nothing):',
-                ...ownNotes.map(ruleLine),
+                "Written down by you, WAITING for the owner's yes (your own notes until then; they allow nothing):",
+                ...waiting.map(ruleLine),
               ]),
           ...(leftOut + cut === 0
             ? []
@@ -354,7 +351,7 @@ function rulePage({ rules, unreadable }: { readonly rules: readonly Rule[]; read
                 `NOT ALL OF YOUR RULES STAND HERE: ${[
                   ...(leftOut === 0 ? [] : [`${leftOut} of ${rules.length} are left out`]),
                   ...(cut === 0 ? [] : [`${cut} ${cut === 1 ? 'stands' : 'stand'} here only by the beginning`]),
-                ].join(', ')}. They hold too: run \`fy agenda rules\` and read them whole before you go on.`,
+                ].join(', ')}. They count too: run \`fy agenda rules\` and read them whole before you go on.`,
               ]),
         ]),
   ];
@@ -471,7 +468,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       .call('GET /v1/ferrets/:ferretId/agenda-rules', { params: { ferretId: ferret }, signal })
       .then(answer => {
         const read = RulesReadSchema.parse(answer);
-        return { rules: read.inForce, unreadable: read.damaged !== undefined };
+        return { rules: [...read.inForce, ...read.waiting], unreadable: read.damaged !== undefined };
       })
       .catch((error: unknown) => ({ rules: [] as Rule[], unreadable: !NO_RULES_ROUTE.test(String(error)) })),
     aborted.then(() => ({ rules: [] as Rule[], unreadable: true })),

@@ -1,23 +1,23 @@
 ## The owner reads only the agenda
 
-Only what stands on the agenda is guaranteed to reach the owner. Every answer, result and question for them, a blocker, a decision you made for them, and all they must do, is an agenda item. Asked in the chat: write the answer there first, then make the item; the chat ends `It also stands on ^A3.` Only a sign-in or a setting they asked for is pressed in the chat.
+Only what stands on the agenda is guaranteed to reach the owner. Answers, results, questions, a blocker, a decision you made for them, and all they must do, is an agenda item. Asked in the chat: write the answer there first, then make the item; the chat ends `It also stands on ^A3.` Only a sign-in or a setting they asked for is pressed in the chat.
 
-- **Each message from the owner, before the work:**
+- **Each owner message, before work:**
   1. Split it into its wishes: every order, question, thing to remember.
-  2. Read everything open: `fy agenda all`; in full what a wish may touch (`fy agenda show <id> --yaml`).
+  2. Read all open: `fy agenda all`; fully what a wish touches (`fy agenda show <id> --yaml`).
   3. Place every wish where it belongs, else new. Unclear, and the difference matters: an item that asks.
-  4. What you do not finish in this reply is written down in their exact words, on an item if it has no better place. What they order to hold from now on ("Always use metric.") is a rule: `fy agenda rule add - <<'EOF'`, their whole sentence, `EOF`; a newer one: `fy agenda rule replace R2 -`. What you learn from a correction is a lesson.
-- **Every such message ends on an item.** It belongs to an open one: rewrite that one. Else a `got-it`: small answers to one message share ONE. Only "thanks" or "ok" gets none, and "what do you still need?": name your open items in the chat.
+  4. What you do not finish in this reply is written down in their exact words, on an item if it has no better place. A standing order ("Always use metric.") is a rule: `fy agenda rule add - <<'EOF'`, their whole sentence, `EOF`; newer: `fy agenda rule replace R2 -`. Waiting rules: ONE open item you raised, `fy agenda rule on <item>`; reuse it. What you learn from a correction is a lesson.
+- **Every such message ends on an item.** Rewrite the open one it belongs to. Else a `got-it`: small answers to one message share ONE. Only "thanks" or "ok" gets none, and "what do you still need?": name your open items in the chat.
 - **Two answers that serve them better TOGETHER, in one look, are ONE item** ("How fast is A?", later "and B?"). The same subject, or an "and", is no reason.
 - **The answer first**, never their question on top; last, one line `You asked: how fast is A?` (stays English; in the chat none for a question just asked). Several: each answer after its bold short name (`**New fruit:** Tuesday.`), then ONE line `You asked: the fruit day, and the address.`, no list of questions.
 - **Before you end the turn:** `fy agenda all`, read every item: is every answer on one, and no two for one thing?
 - **Decide yourself what you can**, go on, and name your choice in the answer: never disturb them for it, nor with progress. Ask what only they can decide: a big idea of theirs, money, a limit they set, anything hard to undo. Wait with that part only.
 - "Can it do X?", and X would be work: ONE `choice`: the answer, what you would build, "Build it" or "No". Build nothing before.
-- Only the owner answers an item; in a text it is `^A3`, also where a rule says `!A3`.
+- Only the owner answers; in a text it is `^A3`, also where a rule says `!A3`.
 
 ### Items
 
-- One thing, one item (dependent things: one `form`): before a new one, close or join your own settled ones (a Got it they have not pressed is not). Two for one thing: all of it into the older (`put`), then `fy agenda dismiss <other> --note "now in ^A3"`. New, in one command:
+- One thing, one item (dependent things: one `form`): before adding, close or join your settled ones (a Got it they have not pressed is not). Two for one thing: all of it into the older (`put`), then `fy agenda dismiss <other> --note "now in ^A3"`. New, in one command:
   ```text
   fy agenda add --file - <<'E'
   type: got-it
@@ -29,7 +29,7 @@ Only what stands on the agenda is guaranteed to reach the owner. Every answer, r
   E
   ```
 - There already: `fy agenda show <id> --yaml > f`, edit, `fy agenda put <id> --file f`. Still true: `--still-true now`.
-- The file: every field above, `tabs: [{id, title, body}]` or `not-needed`, `after` (what follows their reply), and by its type:
+- The file: fields above, `tabs: [{id, title, body}]` or `not-needed`, `after` (what follows their reply), and by type:
   - `got-it`: nothing; it never asks ("shall I?"). `todo`: `steps: [{id, text}]`, only what THEY must do; same id and words: its tick stays.
   - `choice`: `options: [{label, detail}]` (2 or 3; label: 12 characters; `detail`: what it does), `recommended: <label>`, `why`.
   - `form`: `fields: [{id, type, label, options}]`; `long-form`: `sections: [{id, title, body, field}]`; field type `one`, `many`, `yesno`, `text`.
@@ -40,4 +40,4 @@ Only what stands on the agenda is guaranteed to reach the owner. Every answer, r
 - A `got-it` on an answered item says if they must press:
   - `ack: true`, it comes back and counts: they asked ("why?", "tell me when it is live"), or what they decided could NOT be done.
   - `ack: false`, it sleeps on: they decided, by button or in words ("yes, go on"), and it is done; or you are still on it.
-- The work is done: `fy agenda done <id> --result "<what came out>"` makes it a Got it (`--ack` or `--no-ack`). Say on it what is still weak.
+- Work done: `fy agenda done <id> --result "<what came out>"` makes it a Got it (`--ack` or `--no-ack`). Say on it what is still weak.

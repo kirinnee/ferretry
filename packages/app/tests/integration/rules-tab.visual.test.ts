@@ -1,6 +1,6 @@
 /**
  * RULES, A TAB LIKE EVERY OTHER, in a real browser over the REAL app: "+" lists it, it opens beside the chat (or in the chat's place on a phone), twenty
- * rules and one of 240 characters scroll in it with nothing sideways, Change opens its field where it can be pressed, and a damaged file marks the
+ * rules, the new ones on top, scroll in it with nothing sideways, Change opens its field where it can be pressed, and a damaged file marks the
  * tab without anybody opening it. Nothing of the rules stands in the ferret's Options.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -65,10 +65,10 @@ describe('the Rules tab', () => {
           Math.max(...lines),
           `${where}: number and writer, then the day, and nothing on a third line`,
         ).toBeLessThan(3);
-        await page.locator('[data-rules-notes] h3').evaluate(heading => heading.scrollIntoView({ block: 'start' }));
+        await page.locator('[data-rules-in-force] h3').evaluate(heading => heading.scrollIntoView({ block: 'start' }));
         await settled(page, { within: 30_000 });
-        await run.shot(page, `rules-tab-${where}-notes`);
-        const last = page.locator('[data-rule="R20"]');
+        await run.shot(page, `rules-tab-${where}-in-force`);
+        const last = page.locator('[data-rule="R12"]');
         await last.getByRole('button', { name: 'Change' }).click();
         await last.locator('textarea').waitFor({ state: 'visible' });
         // The last rule stands at the foot of the tab: its Save and Cancel must be whole on the screen, not under its edge.

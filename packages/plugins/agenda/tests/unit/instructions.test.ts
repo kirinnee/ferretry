@@ -33,9 +33,11 @@ describe('the Agenda instructions', () => {
       'Split it into its wishes',
       '`fy agenda all`',
       'Place every wish',
-      'is written down in their exact words',
+      'What you do not finish in this reply is written down in their exact words, on an item if it has no better place.',
+      'A standing order ("Always use metric.") is a rule:',
       "is a rule: `fy agenda rule add - <<'EOF'`, their whole sentence, `EOF`",
       'What you learn from a correction is a lesson.',
+      'Waiting rules: ONE open item you raised, `fy agenda rule on <item>`; reuse it.',
       'Only a sign-in or a setting they asked for is pressed in the chat.',
       'Say on it what is still weak.',
       // An answered item wakes for a new question only, and that question is never a second item.

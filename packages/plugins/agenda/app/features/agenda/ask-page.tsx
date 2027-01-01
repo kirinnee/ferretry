@@ -2096,7 +2096,7 @@ export function AskPage({
         {ferretsOwn ? (
           <PanelSlot
             daemon={daemon}
-            props={{ stamp: String(shown?.version ?? 0) }}
+            props={{ stamp: String(shown?.version ?? 0), ferret: subject.from }}
             quietWhenOff
             slot={AGENDA_ITEM_NOTES_SLOT}
             subject={subject.id}
