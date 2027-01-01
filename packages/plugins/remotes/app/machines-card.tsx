@@ -223,9 +223,10 @@ function AddMachineDialog({ daemon, invite, nowMs, onDone }: AddMachineDialogPro
             touch
           />
         </div>
-        <LocalQr link={link} />
         <p className="m-0 text-meta text-faint">
-          Then keep it connected with <code>fyw install --offer browser</code> (name what it can run).
+          Then keep it connected with{' '}
+          <code>fyw install --offer {yesFrom === undefined ? 'browser' : 'browser,terminal'}</code> (name what it can
+          run).
         </p>
         {daemon === undefined ? null : (
           <PanelSlot
@@ -235,6 +236,7 @@ function AddMachineDialog({ daemon, invite, nowMs, onDone }: AddMachineDialogPro
             quietWhenOff
           />
         )}
+        <LocalQr link={link} />
       </div>
     );
   return (

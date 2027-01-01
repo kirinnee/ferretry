@@ -37,7 +37,9 @@ export default implementDaemon(manifest, {
         // The session layer ends a revoked device's sessions itself; this is the plugin's own end of it, so a link
         // (and, later, its tabs) is gone the moment the record is, whatever order the two hear it in.
         'access.devices-changed': async ({ device, change }) => {
-          if (change === 'revoked' || change === 'expired') registry.end(String(device), LINK_CLOSES.revoked);
+          if (change !== 'revoked' && change !== 'expired') return;
+          registry.end(String(device), LINK_CLOSES.revoked);
+          commands.forget(String(device));
         },
       },
     };

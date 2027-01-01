@@ -8,7 +8,7 @@
 import { RequestButtons, type RequestCardHooks } from '@ferretry/app';
 import { ActionRow, Button, SegmentedChoice } from '@ferretry/app/ui';
 import { type ReactNode, useState } from 'react';
-import { type Answered, clockTime, OFFERED_MINUTES, type OpenAsk, spanWords } from '../../contract/index.ts';
+import { type Answered, calledOf, clockTime, OFFERED_MINUTES, type OpenAsk, spanWords } from '../../contract/index.ts';
 import type { Pressed } from '../lib/yes.ts';
 
 export interface AskCardProps {
@@ -76,7 +76,10 @@ export function AskCard({ ask, onYes, onNo, hooks }: AskCardProps) {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-worker-ask={ask.ask}>
       <dl className="m-0 flex min-w-0 flex-col gap-3">
-        <Fact name="Computer">{worker.name}</Fact>
+        <Fact name="Commands run as">
+          <span className="font-semibold">{worker.user}</span> on {calledOf(worker)}, admin commands (sudo) too if{' '}
+          {worker.user} has them
+        </Fact>
         <Fact name="What it reaches, in your words">{worker.reaches === '' ? NO_WORDS : worker.reaches}</Fact>
         <Fact name={`${ferretName} writes`}>“{ask.why}”</Fact>
       </dl>
@@ -94,12 +97,8 @@ export function AskCard({ ask, onYes, onNo, hooks }: AskCardProps) {
         </div>
       ) : null}
       <ul className="m-0 flex min-w-0 list-disc flex-col gap-1 pl-5 text-cell text-muted">
-        <li>
-          Commands run there as the user <span className="font-semibold text-fg">{worker.user}</span>, with all that
-          user may do, and with sudo where that user has it.
-        </li>
-        <li>What one does there can stay after the time is over.</li>
-        <li>Only {ferretName} and the ferrets it starts. Each command is written down.</li>
+        <li>What they change stays after the time ends.</li>
+        <li>Only {ferretName} and the ferrets it starts. You can read every command later.</li>
       </ul>
       {ask.connected || taken !== null ? null : (
         <p className="m-0 text-cell text-warn" data-worker-ask-away="">

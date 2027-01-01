@@ -23,6 +23,8 @@ import type { LiveWorker, WorkerRegistry } from './registry.ts';
 
 /** How long a worker has to answer a press, or to say that a command started. */
 const ANSWER_DEADLINE_MS = 10_000;
+/** A worker tries again after a minute at the latest, and a link takes some seconds. */
+const COMES_BACK_MS = 90_000;
 
 interface Live {
   readonly events: RemoteCommandEvents;
@@ -208,6 +210,7 @@ const offersCommands = (
 export class RemoteCommands implements RemoteCommandsApi {
   readonly #links = new Map<string, LinkCommands>();
   readonly #heardOver = new Set<(worker: string, ferret: string) => void>();
+  readonly #comingBack = new Map<string, { readonly name: string; readonly forget: Cancel }>();
   #grantsOn: ((worker: string) => readonly string[]) | undefined;
 
   constructor(
@@ -216,6 +219,7 @@ export class RemoteCommands implements RemoteCommandsApi {
     log: Log,
   ) {
     registry.onLinked(worker => {
+      this.forget(worker.id);
       if (!offersCommands(worker)) {
         // It offered no commands and was sent none: bytes here are a worker that does not keep to the wire.
         worker.lane('commands').onData(() => worker.end(LINK_CLOSES.badChannel));
@@ -229,7 +233,11 @@ export class RemoteCommands implements RemoteCommandsApi {
       }
       const link: LinkCommands = new LinkCommands(worker, this.clock, this.#grantsOn?.(worker.id), {
         gone: () => {
-          if (this.#links.get(worker.id) === link) this.#links.delete(worker.id);
+          if (this.#links.get(worker.id) !== link) return;
+          this.#links.delete(worker.id);
+          this.forget(worker.id);
+          const forget = this.clock.after(milliseconds(COMES_BACK_MS), () => this.#comingBack.delete(worker.id));
+          this.#comingBack.set(worker.id, { name: worker.name, forget });
         },
         over: ferret => {
           for (const listener of [...this.#heardOver]) listener(worker.id, ferret);
@@ -253,6 +261,16 @@ export class RemoteCommands implements RemoteCommandsApi {
           ]
         : [],
     );
+  }
+
+  comingBack(): readonly Pick<CommandWorker, 'id' | 'name'>[] {
+    return [...this.#comingBack].map(([id, { name }]) => ({ id, name }));
+  }
+
+  /** It is here again, or was taken away for good. */
+  forget(worker: string): void {
+    this.#comingBack.get(worker)?.forget();
+    this.#comingBack.delete(worker);
   }
 
   run(worker: string, spec: RemoteCommandSpec, events: RemoteCommandEvents, allowed: () => boolean): RemoteCommand {
@@ -309,7 +327,7 @@ export class RemoteCommands implements RemoteCommandsApi {
     read: (answer: Answer) => T | undefined,
   ): Promise<WorkerSaid<T>> {
     const link = this.#links.get(worker);
-    if (link === undefined) return { kind: 'denied', sentence: this.#away(worker) };
+    if (link === undefined) return { kind: 'away', sentence: this.#away(worker) };
     const answer = await link.ask(frame);
     if (answer?.t === 'denied') return { kind: 'denied', sentence: answer.sentence };
     const read_ = answer === undefined ? undefined : read(answer);

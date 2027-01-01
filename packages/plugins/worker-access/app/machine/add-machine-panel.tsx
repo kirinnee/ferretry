@@ -26,14 +26,10 @@ export function AddMachinePanel({
       {on && made !== undefined ? (
         <>
           <p className="m-0 text-ui text-muted">
-            Yes. The line above now says whose yes the computer takes: yours. Each time a ferret asks, you answer with
+            Yes. The lines above now say whose yes the computer takes: yours. Each time a ferret asks, you answer with
             that passkey.
           </p>
           <Mark mark={made.mark} />
-          <p className="m-0 text-meta text-faint">
-            Then name it when you keep the computer connected: <code>fyw install --offer terminal</code> (more with a
-            comma: <code>browser,terminal</code>).
-          </p>
         </>
       ) : (
         <>

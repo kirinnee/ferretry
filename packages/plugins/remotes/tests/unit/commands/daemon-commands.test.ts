@@ -60,6 +60,24 @@ const start = (commands: RemoteCommands, over: object = {}, allowed = () => true
 const proof = { clientDataJSON: 'a', authenticatorData: 'b', signature: 'c' };
 
 describe('this side of the commands', () => {
+  test('a worker whose link ended is said to come back for a while, until it is here again or taken away', () => {
+    const { clock, commands, link, registry } = world();
+    const names = () => commands.comingBack();
+    link();
+    expect(names()).toEqual([]);
+    registry.end('w1', LINK_CLOSES.badChannel);
+    expect(names()).toEqual([{ id: 'w1', name: 'office-box' }]);
+    link();
+    expect(names()).toEqual([]);
+    registry.end('w1', LINK_CLOSES.badChannel);
+    clock.fire();
+    expect(names()).toEqual([]);
+    link();
+    registry.end('w1', LINK_CLOSES.revoked);
+    commands.forget('w1');
+    expect(names()).toEqual([]);
+  });
+
   test('sends the words, gives both streams and the end', async () => {
     const { commands, link } = world();
     const far = link();
@@ -104,7 +122,7 @@ describe('this side of the commands', () => {
       kind: 'refused',
       sentence: expect.stringContaining('relay'),
     });
-    expect(await direct.commands.number('w1', 'press00000000001')).toMatchObject({ kind: 'denied' });
+    expect(await direct.commands.number('w1', 'press00000000001')).toMatchObject({ kind: 'away' });
     expect(direct.commands.over('w1', 'f1')).toBe(false);
     expect(far.heard).toEqual([]);
     expect(direct.commands.workers()).toMatchObject([{ id: 'w1', relay: false }]);

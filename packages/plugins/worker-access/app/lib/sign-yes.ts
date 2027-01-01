@@ -7,20 +7,31 @@ export interface SignedYes {
   readonly proof: YesProof;
   /** Call it once the worker took the yes: only then is this the right passkey, and its id worth remembering. */
   readonly remember: () => void;
+  /** Call it when the worker said no to it. Answers what the person can do about it. */
+  readonly refused: () => string;
 }
+
+/** The likeliest mistake is the one that unlocks. */
+const TAKE_ANOTHER = 'Press again and take the one named “Ferretry, worker computers”.';
 
 /** Signs exactly the words that are shown. */
 export async function signYes(ports: YesPasskeyPorts, words: SignedWords): Promise<SignedYes> {
   const kept = ports.store.read();
+  const offered = kept?.offerAll === true ? undefined : kept?.id;
   const signed = await signOwnWords(ports.credentials, {
     challenge: await signedChallenge(words),
     rpId: relyingPartyId(ports.origin),
-    ...(kept === undefined ? {} : { passkey: kept.id }),
+    ...(offered === undefined ? {} : { passkey: offered }),
   });
   return {
     proof: signed.proof,
     remember: () => {
-      if (kept?.id !== signed.passkey) ports.store.write({ id: signed.passkey });
+      if (offered !== signed.passkey)
+        ports.store.write({ id: signed.passkey, ...(kept?.key === undefined ? {} : { key: kept.key }) });
+    },
+    refused: () => {
+      if (offered !== undefined) ports.store.write({ ...kept, id: offered, offerAll: true });
+      return TAKE_ANOTHER;
     },
   };
 }
