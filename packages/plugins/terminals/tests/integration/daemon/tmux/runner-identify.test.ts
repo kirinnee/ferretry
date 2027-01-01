@@ -25,10 +25,10 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-/** Whether `pid` still runs (a zombie waiting to be reaped counts as ended: its state is `Z`). */
+/** Whether `pid` still runs. One that has ended and waits to be cleared away (`Z`), or is being cleared away just now (`X`), does not. */
 async function running(pid: number): Promise<boolean> {
   const stat = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => undefined);
-  return stat !== undefined && stat.slice(stat.lastIndexOf(')') + 2).split(' ')[0] !== 'Z';
+  return stat !== undefined && !['Z', 'X'].includes(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[0] ?? '');
 }
 
 /** The kernel's own start for `pid` (field 22 of `/proc/<pid>/stat`): the oracle the runner is checked against. */
@@ -206,8 +206,10 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
       await waitFor(async () => {
         const read = await host.tree(rootPid);
         tree = read.kind === 'read' ? read.rows : [];
-        return [jobOf(), helperOf(), besideOf()].every(row => row !== undefined);
-      }, 'the job, its helper and the process beside them');
+        // The helper hears no SIGTERM from the moment its first command runs: its words are there before it has run its `trap`.
+        const deaf = tree.some(row => row.ppid === helperOf()?.pid && row.argv === 'sleep 0.2');
+        return deaf && [jobOf(), besideOf()].every(row => row !== undefined);
+      }, 'the job, its helper that hears nothing and the process beside them');
       const job = jobOf()!;
       const helper = helperOf()!;
       const beside = besideOf()!;
@@ -322,11 +324,15 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
       let jobs: { readonly pid: number; readonly start: string; readonly argv: string }[] = [];
       await waitFor(async () => {
         const read = await host.tree(rootPid);
-        jobs = (read.kind === 'read' ? read.rows : [])
+        const rows = read.kind === 'read' ? read.rows : [];
+        jobs = rows
           .filter(row => row.ppid === rootPid && row.argv.startsWith('sh -c trap'))
           .map(row => ({ pid: row.pid, start: String(row.start), argv: row.argv }));
-        return jobs.length === 2;
-      }, 'both jobs');
+        // A shell's words are there before it has run its `trap`; the command after the `trap` is the sign that it stands.
+        const stands = (job: (typeof jobs)[number]) =>
+          rows.some(row => row.ppid === job.pid && ['sleep 0.1', 'sleep 0.2'].includes(row.argv));
+        return jobs.length === 2 && jobs.every(stands);
+      }, 'both jobs, each with its trap');
       const deaf = jobs.find(job => !job.argv.includes('exit 0'))!;
       const other = jobs.find(job => job.argv.includes('exit 0'))!;
 
