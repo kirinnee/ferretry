@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { RequestMetaSchema } from '../../../contract/v2/index.ts';
 import { RulesAgenda } from '../../../daemon/lib/rules/agenda.ts';
 import type { AsksService } from '../../../daemon/lib/service.ts';
 
@@ -13,6 +14,7 @@ const world = () => {
   const asks = {
     show: async (id: string) => rows.get(id),
     closeIfRevision: async (...args: unknown[]) => {
+      RequestMetaSchema.parse(args[4]);
       closed.push(args);
       return { consumed };
     },
@@ -58,7 +60,7 @@ describe('the one item showing a ferret’s rules', () => {
         { reason: 'approved' },
         {
           by: 'host',
-          requestId: 'rules-settled:lead:A1:3',
+          requestId: 'rules-settled:A1:3',
         },
       ],
     ]);
@@ -89,8 +91,15 @@ describe('the one item showing a ferret’s rules', () => {
       2,
       { reason: 'superseded' },
       {
-        requestId: 'rules-shown:lead:A2:2',
+        requestId: 'rules-shown:A2:2',
       },
     ]);
+  });
+  it('should settle an item for the longest ferret id without exceeding the request-id limit', async () => {
+    const w = world();
+    const ferret = 'f'.repeat(128);
+    w.rows.set('A1', { ...own, raiser: ferret, from: ferret });
+    await w.subject.close(ferret, 'A1');
+    should(w.closed).have.length(1);
   });
 });

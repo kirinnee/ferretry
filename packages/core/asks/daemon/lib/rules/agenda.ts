@@ -29,7 +29,7 @@ export class RulesAgenda implements RuleAgenda {
       { reason: 'approved' },
       {
         by: 'host',
-        requestId: `rules-settled:${ferret}:${item}:${String(row.version)}`,
+        requestId: `rules-settled:${item}:${String(row.version)}`,
       },
     );
     if (!closed.consumed) throw new Error('the item changed while its rules were being settled');
@@ -55,7 +55,7 @@ export class RulesAgenda implements RuleAgenda {
           full.version,
           { reason: 'superseded' },
           {
-            requestId: `rules-shown:${ferret}:${row.id}:${String(full.version)}`,
+            requestId: `rules-shown:${row.id}:${String(full.version)}`,
           },
         );
       }
