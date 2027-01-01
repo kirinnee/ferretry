@@ -11,7 +11,7 @@ import type {
   AskDocumentRead,
   ResolvedAgendaItem,
 } from '@ferretry/core-asks/contract';
-import type { DocumentPutResult, IAgendaGateway, IAgendaOutput } from '../../../cli/lib/ports.ts';
+import type { DocumentPutResult, IAgendaGateway, IAgendaOutput, OpenCount } from '../../../cli/lib/ports.ts';
 
 export const SESSION = 'ms8kkfyd-95b7037e';
 
@@ -120,12 +120,19 @@ export function snapshot(
 /** Records every call so a test can assert the request the controller decided to send. */
 export class RecordingAgendaGateway implements IAgendaGateway {
   readonly read: string[] = [];
+  readonly counted: string[] = [];
   readonly applied: Array<{ sessionId: string; request: AgendaActionRequest }> = [];
 
   constructor(
     private readonly board: AgendaSnapshot,
     private readonly result: AgendaSnapshot = board,
+    private readonly open: OpenCount | undefined = { open: 1, putOff: 0 },
   ) {}
+
+  openCount(sessionId: string): Promise<OpenCount | undefined> {
+    this.counted.push(sessionId);
+    return Promise.resolve(this.open);
+  }
 
   snapshot(sessionId: string): Promise<AgendaSnapshot> {
     this.read.push(sessionId);

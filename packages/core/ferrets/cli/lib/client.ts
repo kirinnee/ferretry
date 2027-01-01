@@ -18,7 +18,10 @@ import {
   type RestartRequest,
   type RestartResult,
   type RestartStatus,
+  SPEAKS_AS_HEADER,
   startFingerprintText,
+  TERMINAL_OF_FERRET_CODE,
+  TERMINAL_QUERY,
   WAITED_ROUTE,
   type WaitedAnswer,
   WaitedAnswerSchema,
@@ -132,6 +135,19 @@ function abandonOnAbort<T>(call: Promise<T>, signal: AbortSignal): Promise<T> {
 const abortError = (): Error =>
   Object.assign(new Error('the read was abandoned at the deadline'), { name: 'AbortError' });
 
+/** The terminal or job a `fy` outside every ferret was typed in, and where a line for the person goes. */
+export interface TypedIn {
+  readonly terminal: string;
+  readonly say: (line: string) => void;
+}
+
+/** The answer that started nothing because the terminal is a ferret's: what to say, and the ferret to start again as. */
+const FerretsTerminalSchema = z.looseObject({
+  code: z.literal(TERMINAL_OF_FERRET_CODE),
+  error: z.string(),
+  ferret: z.string().min(1),
+});
+
 /**
  * The ferret verbs' daemon side, over the shell's guarded client. Every method is one route and a parse of its answer
  * against the contract's schema where the contract has one; the decisions live in the controllers.
@@ -142,7 +158,13 @@ export class ClientSessionApi
   /** R502: the one last list this connection holds, read conditionally while the shell can (the held list's reader). */
   readonly #held: HeldFleetList | undefined;
 
-  constructor(private readonly client: PluginClient) {
+  /** The ferret whose terminal this is, once a start was answered so: what starts here from then on is made as it. */
+  #speaksAs: string | undefined;
+
+  constructor(
+    private readonly client: PluginClient,
+    private readonly typedIn?: TypedIn,
+  ) {
     const conditional = client.conditional?.bind(client);
     this.#held =
       conditional === undefined
@@ -282,13 +304,37 @@ export class ClientSessionApi
   }
 
   async start(body: StartBody, given?: string): Promise<StartAnswer> {
+    try {
+      return await this.startOnce(body, given);
+    } catch (error) {
+      const held = FerretsTerminalSchema.safeParse((error as { readonly body?: unknown } | undefined)?.body);
+      if (this.typedIn === undefined || this.#speaksAs !== undefined || !held.success) throw error;
+      this.typedIn.say(held.data.error);
+      this.#speaksAs = held.data.ferret;
+      return await this.startOnce(body, given);
+    }
+  }
+
+  /** Who a start is made as: nobody else by default. */
+  private asFerret(): { readonly [SPEAKS_AS_HEADER]?: string } {
+    return this.#speaksAs === undefined ? {} : { [SPEAKS_AS_HEADER]: this.#speaksAs };
+  }
+
+  private async startOnce(body: StartBody, given?: string): Promise<StartAnswer> {
     // Today's protocol start: one id and one body snapshot, reused by both POSTs and the recovery read. A caller's
     // `--request-id` is that id, so a later run with the same key answers the ferret this one started.
     const requestId = given ?? randomUUID();
     const payload = JSON.stringify(body);
     const captured: unknown = JSON.parse(payload);
-    const init = Object.freeze({ body: captured, headers: Object.freeze({ 'x-fy-request-id': requestId }) });
-    // The one header a half may set (PluginCallHeaders); the shell forwards it, and a start without it is refused.
+    const headers = Object.freeze({ 'x-fy-request-id': requestId, ...this.asFerret() });
+    const init = Object.freeze({
+      body: captured,
+      // The shell forwards these headers (PluginCallHeaders); a start without its id is refused.
+      headers,
+      ...(this.typedIn === undefined || this.#speaksAs !== undefined
+        ? {}
+        : { query: { [TERMINAL_QUERY]: this.typedIn.terminal } }),
+    });
     let originalError: unknown;
     try {
       return await this.client.call<StartAnswer>(FERRET_ROUTES.start, init);
@@ -304,6 +350,7 @@ export class ClientSessionApi
     const recovered = await this.client
       .call<{ id: string }>(FERRET_ROUTES.recoverStart, {
         params: { requestId },
+        headers: this.asFerret(),
         query: { payload: createHash('sha256').update(startFingerprintText(payload), 'utf8').digest('hex') },
       })
       .catch(() => undefined);
