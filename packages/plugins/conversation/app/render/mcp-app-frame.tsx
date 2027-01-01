@@ -2,12 +2,12 @@
  * The parent half of a running MCP App.
  *
  * THIS IS WHERE THIRD-PARTY CODE RUNS — the HTML of an MCP App, written by an MCP server's author — and the frame is
- * the whole boundary. It is the `fy-render-html` frame kind, copied rather than shared so each can be reviewed alone:
+ * the whole boundary. It is the frame of an interactive part (`running/interactive-frame.tsx`), copied rather than shared so each can be reviewed alone:
  * `<iframe sandbox="allow-scripts">` with NO `allow-same-origin` (an opaque origin: no storage, no cookies, no reach
  * into this document), none of forms, popups, modals, top navigation or downloads, and a static shell
  * (`/mcp-app.html`) whose own policy is `default-src 'none'; connect-src 'none'; script-src 'unsafe-inline'`.
  *
- * WHAT IT CANNOT CLOSE is `docs/fy-render.md` gap 1 and is not softened here: script in an opaque frame can navigate
+ * WHAT IT CANNOT CLOSE is told in `docs/hypermedia.md` and is not softened here: script in an opaque frame can navigate
  * the frame itself, prerender and open WebRTC. A second `load` on the element is how a navigation shows itself, and it
  * tears the frame down.
  *
@@ -182,7 +182,7 @@ export function McpAppFrame({
       if (loads > 1) fail('navigation');
     };
     frame.addEventListener('load', onLoad);
-    // LAST, after the listener — the ordering `fy-render-sandbox.tsx` explains.
+    // LAST, after the listener — as `running/interactive-frame.tsx` explains.
     frame.src = MCP_APP_SHELL_URL;
 
     return () => {
@@ -207,7 +207,7 @@ export function McpAppFrame({
 
   return (
     <iframe
-      className="fy-render-frame fy-render-frame--mcp-app"
+      className="fy-mcp-app-frame"
       data-mcp-app-frame="true"
       data-mcp-app-ready={ready ? 'true' : 'false'}
       ref={frameRef}

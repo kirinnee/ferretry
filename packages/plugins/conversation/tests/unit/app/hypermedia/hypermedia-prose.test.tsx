@@ -462,7 +462,7 @@ describe('what an agent cannot forge', () => {
     await unmount();
   });
 
-  it('draws no remote image: a picture is an `fy-render` image', async () => {
+  it('draws no remote image: a picture is a file of the ferret', async () => {
     const { container, unmount } = await draw('![pixel](https://tracker.test/p.gif)');
     expect(container.querySelector('img')).toBeNull();
     expect(container.textContent).toContain('pixel');

@@ -2,9 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { lazy, type ReactElement, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { provideToShell } from '../../../src/connect/provides.ts';
-import { ReferenceSurfaceProvider, useReferenceSurface } from '../../../src/references/reference-surface.tsx';
 import { PENDING_PROSE_ATTRIBUTE } from '../../../src/prose/pending-prose.ts';
 import {
   deviceHeights,
@@ -61,27 +59,6 @@ const lateProvider = (arrives: Promise<void>): SurfaceEntry => {
     return { default: ({ text }: { text: string }) => <section data-mark="durian">{text}</section> };
   });
   return entryOf(manifest, provideToShell(implementApp(manifest, { build: () => ({}) }), { prose: Late as never }));
-};
-
-/** A prose that says what surface it was handed, so a test can read what Work text inherits. */
-const surfaceReader = (): SurfaceEntry => {
-  const manifest = manifestOf('conversation', { ui: { screens: [] } });
-  return entryOf(
-    manifest,
-    provideToShell(implementApp(manifest, { build: () => ({}) }), {
-      prose: function Reader({ text }) {
-        const surface = useReferenceSurface();
-        return (
-          <section
-            data-door={String(surface.fences !== undefined)}
-            data-proves={String(surface.taskReferenceResolver !== undefined)}
-          >
-            {text}
-          </section>
-        );
-      },
-    }),
-  );
 };
 
 const inShell = (surfaces: readonly SurfaceEntry[], child: ReactNode, daemon = 'd1'): ReactElement => {
@@ -159,24 +136,6 @@ describe('WorkProse draws', () => {
       inShell([provider()], <WorkProse terms={[{ term: 'cache', meaning: 'saved work' }]} text="hi" />),
     );
     expect(root().querySelector('section')?.getAttribute('data-terms')).toBe('cache');
-  });
-
-  test('never inherits the chat’s fence door, in place or through a portal, and keeps what the reader proved', async () => {
-    const door = { draw: () => null };
-    const proves = () => true;
-    view = await mount(
-      inShell(
-        [surfaceReader()],
-        <ReferenceSurfaceProvider surface={{ fences: door, taskReferenceResolver: proves as never }}>
-          <WorkProse text="in place" />
-          {createPortal(<WorkProse text="in the drawer" />, document.body)}
-        </ReferenceSurfaceProvider>,
-      ),
-    );
-    const drawn = [...document.querySelectorAll('section[data-door]')];
-    expect(drawn.map(item => item.textContent).sort()).toEqual(['in place', 'in the drawer']);
-    expect(drawn.map(item => item.getAttribute('data-door'))).toEqual(['false', 'false']);
-    expect(drawn.map(item => item.getAttribute('data-proves'))).toEqual(['true', 'true']);
   });
 });
 

@@ -3,7 +3,7 @@
  * in, the grants of that run, the daemon ports and the Settings › MCP switch. It is built ONCE per page from the ferret's own
  * status, so the end of a run clears its grants whether or not any row with an app is on screen.
  */
-import { documentMode } from '../render/fy-render-theme.ts';
+import { documentMode } from '../running/page-theme.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { McpScreensChanged, McpScreensStatusSchema } from '@ferretry/plugin-mcp/contract';
 import { APP_CALL_ROUTE, APP_GET_ROUTE } from '@ferretry/plugin-ferretry-harness/contract';

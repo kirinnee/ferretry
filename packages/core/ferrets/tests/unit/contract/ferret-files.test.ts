@@ -1,5 +1,5 @@
 /**
- * The far side of a `fy-render` media block's workspace read.
+ * The far side of a part's read of a file.
  *
  * Every outcome here is one of the closed set the renderer turns into a card, and the request it makes is the same
  * bounded preview read an `@file` click makes, through the half's own client. The client is a fake, so nothing in this

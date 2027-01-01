@@ -4,7 +4,7 @@ import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { mount } from '@ferretry/app/testing';
 import { asTyped } from '../../../../app/hypermedia/as-typed.ts';
 import { createDurianReader } from '../../../../app/hypermedia/durian-reader.ts';
-import { HypermediaDocument } from '../../../../app/hypermedia/hypermedia-prose.tsx';
+import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { OwnText } from '../../../../app/hypermedia/own-text.tsx';
 import { inProcessReader, untilDrawn, withDurianReader } from '../../../support/durian-reader.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
@@ -127,7 +127,7 @@ describe('a person’s own words', () => {
       [never, '[data-fy-hypermedia]'],
       [broken, '[data-fy-plain-note]'],
     ] as const) {
-      const words = <HypermediaDocument text={asTyped(typed).source} typed={typed} />;
+      const words = <HypermediaProse text={asTyped(typed).source} typed={typed} />;
       const view = await mount(
         inShell(
           <ReferenceSurfaceProvider surface={surface}>{withDurianReader(words, reader)}</ReferenceSurfaceProvider>,
@@ -221,7 +221,7 @@ describe('a person’s own words', () => {
       const view = await mount(
         inShell(
           <ReferenceSurfaceProvider surface={surface}>
-            <HypermediaDocument text={source} typed={typed} />
+            <HypermediaProse text={source} typed={typed} />
           </ReferenceSurfaceProvider>,
         ) as never,
       );

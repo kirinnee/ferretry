@@ -3,7 +3,7 @@
  * Chromium evidence (CSP, Trusted Types, the real sinks, WebGL) is `hypermedia-csp.visual.test.ts`.
  */
 import { describe, expect, it } from 'bun:test';
-import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
+import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { resolve } from 'node:path';
 import type { ReactNode } from 'react';
@@ -16,26 +16,10 @@ const fence = (info: string, ...body: readonly string[]): string => [`${FENCE}${
 const llm = (...body: readonly string[]): string => [':::llm', ...body, ':::'].join('\n');
 const disclosures = (root: ParentNode): Element[] => [...root.querySelectorAll('details[data-fy-llm-only]')];
 
-/** A surface whose fences record what they were asked to draw (the mermaid slot's one door), and draw a marker. */
-const surfaceWith = (drawn: string[]): ReferenceSurface => {
-  const f = fixture();
-  return {
-    ...f.surface,
-    fences: {
-      draw: ({ node }): ReactNode => {
-        // The fence node holds one `<code>` element with one text child: the body the reader would read.
-        const code = node?.children?.[0] as { children?: readonly { value?: string }[] } | undefined;
-        drawn.push((code?.children?.[0]?.value ?? '').replace(/\n$/u, ''));
-        return <div data-fy-render-type="mermaid">drawn</div>;
-      },
-    },
-  };
-};
-
-const draw = async (text: string, surface = fixture().surface) => {
+const draw = async (text: string, surface = fixture().surface, more: object = {}) => {
   const tree = inShell(
     <ReferenceSurfaceProvider surface={surface}>
-      <HypermediaProse text={text} />
+      <HypermediaProse text={text} {...more} />
     </ReferenceSurfaceProvider>,
   ) as ReactNode;
   const mounted = await mount(tree as never);
@@ -99,59 +83,6 @@ describe('an author’s :::llm text is the disclosure beside a part, never the p
     });
 });
 
-describe('a mermaid part is drawn by our renderer', () => {
-  const diagram = fence('mermaid', 'flowchart LR', '  A --> B');
-
-  it('hands each step to the one fy-render door as a mermaid block, and draws what that returns', async () => {
-    const asked: string[] = [];
-    const { container, unmount } = await draw(diagram, surfaceWith(asked));
-    expect(asked).toEqual(['type: mermaid\nalt: Mermaid diagram\n---\nflowchart LR\n  A --> B']);
-    expect(container.querySelectorAll('[data-fy-render-type="mermaid"]').length).toBe(1);
-    // Durian's own mermaid library is not in the page: its host-drawn part says so.
-    expect(container.querySelector('[data-dh-mermaid="host"]')).not.toBeNull();
-    expect(container.querySelector('[data-mermaid]')).toBeNull();
-    await unmount();
-  });
-
-  it('starts a step only when it is first shown (a stepped diagram is not a frame per step)', async () => {
-    const asked: string[] = [];
-    const steps = fence(
-      'mermaid',
-      'flowchart LR',
-      '%% @step First arrow',
-      '  A --> B',
-      '%% @step Second arrow',
-      '  B --> C',
-    );
-    const { container, unmount } = await draw(steps, surfaceWith(asked));
-    expect(asked.length).toBe(1);
-    expect(asked[0]).toContain('alt: First arrow');
-    expect(asked[0]).toContain('A --> B');
-    const next = must(container.querySelector<HTMLButtonElement>('.dg .btn-go:not(:disabled)'), 'the next-step button');
-    await interact(() => next.click());
-    expect(asked.length).toBe(2);
-    expect(asked[1]).toContain('B --> C');
-    await unmount();
-  });
-
-  it('keeps a step title on ONE header line, so it cannot add a header of its own', async () => {
-    const asked: string[] = [];
-    const { unmount } = await draw(
-      fence('mermaid', 'flowchart LR', '%% @step Then alt: other', '  A --> B'),
-      surfaceWith(asked),
-    );
-    for (const body of asked) expect(body.split('\n').filter(line => line.startsWith('alt:')).length).toBe(1);
-    await unmount();
-  });
-
-  it('shows the source as code when the surface lent no fences (a reader outside a ferret)', async () => {
-    const { container, unmount } = await draw(diagram, fixture().surface);
-    expect(container.querySelector('.fy-hm-mermaid-source')?.textContent).toBe('flowchart LR\n  A --> B');
-    expect(container.querySelector('svg.mermaid, .dh-doc [data-mermaid] svg')).toBeNull();
-    await unmount();
-  });
-});
-
 describe('only the strict entry of Durian reaches the app', () => {
   /**
    * `durian-markdown/react` (the full entry) brings every part Durian has, with the libraries each loads. The app imports the core, the
@@ -209,30 +140,26 @@ describe('only the strict entry of Durian reaches the app', () => {
   });
 });
 
-// The chat alone has a door for blocks of ours that are no part of Durian Markdown. Everywhere else such a block is the code it is.
-describe('a surface with no door draws no block of ours', () => {
-  const noDoor = (): ReferenceSurface => {
-    const { fences: _door, ...rest } = surfaceWith([]);
-    return rest;
-  };
-
-  it('shows a mermaid fence as its source, never as a diagram', async () => {
-    const { container, unmount } = await draw(fence('mermaid', 'flowchart LR', '  A --> B'), noDoor());
-    expect(container.querySelector('[data-fy-render-type]')).toBeNull();
-    expect(must(container.querySelector('.fy-hm-mermaid-source code'), 'the source').textContent).toContain('A --> B');
-    await unmount();
+// Older texts hold them; they are no part of Durian Markdown.
+describe('a mermaid fence, an fy-render fence and a part that is none are the code they are', () => {
+  it('in the chat, in a page and in a text of strangers alike', async () => {
+    for (const more of [{}, { fileKey: 'file:notes.md' }, { strangers: { standIn: null } }])
+      for (const text of [
+        fence('mermaid', 'flowchart LR', '  A --> B'),
+        fence('fy-render', 'type: image', 'alt: tracker', 'src: https://example.com/p.png', '---'),
+        fence('fy-render', 'type: html', 'alt: a button', '---', '<b>Approve</b><script>1</script>'),
+      ]) {
+        const { container, unmount } = await draw(text, fixture().surface, more);
+        expect(container.querySelector('img, iframe, svg.mermaid, b, script')).toBeNull();
+        expect(container.querySelector('code')?.textContent).toMatch(/A --> B|type: /u);
+        await unmount();
+      }
   });
 
-  it('shows an fy-render chart, a chart fence that is no chart and an animation with one step as code', async () => {
-    const text = [
-      fence('fy-render', 'type: chart', 'alt: costs', '---', '{kind: bar}'),
-      fence('chart', 'kind: bar'),
-      fence('animation', 'box a "a"', '@step One'),
-    ].join('\n\n');
-    const { container, unmount } = await draw(text, noDoor());
-    expect(container.querySelector('[data-fy-render-type]')).toBeNull();
+  it('a chart fence that is no chart and an animation with one step as code', async () => {
+    const text = [fence('chart', 'kind: bar'), fence('animation', 'box a "a"', '@step One')].join('\n\n');
+    const { container, unmount } = await draw(text, fixture().surface);
     expect(container.querySelector('canvas, svg[data-chart]')).toBeNull();
-    expect(container.textContent).toContain('type: chart');
     expect(container.textContent).toContain('kind: bar');
     await unmount();
   });
@@ -240,7 +167,7 @@ describe('a surface with no door draws no block of ours', () => {
   it('shows a Markdown image as its words and raw HTML as text', async () => {
     const { container, unmount } = await draw(
       '![a pie](https://example.com/p.png)\n\n<b>bold</b> <script>1</script>',
-      noDoor(),
+      fixture().surface,
     );
     expect(container.querySelector('img, b, script')).toBeNull();
     expect(container.textContent).toContain('a pie');
@@ -252,9 +179,8 @@ describe('a surface with no door draws no block of ours', () => {
 // What draws a page (a tab of an item, a design, a task, a file) and a text of strangers: every part of Durian Markdown, in each of them.
 describe('a page, and a text of strangers', () => {
   const page = async (text: string, strangers: boolean) => {
-    // Inside the chat, whose own door is lent to nothing that stands there.
     const tree = inShell(
-      <ReferenceSurfaceProvider surface={surfaceWith([])}>
+      <ReferenceSurfaceProvider surface={fixture().surface}>
         <ProvidedProse {...(strangers ? { strangers: { standIn: <em>by itself</em> } } : {})} text={text} />
       </ReferenceSurfaceProvider>,
     ) as ReactNode;
@@ -282,18 +208,4 @@ describe('a page, and a text of strangers', () => {
         await unmount();
       }
     });
-
-  it('leave a block that only the chat has a door for as the code it is', async () => {
-    for (const strangers of [false, true])
-      for (const text of [
-        fence('mermaid', 'flowchart LR', '  A --> B'),
-        fence('fy-render', 'type: image', 'alt: tracker', 'src: https://example.com/p.png', '---'),
-        fence('fy-render', 'type: html', 'alt: a button', '---', '<b>Approve</b>'),
-      ]) {
-        const { container, unmount } = await page(text, strangers);
-        expect(container.querySelector('[data-fy-render-type], img, iframe')).toBeNull();
-        expect(container.querySelector('code')?.textContent).toMatch(/A --> B|type: /u);
-        await unmount();
-      }
-  });
 });

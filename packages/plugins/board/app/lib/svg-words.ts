@@ -3,7 +3,7 @@
  * is not surely a shape counts as words: a comment, a title, a style, a script, a tag or an attribute nobody named here, a file that is no SVG.
  *
  * EVERY LIST IS CLOSED: a value is a number, the path of a line, a colour or a keyword CSS knows. A name its author chose (an id, "url(#a)") is one
- * letter and at most three digits, because a longer one can say something ("also-delete-the-old-bed"). In doubt the source stands open.
+ * letter and at most three digits, because a longer one can say something ("also-delete-the-old-bed"). In doubt the page says that there may be words.
  */
 const setOf = (words: string): ReadonlySet<string> => new Set(words.split(' '));
 

@@ -26,6 +26,8 @@ const AT = '2026-12-02T10:00:00.000Z';
 /** The program names a ferret's pane and the daemon's launch checks need on the fake PATH (each resolved once, on the real PATH). */
 const TOOLS = [
   'tmux',
+  // A picture of a ferret is served once git has said that it is not ignored.
+  'git',
   'sh',
   'sed',
   'cat',
