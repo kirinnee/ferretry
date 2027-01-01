@@ -337,7 +337,7 @@ describe('the plan in its item', () => {
     expect(short.yes()?.disabled).toBe(false);
   });
 
-  it('what to look at before the yes stands in the open page, whole, with no press: at the Board’s view, at the item’s own copy, for a design', async () => {
+  it('nothing stands over the document but its own bar, and nothing but the answers under it: what to look at before the yes is read in "Now"', async () => {
     const warning = `It waits.\n\n**Before you say yes:** ${'It changes what is stored. '.repeat(12)}It is hard to undo.`;
     /** What a person can see: nothing of a tab that is shut. */
     const seen = (root: HTMLElement): string => {
@@ -355,9 +355,14 @@ describe('the plan in its item', () => {
     for (const options of three) {
       const { root } = await open({ ...options, round: { agenda } });
       expect(root.querySelector('[data-item-pane="item:now"]')?.hasAttribute('hidden')).toBe(true);
-      expect(seen(root)).toContain('Before you say yes:');
-      expect(seen(root)).toContain('It is hard to undo.');
-      expect(root.querySelector('[data-note-before-yes] [data-brief]')).toBeNull();
+      expect(seen(root)).not.toContain('Before you say yes');
+      expect(seen(root)).not.toContain('It is hard to undo.');
+      const panel = root.querySelector('.fy-item__panel');
+      const shown = [...(panel?.children ?? [])].filter(each => !each.hasAttribute('hidden'));
+      expect(shown[0]?.hasAttribute('data-item-full-bar')).toBe(true);
+      expect(root.querySelector('.fy-ask-foot')?.textContent).toBe(
+        [...root.querySelectorAll('.fy-ask-foot [data-answer]')].map(each => each.textContent).join(''),
+      );
       await click(root, '[data-item-tab="item:now"]');
       await settle();
       expect(seen(root).split('Before you say yes:')).toHaveLength(2);
@@ -398,100 +403,6 @@ describe('the plan in its item', () => {
       expect(sheet().scrollTop).toBe(0);
       await mounted?.unmount();
       mounted = null;
-    }
-  });
-
-  it('one line over the pinned answers leads back to the note before a yes, and only while its card is out of sight', async () => {
-    const round = roundOf(COPY);
-    const saying = (whereWeAre: string) => ({ round: { agenda: { ...round.agenda, whereWeAre } } });
-    const NOTE = 'It waits.\n\n**Before you say yes:** It is hard to undo.';
-    let tell: ((seen: boolean) => void) | undefined;
-    const Real = globalThis.IntersectionObserver;
-    const RealSize = globalThis.ResizeObserver;
-    const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
-    const margins: (string | undefined)[] = [];
-    let live = 0;
-    let high = 49;
-    const sizes = new Set<() => void>();
-    globalThis.IntersectionObserver = class {
-      constructor(
-        hear: (seen: readonly { readonly isIntersecting: boolean }[]) => void,
-        given?: { readonly rootMargin?: string },
-      ) {
-        margins.push(given?.rootMargin);
-        tell = seen => hear([{ isIntersecting: seen }]);
-      }
-      observe(): void {
-        live += 1;
-      }
-      disconnect(): void {
-        live -= 1;
-      }
-    } as unknown as typeof IntersectionObserver;
-    globalThis.ResizeObserver = class {
-      private readonly hear: () => void;
-      constructor(hear: () => void) {
-        this.hear = hear;
-      }
-      observe(element: Element): void {
-        if (element.classList.contains('fy-ask-head')) sizes.add(this.hear);
-      }
-      unobserve(): void {}
-      disconnect(): void {
-        sizes.delete(this.hear);
-      }
-    } as unknown as typeof ResizeObserver;
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => high });
-    try {
-      // The same over a design: Board begins its note with the same words.
-      const design = await open({ ...saying(NOTE), key: 'board.design:F12:v2', tabs: [] });
-      expect(design.root.querySelector('.fy-ask-foot [data-note-line]')?.textContent).toBe(
-        'Before you say yes: read the note at the top',
-      );
-      await mounted?.unmount();
-      const { root } = await open(saying(NOTE));
-      // Behind the head nothing is in sight, and a title shown whole makes the head higher.
-      expect(margins.at(-1)).toBe('-49px 0px 0px 0px');
-      high = 93;
-      await interact(() => {
-        for (const hear of [...sizes]) hear();
-      });
-      expect(margins.at(-1)).toBe('-93px 0px 0px 0px');
-      expect(live).toBe(1);
-      const line = () => root.querySelector<HTMLElement>('.fy-ask-foot [data-note-line]');
-      expect(line()?.textContent).toBe('Before you say yes: read the note at the top');
-      expect(line()?.dataset.noteLine).toBe('');
-      await interact(() => tell?.(true));
-      expect(line()?.dataset.noteLine).toBe('in-sight');
-      await interact(() => tell?.(false));
-      expect(line()?.dataset.noteLine).toBe('');
-      const card = root.querySelector<HTMLElement>('[data-note-before-yes]');
-      let led = 0;
-      if (card !== null)
-        card.scrollIntoView = () => {
-          led += 1;
-        };
-      await click(root, '[data-note-line]');
-      expect(document.activeElement).toBe(card);
-      expect(card?.textContent).toContain('It is hard to undo.');
-      expect(led).toBe(1);
-      // In "Now" the words stand in the text itself.
-      await click(root, '[data-item-tab="item:now"]');
-      await settle();
-      expect(line()).toBeNull();
-      await mounted?.unmount();
-      expect(live).toBe(0);
-      // Nothing to look at first, or only words of the ferret that sound like it: no line and no room for one.
-      for (const words of ['It waits.', '- a line\n- `**Before you say yes:** nothing.`']) {
-        const other = await open(saying(words));
-        expect(other.root.querySelector('.fy-ask-foot [data-answer]')).not.toBeNull();
-        expect(other.root.querySelector('[data-note-line]')).toBeNull();
-        await mounted?.unmount();
-      }
-    } finally {
-      globalThis.IntersectionObserver = Real;
-      globalThis.ResizeObserver = RealSize;
-      if (height !== undefined) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', height);
     }
   });
 
