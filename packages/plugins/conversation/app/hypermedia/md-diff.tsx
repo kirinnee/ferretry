@@ -5,9 +5,9 @@ import { diffDocuments } from 'durian-markdown/diff';
 import { renderDiff } from 'durian-markdown/diff/view';
 import './md-diff.css';
 import 'durian-markdown/diff-styles.css';
-import { useId, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { readLook, serverLook, subscribeToLook } from './look.ts';
-import { diffOptions, namesOf, overCharacters, viewOptions } from './md-diff-options.ts';
+import { diffOptions, isLongDiff, namesOf, overCharacters, viewOptions } from './md-diff-options.ts';
 import { usePartLinks } from './part-links.ts';
 
 /**
@@ -19,7 +19,7 @@ import { usePartLinks } from './part-links.ts';
  * the change a second way. What it may ask and run is said in `md-diff-options.ts`.
  *
  * What it draws is a REACT TREE (`renderDiff`), never an HTML string: nothing is set as markup. OVER {@link overCharacters} it is not called: the
- * caller's own view stands, with the reason.
+ * caller's own view stands, with the reason. A long file says that it is being compared before the page stands still for it.
  */
 
 /** The package reads YAML (the data of a chart) through a parser its host gives it; ours is the repository's bounded reader. */
@@ -38,22 +38,47 @@ const SURFACE = {};
  */
 const OWN_LINKS = 'a[href]:not([data-gh-link], [download][href^="blob:"], [download][href^="data:"])';
 
+/** Whether the page has shown what stands on it. `false` only while `waits` and the first picture is not out yet. */
+function usePictureOut(waits: boolean): boolean {
+  const [out, setOut] = useState(false);
+  useEffect(() => {
+    if (!waits) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The frame is the one that draws the words; what follows it may hold the page.
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => setOut(true), 0);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [waits]);
+  return !waits || out;
+}
+
 export default function MarkdownDiff({ oldText, newText, trust, mode, fallback }: MarkdownDiffProps) {
   // Each view has its own names: two changed files on one page must share no id.
   const names = namesOf(useId());
   const { mode: theme } = useSyncExternalStore(subscribeToLook, readLook, serverLook);
   const onClick = usePartLinks(OWN_LINKS);
-  // Over the characters limit the package is not called: a long line held the whole page still while it was drawn.
+  // Over the limit the package is not called: it would hold the whole page still while it draws.
   const long = overCharacters(oldText, newText);
+  const ready = usePictureOut(long === undefined && isLongDiff(oldText, newText));
   const model = useMemo(() => {
-    if (long !== undefined) return undefined;
+    if (long !== undefined || !ready) return undefined;
     setYamlParser(readYaml);
     return diffDocuments(oldText ?? '', newText ?? '', diffOptions(names));
-  }, [oldText, newText, names, long]);
+  }, [oldText, newText, names, long, ready]);
   const drawn = useMemo(
     () => (model === undefined ? null : renderDiff(model, viewOptions({ mode, theme }, names))),
     [model, mode, theme, names],
   );
+  if (!ready)
+    return (
+      <p className="m-0 px-3 py-1 text-meta text-muted" data-md-diff-comparing="" role="status">
+        Comparing a long file. This can take some seconds.
+      </p>
+    );
   if (drawn === null)
     return (
       <div data-md-diff-capped="">
