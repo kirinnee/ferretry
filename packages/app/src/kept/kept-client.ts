@@ -114,12 +114,12 @@ export const dropAfterWrites = <Client extends KeptClient>(client: Client, kept:
  * and the machine has not answered yet; the promise is the machine's own answer, or its failure, as if nothing had been kept.
  *
  * `ahead` (`useAhead`): the part is only being made ready, so what this device keeps is the answer, and the machine is asked for nothing it has
- * already said.
+ * already said. Nothing is shown before its answer then, so a reader that only asks this way has no `show`.
  */
 export async function keptFirst<Client extends KeptClient, Value>(
   client: Client,
   read: (from: Client) => Promise<Value>,
-  show: (value: Value) => void,
+  show: ((value: Value) => void) | undefined,
   { ahead = false }: { readonly ahead?: boolean } = {},
 ): Promise<Value> {
   let answered = false;
@@ -133,7 +133,7 @@ export async function keptFirst<Client extends KeptClient, Value>(
   } else if (kept !== undefined)
     void read(kept).then(
       value => {
-        if (!answered) show(value);
+        if (!answered) show?.(value);
       },
       () => undefined,
     );
