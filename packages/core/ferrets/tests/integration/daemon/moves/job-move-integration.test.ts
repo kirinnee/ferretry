@@ -146,8 +146,9 @@ setInterval(() => undefined, 1000);
     async () => ((await readFile(events, 'utf8').catch(() => '')).includes('attachment ready') ? true : undefined),
     'the attachment to be ready',
   );
+  // The command itself: the shell above it holds the same words in its own line before the command has started.
   await until(
-    async () => ((await rows()).some(row => row.argv.includes('sleep 300')) ? true : undefined),
+    async () => ((await rows()).some(row => row.argv.startsWith('sleep 300')) ? true : undefined),
     'the background job',
   );
   return { dir, tmux, port, probe, events, jobPid, attachmentPid, panePid };
