@@ -102,6 +102,8 @@ function register({
           agent: ferret.runtime ?? ferret.harness,
           name: ferret.name,
           midTurn: ferret.state === 'working',
+          ...(ferret.stateAt === undefined ? {} : { stateAt: ferret.stateAt }),
+          ...(ferret.state === 'idle' ? { idle: true as const } : {}),
         };
       },
       // Whether it is resumed by itself at the reset, asked again every time the words are made (a hold can appear between two looks).

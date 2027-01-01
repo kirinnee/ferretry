@@ -199,6 +199,8 @@ export function nearLimitSubjects(
 /** Why a login is moved off: the words every notice, approval and note about this move reads under. */
 export function becauseOf(subject: AutoMoveSubject): string {
   const { near } = subject;
+  // A ferret that stands dead on a login a move of the Warden's landed on: that login did not start, it hit no limit.
+  if (subject.struck === true) return `${subject.agent} did not start`;
   if (near === undefined) return TRIGGER_WORDS[subject.trigger](subject.agent);
   return `${subject.agent} is at ${String(near.usedPercent)}% of ${WINDOW_WORDS[near.window] ?? 'its limit'}`;
 }
