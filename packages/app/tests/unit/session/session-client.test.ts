@@ -690,6 +690,25 @@ describe('a request somebody waits for on the page', () => {
     await Promise.all(asked);
   });
 
+  it('should not hold back what keeps the session itself: a renewed lease leaves at once', async () => {
+    const harness = await serving(ofPage);
+    const asked = others(harness.session, 40);
+    await drain(() => harness.socket.sent.length >= 2 + OTHERS_LEAVE);
+    await harness.session.receiveBinary(
+      await harness.daemon.record({
+        t: 'renew',
+        protocol: SESSION_PROTOCOL_ID,
+        nonce: 'bm9uY2Utb25l',
+        expiresAt: LEASE_ENDS,
+      }),
+    );
+    await drain(() => harness.socket.sent.length >= 3 + OTHERS_LEAVE);
+    should((await left(harness, { count: 0, paths: [] })).length).equal(OTHERS_LEAVE);
+    should(harness.socket.sent.length).equal(3 + OTHERS_LEAVE);
+    harness.session.close();
+    await Promise.all(asked);
+  });
+
   it('should keep fewer places than a daemon at rest returns, so that nothing waits for good', () => {
     // Credit comes back once half a window is owed: at rest the daemon may owe one less than that.
     should(CREDIT_WINDOW_FRAMES - (CREDIT_WINDOW_FRAMES / 2 - 1)).be.above(KEPT_PLACES);

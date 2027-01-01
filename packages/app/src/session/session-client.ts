@@ -1650,14 +1650,14 @@ export class RelayClientSession {
 
   /**
    * The record that may leave now, if one may. In the order they came, but a request of the page on screen goes before the others, and
-   * the last {@link KEPT_PLACES} of the window are for such requests alone. A body that has begun to leave goes on first: its parts
-   * leave one behind the other.
+   * the last {@link KEPT_PLACES} of the window are for such requests and for the session's own records, a renewed lease among them: it
+   * ends the session when it comes late. A body that has begun to leave goes on first: its parts leave one behind the other.
    */
   #nextToLeave(): QueuedRecord | undefined {
     if (!maySend(this.#send)) return undefined;
     const head = this.#waiting[0];
-    if (head === undefined || head.part || head.request === undefined) return head;
-    const first = this.#waiting.find(record => record.first);
+    if (head === undefined || head.part) return head;
+    const first = this.#waiting.find(record => record.first || record.request === undefined);
     if (first !== undefined) return first;
     const kept = this.deps.first === undefined ? 0 : KEPT_PLACES;
     return this.#send.allowed - this.#send.sent > kept ? head : undefined;
