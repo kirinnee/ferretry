@@ -111,6 +111,11 @@ export class JobService {
     return session;
   }
 
+  /** Who started this job; `undefined` for one that is not kept. */
+  async startedBy(owner: string, id: string): Promise<JobStartedBy | undefined> {
+    return (await this.files.readMeta(owner, id))?.startedBy;
+  }
+
   /** Every job on disk with its exit and its live tmux session, if any. A folder without usable metadata is skipped. */
   private async rows(owner?: string): Promise<readonly Row[]> {
     const [folders, running] = await Promise.all([this.files.list(), this.runtime.list()]);

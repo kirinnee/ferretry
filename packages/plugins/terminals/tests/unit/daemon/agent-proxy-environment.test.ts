@@ -16,8 +16,9 @@ import { ALL_ON, fakeFerrets, fakeVault, FERRET, ScriptedTmux } from '../../supp
 import { unarmedHostFacts } from '../../support/daemon/host-facts.ts';
 
 const PROXY_ENV = { HTTPS_PROXY: 'http://fy:tok@127.0.0.1:4242', NO_PROXY: '127.0.0.1,localhost' };
+/** What a launch puts in the surroundings, without the name every terminal gets (`terminal-environment.test.ts`). */
 const entries = (argv: readonly string[]): string[] =>
-  argv.flatMap((word, at) => (argv[at - 1] === '-e' ? [word] : []));
+  argv.flatMap((word, at) => (argv[at - 1] === '-e' && !word.startsWith('FY_TERMINAL=') ? [word] : []));
 const lastOpen = (tmux: ScriptedTmux): string[] =>
   entries(tmux.calls.findLast(call => call[0] === 'new-session') ?? []);
 const shell = { shell: async () => '/bin/sh' };
