@@ -312,6 +312,12 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
     } catch {}
   }
 
+  private tellPassed(id: SessionId, overMs: number): void {
+    try {
+      this.ports.passed?.(id, new Date(overMs).toISOString());
+    } catch {}
+  }
+
   private async watch(session: TurnWatchSession, drew: boolean): Promise<TurnStateChange | undefined> {
     const live = isTurnStatus(session.state.status);
     const nowMs = Date.parse(this.ports.clock.now());
@@ -354,15 +360,18 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
       facts,
       repaints: !quiet ? 0 : drew ? pace.repaints + 1 : pace.repaints,
     });
-    if (step.passed !== undefined) {
-      try {
-        this.ports.passed?.(session.id, new Date(step.passed).toISOString());
-      } catch {}
-    } else if (change === undefined) {
-      this.tellAgreed(session, step.observation, before, nowMs, lookedBeforeMs);
+    if (change === undefined) {
+      if (step.passed === undefined) this.tellAgreed(session, step.observation, before, nowMs, lookedBeforeMs);
+      else this.tellPassed(session.id, step.passed);
+      return undefined;
     }
-    if (change === undefined) return undefined;
-    const recorded = await this.ports.record(session.id, change, this.ports.clock.now());
+    let recorded: boolean;
+    try {
+      recorded = await this.ports.record(session.id, change, this.ports.clock.now());
+    } finally {
+      // After the write: whoever acts at that turn's end reads the limit it met, or the one it let go. Told too when the write failed.
+      if (step.passed !== undefined) this.tellPassed(session.id, step.passed);
+    }
     // A write that missed (the turn moved under the lock) never sent the hint: forget its bit, so the next look raises it again.
     // The same for the limit mark: a limit that was not written must be seen as new by the next look.
     if (!recorded && step.observation !== undefined && (change.loginEndedHint === true || change.limit !== undefined))
