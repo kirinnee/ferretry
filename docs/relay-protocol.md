@@ -2796,7 +2796,9 @@ device keeps the last version it applied and resumes from it.
    or more than **128** changes lie between, or their frames would pass **1 MiB** (counted as the stream carries them, see
    "Frame size"), or they do not form an unbroken run, or one does not fit a frame → one `sync-reset`. Never a replay of thousands and never a silent hole.
 4. Else the changes are sent in order, **skipping the stale**: of a run of consecutive `text` changes only the last is sent (a
-   `text` replaces the whole text), and the versions of the skipped ones are never sent. Then one `sync-idle` at the last
+   `text` replaces the whole text), and the versions of the skipped ones are never sent. **A run of `append` changes is one `append`** with all
+   their items at the last of their versions, as many as one frame holds: what a list missed is one step for the reader, not one for each row, and
+   one message on the way. Then one `sync-idle` at the last
    version sent. A held change is delivered after, once, in order; one at or under what was sent is dropped.
 
 A live change that does not follow the last one sent (a hole, another epoch) or does not fit one frame becomes a
