@@ -234,6 +234,83 @@ describe('a sideways row that has more tabs than room', () => {
     }
   });
 
+  describe('another width', () => {
+    /** What watches the strip's size, called by hand. */
+    const seen = new Map<Element, () => void>();
+    let putBack = (): void => undefined;
+    beforeEach(() => {
+      seen.clear();
+      putBack = rememberOwn(globalThis, 'ResizeObserver');
+      globalThis.ResizeObserver = class {
+        constructor(private readonly tell: () => void) {}
+        observe(element: Element): void {
+          seen.set(element, () => this.tell());
+        }
+        unobserve(): void {}
+        disconnect(): void {}
+      } as unknown as typeof ResizeObserver;
+    });
+    afterEach(() => putBack());
+    /** Five tabs of 100 in a strip that is as wide as `state.width`, with "Log", the last one, on show. */
+    const lastOnShow = async () => {
+      room = 330;
+      const { root } = await draw(TABS, 'now', true);
+      const strip = root.querySelector<HTMLElement>('.kt-page-tabs__list') as HTMLElement;
+      const state = { left: 0, width: 200 };
+      const own = (element: HTMLElement, name: string, get: () => unknown, set?: (value: number) => void): void =>
+        void Object.defineProperty(element, name, { configurable: true, get, ...(set === undefined ? {} : { set }) });
+      own(strip, 'scrollWidth', () => 500);
+      own(strip, 'clientWidth', () => state.width);
+      own(
+        strip,
+        'scrollLeft',
+        () => state.left,
+        value => (state.left = Math.max(0, Math.min(value, 500 - state.width))),
+      );
+      strip.getBoundingClientRect = () => new DOMRect(0, 0, state.width, 44);
+      [...strip.children].forEach((tab, at) => {
+        tab.getBoundingClientRect = () => new DOMRect(at * 100 - state.left, 0, 100, 44);
+      });
+      const sized = (width: number): Promise<void> =>
+        interact(() => {
+          state.width = width;
+          seen.get(strip)?.();
+        });
+      await sized(200);
+      await interact(() => (root.querySelector('[data-item-tab="log"]') as HTMLElement).click());
+      await sized(200);
+      expect(state.left).toBe(300);
+      return { root, strip, state, sized };
+    };
+
+    test('a tab that stood whole in sight does so in a smaller row too, and when its row was hidden for a while', async () => {
+      const { root, strip, state, sized } = await lastOnShow();
+      // An arrow or a button took 36 of it; the browser tells of a slide first, which no person made.
+      state.width = 164;
+      await scrolled(strip);
+      await sized(164);
+      expect(state.left).toBe(336);
+      // Hidden: nothing is beyond either end of no room, and the arrows stay as they were.
+      const before = arrows(root);
+      expect(before).toEqual(['start']);
+      await sized(0);
+      await scrolled(strip);
+      expect(arrows(root)).toEqual(before);
+      // A browser may bring it back at its beginning.
+      state.left = 0;
+      await sized(164);
+      expect(state.left).toBe(336);
+    });
+
+    test('a row that a person slid away from the tab on show stays where they put it', async () => {
+      const { strip, state, sized } = await lastOnShow();
+      state.left = 50;
+      await scrolled(strip);
+      await sized(164);
+      expect(state.left).toBe(50);
+    });
+  });
+
   test('no name is cut with dots in a row that scrolls', async () => {
     const css = (await Bun.file(new URL('../../../src/ui/page-tabs.css', import.meta.url)).text()).replace(
       /\/\*[\s\S]*?\*\//gu,
