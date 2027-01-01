@@ -10,7 +10,7 @@ import { type GhRunner, MAX_REFUSAL_LENGTH, type PinnedMerge } from './gh-runner
 
 /** Why this person may not merge from here yet; `undefined`: they may, and the passkey of their device is claimed for it. */
 function mergeRefusal(call: CallContext): ApiResponse | undefined {
-  const demand = GIT_ACCOUNT_CAPS.configure;
+  const demand = GIT_ACCOUNT_CAPS.letThrough;
   const decision = call.governance?.decide(demand) ?? { allowed: false, refusal: 'undetermined' as const };
   if (!decision.allowed)
     return jsonResponse(
@@ -47,7 +47,7 @@ function askWords(command: string, merge: PinnedMerge | undefined): { readonly a
 /** `POST /v1/git-accounts/gh/run`: Ferretry's `gh`. A refusal is a 200 `{refused}`: a sentence for the caller to print. */
 function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
   /** The command as a person's own run. `letThrough`: their yes to one a ferret was refused, with its rows open for this run. */
-  const asPerson = async (call: CallContext, request: GhRunRequest, letThrough?: true) => {
+  const asPerson = async (call: CallContext, request: GhRunRequest, letThrough?: { readonly gone: () => void }) => {
     // Help text merges nothing: the runner reads it as help, so no merge authority or passkey is asked for it.
     const merging = ghHelpArgs(request.argv) === undefined && mergeActOf(request.argv) !== undefined;
     const no = merging ? mergeRefusal(call) : undefined;
@@ -55,7 +55,7 @@ function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
     const caller = {
       actor: actorOf(call),
       ...(merging ? { personMerge: true as const } : {}),
-      ...(letThrough === undefined ? {} : { letThrough }),
+      ...(letThrough === undefined ? {} : { letThrough: true as const, gone: letThrough.gone }),
     };
     return { answer: await runner.run(caller, request) };
   };
@@ -69,12 +69,17 @@ function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
       const wouldPass = (command: string, merge?: PinnedMerge) =>
         call.wouldPass?.({
           ...askWords(command, merge),
-          capability: GIT_ACCOUNT_CAPS.configure,
+          capability: GIT_ACCOUNT_CAPS.letThrough,
           longest: MAX_REFUSAL_LENGTH,
           run: async yes => {
             const held = merge === undefined ? request : { ...request, argv: [...merge.argv] };
-            const { no, answer } = await asPerson(yes, held, true);
-            return no ?? jsonResponse(answer);
+            const over: { gone?: true } = {};
+            const { no, answer } = await asPerson(yes, held, {
+              gone: () => {
+                over.gone = true;
+              },
+            });
+            return no ?? jsonResponse({ ...answer, ...over });
           },
         });
       return await runner.run({ actor: actorOf(call), ferret, wouldPass }, request);

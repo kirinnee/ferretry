@@ -116,7 +116,7 @@ export function describeGrantRefusal(
   clientName: string,
 ): string | undefined {
   if (refusal === 'granted') return undefined;
-  const noun = CAPABILITY_NOUNS[nameOf(demand.capability)];
+  const noun = demand.noun ?? CAPABILITY_NOUNS[nameOf(demand.capability)];
   if (refusal === 'undetermined')
     return `this daemon cannot say what it is allowed to do with ${noun}, so it is doing nothing with it. Its grant document could not be read as a complete decision — run \`${clientName} daemon config\` on the host to see and repair it.`;
   if (refusal === 'not-granted')
