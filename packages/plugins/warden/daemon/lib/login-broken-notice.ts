@@ -19,8 +19,8 @@ export class LoginBrokenNotices {
     private readonly zone: () => string | undefined = () => undefined,
   ) {}
 
-  /** `wrapper` is the login's name as the owner knows it; `untilMs` is when the Warden looks at it again. */
-  async raise(login: string, wrapper: string, untilMs: number): Promise<void> {
+  /** `wrapper` is the login's name as the owner knows it; `untilMs` is when the Warden looks at it again; `ferret` is the one that was moved there. */
+  async raise(login: string, wrapper: string, untilMs: number, ferret?: string): Promise<void> {
     // A login's name may hold 64 characters and a title 50: the name is cut in the TITLE alone, the lines below keep it whole.
     const ending = ' did not start';
     const title = `${clipAtWord(wrapper, NOTICE_TITLE_LENGTH - ending.length)}${ending}`;
@@ -31,8 +31,8 @@ export class LoginBrokenNotices {
       {
         title,
         subject: title,
-        why: `A ferret the Warden moved to ${wrapper} gave no sign of life at its start.`,
-        context: `The Warden leaves ${wrapper} alone until ${dayTimeOf(untilMs, this.zone() ?? OWNER_ZONE)}; ferrets that hit a limit go to other logins meanwhile. The ferret that was moved there does not work.`,
+        why: `${clipAtWord(ferret ?? 'A ferret', 40)} was moved to ${clipAtWord(wrapper, 50)} by the Warden and gave no sign of life at its start.`,
+        context: `The Warden leaves ${wrapper} alone until ${dayTimeOf(untilMs, this.zone() ?? OWNER_ZONE)}; ferrets that hit a limit go to other logins meanwhile. ${ferret ?? 'The ferret that was moved there'} has stopped; the Warden moves it on to another login as soon as one can take it.`,
         howToResolve: `Nothing to answer. Check ${wrapper} or sign in to it again. You can still move a ferret there yourself.`,
         waitingSince: this.nowIso(),
         premise: 'The owner let the Warden move ferrets that hit a limit to another login.',

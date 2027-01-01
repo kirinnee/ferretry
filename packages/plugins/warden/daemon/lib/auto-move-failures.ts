@@ -20,7 +20,10 @@ export const AUTO_MOVE_FAILED_REF = 'warden:auto-move-failed';
 export interface AutoMoveFacts {
   current(
     sessionId: string,
-  ): Promise<{ readonly agent: string; readonly name?: string; readonly midTurn?: boolean } | undefined>;
+  ): Promise<
+    | { readonly agent: string; readonly name?: string; readonly midTurn?: boolean; readonly stateAt?: string }
+    | undefined
+  >;
   /** The login the Warden's own candidate logic would move this ferret to now, or `undefined` when none can take it. */
   candidate(sessionId: string): Promise<string | undefined>;
   /**
@@ -52,6 +55,8 @@ export interface FailedFacts {
   readonly never?: true;
   /** The move LANDED: the ferret stands on its new login and was not handed its turn, so "it stays where it is" would be untrue. */
   readonly landed?: true;
+  /** A landed ferret: when its state last changed as it was listed. A later change means it had a turn there (it worked, or was sent a word). */
+  readonly turnMark?: string;
 }
 
 const KINDS: readonly FailedKind[] = ['waiting', 'failed'];
@@ -72,6 +77,7 @@ export const entryOf = (agent: string, detail: string, facts: FailedFacts | unde
   facts?.looked ?? '',
   facts?.never === true ? 'never' : '',
   facts?.landed === true ? 'landed' : '',
+  facts?.turnMark ?? '',
 ];
 
 type Resumes = 'yes' | 'no' | 'unknown';
@@ -93,6 +99,7 @@ interface FailedRow {
   readonly never?: true;
   /** Moved and standing on its new login without its turn. */
   readonly landed?: true;
+  readonly turnMark?: string;
   readonly midTurn: boolean;
   readonly candidate?: string;
   /** The ferret could not be read this time: it is shown as it was stored. */
@@ -117,6 +124,7 @@ const listedOf = (
     looked: entry[7] ?? '',
     ...(entry[8] === 'never' ? { never: true as const } : {}),
     ...(entry[9] === 'landed' ? { landed: true as const } : {}),
+    ...(entry[10] === undefined || entry[10] === '' ? {} : { turnMark: entry[10] }),
   };
 };
 
@@ -363,10 +371,15 @@ export class AutoMoveFailures {
       if (now === undefined) return false;
       const held = await this.store.read();
       const before = held[sessionId];
-      const kept =
+      const kept0 =
         facts !== undefined && facts.episode === undefined && before !== undefined && before[0] === now.agent
           ? keepOf(listedOf(sessionId, before), facts)
           : facts;
+      // A moved ferret that was not handed its turn is marked by the state it stands in: a later change of it is a turn there.
+      const kept =
+        kept0?.landed === true && kept0.turnMark === undefined && now.stateAt !== undefined
+          ? { ...kept0, turnMark: now.stateAt }
+          : kept0;
       await this.store.write({ ...held, [sessionId]: entryOf(now.agent, detail, kept) });
       await this.refresh(quiet);
       return sessionId in (await this.store.read());
@@ -413,6 +426,14 @@ export class AutoMoveFailures {
       }
       if (now === undefined || now.agent !== entry[0]) continue;
       const listed = listedOf(id, entry);
+      // Moved, and it has HAD A TURN on its new login since (its state changed: it worked, or was sent a word): it is not "not started".
+      if (
+        listed.landed === true &&
+        listed.turnMark !== undefined &&
+        now.stateAt !== undefined &&
+        now.stateAt !== listed.turnMark
+      )
+        continue;
       // Its limit is over and it runs again: nothing is waiting any more.
       if (listed.resetAtMs !== undefined && listed.resetAtMs <= nowMs && now.midTurn === true) continue;
       kept[id] = entry;

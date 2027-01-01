@@ -212,6 +212,35 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
     should(raised).eql([]);
   });
 
+  it('should drop a moved ferret from the list once it HAS HAD A TURN on its new login (its state changed), and keep it while nothing changed', async () => {
+    const raised: { ref: string; request: MachineRaise }[] = [];
+    const resolved: string[] = [];
+    const machine: MachineAgendaPort = {
+      raiseOrUpdate: async (ref, request) => void raised.push({ ref, request }),
+      resolve: async ref => void resolved.push(ref),
+    };
+    let stateAt = '2026-11-06T08:59:00.000Z';
+    const list = new AutoMoveFailures(
+      new Members(),
+      machine,
+      { current: async () => ({ agent: 'claude-b-wrapper', stateAt }), candidate: async () => undefined },
+      () => '2026-11-06T09:00:00.000Z',
+    );
+    await list.note('s1', 'Moved to claude-b-wrapper and was not handed its turn.', false, {
+      kind: 'failed',
+      landed: true,
+    });
+
+    // Nothing changed: it still has not had its turn, so the line stays
+    await list.reconcile();
+    should(resolved).eql([]);
+
+    // It worked there and is idle again (its state changed): the line is gone
+    stateAt = '2026-11-06T09:00:30.000Z';
+    await list.reconcile();
+    should(resolved).eql([AUTO_MOVE_FAILED_REF]);
+  });
+
   it('should say the same for several ferrets that were moved and have not started', async () => {
     const raised: { ref: string; request: MachineRaise }[] = [];
     const machine: MachineAgendaPort = {
