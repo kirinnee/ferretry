@@ -31,6 +31,8 @@ interface World {
   ps: string | undefined;
   echo: 'off' | 'on' | 'unknown';
   located: boolean;
+  /** The other computer the terminal stands on. */
+  on?: string;
   /** Runs before tmux answers a call: the world changing under the daemon while it is looking or writing. */
   before: ((call: readonly string[], w: World) => void) | undefined;
   calls: (readonly string[])[];
@@ -117,7 +119,8 @@ function target(w: World, programs?: { codeProgram(pid: number): Promise<boolean
     },
   };
   const terminals: TerminalLocator = {
-    locate: async () => (w.located ? { tmuxSession: SESSION, id: 't-dev' } : undefined),
+    locate: async () =>
+      w.located ? { tmuxSession: SESSION, id: 't-dev', ...(w.on === undefined ? {} : { on: w.on }) } : undefined,
   };
   const modes: TerminalModes = {
     echo: async () => w.echo,
@@ -261,6 +264,19 @@ describe('observing a terminal an input request aims at', () => {
       ok: false,
       reason: 'unsupported',
     });
+  });
+
+  it('should look at nothing and type nothing when the terminal stands on another computer', async () => {
+    const w = world();
+    const subject = target(w);
+    const seen = await subject.observe('s1', dev);
+    w.on = 'office-box';
+    w.calls.length = 0;
+    should(await subject.observe('s1', dev)).deepEqual({ ok: false, reason: 'unsupported' });
+    if (!seen.ok) throw new Error(seen.reason);
+    should(await subject.type('s1', dev, SECRET, true, seen.facts)).not.equal('typed');
+    should(w.calls).have.length(0);
+    should(w.queued).have.length(0);
   });
 
   it('should change the digest when any observed fact changes', async () => {

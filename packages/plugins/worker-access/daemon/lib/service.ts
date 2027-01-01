@@ -221,7 +221,7 @@ export class WorkerAccess {
     };
     if (holdsPlace([...request.argv, request.dir ?? '']))
       return await not('No stored secret goes to a worker computer, so ${secret:…} is not filled in there.');
-    const names = await this.#secretsIn([...request.argv, request.dir ?? '']);
+    const names = await this.secretsIn([...request.argv, request.dir ?? '']);
     if (names === undefined) return await not('The stored secrets could not be read, so nothing was sent.');
     if (names.length > 0)
       return await not(
@@ -261,14 +261,7 @@ export class WorkerAccess {
         .add(worker.id, { format: 1, line: 'over', run: run.id, at: this.ports.nowMs(), end })
         .catch(error => this.ports.warn(`the end of a command could not be written down: ${String(error)}`));
     });
-    void this.#inTurn(async () => {
-      await this.#save({
-        ...this.#ledger,
-        grants: this.#ledger.grants.map(each =>
-          this.#key(each) === this.#key(grant) ? { ...each, commands: each.commands + 1 } : each,
-        ),
-      });
-    });
+    this.counted(grant, 'commands');
     return { kind: 'running', run: run.id, worker: name };
   }
 
@@ -282,6 +275,18 @@ export class WorkerAccess {
     if ('sentence' in worker) return worker;
     const grant = this.#grantFor(ferret, worker.id, what);
     return grant === undefined ? refused(this.#noGrant(ferret, worker, what)) : { worker, grant };
+  }
+
+  /** One more was sent under it: the line at its end in the security log says how many. */
+  counted(grant: Pick<Grant, 'ferret' | 'worker'>, what: 'commands' | 'terminals'): void {
+    void this.#inTurn(async () => {
+      await this.#save({
+        ...this.#ledger,
+        grants: this.#ledger.grants.map(each =>
+          this.#key(each) === this.#key(grant) ? { ...each, [what]: each[what] + 1 } : each,
+        ),
+      });
+    });
   }
 
   /** The last look, with nothing between it and the sending. */
@@ -330,7 +335,7 @@ export class WorkerAccess {
       }),
       grants: this.#ledger.grants
         .filter(grant => this.#leftMs(grant) > 0)
-        .map(({ by: _by, commands: _commands, ...grant }) => ({
+        .map(({ by: _by, commands: _commands, terminals: _terminals, ...grant }) => ({
           ...grant,
           ferretName: names.get(grant.ferret) as string,
         })),
@@ -392,6 +397,7 @@ export class WorkerAccess {
         since: older?.since ?? now,
         until: now + lasts,
         commands: older?.commands ?? 0,
+        terminals: older?.terminals ?? 0,
         ...(actor.kind === 'device' && actor.deviceId !== undefined
           ? { by: actor.deviceId as Grant['by'] & string }
           : {}),
@@ -533,7 +539,13 @@ export class WorkerAccess {
       ...(actor === undefined ? {} : { actor }),
       subject: grant.workerName,
       outcome: 'succeeded',
-      detail: { ferret: grant.ferret, worker: grant.worker, commands: grant.commands, reason: ENDED[by] },
+      detail: {
+        ferret: grant.ferret,
+        worker: grant.worker,
+        commands: grant.commands,
+        ...(grant.terminals === 0 ? {} : { terminals: grant.terminals }),
+        reason: ENDED[by],
+      },
     });
     if (by !== 'time' && by !== 'ferret')
       await this.#tell(
@@ -695,7 +707,7 @@ export class WorkerAccess {
   }
 
   /** The names of the stored secrets that stand in these words; `undefined` when that can not be said. */
-  async #secretsIn(words: readonly string[]): Promise<readonly string[] | undefined> {
+  async secretsIn(words: readonly string[]): Promise<readonly string[] | undefined> {
     try {
       return await this.ports.redaction(
         async scope => await scope.secretNamesIn?.(new TextEncoder().encode(words.join('\n'))),

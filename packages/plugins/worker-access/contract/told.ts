@@ -1,6 +1,6 @@
 import { everySignSeen } from '@ferretry/std';
 import type { YesAllows } from '@ferretry/plugin-remotes/contract';
-import type { AskAnswer, WorkerCard } from './wire.ts';
+import type { AskAnswer, RunEnd, WorkerCard } from './wire.ts';
 
 /** For a ferret that asks while a computer links again: it is not gone for good. */
 export const comingBackTold = (name: string): string =>
@@ -15,7 +15,8 @@ export const itselfTold = ({ name, itself }: Pick<WorkerCard, 'name' | 'itself'>
 /** One line of the card for each thing a yes allows there. */
 const ALLOWS_TOLD: Readonly<Record<YesAllows, string>> = {
   run: 'Commands.',
-  terminal: 'Live terminals. You see them under Terminals and can type in them or end them.',
+  terminal:
+    'Live terminals. You see them under Terminals and can type in them or end them. What is started there with sudo can go on after the yes is over.',
 };
 /** What a yes allows, when it is more than commands: a card says all of it before it is signed. */
 export const allowsTold = (can: readonly YesAllows[]): readonly string[] =>
@@ -32,6 +33,25 @@ export const allowsDoing = (can: readonly YesAllows[]): string =>
 /** The same before the name of the computer in a title, which is short: what a yes allows stands on the card. */
 export const wantsTo = (can: readonly YesAllows[]): string =>
   can.every(each => each === 'run') ? 'wants to run commands on' : 'wants to use';
+/** The last line of a live terminal. What was started there with `sudo` can have got away unseen, so it never says that nothing is left. */
+export function terminalOverTold(name: string, end: RunEnd): string {
+  if (end.kind === 'refused') return `No terminal was opened on ${name}. ${end.sentence}`;
+  if (end.kind === 'lost')
+    return end.started
+      ? `The link to ${name} was lost, and what ran in this terminal is ended there. It does not come back: open a new one.`
+      : `No terminal stands on ${name}. ${end.sentence}`;
+  return [
+    end.because,
+    `The terminal on ${name} was ended${end.code === null || end.because !== undefined ? '' : `, exit ${end.code}`}.`,
+    end.left === 'ours' ? 'Something it started still runs there, until the time of the yes is over.' : undefined,
+    end.left === 'theirs'
+      ? 'Something it started still runs there as another user, and nobody ends it from here.'
+      : undefined,
+  ]
+    .filter(each => each !== undefined)
+    .join(' ');
+}
+
 /** What a ferret types for it. */
 export const typedFor = ({ id, name, sign }: Pick<WorkerCard, 'id' | 'name' | 'sign'>): string =>
   sign === undefined ? name : id;

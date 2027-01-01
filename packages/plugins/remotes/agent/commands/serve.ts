@@ -7,9 +7,11 @@ import {
   type CommandWorkerFrame,
   commandWordsRefusal,
   MAX_COMMANDS,
+  MAX_TERMINALS,
 } from '../../contract/command-wire.ts';
-import type { CommandExit, CommandSpec, CommandStart } from './child.ts';
+import type { CommandChild, CommandExit, CommandSpec, CommandStart } from './child.ts';
 import type { OwnersYes } from './owner.ts';
+import type { TerminalChild, TerminalSpec, TerminalStart } from './terminal.ts';
 
 /**
  * THE WORKER'S END OF THE COMMANDS LANE. Only a worker started with `--offer terminal` runs this at all.
@@ -34,8 +36,12 @@ const IDS_KEPT = 4_096;
 const SENTENCE_MAX = 400;
 
 /** What touches processes (`child.ts`); a port, so the rules above are a table of tests. */
+const isTerminal = (child: CommandChild | TerminalChild): child is TerminalChild => 'hangUp' in child;
+
 export interface CommandProcesses {
   start(spec: CommandSpec): Promise<CommandStart>;
+  /** A login shell on a real terminal (`terminal.ts`). */
+  open(spec: TerminalSpec): Promise<TerminalStart>;
   /** Ends what carries a mark beginning with `prefix`, and the groups. `false`: what still runs is another user's. */
   end(prefix: string, groups: Iterable<number>): Promise<boolean>;
   left(mark: string, group: number): 'ours' | 'theirs' | undefined;
@@ -114,7 +120,8 @@ export class CommandServer {
   readonly #ran = new Set<string>();
   readonly #links = new Set<ServedLink>();
   readonly #begun = new Set<Begun>();
-  running = 0;
+  /** How many run now, of each kind. */
+  readonly running = { run: 0, terminal: 0 };
   #rounds = 0;
 
   constructor(readonly ports: CommandServerPorts) {}
@@ -223,7 +230,7 @@ export class CommandServer {
     grant.round = this.#nextRound();
     grant.groups = new Set();
     void this.ports.processes.end(mark, groups).then(all => {
-      if (!all) this.ports.say('Something a command started runs on as another user; this worker may not end it.');
+      if (!all) this.ports.say('Something that was started here runs on as another user; this worker may not end it.');
     });
   }
 
@@ -256,6 +263,8 @@ class ServedLink {
   readonly #frames: FrameLink<CommandHostFrame, CommandWorkerFrame>;
   /** By channel: ends this one command; harmless more than once, and while it is still being started. */
   readonly #running = new Map<number, () => void>();
+  /** The live terminals among them, once they have started. */
+  readonly #terminals = new Map<number, TerminalChild>();
   #over = false;
 
   constructor(
@@ -287,8 +296,11 @@ class ServedLink {
       for (const ferret of frame.ferrets) if (this.server.grantOf(ferret) === undefined) this.tellOver(ferret);
     } else if (frame.t === 'over') this.server.over(frame.ferret);
     else if (frame.t === 'stop') this.#running.get(frame.ch)?.();
+    // Typed on its way while it ended: that is no fault, and it goes nowhere.
+    else if (frame.t === 'in') this.#terminals.get(frame.ch)?.write(Buffer.from(frame.b64, 'base64'));
+    else if (frame.t === 'size') this.#terminals.get(frame.ch)?.resize(frame.cols, frame.rows);
     else
-      void (frame.t === 'run' ? this.#run(frame) : this.#press(frame)).catch(() => {
+      void (frame.t === 'run' || frame.t === 'open' ? this.#run(frame) : this.#press(frame)).catch(() => {
         this.server.ports.say('Something went wrong with what the daemon asked for, so the link is ended.');
         this.#frames.close();
       });
@@ -327,18 +339,21 @@ class ServedLink {
     this.#frames.send({ t: 'granted', press, leftMs });
   }
 
-  async #run(frame: Extract<CommandHostFrame, { t: 'run' }>): Promise<void> {
-    const { ch, id, ferret, argv, dir } = frame;
+  /** One command, or one live terminal: both begin under the grant, are counted, and end in the same ways. */
+  async #run(frame: Extract<CommandHostFrame, { t: 'run' | 'open' }>): Promise<void> {
+    const { ch, id, ferret, dir } = frame;
+    const what = frame.t === 'run' ? 'run' : 'terminal';
     const { server } = this;
     const { processes } = server.ports;
     const refuse = (sentence: string): void =>
       void this.#frames.send({ t: 'refused', ch, sentence: sentence.slice(0, SENTENCE_MAX) });
-    const no = server.refusal(ferret, 'run');
+    const no = server.refusal(ferret, what);
     if (no !== undefined) return refuse(no);
-    const words = commandWordsRefusal(argv, dir);
+    const words = commandWordsRefusal(frame.t === 'run' ? frame.argv : ['shell'], dir);
     if (words !== undefined) return refuse(words);
-    if (server.running >= MAX_COMMANDS)
-      return refuse(`${MAX_COMMANDS} commands run there already. Wait until one has ended.`);
+    const most = what === 'run' ? MAX_COMMANDS : MAX_TERMINALS;
+    if (server.running[what] >= most)
+      return refuse(`${most} ${CALLED[what]} run there already. Wait until one has ended.`);
     let group: number | undefined;
     let asked = false;
     let ending: Promise<boolean> | undefined;
@@ -359,23 +374,33 @@ class ServedLink {
         if (!all) cannotEnd({ code: null });
         return all;
       });
+      // After the first look above: what the shell started has lost its parent once the shell is gone.
+      this.#terminals.get(ch)?.hangUp();
     };
-    const under = this.#running.has(ch) ? undefined : server.begin(ferret, 'run', id, end);
-    if (under === undefined) return refuse('This command was sent before. It is never run twice.');
+    const under = this.#running.has(ch) ? undefined : server.begin(ferret, what, id, end);
+    if (under === undefined) return refuse('This was sent before. It is never run twice.');
     const { mark } = under;
     this.#running.set(ch, end);
-    server.running += 1;
+    server.running[what] += 1;
     try {
-      const started = await processes.start({ argv, mark, ...(dir === undefined ? {} : { dir }) });
+      const where = { mark, ...(dir === undefined ? {} : { dir }) };
+      const started =
+        frame.t === 'run'
+          ? await processes.start({ argv: frame.argv, ...where })
+          : await processes.open({ cols: frame.cols, rows: frame.rows, ...where });
       if (!started.ok) return refuse(started.sentence);
       const { child } = started;
+      if (isTerminal(child)) this.#terminals.set(ch, child);
       group = child.group;
       under.hold(group);
       this.#frames.send({ t: 'started', ch });
       // Ended while it was being started: a stop, the time, the link.
       if (asked || this.#over || !under.stands()) end();
       const count: Output = { sent: 0, dropped: 0, held: 0, waited: false, cut: false, told: false };
-      const pumps = Promise.all([this.#pump(ch, 1, child.stdout, count), this.#pump(ch, 2, child.stderr, count)]);
+      const pumps = Promise.all([
+        this.#pump(ch, 1, child.stdout, count, what),
+        this.#pump(ch, 2, child.stderr, count, what),
+      ]);
       const exit = await Promise.race([child.exited, beyondUs]);
       await this.#lastOutput(pumps, count, () => asked, toldToEnd);
       const all = ending === undefined ? undefined : await ending;
@@ -392,7 +417,8 @@ class ServedLink {
     } finally {
       under.done();
       this.#running.delete(ch);
-      server.running -= 1;
+      this.#terminals.delete(ch);
+      server.running[what] -= 1;
     }
   }
 
@@ -427,15 +453,18 @@ class ServedLink {
   }
 
   /** One stream, to its end. Past the bound, and once the end was told, it is still read (and let go), so nothing there stands still. */
-  async #pump(ch: number, fd: 1 | 2, stream: AsyncIterable<Uint8Array>, count: Output): Promise<void> {
+  async #pump(ch: number, fd: 1 | 2, stream: AsyncIterable<Uint8Array>, count: Output, what: YesAllows): Promise<void> {
+    // A terminal stands for hours and is looked at now: no end to all it prints, and little of it waits for a slow link.
+    const [most, waits] =
+      what === 'run' ? [COMMAND_OUTPUT_MAX_BYTES, WAITING_MAX_BYTES] : [Number.POSITIVE_INFINITY, COMMAND_CHUNK_BYTES];
     try {
       for await (const chunk of stream) {
         if (count.told) continue;
-        const kept = chunk.subarray(0, count.cut ? 0 : Math.max(0, COMMAND_OUTPUT_MAX_BYTES - count.sent));
+        const kept = chunk.subarray(0, count.cut ? 0 : Math.max(0, most - count.sent));
         count.sent += kept.length;
         count.dropped += chunk.length - kept.length;
         for (let at = 0; at < kept.length; at += COMMAND_CHUNK_BYTES) {
-          await this.#room(count);
+          await this.#room(count, waits);
           if (count.cut) {
             count.dropped += kept.length - at;
             break;
@@ -450,11 +479,11 @@ class ServedLink {
   }
 
   /** Waits until the link takes more. */
-  async #room(count: Output): Promise<void> {
-    if (this.#frames.waitingBytes <= WAITING_MAX_BYTES) return;
+  async #room(count: Output, waits: number): Promise<void> {
+    if (this.#frames.waitingBytes <= waits) return;
     count.held += 1;
     count.waited = true;
-    while (!this.#over && !count.cut && this.#frames.waitingBytes > WAITING_MAX_BYTES) await this.#pause(WAIT_MS);
+    while (!this.#over && !count.cut && this.#frames.waitingBytes > waits) await this.#pause(WAIT_MS);
     count.held -= 1;
   }
 
