@@ -559,7 +559,9 @@ describe('a launch gets the project’s key', () => {
       '/work-worktrees/app-3f2b8c1e/feature-x',
       '/home/u-worktrees/renamed-3f2b8c1e/x/y',
     ]) {
-      const env = envOf((await world.held.source?.parts(spec(folder))) ?? []);
+      const given = (await world.held.source?.parts(spec(folder))) ?? [];
+      const env = envOf(given);
+      expect(given).toContainEqual(expect.objectContaining({ kind: 'pane-env', personSshKeys: 'hidden-in-sandbox' }));
       expect(env?.['SSH_AUTH_SOCK']).toBe(socket);
       // Nothing in the environment the ferret gets names the real agent socket.
       expect(JSON.stringify(env)).not.toContain(real);

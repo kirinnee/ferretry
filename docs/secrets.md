@@ -3798,6 +3798,11 @@ Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a 
   `-F none` means the person's `~/.ssh/config` (a
   `ProxyCommand`, an `IdentityFile`, `ForwardAgent`, a host alias) is never read, and `IdentitiesOnly` with that one
   public `IdentityFile` offers exactly this account's key from the agent and no key from the host.
+- **In Claude Code's own sandbox** neither the account's key nor the managed helper answers, so `git push`, `git fetch` and every other `ssh` are refused
+  there, for a ferret whose Git is an account or was one. Claude Code keeps `~/.ssh` from sandboxed commands by itself since 2.1.341. To an older one
+  Ferretry's launch settings say the same, beside the person's own lists, from the ferret's next start. Where the settings of the launch turn the sandbox on, the ferret is told so in one
+  sentence: the command has to run outside it. Outside the sandbox nothing changes, and a ferret that never had an account is as it was. It is no promise about a key that
+  comes from anywhere else, and it has not been tried on macOS.
 - **No secret is in the environment.** The socket path and the public key file are not secrets; the agent signs and
   authenticates and cannot hand the key over. A `pane-env` part may not name `PATH`, `HOME`, a harness home, any
   `FY_*`, `GH_TOKEN`, `GITHUB_TOKEN` or `GH_ENTERPRISE_TOKEN`, nor carry a `${secret…}` value; the launch is refused

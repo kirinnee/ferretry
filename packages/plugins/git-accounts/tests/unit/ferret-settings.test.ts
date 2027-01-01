@@ -68,7 +68,7 @@ const CLOSED_LIST: FerretGit = { kind: 'closed', file: '/gh/closed-pushes.gitcon
 describe('a start', () => {
   test('without an account: the bare line, no file, no closed word', async () => {
     const r = rig();
-    expect(await r.settings.start('f1', NONE)).toEqual({ env: words(LINE), accountGone: false });
+    expect(await r.settings.start('f1', NONE)).toEqual({ env: words(LINE), accountGone: false, held: false });
     expect(r.writes).toEqual([]);
   });
   test('with an account: the closed words first, then the line; who the ferret is stands in the file alone', async () => {
@@ -77,6 +77,7 @@ describe('a start', () => {
     expect(started).toEqual({
       env: { ...words(...CLOSED, NO_NAME, LINE), GIT_SSH_COMMAND: '/gh/shims/git-ssh' },
       accountGone: false,
+      held: true,
     });
     expect(r.writes).toEqual([`${NAME} 600`]);
     expect(r.text()).toContain('[user]\n\tname = "ann"\n');
@@ -260,7 +261,7 @@ describe('a ferret that runs', () => {
     expect(r.text()).not.toMatch(/user|sign|sshCommand|include/u);
     expect(r.text()).toContain('[protocol "ssh"]\n\tallow = "always"\n');
     expect(r.text()).toContain('[protocol "http"]\n\tallow = "never"\n');
-    expect(await r.settings.start('f1', NONE)).toEqual({ env: words(LINE), accountGone: false });
+    expect(await r.settings.start('f1', NONE)).toEqual({ env: words(LINE), accountGone: false, held: false });
     // Linked again below: closed again.
     expect(await r.settings.renew('f1', CLOSED_LIST)).toBe('changed');
     expect(r.text()).toContain('closed-pushes');

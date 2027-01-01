@@ -180,11 +180,18 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
       if (conflict !== undefined) throw new LaunchRefusal(claimedBy(conflict));
       // Only a sandbox that keeps nothing else needs the numbered settings; they are poison for a shell that takes their names away.
       const facts = deps.harnessFacts?.(spec.harness);
-      const handed = (given: readonly LaunchPart[]): readonly LaunchPart[] =>
+      const numbered = (given: readonly LaunchPart[]): readonly LaunchPart[] =>
         facts === undefined || facts.sandboxKeepsNumberedGitSettingsOnly === true
           ? given
           : given.map(part => (part.kind === 'pane-env' ? { ...part, env: withoutNumbered(part.env) } : part));
       const started = await deps.settings?.start(spec.ferret, git, unread);
+      // Above linked repositories Git stays the person's, whatever the file held before.
+      const own =
+        git.kind === 'account' || git.kind === 'no-identity' || (git.kind !== 'closed' && started?.held === true);
+      const handed = (given: readonly LaunchPart[]): readonly LaunchPart[] =>
+        numbered(given).map(part =>
+          own && part.kind === 'pane-env' ? { ...part, personSshKeys: 'hidden-in-sandbox' } : part,
+        );
       if (started === undefined) return handed(parts);
       return handed([
         ...parts.filter(part => part.kind !== 'pane-env'),

@@ -49,6 +49,8 @@ export interface FerretSettingsDeps {
 export interface SettingsStart {
   readonly env: Readonly<Record<string, string>>;
   readonly accountGone: boolean;
+  /** The file names an account or held one: this ferret's Git is never the person's. */
+  readonly held: boolean;
 }
 
 export const ferretSettingsName = (ferret: string): string => `ferret-${ferret}.gitconfig`;
@@ -87,7 +89,11 @@ export class FerretSettings {
     if (started !== undefined) return started;
     this.deps.log.warn('git-accounts: a ferret starts without its own Git settings file');
     if (git.kind !== 'none' || !before.held) return undefined;
-    return { env: noIdentityEnvironment(undefined, undefined, identityIn(before.text ?? '')), accountGone: !unread };
+    return {
+      env: noIdentityEnvironment(undefined, undefined, identityIn(before.text ?? '')),
+      accountGone: !unread,
+      held: true,
+    };
   }
 
   async #start(
@@ -105,7 +111,7 @@ export class FerretSettings {
     before.text = old;
     if (!isPrivate) return undefined;
     const line: GitSetting = ['include.path', `${this.deps.folder.path}/${name}`];
-    const bare = { env: settingsBothWays([line]), accountGone: false };
+    const bare = { env: settingsBothWays([line]), accountGone: false, held: false };
     if (git.kind === 'none' && old === undefined) return bare;
     const made = unread && old !== undefined ? await this.#kept(old) : await this.#text(git, old);
     if (made === undefined) return undefined;
@@ -120,6 +126,7 @@ export class FerretSettings {
         ...(made.sshHelper === undefined ? {} : { GIT_SSH_COMMAND: word(made.sshHelper) }),
       },
       accountGone: git.kind === 'none' && !unread,
+      held: heldAccount(made.text),
     };
   }
 
