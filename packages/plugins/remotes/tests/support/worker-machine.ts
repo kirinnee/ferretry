@@ -32,7 +32,7 @@ const PairRecord = z.object({ code: z.string(), deviceName: z.string(), deviceKe
  * memory) answers the sealed `pair` record, its devices answer the `device` proof, and the remotes plugin's own link accepts
  * the stream; only the sockets (a bridge to the real rendezvous Durable Object) and the clock are scripted.
  */
-export async function workerMachine() {
+export async function workerMachine(older: { readonly refusesHello?: (hello: string) => string | undefined } = {}) {
   const identity = await daemonIdentity();
   const daemonId = identity.daemonId as DaemonId;
   const now = { ms: Date.parse('2026-12-19T09:00:00.000Z') };
@@ -90,7 +90,25 @@ export async function workerMachine() {
   };
   const clock = fixedClock('2026-12-19T09:00:00.000Z');
   const registry = new WorkerRegistry();
-  const accept = acceptLink({ registry, clock, log });
+  const link = acceptLink({ registry, clock, log });
+  /** The link as it is or, for a daemon of an earlier release, with that release's own refusal of a hello in front of it. */
+  const accept: typeof link = async call => {
+    const attach = await link(call);
+    return async downstream => {
+      const handler = await attach(downstream);
+      const { refusesHello } = older;
+      if (refusesHello === undefined) return handler;
+      return {
+        open: async () => await handler.open(),
+        fromClient: frame => {
+          const sentence = typeof frame === 'string' ? refusesHello(frame) : undefined;
+          if (sentence === undefined) handler.fromClient(frame);
+          else downstream.close(LINK_CLOSES.badHello.code, sentence);
+        },
+        close: ended => handler.close(ended),
+      };
+    };
+  };
   const layer = session.createSessionLayer({
     crypto: sessionCrypto,
     identity,

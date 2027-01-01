@@ -121,3 +121,39 @@ describe('a worker hello with counts', () => {
     expect(parsed.ok).toBe(false);
   });
 });
+
+describe('a hello that offers commands', () => {
+  const offer = { user: 'deploy', reaches: 'office network', can: ['run'] };
+
+  test('says the user and the owner’s line; what it can is read loosely, so a newer worker is still welcome', () => {
+    expect(
+      parseHello(hello({ capabilities: ['android', 'terminal'], commands: { ...offer, can: ['run', 'pty'] } })),
+    ).toEqual({
+      ok: true,
+      hello: { name: 'build box', capabilities: ['android'], commands: { ...offer, can: ['run', 'pty'] } },
+    });
+    expect(parseHello(hello({ capabilities: ['terminal'], commands: offer }))).toMatchObject({
+      ok: true,
+      hello: { capabilities: [] },
+    });
+  });
+
+  test('without them it reads as before', () => {
+    const parsed = parseHello(hello());
+    expect(parsed.ok && 'commands' in parsed.hello).toBe(false);
+  });
+
+  test.each([
+    ['no user', { ...offer, user: '' }],
+    ['a line past its bound', { ...offer, reaches: 'x'.repeat(161) }],
+    ['not an object', 'run'],
+    ['only the name of the offer', undefined],
+  ])('%s is refused', (_name, commands) => {
+    expect(parseHello(hello({ capabilities: ['terminal'], commands })).ok).toBe(false);
+  });
+
+  test('what goes with commands and not the offer itself, or the offer twice, is refused', () => {
+    expect(parseHello(hello({ commands: offer })).ok).toBe(false);
+    expect(parseHello(hello({ capabilities: ['terminal', 'terminal'], commands: offer })).ok).toBe(false);
+  });
+});

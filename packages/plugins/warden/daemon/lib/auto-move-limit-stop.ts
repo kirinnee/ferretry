@@ -237,10 +237,11 @@ export async function settleLimitStopOf(
   port: LimitStopPort | undefined,
   memory: AutoMoveMemory,
   sessionId: string,
+  why = 'its limit is over: it was moved on',
 ): Promise<void> {
   const key = memory.sessions[sessionId]?.failedMoves?.key;
   if (port === undefined || key === undefined) return;
-  await port.settle(limitStopKey(sessionId, key), 'its limit is over: it was moved on').catch(() => undefined);
+  await port.settle(limitStopKey(sessionId, key), why).catch(() => undefined);
 }
 
 /** The episodes this sweep ended: a ferret whose limit episode was in the ledger before the sweep and is not the same one after it. */

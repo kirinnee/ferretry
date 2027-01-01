@@ -81,6 +81,18 @@ const nowhere = facts({
   tools: [tool('claude', true)],
 });
 
+/** Nothing can take it, and a second runtime of its own login is among the logins that were looked at (it shares the quota). */
+const sharedLogin = facts({
+  now: FACTS_NOW,
+  runtimes: [
+    runtime('claude-a'),
+    runtime('claude-a2', { credential: { id: 'claude-a-login', store: 'ferretry' } }),
+    runtime('claude-b', { disabled: { source: 'runtime' } }),
+  ],
+  credentials: [credential('claude-a-login'), credential('claude-b-login')],
+  tools: [tool('claude', true)],
+});
+
 const job: AgentJob = { pid: 4242, command: 'bun run dev' };
 
 /** The owner approved this one: the approval path carries it out. */
@@ -946,17 +958,60 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
   it("should raise no stop, and tell nobody, for a ferret that ENDED on a login that did not start (the revive's road): the login's item says it", async () => {
     // Arrange: claude-a is struck off (a ferret moved there gave no sign of life), this one stands dead on it, and no other login can take it
     const door1 = door();
-    const r = rig({ facts: async () => nowhere, stops: door1.port, ledger: strikeOfA });
+    const r = rig({ facts: async () => sharedLogin, stops: door1.port, ledger: strikeOfA });
     const dead = { ...named(), state: { status: 'failed' } } as WardenSessionView;
 
     // Act: two looks
     await r.service.goOn(dead, config(), NOW);
     await r.service.goOn(dead, config(), NOW + MINUTE);
 
-    // Assert
+    // Assert: the owner has the login's item; the LEAD is told once, and what is true: the login did not start (never a usage limit)
     should(door1.reports).have.length(0);
-    should(r.told).have.length(0);
     should(r.notices).have.length(0);
+    should(new Set(r.told.map(request => request.causeKey)).size).equal(1);
+    should(r.told[0]).containEql({ ownerFallback: false, leadOnly: true });
+    should(JSON.stringify(r.told[0]?.cause)).containEql('claude-a-wrapper did not start');
+    should(JSON.stringify(r.told[0]?.cause)).not.containEql('usage limit');
+    // The whole letter: of a login that did not start nobody reads that it "ran out"
+    should(JSON.stringify(r.told[0]?.cause)).containEql('shares the login');
+    should(JSON.stringify(r.told[0]?.cause)).not.containEql('ran out');
+  });
+
+  for (const [name, extra] of [
+    ['no reset in its state', {}],
+    ['an old reset in its state', { quota: { resetAt: NOW + 5 * HOUR } }],
+  ] as const)
+    it(
+      'should tell the lead of a ferret that ENDED on a login that did not start ONCE over five looks, each a sweep and then the revive, ' +
+        name,
+      async () => {
+        // Arrange: the sweep takes the episode of a ferret that is no subject of the look away at every look; the strike of the login stays
+        const r = rig({ facts: async () => nowhere, stops: door().port, ledger: strikeOfA });
+        const dead = { ...named(), state: { status: 'failed', ...extra } } as unknown as WardenSessionView;
+
+        // Act: five looks as the program makes them
+        for (let look = 0; look < 5; look++) {
+          await r.run([dead], config(), NOW + look * MINUTE);
+          await r.service.goOn(dead, config(), NOW + look * MINUTE);
+        }
+
+        // Assert: one key (the login's strike), so the lead's teller sends one letter
+        should(new Set(r.told.map(request => request.causeKey)).size).equal(1);
+        should(r.told.length).be.above(0);
+      },
+    );
+
+  it('should tell the lead once also after a restart between two looks: a new service over the same ledger', async () => {
+    const first = rig({ facts: async () => nowhere, stops: door().port, ledger: strikeOfA });
+    const dead = { ...named(), state: { status: 'failed' } } as unknown as WardenSessionView;
+    await first.run([dead], config(), NOW);
+    await first.service.goOn(dead, config(), NOW);
+
+    const second = rig({ facts: async () => nowhere, stops: door().port, ledger: first.ledger() });
+    await second.run([dead], config(), NOW + 2 * MINUTE);
+    await second.service.goOn(dead, config(), NOW + 2 * MINUTE);
+
+    should(new Set([...first.told, ...second.told].map(request => request.causeKey)).size).equal(1);
   });
 
   it('should raise no stop for a ferret that the Warden moved onto a login that did not start, though the sweep finds it with the limit of its OLD login', async () => {
@@ -968,14 +1023,21 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
       loginFailed: { 'claude-a-login': { at, reason: 'did not start' } },
       sessions: { s1: { moves: [at] } },
     };
-    const r = rig({ facts: async () => nowhere, stops: door1.port, ledger: landed });
+    const r = rig({ facts: async () => sharedLogin, stops: door1.port, ledger: landed });
 
     // Act
     await r.run([named(NOW + 2 * HOUR)]);
 
-    // Assert: the login's item says it, and nowhere does it say that this login hit a usage limit
+    // Assert: the login's item says it, and nowhere does it say that this login hit a usage limit or ran out; its lead is told what is true
     should(door1.reports).have.length(0);
     should(r.notices).have.length(0);
+    should(JSON.stringify(r.told.map(request => request.cause))).not.containEql('usage limit');
+    should(JSON.stringify(r.told.map(request => request.cause))).containEql('shares the login');
+    should(JSON.stringify(r.told.map(request => request.cause))).not.containEql('ran out');
+    should(new Set(r.told.map(request => request.causeKey)).size).equal(1);
+    // The reset time of the OLD login (two hours ahead) is no wait for this one: the cause carries none, and neither does what the lead reads
+    should(r.told[0]?.cause).not.have.property('resetAt');
+    should(r.told[0]?.cause).not.have.property('resumesItself');
   });
 
   it('should still raise the stop of a ferret that lived on a login and truly reaches its limit there, though the login refuses new starts: nobody stands still without a word', async () => {
