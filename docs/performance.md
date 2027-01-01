@@ -245,6 +245,12 @@ on this page, the others to the ferrets that moved last: where many ferrets writ
 person comes back to. A reload forgets what was opened. A ferret that works by itself is not followed, nor one that ended, and a person whose browser asks to save data gets nothing ahead
 (`packages/plugins/conversation/app/chat/ready-chats.ts`).
 
+## A design that was read before stands at the press
+
+The pages of a design are named by the checksum of their text, so a page this device keeps is never asked for again. Which version counts is
+asked each time; until the machine has said it, the version read before is there to read, and no yes is taken on it
+(`packages/plugins/board/app/hooks/use-design.ts`).
+
 ## A new message draws itself alone
 
 Every message on the screen of a chat draws itself again when its entry is a new object. A turn of a ferret at work is hundreds of rows long,
