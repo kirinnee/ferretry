@@ -10,6 +10,7 @@ const real = {
   idle: globalThis.requestIdleCallback,
   cancelIdle: globalThis.cancelIdleCallback,
   now: performance.now,
+  window: globalThis.window,
 };
 const element = {} as Element;
 let box: Element;
@@ -58,6 +59,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   performance.now = real.now;
+  globalThis.window = real.window;
   globalThis.IntersectionObserver = real.observer;
   globalThis.setTimeout = real.setTimeout;
   globalThis.clearTimeout = real.clearTimeout;
@@ -143,6 +145,8 @@ describe('what is near what is read', () => {
   });
 
   it('listens to the window when no box is given, where the press that opens a page is no scrolling', () => {
+    // One of this row's own: the tests' window is shared, and another file may have scrolled it at a later time than this row's.
+    globalThis.window = new EventTarget() as typeof window;
     watchNear(element, { box: null, ahead: '600px' }, each => said.push(each));
     window.dispatchEvent(new Event('pointerdown'));
     near(true);
