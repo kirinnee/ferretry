@@ -217,6 +217,7 @@ describe('the revive asking for another login, through the real mover', () => {
       mover: () => ({
         failover: async () => Promise.reject('the mover is down'),
         goOn: async () => ({ kind: 'not_struck' }),
+        struckNow: async () => false,
       }),
     });
 
@@ -239,7 +240,9 @@ describe('the revive going on to another login for a ferret that died on a login
     // Arrange
     const answers = [{ kind: 'moved' }, { kind: 'held', reason: 'nobody' }] as const;
     let at = 0;
-    const port = reviveGoOn({ mover: () => ({ failover, goOn: async () => answers[at++] as never }) });
+    const port = reviveGoOn({
+      mover: () => ({ failover, goOn: async () => answers[at++] as never, struckNow: async () => false }),
+    });
 
     // Act / Assert
     should(await port(viewOf, config, NOW)).deepEqual({ kind: 'moved' });
@@ -250,7 +253,11 @@ describe('the revive going on to another login for a ferret that died on a login
   it('should be HELD, never a start on that login, when the mover throws', async () => {
     // Arrange
     const port = reviveGoOn({
-      mover: () => ({ failover, goOn: async () => Promise.reject(new Error('the mover is down')) }),
+      mover: () => ({
+        failover,
+        goOn: async () => Promise.reject(new Error('the mover is down')),
+        struckNow: async () => false,
+      }),
     });
 
     // Act / Assert
