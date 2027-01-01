@@ -161,6 +161,7 @@ export function Transcript({
     following,
     gap,
     detached,
+    leftAt,
     jumpShown,
     onScroll,
     jumpToLatest,
@@ -277,6 +278,7 @@ export function Transcript({
               key={`${daemonId}\u0000${sessionId}`}
               onLayout={layoutChanged}
               whole={detached}
+              leftAt={leftAt}
               olderAsked={historyStatus === 'loading'}
               readsFurtherUp={readsFurtherUp}
               scrollTo={scrollTo}
