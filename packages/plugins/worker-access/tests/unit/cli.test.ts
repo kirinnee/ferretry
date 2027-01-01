@@ -13,6 +13,7 @@ function cli(answers: Record<string, Answer[]>, opens?: (path: string) => Promis
   const calls: { route: string; body?: unknown; params?: unknown; query?: unknown }[] = [];
   const [out, err, file] = [[] as string[], [] as string[], [] as Uint8Array[]];
   let hear = (): void => undefined;
+  const carried: string[] = [];
   const verbs = remoteVerbs({
     client: {
       call: async (route: string, init: object = {}) => {
@@ -34,6 +35,10 @@ function cli(answers: Record<string, Answer[]>, opens?: (path: string) => Promis
     heardInterrupt: listener => {
       hear = listener;
       return () => undefined;
+    },
+    terminalLine: async file => {
+      carried.push(file);
+      return 0;
     },
   });
   const call = async (verb: keyof typeof verbs, words: string[], options: Record<string, unknown> = {}) =>

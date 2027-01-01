@@ -38,6 +38,8 @@ export const LedgerSchema = z.strictObject({
       by: PairedDeviceIdSchema.optional(),
       /** How many commands were sent under it. */
       commands: z.number().int().min(0),
+      /** How many live terminals were opened under it. */
+      terminals: z.number().int().min(0).default(0),
     }),
   ),
   nos: z.array(z.strictObject({ ferret: FerretIdSchema, worker: PairedDeviceIdSchema, at: Ms })),
@@ -64,6 +66,16 @@ export const WorkerCommandsLog = defineState({
   store: 'jsonl',
   format: 1,
   schema: CommandLineSchema,
+});
+
+/** One word for each pane that is about to come in, for some seconds ({@link WORD_LASTS_MS}). Read by that pane alone. */
+export const PaneWords = defineState({
+  name: 'pane-words',
+  path: 'pane-words/*',
+  store: 'opaque',
+  format: 1,
+  mode: 0o600,
+  onDamaged: { narrower: 'no live terminal on a worker computer can be opened; those that stand go on' },
 });
 
 /** A question, a grant or a worker's words changed. A wake-up: read the truth again. */

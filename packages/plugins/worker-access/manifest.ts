@@ -1,10 +1,17 @@
 import { AsksChangedV2, AsksPortV2, ANSWER_RIGHT } from '@ferretry/core-asks/contract/v2';
 import { FerretChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { cap, GatePort } from '@ferretry/core-gate/contract';
-import { definePlugin, panel, route, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, route, socket, verb } from '@ferretry/kernel/manifest';
 import { AccessPort, DevicesChanged } from '@ferretry/plugin-access/contract';
 import { ADD_MACHINE_SLOT, MACHINE_ROW_SLOT, RemotesPort } from '@ferretry/plugin-remotes/contract';
-import { WORKER_AUDIT, WorkerAccessChanged, WorkerAccessLedger, WorkerCommandsLog } from './contract/index.ts';
+import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
+import {
+  PaneWords,
+  WORKER_AUDIT,
+  WorkerAccessChanged,
+  WorkerAccessLedger,
+  WorkerCommandsLog,
+} from './contract/index.ts';
 
 const use = cap('fleet', 'use');
 const READ = { skip: 'a read of names, grants and the list of commands; changes nothing' } as const;
@@ -35,7 +42,11 @@ export default definePlugin({
 
   needs: { remotes: RemotesPort, ferrets: FerretsPort, asks: AsksPortV2, gate: GatePort },
   /** The name each computer was added under. Without Access none was added. A device that was taken away takes its grants along. */
-  uses: { access: AccessPort },
+  uses: {
+    access: AccessPort,
+    /** A live terminal there is one of the ferret's terminals here. */
+    terminals: TerminalsPort,
+  },
 
   actions: {
     routes: [
@@ -95,11 +106,33 @@ export default definePlugin({
         guard: ACK,
       }),
       route('GET /v1/worker-access/runs/:run', { ...ferret, audit: READ, guard: 'secrets' }),
+      route('POST /v1/worker-access/terminals', {
+        ...ferret,
+        capability: cap('terminal', 'use'),
+        naturallyIdempotent:
+          'the terminal is opened under a name of the ferret’s own, and a second one of that name is refused',
+        audit: {
+          skip: 'each one stands in this plugin’s own list, written before it is opened; the security log gets their number',
+        },
+        guard: ACK,
+      }),
       route('POST /v1/worker-access/runs/:run/stop', {
         ...ferret,
         naturallyIdempotent: 'a run is stopped once',
         audit: { skip: 'its end is written beside its command' },
         guard: ACK,
+      }),
+    ],
+    sockets: [
+      /** The pane of a live terminal comes in here. It knows no ferret: the word it shows is what counts, once and for some seconds. */
+      socket('GET /v1/worker-access/terminal-line', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('terminal', 'use'),
+        audit: { skip: 'the terminal stands in this plugin’s own list, written before it is opened' },
+        guard: {
+          none: 'bytes for a pane of this computer; whoever reads that pane gets them with the stored secrets hidden',
+        },
       }),
     ],
     cli: [
@@ -147,6 +180,20 @@ export default definePlugin({
           { flag: '--json', help: 'print what it printed and how it ended as one JSON document' },
         ],
       }),
+      verb('remote terminal', {
+        summary: 'for a ferret: open a live terminal on a worker computer, after the owner said yes',
+        args: [{ name: 'computer', help: 'its name, or its id when two have one name' }],
+        options: [
+          { flag: '--name <name>', help: 'what you call it: your terminal tools know it by this', required: true },
+          { flag: '--dir <folder>', help: 'the folder there to start in (its user’s home folder when you do not say)' },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
+      }),
+      verb('remote terminal-line', {
+        summary: 'what runs in the pane of a live terminal on a worker computer (Ferretry starts it)',
+        args: [{ name: 'file', help: 'where its word stands' }],
+        options: [],
+      }),
       verb('remote stop', {
         summary: 'for a ferret: end a run and everything it started there',
         args: [{ name: 'run', help: 'the id of the run' }],
@@ -165,9 +212,9 @@ export default definePlugin({
   hooks: { takes: [{ hook: LaunchParts }, { hook: FerretChanged }] },
 
   /** No ferret reads what other ferrets ran, through any root. */
-  privacy: { private: ['ledger.json', 'commands'] },
+  privacy: { private: ['ledger.json', 'commands', 'pane-words'] },
   data: {
-    state: [WorkerAccessLedger, WorkerCommandsLog],
+    state: [WorkerAccessLedger, WorkerCommandsLog, PaneWords],
     publishes: [WorkerAccessChanged],
     subscribes: [DevicesChanged, AsksChangedV2],
   },
