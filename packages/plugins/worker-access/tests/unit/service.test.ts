@@ -313,10 +313,12 @@ describe('the owner answers', () => {
   test('a helper with a small yes of its own asks for nothing that the yes of its lead covers', async () => {
     const { access, allow, linked, raised } = await started();
     Object.assign(linked[0] ?? {}, { can: ['run', 'terminal'] });
-    await allow(HELPER);
+    await allow(HELPER, 'office-box', 5);
     await allow(WILLOW, 'office-box', 240, { allows: ['run', 'terminal'] });
     const before = raised.length;
-    expect(await access.ask(HELPER, ask)).toMatchObject({ kind: 'may' });
+    // The longest counts, not its own one with little left.
+    expect(await access.ask(HELPER, ask)).toMatchObject({ kind: 'may', until: access.mine(WILLOW).workers[0]?.at });
+    expect(access.under(HELPER, 'office-box', 'run')).toMatchObject({ grant: { ferret: WILLOW } });
     expect(raised).toHaveLength(before);
   });
 

@@ -1277,6 +1277,9 @@ flag	remote run --dir
 flag	remote run --json
 flag	remote run --keep
 flag	remote run --out
+flag	remote terminal --dir
+flag	remote terminal --json
+flag	remote terminal --name
 flag	rename --json
 flag	rename --title
 flag	reply --file
@@ -2544,6 +2547,7 @@ route	GET /v1/worker-access
 route	GET /v1/worker-access/mine
 route	GET /v1/worker-access/runs
 route	GET /v1/worker-access/runs/:run
+route	GET /v1/worker-access/terminal-line
 route	GET /v1/worker-access/workers/:worker/commands
 route	GET /v1/worktrees
 route	GET /v1/worktrees/removal
@@ -3018,6 +3022,7 @@ route	POST /v1/worker-access/asks/:ask/answer
 route	POST /v1/worker-access/asks/:ask/press
 route	POST /v1/worker-access/runs
 route	POST /v1/worker-access/runs/:run/stop
+route	POST /v1/worker-access/terminals
 route	POST /v1/worker-access/workers/:worker/press
 route	POST /v1/worker-access/workers/:worker/reaches
 route	POST /v1/workers/key
@@ -3504,6 +3509,8 @@ verb	remote read
 verb	remote revoke
 verb	remote run
 verb	remote stop
+verb	remote terminal
+verb	remote terminal-line
 verb	rename
 verb	render
 verb	render check

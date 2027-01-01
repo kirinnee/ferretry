@@ -16,6 +16,8 @@ import {
   RunAnswerSchema,
   RunRequestSchema,
   RunsAnswerSchema,
+  TerminalAnswerSchema,
+  TerminalRequestSchema,
   ViewAnswerSchema,
 } from './wire.ts';
 
@@ -28,6 +30,10 @@ export const FerretEndpoints = endpoints({
   runs: endpoint('GET /v1/worker-access/runs', { response: RunsAnswerSchema }),
   run: endpoint('POST /v1/worker-access/runs', { ...body(RunRequestSchema), response: RunAnswerSchema }),
   read: endpoint('GET /v1/worker-access/runs/:run', { response: ReadAnswerSchema }),
+  terminal: endpoint('POST /v1/worker-access/terminals', {
+    ...body(TerminalRequestSchema),
+    response: TerminalAnswerSchema,
+  }),
   stop: endpoint('POST /v1/worker-access/runs/:run/stop', { response: DoneSchema }),
 });
 

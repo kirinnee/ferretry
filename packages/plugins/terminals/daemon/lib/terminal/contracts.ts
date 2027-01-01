@@ -18,6 +18,8 @@ export interface TerminalRecord extends TerminalSize {
   readonly openedBy?: SurfaceOpener;
   /** The terminal's human name, when it was opened with one. Unique within its session. */
   readonly name?: string;
+  /** The computer this terminal really stands on, when it is not this one (see {@link BridgePane}). */
+  readonly on?: string;
   /**
    * tmux's pane id (`%12`): what an act on this terminal is keyed by (`targetRef('terminal', paneId)`), because it
    * is what the Vault sees in a card's facts (`paneProof.paneId`). Absent where tmux did not say.
@@ -25,6 +27,19 @@ export interface TerminalRecord extends TerminalSize {
   readonly paneId?: string;
   /** The name of the program in the pane's foreground, as listed (the shell itself when nothing runs); absent where tmux did not say. */
   readonly foreground?: string;
+}
+
+/**
+ * A terminal that stands on ANOTHER computer. Its pane here holds one verb of Ferretry's own `fy`, which carries what is typed and printed, and
+ * never a shell of this computer. Only a plugin asks for one, through `TerminalsApi.bridge`: no route and no tool can.
+ */
+export interface BridgePane {
+  /** The program in place of the shell, by its full path, and its words. */
+  readonly argv: readonly string[];
+  /** All this pane's environment gets from here: none of the owner's terminal settings, and no marked secret. */
+  readonly environment: Readonly<Record<string, string>>;
+  /** The name of that computer, as this daemon knows it. */
+  readonly on: string;
 }
 
 export interface TerminalSession {
@@ -65,6 +80,7 @@ export interface TerminalRuntimePort {
     /** Omitted when nothing about the caller could be attested. */
     readonly openedBy?: SurfaceOpener;
     readonly name?: string;
+    readonly bridge?: BridgePane;
   }): Promise<TerminalRecord>;
   rename(record: TerminalRecord, title: string): Promise<void>;
   resize(record: TerminalRecord, size: TerminalSize): Promise<void>;
