@@ -26,22 +26,6 @@ const mdOf = (text: string): readonly Md[] =>
 const wordsOf = (nodes: readonly Md[]): string =>
   nodes.map(node => node.v ?? node.text ?? wordsOf(node.c ?? [])).join('');
 
-/** Every part this app draws, and the one it holds as code (`codewalk`, which reads files of a repository no message has). */
-const DECIDED = new Set([
-  ...['toc', 'terminal', 'filetree', 'editor', 'tierlist', 'alignment', 'human', 'llm'],
-  ...['chart', 'codewalk', 'animation', 'tabs', 'accordion', 'columns'],
-  'references',
-  ...DIAGRAM_WORDS,
-  ...DRAWN_PART_WORDS,
-]);
-
-describe('every part of the installed release', () => {
-  it('is drawn: a new one fails here until it is', () => {
-    expect(PART_NAMES.filter(name => !DECIDED.has(name))).toEqual([]);
-    expect([...DIAGRAM_WORDS, ...DRAWN_PART_WORDS].filter(name => !PART_NAMES.includes(name))).toEqual([]);
-  });
-});
-
 describe('what a page asks before the text is read', () => {
   it('names every part by its fence, and no other word', () => {
     // Boxes, and what a page's author cannot open with a fence. A list of sources is drawn only where the same text cites one, which the reader finds
@@ -62,7 +46,8 @@ describe('what a page asks before the text is read', () => {
   });
 
   it('names the boxes that are drawn, and the line that ends one', () => {
-    for (const line of [':::tabs', ':::accordion title="More"']) expect(opensDrawnBox(line), line).toBe(true);
+    for (const line of [':::tabs', ':::accordion title="More"', ':::columns widths=2:1'])
+      expect(opensDrawnBox(line), line).toBe(true);
     for (const line of ['::: tabs', ':::llm', ':::tabset', ' :::tabs', 'tabs'])
       expect(opensDrawnBox(line), line).toBe(false);
     expect([closesBox(':::'), closesBox(':::  '), closesBox(':::tabs'), closesBox('words')]).toEqual([

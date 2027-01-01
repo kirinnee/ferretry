@@ -7,17 +7,19 @@ may — and should, when an idea is not straightforward — communicate that way
 This page is the contract for the switch, the instruction it injects, and the guide an agent reads to
 write the markup (`fy render guide`, `fy render check`). A message is Markdown with rich parts
 (Durian Markdown, the package `durian-markdown`: the `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `chart`, `graph`, `sequence`, `state` and `animation` fences,
-`:::tabs` and `:::accordion`, and `:::human` and `:::llm` text), and there is no second language beside it. **The teaching names only what the app draws today**: the
+`:::tabs`, `:::accordion` and `:::columns`, and `:::human` and `:::llm` text), and there is no second language beside it. **The teaching names only what the app draws today**: the
 prompt and this guide must not present a part whose renderer is not drawing, because it would show as text. One Durian
 part is deliberately NOT taught: the `codewalk` is held as plain code (r12 H4 review: its notes are set as HTML). `packages/plugins/conversation/tests/unit/app/hypermedia/teaching-examples.test.tsx` fails the change that teaches a part the app does not draw:
 every example of the guide must pass `fy render check` and draw.
 An `animation` fence is drawn by Durian (`late-animation.tsx`): its engine is a chunk of its own, and its 3D stage another. It is laid out on the page's
 own thread, so it is drawn only near the screen, one at a time, and only while the page has time for it (`drawing-room.ts`, which a `chart` stands in too): 1.5 seconds at once,
 filled again at a tenth of the time that passes. One that finds none left keeps its place and is drawn by itself when there is
-time again; where that is more than a second it has a button meanwhile, "Draw the animation" or "Draw the chart". One the engine refuses is the code it is. A `:::tabs` and a `:::accordion` are drawn, in the chat and
+time again; where that is more than a second it has a button meanwhile, "Draw the animation" or "Draw the chart". One the engine refuses is the code it is. A `:::tabs`, a `:::accordion` and a `:::columns` (text side by side) are drawn, in the chat and
 on a page; one Durian cannot read (no heading in it, or words before its first heading) is shown as the text it is, that one alone, and the rest of the
-text is drawn (`held-fence-parse.ts`). **Every part Durian has is drawn** where its fence reads as the part with no
-mistake in it: `compare`, `diff`, `sequence`, `stats`, `timeline`, `gantt`, `graph`, `math`, `sankey`, `calendar`, `fishbone`, `flame`, `trace`, `http`,
+text is drawn (`held-fence-parse.ts`). **What Durian reads is drawn**: every part the installed release has, with nobody naming it, where its fence reads as the part with no
+mistake in it. The builds read the parts from the package itself (`partFolders` in `app/vite-durian.ts`); the Board and Voice, which must know a part before a text is read, have
+a list written from it (`packages/std/src/durian-parts.ts`). So a new release brings its new parts, and the one row it turns red (`tests/unit/app/hypermedia/new-parts.test.ts`) asks
+one thing: does a part fetch, run or set HTML? Today they are `compare`, `diff`, `sequence`, `stats`, `timeline`, `gantt`, `graph`, `math`, `sankey`, `calendar`, `fishbone`, `flame`, `trace`, `http`,
 `log`, `stacktrace`, `venn`, `wardley`, `weather`, `explore`, `chart-kinds`, `glossary`, `map`, `gallery`, `compare-image`, `audio`, `video`, `pdf`, `lottie` and
 `downloads`. One that does not (an old message that means code by the word, a `diff` with no `@@` line, a part written wrong) is the code block it is, that one
 alone. Their drawings and their stylesheet come in one chunk with the first text that holds one (`late-part.tsx`). **A `state`, `class` or `er` diagram** is drawn from
@@ -30,12 +32,11 @@ address of the web is never fetched. A picture that is an SVG file is refused by
 too**, in a chunk of its own (`late-chart.tsx`), its marks in the palette's colours. Its formulas are read in the Durian worker, which is ended after its time, and once more on
 the page for what is drawn; so what is drawn is bounded: 1,000 values a chart, 12 steps, 3,000 values for all the charts of a text. `fy render check` holds a
 chart and an animation to the same numbers (`PART_LIMITS` in `contract/durian-fences.ts`). One that does not read as a chart, or
-is past that, is the code it is, that one alone. An `svg` fence, which Durian refuses,
+is past that, is the code it is, that one alone. What is not drawn is named, each with its reason: an `svg` fence, which Durian refuses,
 and a `codewalk`, which reads the files of a repository, are the code they are, and so are a `mermaid` and an `fy-render` fence, which older texts hold; a
 `[[type:name]]` is the words it is (but for [a live task](reference-standard.md)). A formula in dollar signs and a `:spark[…]` are drawn in a sentence. Durian's rule for
 dollar signs would read `$HOME/bin:$PATH` as one, so ours stands before it for every text (`app/hypermedia/durian-shims/dollars.ts`): nothing may touch a formula, `$$` stands on lines
-of its own, and what cannot be read stays as written
-(`@ferretry/std/drawn-parts`; a test fails when a release adds a part nobody decided about). A ferret that writes one of the two old fences is told what to
+of its own, and what cannot be read stays as written. A ferret that writes one of the two old fences is told what to
 write instead: in the answer of the command that took its item, task, spec, design, plan, comment or topic, which keeps the text as it is
 (`packages/cli/src/lib/old-drawings-line.ts`), and once in its chat ([a note that goes with the next message](message-delivery.md#a-note-that-goes-with-the-next-message)). The [`interactive`](#the-interactive-part) part is the one
 whose code runs. A `references` fence is a list of sources **only when
@@ -120,11 +121,11 @@ A script of your own, for what no part does: ```interactive with `@html`, `@css`
 
 ## Guide for agents
 
-`fy render guide [topic]` prints this section and nothing else: the `### overview` body when no topic is named, or that topic's `###` body when one is. `image`, `video`, `audio`, `pdf` and `map` share the `### media` section, `tabs` also answers `accordion`, and `human` also answers `llm`. `fy render check <file|->` is the doccheck: run it on a message before you send it. The CLI ships a byte-exact copy of this whole section in the binary (`RENDER_GUIDE_SECTION` in `packages/plugins/conversation/cli/reading/guide-text.ts`), written from this section by `packages/plugins/conversation/tests/support/guide-text/generate.ts`, and `packages/plugins/conversation/tests/unit/cli/guide-drift.test.ts` fails the commit that lets the copy disagree with it — so this section is the one owner of the text: edit it here, then run the generator.
+`fy render guide [topic]` prints this section and nothing else: the `### overview` body when no topic is named, or that topic's `###` body when one is. `image`, `video`, `audio`, `pdf` and `map` share the `### media` section, `tabs` also answers `accordion` and `columns`, and `human` also answers `llm`. `fy render check <file|->` is the doccheck: run it on a message before you send it. The CLI ships a byte-exact copy of this whole section in the binary (`RENDER_GUIDE_SECTION` in `packages/plugins/conversation/cli/reading/guide-text.ts`), written from this section by `packages/plugins/conversation/tests/support/guide-text/generate.ts`, and `packages/plugins/conversation/tests/unit/cli/guide-drift.test.ts` fails the commit that lets the copy disagree with it — so this section is the one owner of the text: edit it here, then run the generator.
 
 ### overview
 
-A message is Durian Markdown (`dh.md` and `dmd` mean the same): Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. It is drawn the same everywhere: chat, an agenda item, a topic, a task, a design, a file. A part is a fence named for it: `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `graph`, `sequence`, `state`, `chart`, `animation`, `interactive`. Prose parts are containers, a line `:::tabs` or `:::accordion` closed by a line `:::`. A line `:::human` closed by a line `:::` is text for people, and `:::llm` after a part is the text another agent reads. Any other fence (`ts`, `sh`, a `diff` with no `@@` line) is plain code — and so is a `codewalk`, which the app does not draw. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source, so check that it drew.
+A message is Durian Markdown (`dh.md` and `dmd` mean the same): Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. It is drawn the same everywhere: chat, an agenda item, a topic, a task, a design, a file. A part is a fence named for it: `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `graph`, `sequence`, `state`, `chart`, `animation`, `interactive`. Prose parts are containers, a line `:::tabs`, `:::accordion` or `:::columns` closed by a line `:::`. A line `:::human` closed by a line `:::` is text for people, and `:::llm` after a part is the text another agent reads. Any other fence (`ts`, `sh`, a `diff` with no `@@` line) is plain code — and so is a `codewalk`, which the app does not draw. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source, so check that it drew.
 
 A picture is Markdown's own: `![what it shows](media:bed.png)`, a file of your own (see `### media`). Durian Markdown has more parts than are taught here, and all of them draw: `gantt`, `timeline`, `sankey`, `stats`, `trace`, `math`, `class`, `er`, `gallery`, `map`.
 
@@ -314,7 +315,7 @@ Speed up the build @ 0.66, 0.2
 
 ### tabs
 
-`:::tabs` holds prose in tabs and `:::accordion` in rows: every heading at the highest level used inside starts one tab or row, the first line inside is such a heading, and the container is closed by a line `:::`. Containers do not nest and hold no other container; they may hold fenced parts. Keep them for parallel choices (two languages, two options), not for a story that reads top to bottom.
+`:::tabs` holds prose in tabs and `:::accordion` in rows: every heading at the highest level used inside starts one tab or row, the first line inside is such a heading, and the container is closed by a line `:::`. Containers do not nest and hold no other container; they may hold fenced parts. Keep them for parallel choices (two languages, two options), not for a story that reads top to bottom. `:::columns` sets text side by side: a line `---` starts the next column, two to four of them; on a phone they stand one under the other.
 
 ```md
 :::tabs
@@ -550,7 +551,7 @@ Pack's call, a skill. No page asks for it and none is without it; a new place, o
   not know the word refuses as before and the page says "This file is gitignored, so its content is not served".
 - **An unknown `:::name` block keeps its words, everywhere Durian draws** (the chat too). Durian refuses a container it does not know (`:::note`,
   `:::warning`: a documentation site's own) with an error block that hid the words. `holdFences` puts a backslash before its opening and closing line, so
-  the block is ordinary text; `:::human`, `:::llm`, `:::tabs` and `:::accordion` stay containers.
+  the block is ordinary text; `:::human`, `:::llm`, `:::tabs`, `:::accordion` and `:::columns` stay containers.
 - **A person's own words lose no letter by it** (`app/hypermedia/as-typed.ts`). A person types a message, not a document, so there the rule stands the other way round: only what
   clearly reads as a mark is one (a heading, a bullet, a quote, a table that holds every cell, a closed fence or box, code, a link with an address of the web, and pairs
   of `**`, `__`, `~~`, `*`, `_` around words), and everything else is the letter it is: `2*3*4`, `src/**/*.ts`, `List<Rose>`, `3. no`, `C:\*`, a line of `---`. Words with no mark

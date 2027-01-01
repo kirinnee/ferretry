@@ -3,6 +3,7 @@ import type { FunctionComponent } from 'react';
 import {
   AccordionPart,
   AlignmentPart,
+  ColumnsPart,
   EditorPart,
   FileTreePart,
   type Components,
@@ -12,6 +13,7 @@ import {
   TierListPart,
 } from 'durian-markdown/react/strict';
 import { ReferencesPart } from 'durian-markdown/react/parts';
+import { DRAWN_PART_WORDS } from '../../contract/durian-fences.ts';
 import { heavyOnTap } from '../features/tap-to-load/tap-to-load.tsx';
 import { HypermediaHeading } from './demoted-heading.tsx';
 import { HELD_COMPONENT_BLOCKS } from './held-fences.tsx';
@@ -28,7 +30,7 @@ import { TASK_BOX_COMPONENT_BLOCK } from './task-box-block.tsx';
  * page's Trusted Types policy has nothing to refuse.
  *
  *   terminal, filetree, editor, tierlist, alignment   Durian's own: text nodes only, no file read, no process.
- *   tabs, accordion                                   Durian's own containers over the SAME renderer (`Blocks`), not
+ *   tabs, accordion, columns                          Durian's own containers over the SAME renderer (`Blocks`), not
  *                                                     the legacy `Tabs` of `ui/parts`, which writes author HTML.
  *   human                                             ours (`llm-text.tsx`): the body is drawn whatever `llm=` says.
  *   chart                                             Durian's own, in a chunk of its own (`late-chart.tsx`): drawn near the screen and
@@ -41,7 +43,8 @@ import { TASK_BOX_COMPONENT_BLOCK } from './task-box-block.tsx';
  *                                                     own; the code it is in a stranger's text and in what a person typed.
  *   references                                        Durian's own list, only where the text cites it (`contract/cited-references.ts`).
  *   the words of `DRAWN_PART_WORDS`                   Durian's own, in a chunk they share (`late-part.tsx`), where the fence reads as
- *   (`@ferretry/std/drawn-parts`)                     the part with no mistake; else the code block it is.
+ *   (`@ferretry/std/drawn-parts`)                     the part with no mistake; else the code block it is. That is every part Durian keeps in a folder
+ *                                                     of its own: one that a release adds is drawn.
  *   state, class, er                                  Durian's own, in a chunk of their own (`late-diagram.tsx`), drawn near the screen and while
  *                                                     the page has time for it; one that cannot be laid out is the code it is.
  *   codewalk                                          NOT drawn: its notes are set as HTML (`src/ui/parts.tsx`), which a
@@ -62,6 +65,12 @@ type PartName = Exclude<Block['type'], 'markdown' | 'toc' | 'error' | 'host'>;
 const lateDrawing = withLlmText(LatePart) as FunctionComponent<{ readonly block: DrawnPart }>;
 const diagramDrawing = withLlmText(LateDiagram) as FunctionComponent<{ readonly block: DiagramBlock }>;
 
+/** Every part Durian keeps in a folder of its own, a new release's too. */
+const FOLDER_PARTS = Object.fromEntries([...DRAWN_PART_WORDS].map(word => [word, lateDrawing])) as Record<
+  DrawnPart['type'],
+  typeof lateDrawing
+>;
+
 export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   terminal: withLlmText(heavyOnTap('terminal output', TerminalPart)),
   filetree: withLlmText(FileTreePart),
@@ -70,40 +79,12 @@ export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   alignment: withLlmText(AlignmentPart),
   tabs: withLlmText(TabsPart),
   accordion: withLlmText(AccordionPart),
+  columns: withLlmText(ColumnsPart),
   human: HumanSegment,
   chart: withLlmText(LateChart),
   animation: withLlmText(LateAnimation),
   references: withLlmText(ReferencesPart),
-  compare: lateDrawing,
-  diff: lateDrawing,
-  sequence: lateDrawing,
-  stats: lateDrawing,
-  timeline: lateDrawing,
-  calendar: lateDrawing,
-  fishbone: lateDrawing,
-  flame: lateDrawing,
-  gantt: lateDrawing,
-  graph: lateDrawing,
-  http: lateDrawing,
-  log: lateDrawing,
-  math: lateDrawing,
-  sankey: lateDrawing,
-  stacktrace: lateDrawing,
-  trace: lateDrawing,
-  venn: lateDrawing,
-  wardley: lateDrawing,
-  weather: lateDrawing,
-  audio: lateDrawing,
-  'chart-kinds': lateDrawing,
-  'compare-image': lateDrawing,
-  downloads: lateDrawing,
-  explore: lateDrawing,
-  gallery: lateDrawing,
-  glossary: lateDrawing,
-  lottie: lateDrawing,
-  map: lateDrawing,
-  pdf: lateDrawing,
-  video: lateDrawing,
+  ...FOLDER_PARTS,
   state: diagramDrawing,
   class: diagramDrawing,
   er: diagramDrawing,

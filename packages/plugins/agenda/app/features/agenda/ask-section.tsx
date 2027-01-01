@@ -9,7 +9,7 @@
 
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
 import { isLong } from '../../lib/ask-view.ts';
-import { useMergeCardsHere } from './merge-cards-here.tsx';
+import { useHoldsBox, useMergeCardsHere } from './merge-cards-here.tsx';
 import { SegmentSign, segmentOfPart, WorkProse } from '../../shell.ts';
 import './ask-wide-sizes.css';
 
@@ -66,8 +66,8 @@ export function AskSection({
   const ownIdea = wanted && (idea || NOT_ASKED.test(text));
   const words = wanted ? text.replace(ASKED, '') : text;
   const cards = useMergeCardsHere();
-  /** A card is never behind "More", nor half of one before it. */
-  const holdsCard = cards.mergeCards === true && text.includes('%merge:');
+  /** A card or a live task is never behind "More", nor half of one before it. */
+  const holdsCard = useHoldsBox(text);
   const shut = allows ? false : shutAsked;
   // THE TOP CARDS STAND WHOLE UP TO TEN LINES: a part with a name shows all its words; only a wall of text over ten lines folds, and "More" opens it.
   // A part that ALLOWS something is never folded.

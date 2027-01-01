@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,8 +21,8 @@ import type { BunPlugin } from 'bun';
  * engine, maps, PDF, video, 3D. A plain import of it is a parser of 708 KB and a renderer of 380 KB gzip. Every part is drawn here, and three seams keep each one's weight out of the first load;
  * `packages/app/tests/integration/durian-bundle.test.ts` and `tests/perf/hypermedia-size.test.ts` hold the bundle to them:
  *  - the parser's imports of the drawing engines go to stand-ins ({@link redirectedImport});
- *  - the package's lists of parts name only what this app asks them for ({@link partList});
- *  - its stylesheet keeps only the sheets of what is drawn ({@link drawnStyles}).
+ *  - the package's lists of parts are divided by when the page needs them ({@link partList});
+ *  - its stylesheet is divided the same way ({@link drawnStyles}).
  *
  * `codehike`, `github-slugger` and the libraries its vendored markdown-it imports (`entities`, `linkify-it`, `mdurl`, `punycode.js`,
  * `uc.micro`) are Durian's alone and resolve from its install. What only one part uses (cytoscape, katex, pdfjs-dist, hls.js, lottie-web, three …)
@@ -41,8 +41,8 @@ import type { BunPlugin } from 'bun';
  *      anything outside the package is a supply-chain change: the PR names it, and the reviewer reads it as code that runs
  *      on every developer machine and CI runner;
  *   4. re-measure `tests/perf/hypermedia-size.test.ts` and say what moved;
- *   5. a NEW PART is a new fence word, and old messages use such words for code: `tests/unit/app/hypermedia/plain-fences.test.ts` fails
- *      until the word is in `@ferretry/std/drawn-parts` and the part in the lists below.
+ *   5. a NEW PART is drawn with nobody naming it. Run `tests/support/durian-parts/generate.ts` for the words the Board and Voice know;
+ *      `tests/unit/app/hypermedia/new-parts.test.ts` asks one thing of it: does it fetch, run or set HTML?
  */
 
 /** The reviewed release: tag `v0.13.5` (signed), the tag object and the commit it points at. MIT. */
@@ -156,75 +156,46 @@ export function redirectedImport(source: string, importer: string | undefined, r
   return REDIRECTS.find(([importers, targets]) => importers.includes(from) && targets.includes(target))?.[2] ?? null;
 }
 
+/** The folders of Durian's parts that hold each of `files`, in name order. */
+const partFolders = (...files: readonly string[]): readonly string[] => {
+  const parts = join(installedPackage().root, 'src/parts');
+  return readdirSync(parts)
+    .filter(name => files.every(file => existsSync(join(parts, name, file))))
+    .sort();
+};
+/** The parts that stand in a sentence, so in any text: with the page from the start. */
+const INLINE_PARTS = partFolders('inline.ts', 'inline-view.tsx');
 /**
- * THE PARTS DURIAN KEEPS IN FOLDERS OF THEIR OWN THAT ARE DRAWN, by their fence word (`DRAWN_PART_WORDS` in `@ferretry/std/drawn-parts`). The
- * parser holds the reading of every one of them; the page holds none until a text has one.
+ * THE PARTS DURIAN KEEPS IN FOLDERS OF THEIR OWN, by their fence word: every one the installed release has, so one that a release adds is drawn. The
+ * parser holds the reading of each; the page holds none until a text has one. The list of references is the one that comes with the page: it
+ * stands under the marks of a sentence.
  */
-export const LATE_PARTS: readonly string[] = [
-  'audio',
-  'calendar',
-  'chart-kinds',
-  'compare',
-  'compare-image',
-  'diff',
-  'downloads',
-  'explore',
-  'fishbone',
-  'flame',
-  'gallery',
-  'gantt',
-  'glossary',
-  'graph',
-  'http',
-  'log',
-  'lottie',
-  'map',
-  'math',
-  'pdf',
-  'sankey',
-  'sequence',
-  'stacktrace',
-  'stats',
-  'timeline',
-  'trace',
-  'venn',
-  'video',
-  'wardley',
-  'weather',
-];
+export const LATE_PARTS: readonly string[] = partFolders('part.ts', 'view.tsx').filter(name => name !== 'references');
 /** The name a part has in the lists below: its folder's may hold a dash. */
 const named = (part: string): string => part.replace(/-(\w)/gu, (_, letter: string) => letter.toUpperCase());
 
 /**
- * DURIAN'S LISTS OF ITS PARTS, with only the parts of a message in them. The three it generates (`src/parts/generated/`) hold the words of our
- * word list (`glossary`), the sparkline and the formula in a sentence, the list of references with its citations and, for the parser, {@link LATE_PARTS}. The files are lists and nothing
- * else, so each is given these lines in its place, where every other part's code would be imported by its first line. The fourth is the
- * package's entry with every part of it (`durian-markdown/react`): the page asks it for {@link LATE_PARTS}, so it holds those and no other.
+ * DURIAN'S LISTS OF ITS PARTS, divided by when the page needs them. The three it generates (`src/parts/generated/`) hold what stands in a sentence, the list of
+ * references and, for the parser, {@link LATE_PARTS}: the files are lists and nothing else, so each is given these lines in its place, where the code of
+ * every part would come with the first load. The fourth is the package's entry with every part of it (`durian-markdown/react`): the page asks it for {@link LATE_PARTS}.
+ * A formula in dollar signs is read through our own rule (`durian-shims/dollars.ts`).
  */
+const inlineOf = (name: string): string => `${named(name)}Inline`;
 const PART_LISTS: Readonly<Record<string, string>> = {
   'registry.ts': `import references from '../references/part';
 ${LATE_PARTS.map(name => `import ${named(name)} from '../${name}/part';`).join('\n')}
-import glossaryInline from '../glossary/inline';
-import mathInline from '../math/inline';
-import referencesInline from '../references/inline';
-import sparkInline from '../spark/inline';
+${INLINE_PARTS.map(name => `import ${inlineOf(name)} from '../${name}/inline';`).join('\n')}
 import { onlyFormulas } from ${JSON.stringify(DOLLARS)};
 export const FOLDER_PARTS = { references, ${LATE_PARTS.map(name => `'${name}': ${named(name)}`).join(', ')} };
 export const FOLDER_PART_DEFS = FOLDER_PARTS;
 export const FOLDER_PART_NAMES = ['references', ${LATE_PARTS.map(name => `'${name}'`).join(', ')}];
-export const INLINE_PARTS = [glossaryInline, onlyFormulas(mathInline), referencesInline, sparkInline];
-export const INLINE_PART_NAMES = ['glossary', 'math', 'references', 'spark'];
+export const INLINE_PARTS = [${INLINE_PARTS.map(name => (name === 'math' ? 'onlyFormulas(mathInline)' : inlineOf(name))).join(', ')}];
+export const INLINE_PART_NAMES = [${INLINE_PARTS.map(name => `'${name}'`).join(', ')}];
 `,
   'inline.tsx': `import { inlineComponent } from '../inline-react';
-import Glossary from '../glossary/inline-view';
-import Math from '../math/inline-view';
-import References from '../references/inline-view';
-import Spark from '../spark/inline-view';
+${INLINE_PARTS.map(name => `import ${inlineOf(name)} from '../${name}/inline-view';`).join('\n')}
 export const FOLDER_INLINE_COMPONENTS = {
-  glossary: inlineComponent('glossary', Glossary),
-  math: inlineComponent('math', Math),
-  references: inlineComponent('references', References),
-  spark: inlineComponent('spark', Spark),
+${INLINE_PARTS.map(name => `  '${name}': inlineComponent('${name}', ${inlineOf(name)}),`).join('\n')}
 };
 `,
   'react.tsx': `import { partComponent } from '../react';
@@ -249,9 +220,9 @@ export function partList(file: string): string | null {
 }
 
 /**
- * THE SHEETS OF WHAT IS DRAWN. Durian's one stylesheet is 85 KB gzip, most of it for parts that are not drawn here. It marks each sheet it
- * was made of with a comment line, and these are the marks: `true` is kept. A mark this map does not hold, or one that is gone, fails the
- * build, so a release that adds or moves a sheet is decided about and never dropped, or shipped, in silence.
+ * THE SHEETS, divided the same way. Durian's one stylesheet is 85 KB gzip; it marks each sheet it was made of with a comment line, and these are the marks. One that
+ * comes late stands in a map of its own below, {@link LEFT_OUT} names the few nobody needs, and EVERY OTHER IS IN THE FIRST, so a sheet that a release adds
+ * is there. A mark that is gone fails the build: what it held would be missing in silence.
  */
 const SHEETS: ReadonlyMap<string, boolean> = new Map(
   [
@@ -263,9 +234,8 @@ const SHEETS: ReadonlyMap<string, boolean> = new Map(
       'tiers.css (scoped)',
       'hold.css (scoped)',
     ],
-    ...['parts/kit/kit.css (scoped)', 'parts/glossary/style.css (scoped)', 'parts/references/style.css (scoped)'],
-    // A formula and a sparkline stand in a sentence, so in any text.
-    ...['parts/math/style.css (scoped)', 'parts/spark/style.css (scoped)'],
+    'parts/kit/kit.css (scoped)',
+    ...INLINE_PARTS.map(name => `parts/${name}/style.css (scoped)`),
     // The full-screen view of a picture in a sentence is the gallery's.
     'parts/gallery/style.css (scoped)',
     ...["dh.css (the package's own rules)"],
@@ -310,25 +280,27 @@ const STYLESHEETS = {
   animation: ANIMATION_SHEETS,
   diagram: DIAGRAM_SHEETS,
 } as const;
-/** Sheets that are left out: every other part's, the drawing engines', and a reference to a part. */
-const LEFT_OUT = /^(?:(?:codewalk|refs)\.css|parts\/[a-z-]+\/style\.css|diff\/style\.css) /u;
+/** The sheets left out: of the code walk and of a reference to a part, which are not drawn, and of a library the parts do not use. */
+const LEFT_OUT = /^(?:(?:codewalk|refs)\.css|diff\/style\.css) /u;
 
-/** `css` with only the sheets a message needs, and without the package's font faces (it names fonts of the machine we never ask for). */
+/** Every sheet that has a place of its own. */
 export const DRAWN_SHEETS: readonly string[] = [
   ...new Set(Object.values(STYLESHEETS).flatMap(sheets => [...sheets.keys()])),
 ];
+/** `css` with only the sheets of one stylesheet, and without the package's font faces (it names fonts of the machine we never ask for). */
 export function drawnStyles(css: string, sheets: keyof typeof STYLESHEETS = 'first'): string {
   const kept = STYLESHEETS[sheets];
   const marks = [...css.matchAll(SHEET_MARK)];
   const names = marks.map(mark => mark[1] ?? '');
-  const unknown = names.filter(name => !DRAWN_SHEETS.includes(name) && !LEFT_OUT.test(name));
   const gone = [...kept.keys()].filter(name => !names.includes(name));
-  if (unknown.length > 0 || gone.length > 0)
+  if (gone.length > 0)
     throw new Error(
-      `Durian's stylesheet changed: new sheets [${unknown.join(', ')}], missing sheets [${gone.join(', ')}]. Decide about each in app/vite-durian.ts.`,
+      `Durian's stylesheet changed: missing sheets [${gone.join(', ')}]. Say in app/vite-durian.ts where what they held stands now.`,
     );
+  const holds = (name: string): boolean =>
+    kept.has(name) || (sheets === 'first' && !DRAWN_SHEETS.includes(name) && !LEFT_OUT.test(name));
   return marks
-    .flatMap((mark, at) => (kept.has(names[at] ?? '') ? [css.slice(mark.index, marks[at + 1]?.index)] : []))
+    .flatMap((mark, at) => (holds(names[at] ?? '') ? [css.slice(mark.index, marks[at + 1]?.index)] : []))
     .join('')
     .replace(/@font-face\s*\{[^}]*\}\s*/gu, '');
 }

@@ -36,7 +36,7 @@ export const HELD_BLOCKS: readonly (readonly [string, string])[] = [
 ];
 
 /** The containers Durian knows. Any other `:::name` (`:::note`, a documentation site's own) is refused by Durian with an error block that hides its words. */
-const KNOWN_CONTAINERS: ReadonlySet<string> = new Set(['human', 'llm', 'tabs', 'accordion']);
+const KNOWN_CONTAINERS: ReadonlySet<string> = new Set(['human', 'llm', 'tabs', 'accordion', 'columns']);
 
 const CONTAINER_OPEN = /^:::\s*([a-z][a-z0-9-]*)(.*)$/u;
 const CONTAINER_CLOSE = /^:::\s*$/u;

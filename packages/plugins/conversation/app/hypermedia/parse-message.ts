@@ -133,7 +133,7 @@ const mayBeMisread = (word: string): boolean =>
 function misreadParts(blocks: readonly Read[], undrawn: (block: Block) => boolean): readonly number[] {
   return blocks.flatMap(block => {
     if (block.type === 'human') return misreadParts(block.body as readonly Read[], undrawn);
-    if (block.type === 'tabs' || block.type === 'accordion')
+    if (block.type === 'tabs' || block.type === 'accordion' || block.type === 'columns')
       return (block.items ?? []).flatMap(item => misreadParts(item.body, undrawn));
     const refused = block.type === 'error' && mayBeMisread(block.part ?? '');
     const wrong =

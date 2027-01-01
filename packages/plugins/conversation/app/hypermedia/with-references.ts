@@ -228,7 +228,7 @@ function blocksOf(blocks: readonly Container[], walk: Walk): readonly Container[
   return rejoined(blocks).map(block => {
     if (block.type === 'markdown' && block.md !== undefined) return { ...block, md: mdBlocks(block.md, walk) };
     if (block.type === 'human' && block.body !== undefined) return { ...block, body: blocksOf(block.body, walk) };
-    if ((block.type === 'tabs' || block.type === 'accordion') && block.items !== undefined)
+    if ((block.type === 'tabs' || block.type === 'accordion' || block.type === 'columns') && block.items !== undefined)
       return { ...block, items: block.items.map(item => ({ ...item, body: blocksOf(item.body, walk) })) };
     return block;
   });

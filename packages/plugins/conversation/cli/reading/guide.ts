@@ -70,10 +70,11 @@ const SECTION_FOR_TOPIC: Record<RenderGuideTopic, string> = {
   pdf: 'media',
 };
 
-/** The other containers: `human` answers for `llm` (one section holds what the two are for), `tabs` for `accordion`. */
+/** The other containers: `human` answers for `llm` (one section holds what the two are for), `tabs` for `accordion` and `columns`. */
 const CONTAINER_NAMES: ReadonlyMap<string, string> = new Map([
   ['llm', 'human'],
   ['accordion', 'tabs'],
+  ['columns', 'tabs'],
 ]);
 
 /** The section that answers `topic`, or `undefined` when `fy render guide` refuses it. */
