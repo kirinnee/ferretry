@@ -1,6 +1,6 @@
 /**
  * A media-folder file larger than the JSON read's mebibyte, read in ranges from the streamed route
- * (`GET /v1/ferrets/:ferretId/fs/media`, docs/fy-render.md rule 11). The client is a fake that serves what the daemon
+ * (`GET /v1/ferrets/:ferretId/fs/media`, docs/hypermedia.md). The client is a fake that serves what the daemon
  * serves (a `206` piece, clamped to what it was asked), so nothing here touches a network.
  */
 import { DaemonCallError } from '@ferretry/app';

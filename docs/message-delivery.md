@@ -1309,7 +1309,10 @@ under the next message to that ferret in the same delivery, whoever sends it.
 
 - `From Ferretry, not from the owner: Agenda is OFF for you. …`: one line under the words. The row keeps the sender's own words in `message` and the
   note in `passiveBlock`, so it is never recorded as theirs; the app takes it off the bubble (`withoutCarriedNotes`, one place for both ends).
-- **Only the known sentences** (`AGENDA_NOTES`) may be left, and only they come off again, word for word. A ferret or a pasted text may write the
+- Conversation leaves one too: a ferret that drew in its chat in Mermaid or fy-render, which show as code, is told ONCE what to write instead
+  (`DRAWING_NOTES`, `daemon/turns/lib/old-drawings.ts`; looked at when a round ends, by the fences of its messages, so a text about Mermaid says nothing).
+  Its id names the ferret alone, so leaving it again leaves nothing new.
+- **Only the known sentences** (`AGENDA_NOTES`, `WORK_NOTES`, `TOPICS_NOTES`, `DRAWING_NOTES`) may be left, and only they come off again, word for word. A ferret or a pasted text may write the
   same opening with other words: that line stays in the chat, because the owner must see everything the agent was told.
 - It is no message of its own in the chat (`isCarriedNoteSend`); `fy queue` lists it.
 - Of several waiting notes only the newest goes, and all count as told: a switch pressed three times says how it stands. It is left for a stopped

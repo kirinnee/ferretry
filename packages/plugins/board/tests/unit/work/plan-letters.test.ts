@@ -35,6 +35,11 @@ describe('a text that is approved, letter for letter', () => {
     expect(letterForLetter('C:\\*')).toBe('C:\\\\\\*');
   });
 
+  it('shows a dollar sign as the sign it is: a formula would not show its own signs', () => {
+    expect(letterForLetter('It is $a_1$, or $HOME.')).toBe('It is \\$a_1\\$, or \\$HOME.');
+    expect(letterForLetter('Run `echo $HOME`.')).toBe('Run `echo $HOME`.');
+  });
+
   it('shows a character that takes no room by its number, and leaves scripts and emoji that need one alone', () => {
     expect(letterForLetter('two\u200Bwords \u202Eback')).toBe('two&lt;U+200B>words &lt;U+202E>back');
     expect(letterForLetter(lines('```', 'a\u{E0061}', '```'))).toBe(lines('```', 'a<U+E0061>', '```'));

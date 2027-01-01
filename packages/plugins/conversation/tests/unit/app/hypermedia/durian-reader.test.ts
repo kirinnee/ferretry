@@ -1,6 +1,6 @@
 /**
  * r12 H11 — THE PAGE'S SIDE OF READING A MESSAGE (`durian-reader.ts`): the time budget that ends a slow parse by terminating
- * its worker, the cache that keeps a killed message from being parsed again, one worker and one parse at a time, and one ask
+ * its worker, the cache that keeps a message that was too slow twice from being parsed again, one worker and one parse at a time, and one ask
  * per streaming message. Every worker here is a fake the test drives, and every clock is a manual one: nothing waits, and
  * the only "slow parse" is a worker that never answers.
  */
@@ -11,7 +11,9 @@ import {
   createDurianReader,
   idPrefixOf,
   PARSE_BUDGET_MS,
+  PATIENCE_MS,
   type Reading,
+  type Slot,
   STARTUP_BUDGET_MS,
   STREAM_INTERVAL_MS,
   type Timers,
@@ -72,7 +74,7 @@ class FakeWorker implements WorkerLike {
     this.say({ kind: 'ready' });
   }
   answer(id: number, doc: object = { blocks: [] }): void {
-    this.say({ kind: 'read', id, doc, drawable: [['k', ['body']]] });
+    this.say({ kind: 'read', id, doc });
   }
 }
 
@@ -120,7 +122,7 @@ function rig(options: { cacheWeight?: number; failSpawn?: boolean } = {}) {
 const clock = pageClock({ dom: false });
 
 describe('a message that reads in time', () => {
-  it('is pending, then rich with the document the worker sent, its drawable bodies and its id prefix', async () => {
+  it('is pending, then rich with the document the worker sent and its id prefix', async () => {
     const { reader, up, changes } = rig();
     const slot = reader.slot();
     expect(reader.snapshot(slot, 'hello', false)).toEqual({ kind: 'pending' });
@@ -134,7 +136,6 @@ describe('a message that reads in time', () => {
     expect(reading.kind).toBe('rich');
     if (reading.kind !== 'rich') return;
     expect(reading.read.doc as unknown).toEqual({ blocks: [] });
-    expect([...reading.read.drawable]).toEqual([['k', ['body']]]);
     expect(reading.prefix).toBe(idPrefixOf('hello'));
     expect(changes()).toBe(1);
   });
@@ -170,52 +171,120 @@ describe('a message that reads in time', () => {
 });
 
 describe('a parse that is too slow', () => {
-  it('is ended with terminate() once its budget is spent, and the message is plain text, never pending', async () => {
-    const { reader, up, clock } = rig();
+  const SLOW: Reading = { kind: 'plain', reason: 'slow' };
+
+  it('is ended with terminate() once its budget is spent, and read once more by itself: one slow moment is not kept', async () => {
+    const { reader, up, clock, workers } = rig();
     const slot = reader.slot();
     reader.want(slot, 'slow one', false);
     const worker = await up();
     clock.advance(PARSE_BUDGET_MS - 1);
     expect(worker.terminated).toBe(false);
-    expect(reader.snapshot(slot, 'slow one', false)).toEqual({ kind: 'pending' });
     clock.advance(1);
     expect(worker.terminated).toBe(true);
-    expect(reader.snapshot(slot, 'slow one', false)).toEqual({ kind: 'plain', reason: 'slow' });
+    // Still being read: no note says that it is plain text.
+    expect(reader.snapshot(slot, 'slow one', false)).toEqual({ kind: 'pending' });
+    const second = await up();
+    expect(workers.length).toBe(2);
+    expect(second.asked.map(ask => ask.source)).toEqual(['slow one']);
+    second.answer(second.asked[0]?.id ?? 0);
+    expect(reader.snapshot(slot, 'slow one', false).kind).toBe('rich');
   });
 
-  it('is not parsed again when the message is opened again, or by another message of the same text', async () => {
-    const { reader, up, clock, workers, spawns } = rig();
+  it('is plain text after the second time, and not parsed a third time when it is opened again', async () => {
+    const { reader, up, clock, spawns } = rig();
     const slot = reader.slot();
     reader.want(slot, 'slow one', false);
     await up();
     clock.advance(PARSE_BUDGET_MS);
+    await up();
+    clock.advance(PARSE_BUDGET_MS);
+    expect(reader.snapshot(slot, 'slow one', false)).toEqual(SLOW);
     reader.release(slot);
     for (let open = 0; open < 3; open++) {
       const again = reader.slot();
       reader.want(again, 'slow one', false);
-      expect(reader.snapshot(again, 'slow one', false)).toEqual({ kind: 'plain', reason: 'slow' });
+      expect(reader.snapshot(again, 'slow one', false)).toEqual(SLOW);
     }
     await settle();
-    expect(spawns()).toBe(1);
-    expect(workers.length).toBe(1);
+    expect(spawns()).toBe(2);
   });
 
-  it('does not take the next message with it: a new worker is started for it, and it reads', async () => {
+  it('is read when it is opened again, if it left the screen before its second time', async () => {
+    const { reader, up, clock, spawns } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'slow one', false);
+    const worker = await up();
+    reader.release(slot);
+    clock.advance(PARSE_BUDGET_MS);
+    expect(worker.terminated).toBe(true);
+    await settle();
+    expect(spawns()).toBe(1);
+    const again = reader.slot();
+    reader.want(again, 'slow one', false);
+    const second = await up();
+    second.answer(second.asked[0]?.id ?? 0);
+    expect(reader.snapshot(again, 'slow one', false).kind).toBe('rich');
+  });
+
+  it('keeps its worker when others wait, and they are read by a new one meanwhile', async () => {
     const { reader, up, clock, workers } = rig();
     const slow = reader.slot();
+    const twin = reader.slot();
     const fast = reader.slot();
     reader.want(slow, 'slow one', false);
-    reader.want(fast, 'fast one', false);
+    reader.want(twin, 'slow one', false);
     const first = await up();
-    expect(first.asked.length).toBe(1);
-    clock.advance(PARSE_BUDGET_MS);
-    expect(first.terminated).toBe(true);
+    clock.advance(PATIENCE_MS);
+    await settle();
+    // Nobody else waits: it goes on alone.
+    expect(workers.length).toBe(1);
+    reader.want(fast, 'fast one', false);
     const second = await up();
-    expect(workers.length).toBe(2);
+    expect(first.terminated).toBe(false);
     expect(second.asked.map(ask => ask.source)).toEqual(['fast one']);
     second.answer(second.asked[0]?.id ?? 0);
     expect(reader.snapshot(fast, 'fast one', false).kind).toBe('rich');
-    expect(reader.snapshot(slow, 'slow one', false)).toEqual({ kind: 'plain', reason: 'slow' });
+    first.answer(first.asked[0]?.id ?? 0);
+    expect(first.terminated).toBe(true);
+    expect(second.terminated).toBe(false);
+    expect(reader.snapshot(slow, 'slow one', false).kind).toBe('rich');
+    expect(reader.snapshot(twin, 'slow one', false).kind).toBe('rich');
+    expect(workers.flatMap(each => each.asked).length).toBe(2);
+  });
+
+  it('makes room once when too many are slow: it is read after the others, to its end, and that is not a time it was too slow', async () => {
+    const { reader, up, clock, workers } = rig();
+    const names = ['slow a', 'slow b', 'slow c', 'fast one'];
+    const slots = names.map(name => {
+      const slot = reader.slot();
+      reader.want(slot, name, false);
+      return slot;
+    });
+    const first = await up();
+    clock.advance(PATIENCE_MS);
+    const second = await up();
+    clock.advance(PATIENCE_MS);
+    const third = await up();
+    expect([first, second, third].map(each => each.asked[0]?.source)).toEqual(['slow a', 'slow b', 'slow c']);
+    clock.advance(PATIENCE_MS);
+    expect([first, second, third].map(each => each.terminated)).toEqual([false, false, true]);
+    const fourth = await up();
+    fourth.answer(fourth.asked[0]?.id ?? 0);
+    expect(reader.snapshot(slots[3] as Slot, 'fast one', false).kind).toBe('rich');
+    expect(fourth.asked.map(ask => ask.source)).toEqual(['fast one', 'slow c']);
+    // A text asked for the first time now is read next; the one that made room already is ended for nobody.
+    const late = reader.slot();
+    reader.want(late, 'late one', false);
+    clock.advance(PATIENCE_MS - 1);
+    expect(fourth.terminated).toBe(false);
+    clock.advance(1);
+    const fifth = await up();
+    expect(fourth.terminated).toBe(false);
+    expect(fifth.asked.map(ask => ask.source)).toEqual(['late one']);
+    fourth.answer(fourth.asked[1]?.id ?? 0);
+    expect(reader.snapshot(slots[2] as Slot, 'slow c', false).kind).toBe('rich');
+    expect(workers.length).toBe(5);
   });
 
   it('counts the budget from the ask, not from when the worker was started', async () => {
@@ -239,7 +308,7 @@ describe('a parse that is too slow', () => {
     const worker = await up();
     clock.advance(PARSE_BUDGET_MS);
     worker.answer(1);
-    expect(reader.snapshot(slot, 'slow one', false)).toEqual({ kind: 'plain', reason: 'slow' });
+    expect(reader.snapshot(slot, 'slow one', false)).toEqual({ kind: 'pending' });
   });
 });
 
@@ -261,7 +330,7 @@ describe('with the real clock', () => {
     workers[0]?.ready();
     await clock.wait(60);
     expect(workers[0]?.terminated).toBe(true);
-    expect(reader.snapshot(hung, 'hung', false)).toEqual({ kind: 'plain', reason: 'slow' });
+    reader.release(hung);
     const fine = reader.slot();
     reader.want(fine, 'fine', true);
     await settle();
@@ -299,7 +368,7 @@ describe('what the worker answers besides a document', () => {
     worker.answer(99);
     worker.say('hello');
     worker.say(null);
-    worker.say({ kind: 'read', id: 1, doc: 'not a document', drawable: [] });
+    worker.say({ kind: 'read', id: 1, doc: 'not a document' });
     worker.say({ kind: 'nope', id: 1 });
     expect(reader.snapshot(slot, 'hello', false)).toEqual({ kind: 'pending' });
     worker.answer(1);
@@ -382,6 +451,35 @@ describe('where there is no worker', () => {
     reader.want(next, 'two', false);
     await settle();
     expect(spawns()).toBe(2);
+  });
+
+  it('reads the texts that stood plain as soon as there is a worker', async () => {
+    const { reader, workers, up } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'one', false);
+    await settle();
+    workers[0]?.onerror?.({} as ErrorEvent);
+    const next = reader.slot();
+    reader.want(next, 'two', false);
+    const worker = await up();
+    worker.answer(worker.asked[0]?.id ?? 0);
+    expect(worker.asked.map(ask => ask.source)).toEqual(['two', 'one']);
+    worker.answer(worker.asked[1]?.id ?? 0);
+    expect(reader.snapshot(slot, 'one', false).kind).toBe('rich');
+  });
+
+  it('asks for one again when it is opened again', async () => {
+    const { reader, workers, up } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'one', false);
+    await settle();
+    workers[0]?.onerror?.({} as ErrorEvent);
+    reader.release(slot);
+    const again = reader.slot();
+    reader.want(again, 'one', false);
+    const worker = await up();
+    worker.answer(worker.asked[0]?.id ?? 0);
+    expect(reader.snapshot(again, 'one', false).kind).toBe('rich');
   });
 
   it('ignores a worker that was already replaced when its late event comes', async () => {
@@ -748,7 +846,7 @@ describe('two slots sharing a parse never draw a reading the slot did not last a
 });
 
 describe('a rewrite answered as plain text never draws an older reading (E20 round 7, #2)', () => {
-  const over = (): string => `# Plan\n${'\`[x]\` '.repeat(5_001)}`;
+  const over = (): string => `# Plan\n${'`[x]` '.repeat(5_001)}`;
   const drawnSource = (slot: { drawn: Reading | undefined }): string =>
     slot.drawn?.kind === 'rich' ? slot.drawn.source : '';
 
@@ -803,6 +901,8 @@ describe('a rewrite answered as plain text never draws an older reading (E20 rou
     expect(drawnSource(slot)).toBe('eight');
     reader.want(slot, 'nine', false);
     clock.advance(PARSE_BUDGET_MS);
+    await up();
+    clock.advance(PARSE_BUDGET_MS);
     expect(slot.drawn).toBeUndefined();
   });
 
@@ -821,7 +921,7 @@ describe('a rewrite answered as plain text never draws an older reading (E20 rou
     missing.reader.want(lone, 'plain', false);
     lone.drawn = {
       kind: 'rich',
-      read: { doc: { blocks: [] }, drawable: new Map() },
+      read: { doc: { blocks: [] } },
       source: 'old',
       prefix: 'p',
     } as never;
@@ -860,7 +960,7 @@ describe('a rewrite answered as plain text never draws an older reading (E20 rou
 describe('a rewrite that is still being read shows its own plain text, never the older reading (E20 round 8)', () => {
   const sourceOf = (reading: Reading): string => (reading.kind === 'rich' ? reading.source : reading.kind);
 
-  it('never shows the old brief while a slow chat parse holds the worker: not at once, not at 500 ms, and a new worker starts for the rewrite', async () => {
+  it('never shows the old brief while a slow chat parse holds the worker: not at once, not while it waits, and a new worker starts for the rewrite', async () => {
     const { reader, up, clock, workers } = rig();
     const brief = reader.slot();
     const chat = reader.slot();

@@ -721,7 +721,11 @@
 .fy-page-drawing {
   gap: 0;
 }
-.fy-page-drawing > :first-child {
+/* Text side by side begins with words, with no frame of its own: they start under the half of the sign that stands inside. */
+.fy-page-drawing:has(.columns) {
+  padding-top: var(--gap-md);
+}
+:is(.fy-page-drawing, .fy-page-picture[data-page-file]) > :first-child {
   align-self: stretch;
 }
 .fy-page-picture > img {
@@ -785,6 +789,18 @@
 /* Folded, it is the sign alone, so nothing under the drawing makes room for it. */
 .fy-page-source[data-source='folded'] {
   display: contents;
+}
+.fy-page-source__says {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }
 .fy-page-source__text {
   margin-top: var(--gap-xs);

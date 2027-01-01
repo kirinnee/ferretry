@@ -4,8 +4,8 @@
  *
  * WHY THIS EXISTS AT ALL, and it is a determinism fix rather than tidying. Both
  * integration files used to compile their own inputs inside the Bun test process:
- * the sandbox shell and its two library bundles, the app stylesheet, and — only in
- * the visual file — a scene entry traversing the real `FyRenderBlock` graph. Run
+ * the frame shells, the app stylesheet, and — only in
+ * the visual file — a scene entry traversing the real component graph. Run
  * the way `scripts/ci/test.sh int` runs them, which is every integration file in
  * ONE Bun process, the pair wedged. Not failed: wedged, which is worse, because a
  * hang consumes the job timeout and produces no diagnostic. Two reviewers
@@ -27,7 +27,7 @@
  *   - **Private, never shared.** Callers pass a unique `mkdtemp` directory. Two
  *     concurrent builders therefore never `writeFile` the same path — the hazard
  *     the security review named, since a non-atomic write lets a reader observe
- *     torn bytes, fail the hash pin, and be told the library did not load.
+ *     torn bytes.
  *   - **All or nothing.** The manifest is written and printed LAST. A failure
  *     leaves no success manifest behind, so a loader can never proceed on a
  *     half-built fixture.
@@ -59,9 +59,6 @@ const packageRoot = resolve(import.meta.dir, '..');
 export interface FyRenderFixtureManifest {
   readonly version: 1;
   readonly directory: string;
-  readonly shell: string;
-  readonly mermaid: string;
-  readonly lottie: string;
   readonly html: string;
   readonly mcpApp: string;
   readonly appCss: string;
@@ -128,9 +125,9 @@ export const buildFyRenderIntegrationFixture = async (
 ): Promise<FyRenderFixtureManifest> => {
   await mkdir(directory, { recursive: true });
 
-  // The shell and both library bundles, written under the SAME private directory
+  // The shells, written under the SAME private directory
   // rather than into `public/`.
-  const { artifacts } = await buildFyRenderShell(directory);
+  const artifacts = await buildFyRenderShell(directory);
 
   const stylesheets = [];
   for (const entry of APP_STYLESHEETS)
@@ -150,9 +147,6 @@ export const buildFyRenderIntegrationFixture = async (
     directory,
     html: artifacts.html,
     mcpApp: artifacts.mcpApp,
-    lottie: artifacts.lottie,
-    mermaid: artifacts.mermaid,
-    shell: artifacts.shell,
     version: 1,
   };
 

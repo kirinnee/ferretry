@@ -282,6 +282,7 @@ seconds on a slow phone, message by message, before the last one stood.
 Messages that come close together are drawn together (`packages/plugins/conversation/app/chat/rows-together.ts`): the first at once, those of
 the next tenth of a second in one more draw. What is no plain addition to the log (gone, a lost link, another log) is drawn at once.
 
+<<<<<<< f92f0f9467
 ## A chat nobody touches asks less
 
 An open chat reads its ferret, what the ferret is stopped on and its sends every three seconds. The first two are told by the ferret's own
@@ -290,6 +291,14 @@ seconds. A chat that is not at rest asks nothing more for such a line; its next 
 35 seconds, the ferret stands on anything a person can press, or the ferret, its prompt or its question could not be read. What no journal line tells, the model the tool reports and the mark
 for an older version, can show up to 15 seconds later. The sends stay on every beat: reading them is what makes the machine look whether a
 message arrived.
+=======
+## A tab behind the chat asks less
+
+On a phone page the Terminals and the Phones tab stand behind the chat, for their own lists make the tab row. On show they read their list
+every five seconds, and at once when they come on show; behind another tab every 15. A terminal that opens, ends, changes hands or waits for
+the person is told by the machine and is read at once. For phones the machine tells nothing, so one that a ferret opens can have its tab up
+to 15 seconds later.
+>>>>>>> e0dd4cc801af72d081161c529c1a89088253b844
 
 ## Safe to share
 

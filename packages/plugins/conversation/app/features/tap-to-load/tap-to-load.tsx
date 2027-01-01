@@ -1,6 +1,6 @@
 /**
  * HEAVY CONTENT ON TAP (D5c). In the high performance mode (`linkModePort()` says `saver`: the link is slow) a picture,
- * a `fy-render` block, an attached file or a terminal preview is drawn as one button, "Tap to load (≈ 340 KB)", and its
+ * a part, an attached file or a terminal preview is drawn as one button, "Tap to load (≈ 340 KB)", and its
  * bytes are asked for only when the person taps it. In the normal mode it returns its children with no wrapper element, so
  * the chat is drawn exactly as it was. When the link turns slow while the chat is open, only what was not asked for yet
  * becomes a button: what is drawn stays (`keep-drawn.ts`).
