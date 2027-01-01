@@ -239,6 +239,23 @@ describe('a stream of a page that moves', () => {
     m.transport.close();
   });
 
+  /**
+   * A list that is caught up gets its missed rows as one change, and the daemon remembers for each socket how far it told them
+   * (`#told`, `packages/core/kernel/host/sync/lib/socket.ts`). The new session's socket knows nothing of the old one's: a change
+   * heard from the old one after the page asked on the new one would put its rows there twice.
+   */
+  test('hears nothing more from the old session once it has asked on the next one', async () => {
+    const m = await machine();
+    const s = m.stream(true);
+    await settle();
+    await m.move(0);
+    expect(m.at(1).asked).toEqual(['data from 2']);
+    await m.at(0).push('sent on the old one before it heard of the move');
+    await m.at(1).push('from the new one');
+    expect(s.seen).toEqual(['open', 'open', 'from the new one']);
+    m.transport.close();
+  });
+
   test('that says nothing about it stays on the old session', async () => {
     const m = await machine();
     const s = m.stream(false);
