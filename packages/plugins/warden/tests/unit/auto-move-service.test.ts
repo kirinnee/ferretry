@@ -7366,6 +7366,7 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
 
     await only.sweep(NOW + MINUTE, config(), ferrets(['s2']));
 
+    console.log('PROBE3', JSON.stringify({ notices: only.recorded.notices, proposed: only.recorded.proposed.length, held: (only.recorded.actions as unknown[] | undefined)?.length }));
     const told = JSON.stringify(only.recorded.notices);
     should(told).containEql('claude-b-wrapper (a ferret moved there gave no sign of life, left alone until');
     should(told).not.containEql('No other login');
