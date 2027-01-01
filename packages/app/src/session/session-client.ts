@@ -155,6 +155,15 @@ const RELAY_DATA_BYTE_BUDGET = relayDataByteBudget(MAX_PLAINTEXT_BYTES);
 export const MAX_QUEUED_REQUESTS = 256;
 
 /**
+ * How many places of the credit window no request takes but those of the page on screen ({@link QueuedRecord.first}).
+ *
+ * The app asks for dozens of things as it opens, and a full window opens again only when the daemon's credit has come all the way back:
+ * what a person pressed in that moment waited that long before it even left. Credit returns in halves of a window, so up to 15 places can
+ * be owed while the daemon is at rest; with this many kept, others still have some then, and never wait for good.
+ */
+export const KEPT_PLACES = 8;
+
+/**
  * How long a request may wait for credit before it is withdrawn, unsent.
  *
  * The backstop for a caller that gave no deadline of its own: a machine read gives twenty seconds
@@ -512,6 +521,8 @@ export interface RelayClientSessionDependencies {
   readonly schedule?: RelaySessionSchedule;
   /** Is a person at this device right now? A yes marks the request `presence` (`outgoing-request.ts`). */
   readonly attended?: () => boolean;
+  /** Does somebody wait for the answer to this path now? Such a request leaves before the others ({@link KEPT_PLACES}); a session without this keeps no places. */
+  readonly first?: (path: string) => boolean;
   /** One arrived stream frame. Only a stream session ever calls it. */
   readonly onData?: (frame: RelayStreamFrame) => void;
   /** Observe a faulty close listener without coupling this pure domain module to browser IO. */
@@ -629,6 +640,8 @@ interface QueuedRecord {
   readonly part: boolean;
   /** The request this record carries, when it carries one. */
   readonly request?: number;
+  /** A whole request somebody waits for on the page: it leaves before those nobody waits for ({@link KEPT_PLACES}). */
+  readonly first?: boolean;
 }
 
 /** What a thrown value says about itself, without pretending an unknown one is an `Error`. */
@@ -696,7 +709,7 @@ export class RelayClientSession {
    */
   readonly #abandoned = new Set<number>();
   /**
-   * Records waiting for the peer to return credit, in the order they will leave.
+   * Records waiting for the peer to return credit, in the order they will leave, but for those marked `first`.
    *
    * `request` names the request a record belongs to, so one that has not left yet can be withdrawn
    * whole; `part` marks a body's later parts, which leave consecutively behind their head.
@@ -995,6 +1008,7 @@ export class RelayClientSession {
     const { body: _first, ...head } = message;
     const envelope = encodeTunnelClientMessage({ ...head, t: 'req', id, body: '', more: true }).byteLength;
     const parts = partitionTunnelBody(body, MAX_PLAINTEXT_BYTES - Math.max(envelope, REQ_MORE_ENVELOPE));
+    const first = parts.length === 1 && this.deps.first?.(message.path) === true;
     parts.forEach((part, index) => {
       const more = index < parts.length - 1 ? ({ more: true } as const) : {};
       if (index === 0)
@@ -1006,7 +1020,7 @@ export class RelayClientSession {
             ...(part === '' && parts.length === 1 && message.body === undefined ? {} : { body: part }),
             ...more,
           },
-          { request: id },
+          { request: id, first },
         );
       else this.#sendRecord({ t: 'req-more', id, body: part, ...more }, { request: id, part: true });
     });
@@ -1598,12 +1612,13 @@ export class RelayClientSession {
    */
   #sendRecord(
     message: RelayTunnelClientMessage,
-    carries: { readonly request?: number; readonly part?: boolean } = {},
+    carries: { readonly request?: number; readonly part?: boolean; readonly first?: boolean } = {},
   ): void {
     const part = carries.part === true;
     this.#waiting.push({
       plaintext: encodeTunnelClientMessage(message),
       part,
+      first: carries.first === true,
       ...(carries.request === undefined ? {} : { request: carries.request }),
     });
     if (carries.request !== undefined && !part) this.#waitingRequests += 1;
@@ -1634,6 +1649,21 @@ export class RelayClientSession {
   }
 
   /**
+   * The record that may leave now, if one may. In the order they came, but a request of the page on screen goes before the others, and
+   * the last {@link KEPT_PLACES} of the window are for such requests alone. A body that has begun to leave goes on first: its parts
+   * leave one behind the other.
+   */
+  #nextToLeave(): QueuedRecord | undefined {
+    if (!maySend(this.#send)) return undefined;
+    const head = this.#waiting[0];
+    if (head === undefined || head.part || head.request === undefined) return head;
+    const first = this.#waiting.find(record => record.first);
+    if (first !== undefined) return first;
+    const kept = this.deps.first === undefined ? 0 : KEPT_PLACES;
+    return this.#send.allowed - this.#send.sent > kept ? head : undefined;
+  }
+
+  /**
    * Seal and send whatever the window now allows.
    *
    * Queued on the session's outbox rather than run inline, because sealing is
@@ -1643,9 +1673,9 @@ export class RelayClientSession {
    */
   #flush(): void {
     this.#outbox = this.#outbox.then(async () => {
-      while (this.#waiting.length > 0 && maySend(this.#send)) {
+      for (;;) {
         const channel = this.#channel;
-        const next = this.#waiting[0];
+        const next = this.#nextToLeave();
         if (channel === undefined || next === undefined) return;
         this.#sealing = next;
         const sealed = await sealRecord(this.deps.crypto, channel, next.plaintext);
@@ -1655,8 +1685,9 @@ export class RelayClientSession {
           return;
         }
         // The session ended while this record was sealing, and took the queue with it: nothing leaves.
-        if (this.#waiting[0] !== next) return;
-        this.#waiting.shift();
+        const at = this.#waiting.indexOf(next);
+        if (at === -1) return;
+        this.#waiting.splice(at, 1);
         if (next.request !== undefined && !next.part) {
           this.#waitingRequests -= 1;
           this.#left(next.request);

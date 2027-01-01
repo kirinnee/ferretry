@@ -166,6 +166,40 @@ describe('the generated client over a sealed session', () => {
     expect(daemon.presences).toEqual([undefined, true, true]);
   });
 
+  test('what the page on screen shows is asked for before the other things an opening app asks for', async () => {
+    const daemon = await scriptedDaemon(({ path }) => ({ status: 200, body: { ok: path } }));
+    const transport = new SessionTransport({
+      crypto: relayCrypto,
+      daemonId: daemon.identity.daemonId,
+      device: device.claim,
+      dial: daemon.dial,
+    });
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    Object.defineProperty(globalThis, 'location', {
+      value: { pathname: '/d/home/ferrets/f1/chat' },
+      configurable: true,
+    });
+    const asked: Promise<unknown>[] = [];
+    try {
+      const ask = (path: string): number =>
+        asked.push(transport.request({ method: 'GET', path }).catch(() => undefined));
+      // The daemon of this test returns no credit, so only one window leaves: of these forty, never the last places.
+      for (let index = 0; index < 40; index += 1) ask(`/v1/other/${index}`);
+      ask('/v1/ferrets/f2/conversation-rows');
+      ask('/v1/ferrets/f1/conversation-rows');
+      await asked.at(-1);
+    } finally {
+      if (before === undefined) Reflect.deleteProperty(globalThis, 'location');
+      else Object.defineProperty(globalThis, 'location', before);
+    }
+    await settle();
+    expect(daemon.seen).toContain('GET /v1/ferrets/f1/conversation-rows');
+    expect(daemon.seen).not.toContain('GET /v1/ferrets/f2/conversation-rows');
+    expect(daemon.seen).not.toContain('GET /v1/other/39');
+    transport.close();
+    await Promise.all(asked);
+  });
+
   test('a session to a daemon that is not the pinned one never sends a request', async () => {
     // A carrier that introduced another daemon: its hello is validly signed, by the WRONG key.
     const daemon = await scriptedDaemon(() => ({ status: 200, body: {} }), { spoof: true });
