@@ -17,6 +17,10 @@ function Text({ card }: { readonly card: string }) {
   return (
     <div className="dh-doc">
       <figure className="part">
+        <button data-note-id="1" type="button">
+          Mon
+        </button>
+        <button type="button">Open</button>
         <div className={card}>
           <p data-words="">12 litres</p>
         </div>
@@ -36,7 +40,7 @@ const drawn = async (card: string) => {
   );
   const root = view.container;
   const left: string[] = [];
-  const open = must(root.querySelector('.part > *'), 'the card');
+  const open = must(root.querySelector('.part > div'), 'the card');
   open.addEventListener('pointerout', event => left.push((event as PointerEvent).pointerType));
   const scroll = (where: string): unknown => must(root.querySelector(where), where).dispatchEvent(new Event('scroll'));
   return { left, scroll, open };
@@ -66,6 +70,20 @@ describe('a small card of a part', () => {
     } finally {
       clock.restore();
     }
+  });
+
+  it('is out of sight while the text scrolls, and is not told to go, where the keyboard stands on its mark', async () => {
+    const { left, scroll, open } = await drawn('dh-pop');
+    const [mark, other] = view?.container.querySelectorAll('button') ?? [];
+    must(mark ?? null, 'the mark').focus();
+    // A note's card stands beside the parts.
+    must(open.closest('.dh-doc'), 'the text').append(open);
+    scroll('[data-page]');
+    expect(left).toEqual([]);
+    expect(open.hasAttribute(CARD_GOING_ATTRIBUTE)).toBe(true);
+    must(other ?? null, 'a button that opens no card').focus();
+    scroll('[data-page]');
+    expect(left).toEqual(['mouse']);
   });
 
   it('stays when another box scrolls, or its own words', async () => {

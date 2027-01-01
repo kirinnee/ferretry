@@ -113,7 +113,8 @@ const use = (width: number): void => {
 
 beforeAll(async () => {
   if (shots !== undefined) await mkdir(shots, { recursive: true });
-  world = await startWorld({ seed: 37, talk: true, board: false, daemonBinary: process.env.FY_FACE_FYD ?? '' });
+  const compiled = COMPILED ? { daemonBinary: process.env.FY_FACE_FYD as string } : {};
+  world = await startWorld({ seed: 37, talk: true, board: false, ...compiled });
   const media = join(world.daemon.home, 'state', 'ferrets', 'sessions', TALK_FERRET, 'media');
   await mkdir(media, { recursive: true, mode: 0o700 });
   await writeFile(join(media, 'bed.png'), BEDS);
@@ -350,6 +351,39 @@ for (const width of [390, 1280]) {
     expect(covered.words).toContain('The hose leaked');
     expect(covered.on).toEqual([]);
   });
+
+  test.skipIf(width === 390)(
+    `${String(width)}: a note the keyboard opened stands, though its Tab scrolled the text`,
+    async () => {
+      use(width);
+      await page.goto(at(`/agenda/${TALK_FERRET}/${item}`));
+      await openTab('Look');
+      await partsDrawn();
+      await page.mouse.move(2, 2);
+      // The keyboard stands just before the chart, whose mark is out of sight.
+      const below = await page.evaluate(() => {
+        const chart = document.querySelector<HTMLElement>('.dh-doc .part-chart');
+        let scroller: HTMLElement | null = chart?.parentElement ?? null;
+        while (scroller !== null && !/auto|scroll/u.test(getComputedStyle(scroller).overflowY))
+          scroller = scroller.parentElement;
+        if (chart === null || scroller === null) throw new Error('no chart');
+        const stop = document.createElement('button');
+        stop.style.cssText = 'position: absolute; width: 1px; height: 1px';
+        chart.before(stop);
+        stop.focus({ preventScroll: true });
+        const foot = scroller.getBoundingClientRect().bottom;
+        scroller.scrollTop += chart.getBoundingClientRect().top - foot + 6;
+        return (chart.querySelector('.chart-mark-ann')?.getBoundingClientRect().top ?? 0) > foot;
+      });
+      expect(below, 'the mark is out of sight').toBe(true);
+      await page.keyboard.press('Tab');
+      await page.waitForTimeout(600);
+      const tip = page.locator('.dh-note-tip');
+      await shot('keys');
+      expect(await tip.isVisible(), 'the note stands').toBe(true);
+      expect(await tip.innerText()).toContain('The hose leaked');
+    },
+  );
 
   test(`${String(width)}: a chart's numbers go when the text under them scrolls, and stay while it stands still`, async () => {
     use(width);
