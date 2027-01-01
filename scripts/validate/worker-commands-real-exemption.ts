@@ -9,7 +9,6 @@ import type { ImportEdge } from '../gen/lib/imports.ts';
 export const WORKER_REAL_FILES = [
   'packages/cli/tests/integration/support/worker-computer.ts',
   'packages/cli/tests/integration/worker-commands-real-daemon.test.ts',
-  'packages/cli/tests/integration/worker-terminals-real-daemon.test.ts',
 ] as const;
 const SEAMS = [
   'agent/key-file.ts',
