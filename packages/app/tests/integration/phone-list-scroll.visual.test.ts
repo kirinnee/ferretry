@@ -66,6 +66,35 @@ const swipe = async (cdp: CDPSession, x: number, y: number): Promise<void> => {
   await new Promise(done => setTimeout(done, 40));
 };
 
+/** Where the list stands once it has come to rest: a drag may still be moving it for some frames after the finger has left. */
+const listAtRest = (tab: Page): Promise<{ readonly top: number; readonly end: boolean }> =>
+  tab.evaluate(async () => {
+    const list = document.querySelector('.fy-sbar__list');
+    if (list === null) throw new Error('no list on the page');
+    const frame = (): Promise<unknown> => new Promise(done => requestAnimationFrame(done));
+    let top = list.scrollTop;
+    for (let still = 0, all = 0; still < 4 && all < 120; all += 1) {
+      await frame();
+      still = list.scrollTop === top ? still + 1 : 0;
+      top = list.scrollTop;
+    }
+    return { top, end: top + list.clientHeight >= list.scrollHeight - 1 };
+  });
+
+/**
+ * A finger as a person moves it: drag after drag until the list is at its end. How far ONE drag carries it differs (the browser keeps the first
+ * pixels of each, and more on a busy machine), so the number of drags is no measure; a drag that moves nothing is, and it ends the walk there.
+ */
+const dragToEnd = async (tab: Page, cdp: CDPSession, x: number, y: number): Promise<void> => {
+  let at = await listAtRest(tab);
+  for (let drag = 0; drag < 14 && !at.end; drag += 1) {
+    await swipe(cdp, x, y);
+    const next = await listAtRest(tab);
+    if (next.top <= at.top) return;
+    at = next;
+  }
+};
+
 /** The window at that size, the list back at the top, then real input over the rows and, where the page itself scrolls, over its foot. */
 const reach = async (tab: Page, cdp: CDPSession | undefined, size: { width: number; height: number }) => {
   await tab.setViewportSize({ width: size.width, height: size.height });
@@ -86,10 +115,8 @@ const reach = async (tab: Page, cdp: CDPSession | undefined, size: { width: numb
   };
   // The list takes the input while it can; a finger starts near the foot of the list and drags up, a wheel sits on the first row.
   await tab.mouse.move(x, first.y + first.height / 2);
-  await input(
-    cdp === undefined ? first.y + first.height / 2 : listBox.y + listBox.height - 24,
-    cdp === undefined ? 14 : 7,
-  );
+  if (cdp === undefined) await input(first.y + first.height / 2, 14);
+  else await dragToEnd(tab, cdp, x, listBox.y + listBox.height - 24);
   // Where the window is too low for the list the page itself scrolls: input at the window's foot.
   await tab.mouse.move(x, size.height - 24);
   await input(size.height - 24, cdp === undefined ? 8 : 4);
