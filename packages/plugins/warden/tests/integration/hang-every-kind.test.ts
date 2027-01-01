@@ -139,14 +139,18 @@ describe('a ferret that hangs, in whatever way', () => {
         await w.pass(30);
         if ((second + 30) % 300 === 0) await w.sweep();
       }
-      return (await w.typedTo('boss')).join('\n');
+      return await w.typedTo('boss');
     };
-    const silent = await run(() => 'building');
+    // A build without a word, and as well a thought that hangs while a server it started runs in the background: told, once.
+    const told = await run(() => 'building');
+    should(told).have.length(1);
+    const silent = told.join('\n');
     should(silent).containEql(SAYS.command);
     should(silent).not.containEql(SAYS.thinking);
-    const prints = await run(
+    const printed = await run(
       second => `compiled file ${'abcdefghij'[(second / 30) % 10] ?? ''} of the ${String(second)} parts`,
     );
+    const prints = printed.join('\n');
     should(prints).not.containEql(SAYS.command);
     should(prints).not.containEql(SAYS.thinking);
   });
