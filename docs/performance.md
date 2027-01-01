@@ -282,6 +282,13 @@ seconds on a slow phone, message by message, before the last one stood.
 Messages that come close together are drawn together (`packages/plugins/conversation/app/chat/rows-together.ts`): the first at once, those of
 the next tenth of a second in one more draw. What is no plain addition to the log (gone, a lost link, another log) is drawn at once.
 
+## A tab behind the chat asks less
+
+On a phone page the Terminals and the Phones tab stand behind the chat, for their own lists make the tab row. On show they read their list
+every five seconds, and at once when they come on show; behind another tab every 15. A terminal that opens, ends, changes hands or waits for
+the person is told by the machine and is read at once. For phones the machine tells nothing, so one that a ferret opens can have its tab up
+to 15 seconds later.
+
 ## Safe to share
 
 The report contains no session text, no command arguments, no file contents and no secrets. Each item
