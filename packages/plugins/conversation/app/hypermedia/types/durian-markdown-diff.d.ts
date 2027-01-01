@@ -7,6 +7,8 @@
  * the pinned commit, no index signature and nothing loose; what we never read (the parsed documents, the highlight of a code line) is opaque.
  */
 
+import type { ParseOptions } from 'durian-markdown';
+
 export type Side = 'old' | 'new';
 /** Source lines, 1-based, both ends included. */
 export type LineRange = [number, number];
@@ -116,6 +118,8 @@ export interface DiffOptions {
   context?: number;
   limits?: 'trusted' | 'untrusted';
   parse?: {
+    /** The caps each side is read under. Given here they stand INSTEAD of the ones `limits: 'untrusted'` would set for the parse. */
+    limits?: ParseOptions['limits'];
     /** The door every link and picture address passes at the parse. */
     urlPolicy?: (url: string, kind: 'link' | 'image') => string | null;
     /** The prefix of the ids the parse makes: "<idPrefix>o-" and "<idPrefix>n-" (default "dh-"). */
