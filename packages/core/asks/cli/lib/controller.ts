@@ -1,12 +1,13 @@
 import {
   isAgendaHeader,
+  type AgendaId,
   type AgendaListSnapshot,
   AskDocumentSchema,
   MAX_DOCUMENT_FILE_BYTES,
 } from '@ferretry/core-asks/contract';
 import { documentYaml, lostWordsIn, readConfigText } from '@ferretry/std/yaml';
 import { parseAnswer } from './answer.ts';
-import type { IAgendaBriefInput, IAgendaGateway, IAgendaOutput } from './ports.ts';
+import type { IAgendaBriefInput, IAgendaGateway, IAgendaOutput, OpenCount } from './ports.ts';
 import { agendaReference, parseAgendaReference } from './reference.ts';
 import {
   renderAgendaHistory,
@@ -45,7 +46,8 @@ export class AsksController {
 
   async list(options: AgendaCommandOptions): Promise<void> {
     const snapshot = await this.gateway.snapshot(this.#target(options));
-    this.#report(snapshot, options, () => renderAgendaList(snapshot, new Date(this.now()).toISOString()));
+    const open = await this.#openBeside(options);
+    this.#report(snapshot, options, () => renderAgendaList(snapshot, new Date(this.now()).toISOString(), open));
   }
 
   /** Prints one item, open or resolved; read-only, so a mistyped verb can never raise anything. */
@@ -167,7 +169,7 @@ export class AsksController {
     });
     const closed = snapshot.resolved.find(item => item.id === id);
     const verb = closed !== undefined && wasWithdrawn(closed) ? 'withdrew the unanswered question' : 'resolved';
-    this.#report(snapshot, options, () => renderAgendaMutation(verb, agendaReference(id), snapshot));
+    await this.#acted(verb, id, snapshot, options);
   }
 
   /** The owner puts an item away for a while (`--for 4h`) or until a time (`--until 17:00`); it comes back fresh. */
@@ -183,16 +185,14 @@ export class AsksController {
         ? parseNeededBy(at ?? '', this.now(), '--until')
         : parseNeededBy(`in ${span}`, this.now(), '--for');
     const snapshot = await this.gateway.apply(this.#target(options), { action: 'snooze', id, until });
-    this.#report(snapshot, options, () =>
-      renderAgendaMutation(`snoozed until ${until}`, agendaReference(id), snapshot),
-    );
+    await this.#acted(`snoozed until ${until}`, id, snapshot, options);
   }
 
   /** The owner brings a parked item (snoozed, or replied to) back to their list now. */
   async unsnooze(reference: string, options: AgendaCommandOptions): Promise<void> {
     const id = parseAgendaReference(reference);
     const snapshot = await this.gateway.apply(this.#target(options), { action: 'unsnooze', id });
-    this.#report(snapshot, options, () => renderAgendaMutation('back on the list', agendaReference(id), snapshot));
+    await this.#acted('back on the list', id, snapshot, options);
   }
 
   async dismiss(reference: string, options: AgendaResolveOptions): Promise<void> {
@@ -203,7 +203,7 @@ export class AsksController {
       id,
       ...(note === undefined ? {} : { note }),
     });
-    this.#report(snapshot, options, () => renderAgendaMutation('dismissed', agendaReference(id), snapshot));
+    await this.#acted('dismissed', id, snapshot, options);
   }
 
   /** A file a flag names (`-` is standard input). */
@@ -219,6 +219,17 @@ export class AsksController {
     const own = this.ownSessionId?.trim() ?? '';
     if (own !== '') return own;
     throw new Error('no session id — run inside a session or pass --session <id>');
+  }
+
+  /** The Agenda's own number for the words of a command; `--json` prints the board alone and asks for none. */
+  async #openBeside(options: AgendaCommandOptions): Promise<OpenCount | undefined> {
+    return options.json === true ? undefined : await this.gateway.openCount(this.#target(options));
+  }
+
+  /** What an act did, with what stands open after it as the Agenda counts it. */
+  async #acted(verb: string, id: AgendaId, snapshot: AgendaListSnapshot, options: AgendaCommandOptions): Promise<void> {
+    const open = await this.#openBeside(options);
+    this.#report(snapshot, options, () => renderAgendaMutation(verb, agendaReference(id), snapshot, open));
   }
 
   #report(snapshot: AgendaListSnapshot, options: AgendaCommandOptions, human: () => string): void {

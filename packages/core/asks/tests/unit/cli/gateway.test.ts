@@ -68,6 +68,22 @@ describe('RouteAgendaGateway speaks the agenda routes through the plugin client'
     expect(machine.calls[0]).toEqual({ route: 'POST /v1/machine/agenda', init: { body: request, headers: ID } });
   });
 
+  test('openCount asks the ferret’s own list for the number, and has none for the machine’s, an older daemon or a read that fails', async () => {
+    const ferret = world({ open: 2, putOff: 1 });
+    expect(await ferret.gateway.openCount(SESSION)).toEqual({ open: 2, putOff: 1 });
+    expect(ferret.calls).toEqual([
+      { route: 'GET /v1/ferrets/:ferretId/agenda', init: { params: { ferretId: SESSION }, query: { count: 'open' } } },
+    ]);
+
+    // An older daemon does not know the question and sends the board.
+    expect(await world({ ...board, resolved: [] }).gateway.openCount(SESSION)).toBeUndefined();
+    const gone = { call: async () => await Promise.reject(new Error('the daemon is gone')) } as unknown as PluginClient;
+    expect(await new RouteAgendaGateway(gone, undefined).openCount(SESSION)).toBeUndefined();
+    const machine = world({ open: 2, putOff: 1 });
+    expect(await machine.gateway.openCount(MACHINE_AGENDA_ID)).toBeUndefined();
+    expect(machine.calls).toEqual([]);
+  });
+
   test('apply refuses a request the contract does not know, before anything is sent', async () => {
     const { gateway, calls } = world({});
     await expect(gateway.apply(SESSION, { action: 'nonsense' } as never)).rejects.toThrow();
