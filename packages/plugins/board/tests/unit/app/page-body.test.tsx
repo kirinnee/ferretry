@@ -122,6 +122,27 @@ describe('a drawing on a page of a design', () => {
   });
 });
 
+describe('a picture of a text that has none of its own', () => {
+  it('goes to the reader that draws, with its words and its address under it, and holds no yes', async () => {
+    const told: PageStands[] = [];
+    view = await mount(
+      <PageBody
+        docKey="task:F1:spec:1"
+        live={{}}
+        markdown={'Before.\n\n![A dry bed](media:bed.png)'}
+        onStands={stands => told.push(stands)}
+        pictures={undefined}
+        waits
+      />,
+    );
+    await interact(flush);
+    const place = view.container.querySelector('figure[data-page-file="media:bed.png"]');
+    expect(place?.querySelector('figcaption')?.textContent).toBe('A dry bed media:bed.png');
+    expect(place?.querySelector('.fy-seg')).not.toBeNull();
+    expect(told.at(-1)).toEqual({ whole: true, missing: [], broken: [] });
+  });
+});
+
 describe('a picture on a page of a design', () => {
   const LINE = '![A dry bed](pictures/bed.png)';
   it('is asked for, holds the yes until it is there, and has its words and its path under it', async () => {
@@ -157,24 +178,30 @@ describe('a picture on a page of a design', () => {
     expect(lost.retried()).toBe(1);
   });
 
-  it('of an SVG file has its text open while the version waits only when it holds more than shapes', async () => {
+  it('of an SVG file says while the version waits that it may hold words nobody sees, when it holds more than shapes', async () => {
     const line = '![The plan](pictures/plan.svg)';
     const words = { [PLAN.sha]: svg('<title>water at noon</title>') };
     const asked = await show(line, { reads: words });
     expect(asked.root.querySelector('img')?.getAttribute('src')).toStartWith('data:image/svg+xml;base64,');
     // The file is never part of the page itself.
     expect(asked.root.querySelector('title')).toBeNull();
-    expect(asked.root.querySelector('[data-source="open"]')?.textContent).toContain('water at noon');
-    expect(asked.root.querySelector('.fy-page-source__name')?.textContent).toBe('Source, 3 lines');
+    const says = asked.root.querySelector('[data-source="folded"] .fy-page-source__says');
+    expect(says?.textContent).toBe('This picture may hold words it does not show.');
+    expect(asked.root.textContent).not.toContain('water at noon');
+    // The yes waits for the picture, and for no source.
+    expect(asked.told.at(-1)?.whole).toBe(false);
     await fire(asked.root.querySelector('img'), 'load');
     expect(asked.told.at(-1)?.whole).toBe(true);
+    await fire(says ?? null, 'click');
+    expect(asked.root.querySelector('[data-source="asked"]')?.textContent).toContain('water at noon');
     await view?.unmount();
-    expect(
-      (await show(line, { reads: words, waits: false })).root.querySelector('[data-source="folded"]'),
-    ).not.toBeNull();
+    const after = await show(line, { reads: words, waits: false });
+    expect(after.root.querySelector('[data-source="folded"]')).not.toBeNull();
+    expect(after.root.querySelector('.fy-page-source__says')).toBeNull();
     await view?.unmount();
     const shapes = await show(line, { reads: { [PLAN.sha]: svg('<path d="M0 0"/>') } });
     expect(shapes.root.querySelector('[data-source="folded"]')).not.toBeNull();
+    expect(shapes.root.querySelector('.fy-page-source__says')).toBeNull();
     await fire(shapes.root.querySelector('img'), 'load');
     expect(shapes.told.at(-1)?.whole).toBe(true);
     // One that cannot be drawn is read as its text instead: that is what the yes is for then.

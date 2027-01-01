@@ -36,8 +36,34 @@ describe('the parts of a page of a design', () => {
     const all = parts(page);
     expect(all.map(part => part.kind)).toEqual(['text', 'drawing', 'text', 'drawing', 'text']);
     expect(
-      all.map(part => (part.kind === 'picture' ? '' : part.kind === 'text' ? part.written : part.source)).join('\n'),
+      all.map(part => (part.kind === 'text' ? part.written : part.kind === 'drawing' ? part.source : '')).join('\n'),
     ).toBe(letterForLetter(page));
+  });
+
+  it('of a text with no pictures of its own are its ferret’s files too: a line of its own with such an address, and no other', () => {
+    const own = (text: string): readonly PagePart[] => pageParts(text, {}, undefined);
+    const page = 'Before.\n\n![A dry bed](media:bed.png)\n\nAfter.\n\n![](@shots/wet.png)';
+    expect(own(page)).toMatchObject([
+      { kind: 'text', plain: 'Before.\n' },
+      { kind: 'file', words: 'A dry bed', address: 'media:bed.png', block: '![A dry bed](media:bed.png)' },
+      { kind: 'text', plain: '\nAfter.\n' },
+      { kind: 'file', words: '', address: '@shots/wet.png', block: '![](@shots/wet.png)' },
+    ]);
+    for (const line of [
+      '![a](https://garden.example/i.png)',
+      '![a](pictures/bed.png)',
+      '![a](media:)',
+      'See ![a](media:bed.png)',
+      '![a](media:bed.png "more")',
+      'words\n![a](media:bed.png)',
+      '<!--\n\n![a](media:bed.png)\n\n-->',
+      `${FENCE}\n\n![a](media:bed.png)\n\n${FENCE}`,
+    ])
+      expect(own(line), line).toEqual([{ kind: 'text', written: letterForLetter(line), plain: line }]);
+    // A sign nobody sees stands by its number, in the line that is drawn too.
+    expect(own('![a\u200bb](media:bed.png)')[0]).toMatchObject({ kind: 'file', block: '![a<U+200B>b](media:bed.png)' });
+    // A page of a design has pictures of its version, and only those.
+    expect(kinds('![a](media:bed.png)')).toEqual(['text']);
   });
 
   it('take every part of Durian Markdown for a drawing, with its title too, and no other word', () => {
@@ -78,7 +104,7 @@ describe('the parts of a page of a design', () => {
 
   it('give each part its own lines where code set in by four ends at a drawing', () => {
     const page = `words\n\n    code\n${drawing}\nafter`;
-    expect(parts(page).map(part => (part.kind === 'picture' ? '' : part.plain))).toEqual([
+    expect(parts(page).map(part => (part.kind === 'text' || part.kind === 'drawing' ? part.plain : ''))).toEqual([
       'words\n\n    code',
       drawing,
       'after',

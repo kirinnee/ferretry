@@ -42,7 +42,7 @@ import { useEndSeen } from '../../hooks/use-end-seen.ts';
 import { knownLink, pageOfLink, readingOrder } from '../../lib/doc-pages.ts';
 import type { PagePictures } from '../../hooks/use-page-pictures.ts';
 import { Prose } from './board-detail-sections.tsx';
-import { NO_PICTURES, PageBody } from './page-body.tsx';
+import { PageBody } from './page-body.tsx';
 import { ChangedLines } from './changed-lines.tsx';
 import { PageList } from './page-list.tsx';
 
@@ -420,7 +420,7 @@ export function WorkDocument({
                             setStands(now.whole ? docKey : null);
                             setLost({ of: docKey, pictures: { missing: now.missing, broken: now.broken } });
                           }}
-                          pictures={pictures ?? NO_PICTURES}
+                          pictures={pictures}
                           terms={terms}
                           waits={state === 'waits' || pictures === undefined}
                         />
