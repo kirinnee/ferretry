@@ -7019,6 +7019,20 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
     ]);
   });
 
+  it('should say not struck off, and move nothing, when the logins cannot be read (the revive then goes on as it always did)', async () => {
+    const r = subject({
+      facts: async () => {
+        throw new Error('Logins is away');
+      },
+      landsThenFails: brokenB,
+    });
+
+    const answer = await r.service.goOn(limited('s1', 'failed', 'claude-b-wrapper'), config(), NOW);
+
+    should(answer).deepEqual({ kind: 'not_struck' });
+    should(r.recorded.moves).deepEqual([]);
+  });
+
   it('should say not struck off, and move nothing, for a ferret that died on a login that is fine', async () => {
     const r = subject({ facts: async () => fleet(), landsThenFails: brokenB });
     r.recorded.agents.set('s1', 'claude-c-wrapper');
