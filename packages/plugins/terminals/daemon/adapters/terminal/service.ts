@@ -14,6 +14,7 @@ import type {
 import { terminalInUse } from '../../lib/terminal/in-use.ts';
 import { describeCapacity, groupTerminalHolders, isReclaimable } from '../../lib/terminal/holders.ts';
 import type {
+  BridgePane,
   TerminalClock,
   TerminalCloseTrigger,
   TerminalIdSource,
@@ -30,6 +31,7 @@ import {
   nextTerminalTitle,
   normalizeTerminalSize,
   normalizeTerminalTitle,
+  onTold,
 } from '../../lib/terminal/policy.ts';
 import type { TerminalCapture } from '../../lib/terminal/redraw.ts';
 
@@ -326,6 +328,8 @@ export class ManagedTerminalService {
       readonly name?: string;
       /** Where the shell starts: absolute, or relative to the session's own folder. */
       readonly folder?: string;
+      /** A terminal on another computer. Never from a request: only {@link TerminalsApi.bridge} passes one. */
+      readonly bridge?: BridgePane;
     } = {},
   ): Promise<TerminalView> {
     // ONE CREATE AT A TIME. The name and capacity checks below read the listing and then await the
@@ -367,7 +371,7 @@ export class ManagedTerminalService {
             owned.map(record => record.title),
             this.maximumPerSession,
           )
-        : normalizeTerminalTitle(input.title);
+        : normalizeTerminalTitle(onTold(input.title, input.bridge?.on));
     const create = async () =>
       await this.runtime.create({
         ownerId: session.id,
@@ -377,6 +381,7 @@ export class ManagedTerminalService {
         size,
         ...(input.openedBy === undefined ? {} : { openedBy: input.openedBy }),
         ...(input.name === undefined ? {} : { name: input.name }),
+        ...(input.bridge === undefined ? {} : { bridge: input.bridge }),
       });
     const record =
       this.worktrees === undefined
@@ -408,7 +413,8 @@ export class ManagedTerminalService {
 
   async rename(sessionReference: string, terminalId: string, title: unknown): Promise<TerminalView> {
     const record = await this.record(sessionReference, terminalId);
-    const normalized = normalizeTerminalTitle(title);
+    // A new name never hides that it stands on another computer.
+    const normalized = normalizeTerminalTitle(onTold(title, record.on));
     await this.runtime.rename(record, normalized);
     const updated = { ...record, title: normalized };
     this.records.set(key(updated.ownerId, updated.id), updated);

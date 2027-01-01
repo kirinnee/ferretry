@@ -26,7 +26,9 @@ export interface TerminalLocator {
   locate(
     sessionId: string,
     key: string,
-  ): Promise<{ readonly tmuxSession: string; readonly id?: string; readonly name?: string } | undefined>;
+  ): Promise<
+    { readonly tmuxSession: string; readonly id?: string; readonly name?: string; readonly on?: string } | undefined
+  >;
 }
 
 const TTY_PATH = /^\/dev\/[A-Za-z0-9._/-]+$/u;
@@ -53,7 +55,7 @@ type Sight =
       readonly codeProgram?: boolean;
       readonly profileProgram?: ProfileProgram;
     }
-  | { readonly ok: false; readonly reason: 'target_gone' };
+  | { readonly ok: false; readonly reason: 'target_gone' | 'unsupported' };
 
 interface ProvedGroup {
   readonly program: string;
@@ -208,6 +210,8 @@ export class TmuxInputTarget implements TerminalInputTargetPort {
   private async look(sessionId: string, key: string): Promise<Sight> {
     const located = await this.terminals.locate(sessionId, key);
     if (located === undefined) return { ok: false, reason: 'target_gone' };
+    // It stands on another computer: what this one sees of the pane (the program, hidden or not) says nothing of who would read the value.
+    if (located.on !== undefined) return { ok: false, reason: 'unsupported' };
     const pane = terminalPaneTarget(located);
     const first = await this.describe(pane);
     if (first === undefined) return { ok: false, reason: 'target_gone' };

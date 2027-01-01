@@ -462,8 +462,8 @@ start, and the daemon looks up **whose hand the terminal is in at that moment**:
   written down. Where nobody knows it any more, nothing starts and the answer says where to start it. That also meets a `tmux` of a person's
   own that was begun in such a terminal and outlived it.
 - **Could not look** (the terminals did not answer): nothing starts, and the answer says to try again.
-- **No name** (a shell outside Ferretry, a terminal opened before the update that brought this, or one of **another Ferretry**, when `fy` is told to
-  steer this one from there): a person's start, as before.
+- **No name** (a shell outside Ferretry, a terminal on a worker computer, one opened before the update that brought this, or one of
+  **another Ferretry**, when `fy` is told to steer this one from there): a person's start, as before.
 
 It counts for starts alone: every other command typed there is as it was. It keeps a start from losing its lead by accident and is no wall: the
 honest limit of the shared admin token stays ([agent-tools.md](agent-tools.md)).

@@ -233,6 +233,7 @@ fy remote mine                                    which computers, what each rea
 fy remote ask office-box --for 4h --why "…"       one question to the owner
 fy remote run office-box -- uname -a              after the yes; --dir, --keep, --out <file>, --json
 fy remote read <run>  ·  fy remote stop <run>
+fy remote terminal office-box --name build        a live terminal there, under Terminals; --dir, --json
 ```
 
 **Nothing is on by itself.** A worker takes commands only when it was started with `--offer terminal` (`fyw install --offer
@@ -253,6 +254,7 @@ the worker checks:
 1. The press asks the worker for a number. It is used once and lives five minutes.
 2. The page signs, in one passkey prompt: the worker's id, the name it calls itself, its user, what it reaches, the ferret, the minutes, the ferret's sentence
    and the number. When the worker says something else of itself than the page shows, nothing is signed and the page reads it again.
+   Of a worker that can more than run commands, **the list of what a yes allows** is signed too, as the request shows it.
 3. The worker checks the signature against the words as IT knows them, the address of the page, that the passkey asked for the finger or the
    face, and that no other page framed it. Only then is there a grant, and the grant is the worker's.
 
@@ -266,6 +268,8 @@ the worker checks:
 - When two connected computers bear one name, in either of these two ways, the end of each one's id stands beside it.
 - **The name it calls itself and "what it reaches" are the worker's**, signed by the owner and checked again each time they are read, so a daemon cannot make a
   test computer out of an office one.
+- **A yes never grows.** It allows what the request said and nothing that a later version of either side can do as well; a yes with no list in it
+  allows commands. A worker refuses a list that names something it was not started for, and a newer yes that covers less ends what it does not cover.
 - **24 hours at most, checked at the worker.** It counts the time by two clocks and takes the earlier.
 - **An unlock is never such a yes.** What is signed here begins with words of its own and is longer than 32 bytes, the page's ordinary passkey
   prompt signs exactly 32 bytes and nothing else, and the id of this passkey never leaves the page.
@@ -283,6 +287,7 @@ For that ferret **and the ferrets it started**, on that one worker, until its ti
 
 - The daemon asks at **every** command whether the yes still stands, by the worker's device id, and the worker asks again.
 - **The button says for how long**: `Allow for 4 hours with passkey`, first the time the ferret asked for, then the one you choose.
+- A ferret whose yes covers less than the worker can do may ask again before the time is over.
 - One question waits for each ferret and worker. After a No it is not asked again for ten minutes.
 - **It ends** with its time, with End in the app, with the ferret's chosen end (not with a crash, a restart or a move to another login),
   when the phone it came from or the worker is removed, and when the worker's program starts again. Ended while the worker was away, it ends there
@@ -309,6 +314,33 @@ For that ferret **and the ferrets it started**, on that one worker, until its ti
 - **Never run twice.** Each run has an id of its own and a worker runs an id once. A link that is lost ends what runs, and nothing is sent
   again: the ferret hears that it is not known.
 
+### A live terminal
+
+A shell on the worker that the person sees under Terminals, watches, types into and ends, and that the ferret drives with the terminal tools it has
+(`terminal_send`, `terminal_read`, …) by the name it gave. It needs a yes that names terminals.
+
+- **The shell is the worker's own fact:** the login shell of the user `fyw` runs as, in that user's home folder or `--dir`. The daemon can name no
+  program and no environment. `TERM` is always `screen-256color`. At most eight at once on a worker, counted beside the commands.
+- **The pane here holds no shell of this machine.** It runs one verb of this machine's `fy`, which carries keys, sizes and output; when the terminal is
+  over it says why, and a key closes it. A second window opened in that pane's tmux session ends at once. Only the plugin `worker-access` can ask
+  Terminals for such a pane: no route and no tool takes a program.
+- **Its title always ends with the computer** (`build, on office-box`), whatever it is renamed to.
+- **The pane comes in with a word** of 32 random bytes, in a file only this user reads, gone once it was read. It counts once and for 15 seconds.
+  Shown a second time, it ends the terminal that came in with it, and both panes say so.
+- **It ends** with everything that ends a yes, when the pane is closed here, when this daemon ends or is updated, when `fyw` ends and when the link is
+  lost: nothing waits there for a pane to come back. Its end hangs up, then asks, then kills: what carries the mark, what still stands in the
+  terminal's session, and what either of them started, looked up each second while it runs.
+- **What is started there with `sudo` can go on after the yes is over.** What is found and is another user's is named in the last line. What got away
+  before it was seen is not, so the last line never says that nothing is left. On a Mac only the shell's own process group is
+  found: what was started there in the background goes when the shell tells it to, or stays.
+- **No stored secret goes there**, as far as it can be seen: a paste, or what a tool types, is looked through and not sent when it holds one.
+  **Typed letter by letter it is not found.** A question for a password (`terminal_request_input`) is refused for such a terminal: this machine can not
+  see who would read it there. The person types it into the terminal.
+- A terminal has no end to what it prints. Over a slow link the oldest is left out, a line says so, and the screen is drawn anew. While one is open,
+  everything from that worker goes in small pieces and in turns, the terminal first: over 40 KB a second a typed line is answered after four to five
+  seconds beside a command that prints without end. Commands there are slower for that time, and much slower beside a phone screen. The first
+  terminal opened while such a command already runs stands still once, until what was on its way is through.
+
 ### On the wire
 
 Lane 3 of the link, a line of JSON for each frame (`contract/command-wire.ts`), in the sealed session of the two computers, so the relay sees
@@ -317,14 +349,17 @@ frame that was changed, left out or sent twice ends the session, and what ran th
 
 `terminal` stands in the hello's `capabilities`, with `commands: {user, reaches, can}` beside it. An older daemon refuses the unknown name
 (`4400`); the worker then links without it, says so, and offers it again at the next link. An older worker never offers it. `GET
-/v1/remotes` does not name it, so an open page of before is not stopped by a word it does not know.
+/v1/remotes` does not name it, so an open page of before is not stopped by a word it does not know. `can` is what a yes there can allow (`run`,
+`terminal`), and a name the daemon does not know is passed over. The list of a yes is sent only to a worker that says more than `run`, and the
+frames of a live terminal (`open`, `in`, `size`) only to one that says `terminal`: an older one would end the link at a word it does not know.
 
 ### What is written down
 
 Each command, whole, in the plugin's own private list (`commands/<worker>.jsonl`, 4 MiB for each worker, the oldest go first) **before** it leaves;
 one that cannot be written down is not sent. What looks like a key or a password is hidden there; one that looks like an ordinary word is not,
-and the page says so. Its end is a second line. The person reads them under the computer in Settings › Machines; no ferret reads the list. The
-[security log](audit.md) gets the yes, the No, the end with the number of commands, and a change of "what it reaches".
+and the page says so. Its end is a second line. **Of a live terminal stand who opened it, under which name, in which folder, when, and its end; nothing that was
+typed or printed there.** The person reads them under the computer in Settings › Machines; no ferret reads the list. The
+[security log](audit.md) gets the yes, the No, the end with the number of commands and of terminals, and a change of "what it reaches".
 
 ## Phone screens: the Devices plugin
 

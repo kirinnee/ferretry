@@ -3,7 +3,7 @@ import type { ChannelKind } from './process-channel.ts';
 import type { ByteLink } from './byte-link.ts';
 import type { LaneName } from './lanes.ts';
 import type { CommandsOffer, RemoteCapability, RemoteWorker } from './wire.ts';
-import type { WorkerSaysOfItself, YesProof } from './yes.ts';
+import type { WorkerSaysOfItself, YesAsked, YesProof } from './yes.ts';
 
 /** What this daemon knows of a named worker machine: its link is up, it was seen and is down, or it has never been seen. */
 export type RemoteMachineState = 'online' | 'offline' | 'unknown';
@@ -81,6 +81,12 @@ export type RemoteCommandEnd =
   | { readonly kind: 'refused'; readonly sentence: string }
   | { readonly kind: 'lost'; readonly started: boolean; readonly sentence: string };
 
+/** A live terminal on a worker. The worker decides which shell it is. */
+export interface RemoteTerminalSpec extends Omit<RemoteCommandSpec, 'argv'> {
+  readonly cols: number;
+  readonly rows: number;
+}
+
 export interface RemoteCommandEvents {
   readonly started?: () => void;
   readonly output: (fd: 1 | 2, bytes: Uint8Array) => void;
@@ -91,6 +97,12 @@ export interface RemoteCommand {
   stop(): void;
   /** Settles once. Never rejects. */
   readonly ended: Promise<RemoteCommandEnd>;
+}
+
+/** `ended` as a command's. What is typed after the end goes nowhere. */
+export interface RemoteTerminal extends RemoteCommand {
+  write(bytes: Uint8Array): void;
+  resize(cols: number, rows: number): void;
 }
 
 /** A linked worker that was started to take commands. */
@@ -113,11 +125,8 @@ export type WorkerSaid<T> =
   | { readonly kind: 'lost'; readonly sentence: string };
 
 /** A yes as the page made it; the worker counts the signed words itself and takes nothing here on trust. */
-export interface RemoteYes {
+export interface RemoteYes extends YesAsked {
   readonly press: string;
-  readonly ferret: string;
-  readonly minutes: number;
-  readonly why: string;
   readonly proof: YesProof;
 }
 
@@ -131,6 +140,13 @@ export interface RemoteCommandsApi {
   comingBack(): readonly Pick<CommandWorker, 'id' | 'name'>[];
   /** By DEVICE ID only, never by a name. */
   run(worker: string, spec: RemoteCommandSpec, events: RemoteCommandEvents, allowed: () => boolean): RemoteCommand;
+  /** The same for a live terminal, on a worker whose `can` says so. */
+  terminal(
+    worker: string,
+    spec: RemoteTerminalSpec,
+    events: RemoteCommandEvents,
+    allowed: () => boolean,
+  ): RemoteTerminal;
   /** Whose grants still run on this worker: asked at every new link, and the worker ends every other one. */
   grantsOn(answer: (worker: string) => readonly string[]): Cancel;
   /** A number of the worker's for one press of the owner's, with what it says of itself. */
