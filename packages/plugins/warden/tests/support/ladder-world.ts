@@ -281,6 +281,8 @@ export function world(
 
   const boot = () =>
     createWardenSubsystem({
+      // A calm machine: the sweep's limits stretch with the load, and the test server's own is not the row's.
+      hostLoad: () => ({ load1: 0, cores: 8 }),
       kernel: fake.kernel,
       accounts: () => ({ ownerHold: (id: string) => hold.held || (id === 'boss' && atLead.held) }) as never,
       ferrets,

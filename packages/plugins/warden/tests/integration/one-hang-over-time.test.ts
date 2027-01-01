@@ -89,7 +89,7 @@ describe('one hang over a longer time', () => {
   });
 
   it('should stay ONE item, with one buzz, of a command that stands still, also when Ferretry starts again', async () => {
-    const w = world({ lead: false, config: { ...quiet, susSubprocessSeconds: 1800 } });
+    const w = world({ lead: false, config: quiet });
     w.panes.samples.f1 = { pane: 'waiting', paneHash: 'waiting', subprocessAlive: true, subprocessKey: 'pid:2' };
     await watch(w, 60);
     should(await w.items()).have.length(1);
