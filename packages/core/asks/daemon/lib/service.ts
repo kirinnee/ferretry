@@ -237,8 +237,6 @@ const sayingWhom = (decision: Decision): Decision => {
 /** How many times a decision is remade when another writer moved the ask between the read and the guarded write. */
 const ATTEMPTS = 5;
 const MAX_MESSAGE = 2_048;
-/** The most open items of one kind of neighbour a near check reads. */
-const NEAR_LIMIT = 50;
 
 const raisedOf = (row: AskDb) => ({ raisedBy: row.raised_by, from: row.from_ferret, kind: row.kind });
 
@@ -1169,7 +1167,7 @@ export class AsksService {
     return openTwin({ title: asked.title, ask: asked.why }, same);
   }
 
-  /** The open items a new ask of `ferret` may repeat: its own, at most 50, by the index `asks_ferret`; no scan. */
+  /** The open items a new ask of `ferret` may repeat: all its own, by the index `asks_ferret`; no scan. */
   async nearOpen(ferret: string): Promise<readonly (NearCandidate & { readonly wording: string })[]> {
     const { store } = this.#deps;
     type Row = {
@@ -1178,7 +1176,7 @@ export class AsksService {
       why: string;
       wording: string;
     };
-    return (await store.rows<Row>(planNearOwn(ferret, NEAR_LIMIT))).map(row => ({
+    return (await store.rows<Row>(planNearOwn(ferret, MAX_OPEN_PER_FERRET))).map(row => ({
       id: idText(row.id),
       title: row.title,
       ask: row.why,
@@ -2318,7 +2316,7 @@ export class AsksService {
     return parsed.success ? await this.#deps.store.ask(idNumber(parsed.data)) : undefined;
   }
 
-  /** One ferret's board, whole rows: what is open (at most 20 per ferret exist), and the newest closed ones, answered then dismissed. */
+  /** One ferret's board, whole rows: what is open (at most {@link MAX_OPEN_PER_FERRET} per ferret exist), and the newest closed ones, answered then dismissed. */
   async board(ferret: string, closedLimit: number): Promise<{ open: readonly AskDb[]; closed: readonly AskDb[] }> {
     const { store } = this.#deps;
     const [open, answered, dismissed] = await Promise.all([

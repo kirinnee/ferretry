@@ -8,6 +8,7 @@
 
 import type { AskId, TopicRead } from '../../../contract/v2/index.ts';
 import { idText } from '../store/rows.ts';
+import { MAX_OPEN_PER_FERRET } from '../store/statements.ts';
 import { STANDING_OF_SQL } from '../../find/plans.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
 import { joinsOfRead } from './joining-items.ts';
@@ -15,8 +16,6 @@ import { STANDS_MARKS } from './standing-items.ts';
 import { readTopic, topics as topicRows } from './reads.ts';
 import { numberOf } from './service-parts.ts';
 
-/** The most open items one read gives: a ferret holds a handful, and the page that asks lists a dozen. */
-const OWN_AGENDAS_LISTED = 100;
 /** The most answered items one read gives (newest first). */
 const OWN_ANSWERED_LISTED = 20;
 
@@ -64,7 +63,7 @@ const itemOf = (row: Row, state: OwnAgenda['state']): OwnAgenda => ({
 /** The open items `by` raised, newest first, then the latest answered ones the ferret has not closed, newest first. */
 export async function ownAgendas(ctx: TopicsContext, by: string): Promise<readonly OwnAgenda[]> {
   const { store } = ctx.deps;
-  const open = await store.rows<Row>({ sql: OPEN, params: [by, OWN_AGENDAS_LISTED] });
+  const open = await store.rows<Row>({ sql: OPEN, params: [by, MAX_OPEN_PER_FERRET] });
   const answered = await store.rows<Row>({ sql: ANSWERED, params: [by, OWN_ANSWERED_LISTED] });
   return [...open.map(row => itemOf(row, 'open')), ...answered.map(row => itemOf(row, 'answered'))];
 }
