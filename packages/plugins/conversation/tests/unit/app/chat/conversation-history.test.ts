@@ -571,9 +571,9 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
   test('the new rows are drawn behind the kept ones, the "as of" mark stays, and it is asked once', async () => {
     const { history, queries, answers } = asked();
     history.accept(kept(['a', 'b']));
-    expect(queries).toEqual([{ afterId: 'b', max: AHEAD_ROWS }]);
+    expect(queries).toEqual([{ max: AHEAD_ROWS }]);
     expect(AHEAD_ROWS).toBe(10);
-    await answers[0]?.give(page(['c', 'd']));
+    await answers[0]?.give(page(['a', 'b', 'c', 'd'], '1.97'));
     expect(ids(history)).toEqual(['a', 'b', 'c', 'd']);
     expect(history.get()).toMatchObject({ status: 'stale', heldAt: 100, error: null });
     expect(history.get().holes.size).toBe(0);
@@ -586,7 +586,7 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
   test('live rows over the same ones are drawn once, and the live content of a row is the one shown', async () => {
     const { history, answers } = asked();
     history.accept(kept(['a', 'b']));
-    await answers[0]?.give(page(['c']));
+    await answers[0]?.give(page(['b', 'c'], '1.98'));
     const live = ['a', 'b', 'c', 'd'].map(id => ({ ...row(id), ...(id === 'c' ? { text: 'Invented c, whole' } : {}) }));
     history.accept({ ...view(['a']), value: JsonValueSchema.parse(live) });
     expect(ids(history)).toEqual(['a', 'b', 'c', 'd']);
@@ -599,24 +599,50 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
     history.accept(kept(['a', 'b']));
     history.accept(view(['a', 'b', 'c', 'd']));
     const before = history.get();
-    await answers[0]?.give(page(['c']));
+    await answers[0]?.give(page(['b', 'c'], '1.98'));
     expect(history.get()).toBe(before);
   });
 
   test('a version with no row between the kept rows and the new ones is no hole', async () => {
     const { history, answers } = asked();
     history.accept(kept(['a', 'b']));
-    await answers[0]?.give(page(['d']));
+    await answers[0]?.give(page(['b', 'd'], '1.98'));
     expect(ids(history)).toEqual(['a', 'b', 'd']);
     expect(history.get().holes.size).toBe(0);
   });
 
+  test('a page that reaches back past the kept rows is no gap, also where the last of them is not in it any more', async () => {
+    const { history, answers } = asked();
+    history.accept(kept(['a', 'c']));
+    await answers[0]?.give(page(['b', 'd'], '1.98'));
+    expect(ids(history)).toEqual(['a', 'c', 'd']);
+    expect(history.get().holes.size).toBe(0);
+  });
+
+  test('the last kept row that changed since stands there once', async () => {
+    const { history, answers } = asked();
+    history.accept(kept(['a', 'b']));
+    const changed = { ...row('b'), version: { epoch: 1, seq: 'd'.charCodeAt(0) } };
+    await answers[0]?.give({ ...page([], '1.97'), rows: [row('a'), row('c'), changed, row('e')] });
+    expect(ids(history)).toEqual(['a', 'b', 'c', 'e']);
+    expect(history.get().holes.size).toBe(0);
+  });
+
+  test('a chat with nothing new stays as it was', async () => {
+    const { history, queries, answers } = asked();
+    history.accept(kept(['a', 'b']));
+    const before = history.get();
+    await answers[0]?.give(page(['a', 'b']));
+    expect(history.get()).toBe(before);
+    expect(queries).toHaveLength(1);
+  });
+
   test('another epoch, rows out of order, an empty page and a refusal leave the chat as it was', async () => {
     const answered: ConversationPage[] = [
-      { ...page(['c']), head: { epoch: 2, seq: 9 } },
-      { ...page(['c']), head: null },
+      { ...page(['b', 'c']), head: { epoch: 2, seq: 9 } },
+      { ...page(['b', 'c']), head: null },
       page(['d', 'c']),
-      page(['b', 'c']),
+      page(['b', 'd', 'c']),
       page([]),
     ];
     for (const answer of [...answered, undefined]) {
@@ -662,25 +688,24 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
   /** Live rows whose version is that of the last one, as a stream that catches up says it. */
   const live = (ids: string[]): ObjectView => view(ids, (ids.at(-1) as string).charCodeAt(0));
   const drawn = (history: ConversationHistory) => history.get().rows.map(row => (row.kind === 'gap' ? '|' : row.id));
-  /** A chat with more new rows than one ask brings: the newest two are drawn behind a gap. */
+  /** A chat with more new rows than the ask brings: the newest two are drawn behind a gap. */
   const busy = async () => {
     const chat = asked();
     chat.history.accept(kept(['a', 'b']));
-    await chat.answers[0]?.give(page(['c', 'd'], '1.100'));
-    await chat.answers[1]?.give(page(['m', 'n'], '1.109'));
+    await chat.answers[0]?.give(page(['m', 'n'], '1.109'));
     const gap = chat.history.get().rows.find(row => row.kind === 'gap')?.id as string;
     return { ...chat, gap };
   };
 
-  test('more new rows than that lead to exactly one second ask, for the newest, which stand behind a gap', async () => {
+  test('more new rows than that: the newest stand there after the one ask, behind a gap', async () => {
     const { history, queries, gap } = await busy();
-    expect(queries).toEqual([{ afterId: 'b', max: AHEAD_ROWS }, { max: AHEAD_ROWS }]);
+    expect(queries).toEqual([{ max: AHEAD_ROWS }]);
     expect(drawn(history)).toEqual(['a', 'b', '|', 'm', 'n']);
     expect(history.get()).toMatchObject({ status: 'stale', heldAt: 100, error: null });
     // Near the screen a gap asks for itself: not while the live rows are on their way.
     await history.fillGap(gap);
     history.accept({ ...kept(['a', 'b']), asOf: 200 });
-    expect(queries).toHaveLength(2);
+    expect(queries).toHaveLength(1);
     expect(history.get().holes.get(gap)).toEqual({ loading: false });
   });
 
@@ -692,15 +717,15 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
     history.accept(live(['a', 'b', 'c', 'l', 'm', 'n', 'o']));
     expect(drawn(history)).toEqual(['a', 'b', 'c', 'l', 'm', 'n', 'o']);
     expect(history.get().holes.size).toBe(0);
-    expect(queries).toHaveLength(2);
+    expect(queries).toHaveLength(1);
   });
 
   test('a live window that starts behind the kept rows leaves the gap, and then it is asked for', async () => {
     const { history, queries, answers } = await busy();
     history.accept(live(['l', 'm', 'n']));
     expect(drawn(history)).toEqual(['a', 'b', '|', 'l', 'm', 'n']);
-    expect(queries.slice(2)).toEqual([{ afterId: 'b' }]);
-    await answers[2]?.give(page(['c', 'k', 'l']));
+    expect(queries.slice(1)).toEqual([{ afterId: 'b' }]);
+    await answers[1]?.give(page(['c', 'k', 'l']));
     expect(drawn(history)).toEqual(['a', 'b', 'c', 'k', 'l', 'm', 'n']);
   });
 
@@ -708,19 +733,18 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
     const { history, queries, answers } = asked();
     const object = kept(['a', 'b']);
     history.accept(object);
-    await answers[0]?.give(page(['c'], '1.99'));
-    await answers[1]?.give(page(['m', 'n'], '1.109'));
+    await answers[0]?.give(page(['m', 'n'], '1.109'));
     history.accept({ ...object, status: 'live' });
-    expect(queries).toHaveLength(2);
+    expect(queries).toHaveLength(1);
     history.accept({ ...object, status: 'live', version: { epoch: 1, seq: 110 } });
-    expect(queries.slice(2)).toEqual([{ afterId: 'b' }]);
+    expect(queries.slice(1)).toEqual([{ afterId: 'b' }]);
   });
 
   test('a person may fill the gap before the live rows come', async () => {
     const { history, queries, answers, gap } = await busy();
     const filled = history.fillGap(gap, { quiet: false });
-    expect(queries.slice(2)).toEqual([{ afterId: 'b' }]);
-    await answers[2]?.give(page(['c', 'l', 'm']));
+    expect(queries.slice(1)).toEqual([{ afterId: 'b' }]);
+    await answers[1]?.give(page(['c', 'l', 'm']));
     await filled;
     expect(drawn(history)).toEqual(['a', 'b', 'c', 'l', 'm', 'n']);
   });
@@ -739,37 +763,8 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
     ] as const) {
       const { history, answers } = asked();
       history.accept(kept(['a', 'b']));
-      await answers[0]?.give(page(['c'], '1.99'));
-      await answers[1]?.give({ ...page([], '1.107'), rows: [...rows] });
+      await answers[0]?.give({ ...page([], '1.107'), rows: [...rows] });
       expect(drawn(history)).toEqual([...shown]);
-    }
-  });
-
-  test('live rows that come before the second ask, or before its answer, end it', async () => {
-    const before = asked();
-    before.history.accept(kept(['a', 'b']));
-    before.history.accept(live(['a', 'b', 'c']));
-    await before.answers[0]?.give(page(['c'], '1.99'));
-    expect(before.queries).toHaveLength(1);
-    const between = asked();
-    between.history.accept(kept(['a', 'b']));
-    await between.answers[0]?.give(page(['c'], '1.99'));
-    between.history.accept(live(['a', 'b', 'c']));
-    const seen = between.history.get();
-    await between.answers[1]?.give(page(['m', 'n'], '1.109'));
-    expect(between.history.get()).toBe(seen);
-    expect(between.queries).toHaveLength(2);
-  });
-
-  test('a second ask that is refused, or answers from another log, leaves the chat as it was', async () => {
-    for (const answer of [undefined, { ...page(['m'], '1.109'), head: { epoch: 2, seq: 9 } }]) {
-      const { history, queries, answers } = asked();
-      history.accept(kept(['a', 'b']));
-      const seen = history.get();
-      await answers[0]?.give(page(['c'], '1.99'));
-      await (answer === undefined ? answers[1]?.refuse() : answers[1]?.give(answer));
-      expect(history.get()).toBe(seen);
-      expect(queries).toHaveLength(2);
     }
   });
 });
