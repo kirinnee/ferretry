@@ -103,6 +103,11 @@ export interface InsightsApi {
    */
   launchRecord?(ferret: FerretId): Promise<LaunchRecord | undefined>;
   /**
+   * Has the one line left for a running ferret whose rules of Ferretry's were reworded since it read them, or nothing when they are the same or the line was
+   * left for these words already. `leave` gets an id of the change and answers whether the line is kept for the ferret's next message.
+   */
+  tellChangedRules?(ferret: FerretId, leave: (change: string) => Promise<boolean>): Promise<void>;
+  /**
    * What the ferret's own documents say that the insights index needs (see {@link FerretIngestEvidence}): the selected
    * model and the send counter. `undefined` for a ferret this daemon does not know or whose documents do not parse.
    * Optional, so it is additive: absent reads as no evidence beyond the summary.

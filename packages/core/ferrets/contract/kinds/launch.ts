@@ -104,7 +104,13 @@ export type LaunchPart =
       readonly tree?: SharedTree;
     }
   | { readonly kind: 'shell'; readonly name: string; readonly env: Readonly<Record<string, string>> }
-  | { readonly kind: 'instruction'; readonly id: string; readonly text: string }
+  | {
+      readonly kind: 'instruction';
+      readonly id: string;
+      readonly text: string;
+      /** Ferretry's OWN fixed words in `text`, without what was added for this ferret (Pack's routing line): a ferret that runs is told when they change. Never a person's words. */
+      readonly rule?: string;
+    }
   /** Names and `${secret:NAME}` references only; never a value. */
   | { readonly kind: 'env'; readonly env: Readonly<Record<string, string>> }
   /**
@@ -187,6 +193,13 @@ export interface LaunchPartSource {
     spec: Omit<LaunchSpec, 'parts' | 'credential' | 'credentialFiles'>,
     answered: readonly LaunchPart[],
   ): Promise<readonly LaunchPart[]>;
+  /**
+   * OPTIONAL, for Ferretry's own rules: their fixed words as a launch would say them NOW to a ferret that runs, from the switches its own launch was given.
+   * It reads and changes nothing. A ferret is told when they are others than it has (docs/launch-settings.md).
+   */
+  rulesNow?(
+    ferret: Pick<LaunchSpec, 'role' | 'parent' | 'mode'> & { readonly switches: Readonly<Record<string, string>> },
+  ): Promise<readonly { readonly id: string; readonly text: string }[]>;
 }
 
 /**
