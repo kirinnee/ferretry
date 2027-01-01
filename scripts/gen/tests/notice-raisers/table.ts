@@ -199,6 +199,13 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   'packages/plugins/pulls/daemon/index.ts': {
     tests: ['packages/plugins/pulls/tests/unit/notice-words.test.ts'],
   },
+  [`${P}plugins/worker-access/daemon/adapters/asks.ts`]: {
+    tests: [`${P}plugins/worker-access/tests/unit/asks.test.ts`],
+  },
+  [`${P}plugins/worker-access/daemon/lib/service.ts`]: {
+    tests: [`${P}plugins/worker-access/tests/unit/asks.test.ts`],
+    via: 'access.ask',
+  },
   'packages/plugins/logins/daemon/lib/notices/service.ts': {
     tests: ['packages/plugins/logins/tests/unit/daemon/notices/login-notices-one-off.test.ts'],
   },

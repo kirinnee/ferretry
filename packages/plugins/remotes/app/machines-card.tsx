@@ -1,4 +1,4 @@
-import { Badge, Button, cn, localQr, SettingGroup, SettingRow, viewerTime } from '@ferretry/app';
+import { Badge, Button, cn, localQr, PanelSlot, SettingGroup, SettingRow, viewerTime } from '@ferretry/app';
 import { browserClipboardWriter, CopyButton, Dialog } from '@ferretry/app/ui';
 import {
   invitationRedeemableByAnotherDevice,
@@ -6,8 +6,15 @@ import {
   pairingMintOutcome,
 } from '@ferretry/plugin-access/contract';
 import { instantFromEpochMs } from '@ferretry/std';
-import { type ReactNode, useMemo } from 'react';
-import { CAPABILITY_LABELS, installLine, type Machine } from '../contract/index.ts';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import {
+  ADD_MACHINE_SLOT,
+  type AddMachineSlotProps,
+  CAPABILITY_LABELS,
+  installLine,
+  type Machine,
+  MACHINE_ROW_SLOT,
+} from '../contract/index.ts';
 import { usePairingScreenMarker } from './pairing-screen-marker.ts';
 
 /** The render-only Machines panel: it takes the list and reports intent. It fetches nothing and keeps no code of its own. */
@@ -48,10 +55,12 @@ function StartIt() {
 }
 
 function MachineRow({
+  daemon,
   machine,
   busy,
   onRevoke,
 }: {
+  readonly daemon: string | undefined;
   readonly machine: Machine;
   readonly busy: boolean;
   readonly onRevoke: () => void;
@@ -87,6 +96,9 @@ function MachineRow({
           <StartIt />
         )}
       </div>
+      {daemon === undefined ? null : (
+        <PanelSlot daemon={daemon} slot={MACHINE_ROW_SLOT} subject={machine.id} quietWhenOff />
+      )}
     </SettingRow>
   );
 }
@@ -155,6 +167,7 @@ function LocalQr({ link }: { readonly link: string }) {
 }
 
 interface AddMachineDialogProps {
+  readonly daemon: string | undefined;
   readonly invite: PairingCodeMintResponse | null;
   readonly nowMs: number;
   readonly onDone: () => void;
@@ -165,7 +178,12 @@ interface AddMachineDialogProps {
  * tree) and are copied with a button whose name says what it copies; the countdown is a `timer` that never speaks. The page holds the
  * pairing-screen marker for exactly as long as the code is shown.
  */
-function AddMachineDialog({ invite, nowMs, onDone }: AddMachineDialogProps) {
+function AddMachineDialog({ daemon, invite, nowMs, onDone }: AddMachineDialogProps) {
+  const [yesFrom, setYesFrom] = useState<string | undefined>(undefined);
+  // Each new code begins with its plain line.
+  const pairing = invite?.pairingId;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another code is the whole reason to begin anew
+  useEffect(() => setYesFrom(undefined), [pairing]);
   const secondsLeft =
     invite === null ? 0 : Math.max(0, Math.floor((Date.parse(invite.expiresAt) - nowMs) / 1_000)) || 0;
   const live = invite !== null && secondsLeft > 0;
@@ -196,14 +214,29 @@ function AddMachineDialog({ invite, nowMs, onDone }: AddMachineDialogProps) {
             data-machine-install=""
             className="block min-w-0 flex-1 select-all break-all rounded-control border border-border bg-surface p-2 font-mono text-meta"
           >
-            {installLine(link)}
+            {installLine(link, yesFrom)}
           </code>
-          <CopyButton text={installLine(link)} label="Copy the install line" write={browserClipboardWriter()} touch />
+          <CopyButton
+            text={installLine(link, yesFrom)}
+            label="Copy the install line"
+            write={browserClipboardWriter()}
+            touch
+          />
         </div>
-        <LocalQr link={link} />
         <p className="m-0 text-meta text-faint">
-          Then keep it connected with <code>fyw install --offer browser</code> (name what it can run).
+          Then keep it connected with{' '}
+          <code>fyw install --offer {yesFrom === undefined ? 'browser' : 'browser,terminal'}</code> (name what it can
+          run).
         </p>
+        {daemon === undefined ? null : (
+          <PanelSlot
+            daemon={daemon}
+            slot={ADD_MACHINE_SLOT}
+            props={{ onYesFrom: setYesFrom } satisfies AddMachineSlotProps}
+            quietWhenOff
+          />
+        )}
+        <LocalQr link={link} />
       </div>
     );
   return (
@@ -235,6 +268,8 @@ function AddMachineDialog({ invite, nowMs, onDone }: AddMachineDialogProps) {
 }
 
 export interface MachinesCardProps {
+  /** The machine this page is of, for what other plugins draw here; without it only the remotes plugin's own parts are drawn. */
+  readonly daemon?: string;
   readonly machines: readonly Machine[];
   readonly nowMs: number;
   readonly busy: boolean;
@@ -250,6 +285,7 @@ export interface MachinesCardProps {
 }
 
 export function MachinesCard({
+  daemon,
   machines,
   nowMs,
   busy,
@@ -278,7 +314,13 @@ export function MachinesCard({
           />
         ) : (
           machines.map(machine => (
-            <MachineRow key={machine.id} machine={machine} busy={busy} onRevoke={() => onAskRevoke(machine)} />
+            <MachineRow
+              key={machine.id}
+              daemon={daemon}
+              machine={machine}
+              busy={busy}
+              onRevoke={() => onAskRevoke(machine)}
+            />
           ))
         )}
         <SettingRow
@@ -302,7 +344,7 @@ export function MachinesCard({
         onCancel={onCancelRevoke}
         onConfirm={() => asking !== null && onRevoke(asking)}
       />
-      <AddMachineDialog invite={invite} nowMs={nowMs} onDone={onDoneInvite} />
+      <AddMachineDialog daemon={daemon} invite={invite} nowMs={nowMs} onDone={onDoneInvite} />
     </div>
   );
 }
