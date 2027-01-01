@@ -234,7 +234,8 @@ const lookOver = (bar: string): Promise<Looked> =>
         await new Promise(done => setTimeout(done, 50));
       // A chat learns the height of its messages while it scrolls, and the text jumps: a part whose signs never came behind the bar is brought there again.
       const before = seen.graph + seen.chart;
-      for (let tries = 0; tries < 5 && seen.graph + seen.chart === before; tries += 1) {
+      for (let tries = 0; tries < 15 && seen.graph + seen.chart === before; tries += 1) {
+        if (tries > 0) await new Promise(done => setTimeout(done, 200));
         scroller.scrollTop += part.getBoundingClientRect().top - box.getBoundingClientRect().bottom - 20;
         for (let step = 0; step < 300; step += 1) {
           await new Promise(done => requestAnimationFrame(done));
@@ -351,6 +352,66 @@ for (const width of [390, 1280]) {
     expect(covered.words).toContain('The hose leaked');
     expect(covered.on).toEqual([]);
   });
+
+  test.skipIf(width === 390)(
+    `${String(width)}: a mark under the title bar stays under it while the numbers of another are open`,
+    async () => {
+      use(width);
+      await page.goto(at(`/agenda/${TALK_FERRET}/${item}`));
+      await openTab('Look');
+      await partsDrawn();
+      await page.mouse.move(2, 2);
+      const card = page.locator('.dh-doc .part .dh-pop:not(.dh-pop-ghost)');
+      // The numbered mark stands behind the bar, and the pointer goes to the foot of a bar of the chart in sight.
+      await page.evaluate(() => {
+        const mark = document.querySelector<HTMLElement>('.dh-doc .part .chart-mark-ann');
+        let scroller: HTMLElement | null = mark?.parentElement ?? null;
+        while (scroller !== null && !/auto|scroll/u.test(getComputedStyle(scroller).overflowY))
+          scroller = scroller.parentElement;
+        const bar = document.querySelector('.fy-ask-head')?.getBoundingClientRect();
+        if (mark === null || scroller === null || bar === undefined) throw new Error('no mark or no bar');
+        scroller.scrollTop += mark.getBoundingClientRect().top - bar.bottom + 24;
+      });
+      // A chart that is drawn anew just then closes its numbers, so the pointer comes again.
+      for (let tries = 0; tries < 6 && !(await card.isVisible()); tries += 1) {
+        await page.mouse.move(2, 2);
+        await page.waitForTimeout(500);
+        const spot = await page.evaluate(() => {
+          const part = document.querySelector('.dh-doc .part .chart-mark-ann')?.closest('.part');
+          const bar = (document.querySelector('.fy-ask-head') as HTMLElement).getBoundingClientRect();
+          for (const each of part?.querySelectorAll('[data-pop-id]:not(.chart-mark-ann)') ?? []) {
+            const r = each.getBoundingClientRect();
+            for (let y = r.bottom - 6; y > bar.bottom + 60; y -= 8)
+              if (each.contains(document.elementFromPoint(r.left + r.width / 2, y)))
+                return { x: r.left + r.width / 2, y };
+          }
+          return undefined;
+        });
+        if (spot === undefined) continue;
+        await page.mouse.move(spot.x, spot.y, { steps: 4 });
+        await card.waitFor({ timeout: 3_000 }).catch(() => undefined);
+      }
+      await card.waitFor({ timeout: 3_000 }).catch(async (why: unknown) => {
+        await shot('no-numbers');
+        throw why;
+      });
+      await page.waitForTimeout(400);
+      const seen = await page.evaluate(() => {
+        const mark = document.querySelector('.dh-doc .part .chart-mark-ann') as HTMLElement;
+        const bar = (document.querySelector('.fy-ask-head') as HTMLElement).getBoundingClientRect();
+        const r = mark.getBoundingClientRect();
+        const y = Math.min(bar.bottom - 3, r.top + r.height / 2);
+        return {
+          behind: r.top < bar.bottom - 6,
+          over: mark.contains(document.elementFromPoint(r.left + r.width / 2, y)),
+        };
+      });
+      await shot('open-beside');
+      say(`open beside ${String(width)}: ${JSON.stringify(seen)}`);
+      expect(seen).toEqual({ behind: true, over: false });
+      expect(await card.count(), 'the numbers are still open').toBe(1);
+    },
+  );
 
   test.skipIf(width === 390)(
     `${String(width)}: a note the keyboard opened stands, though its Tab scrolled the text`,

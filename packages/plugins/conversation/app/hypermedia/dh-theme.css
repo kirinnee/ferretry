@@ -366,11 +366,11 @@
 
 /* WHAT STANDS OVER A PART STAYS IN THE PART: the buttons over a graph and the marks over a chart have a layer of their own, and a bar of the page that the text
    scrolls under would lie below them. Not while a card, a menu or a list of the part is open: that may lie over what is beside the part, so then only
-   what stands beside the open card keeps its layers to itself. The card goes when the text scrolls (`cards-go-on-scroll.ts`). A tip, an enlarged picture and a
+   the boxes that hold the marks keep their layers, as they always do: no card stands inside one of them. The card goes when the text scrolls (`cards-go-on-scroll.ts`). A tip, an enlarged picture and a
    phone's sheet are children of the document, never of a part. A card in its own place in the text (`dh-pop-slotted`) is no open one: a phone holds that place with
    a card nobody sees, in every chart. */
 .dh-doc .part:not(:has(.dh-pop:not(.dh-pop-slotted), .dh-menu, .gr-hits, .pv-pop)),
-.dh-doc .part :has(> .dh-pop:not(.dh-pop-slotted)) > :not(.dh-pop, :has(.dh-pop:not(.dh-pop-slotted))) {
+.dh-doc .part :is(.dh-cbox, .dx-body, .cal-body, .cmp-wrap) {
   isolation: isolate;
 }
 /* The text scrolls under it, and it is about to go (`cards-go-on-scroll.ts`). */
