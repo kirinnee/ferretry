@@ -9,7 +9,8 @@ import { type AskPart, reasonOf } from './asks-api.ts';
 import type { WaitingAsk } from './asks-model.ts';
 
 type Parts =
-  | { readonly status: 'none' | 'reading' }
+  | { readonly status: 'none' }
+  | { readonly status: 'reading' }
   | { readonly status: 'failed'; readonly message: string }
   | { readonly status: 'ready'; readonly parts: readonly AskPart[] };
 

@@ -136,6 +136,11 @@ export const signedBrief = (brief: string, asker: string): string =>
 export const CARD_MOVED =
   'what it would run on, or what a ferret may do by itself, was changed since this was asked, so the card was not true any more. The ferret asks again with what holds now';
 
-/** Whether the card still says what a press would start. Where nobody named the login, another one may take it: the model on the card is held. */
+/**
+ * Whether the card still says what a press would start. Where nobody named the login, another one may take it: the model on the card is held. A card
+ * that could name no model says 'the one this login starts with', which stays true once it can be read.
+ */
 export const cardHolds = (card: SettledStart, now: SettledStart): boolean =>
-  card.asksFirst === now.asksFirst && card.model === now.model && (card.open || card.login === now.login);
+  card.asksFirst === now.asksFirst &&
+  (card.model === undefined || card.model === now.model) &&
+  (card.open || card.login === now.login);

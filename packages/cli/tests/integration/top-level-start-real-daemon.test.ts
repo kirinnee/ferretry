@@ -13,6 +13,7 @@ const HELPER = { id: 'fx-helper', mode: 'interactive', parent: ASKER.id } as con
 const WORKER = { id: 'fx-worker', mode: 'auto', parent: ASKER.id } as const;
 const LOOPER = { id: 'fx-alone', mode: 'auto' } as const;
 const OTHER = { id: 'fx-other', mode: 'interactive' } as const;
+const MODELS = (first: string) => `models:\n  - claude-opus-5-5\n  - claude-sonnet-5-5\ndefault: ${first}\n`;
 const WHY = ['--why', 'It is work of its own.'];
 
 let daemon: RealDaemon;
@@ -24,13 +25,15 @@ beforeAll(async () => {
     {
       ...app.seed,
       'config/logins/la.yaml': 'harness: claude-code\nstore: ferretry\n',
-      'config/model-sets/set-a.yaml': 'models:\n  - claude-opus-5-5\ndefault: claude-opus-5-5\n',
+      'config/model-sets/set-a.yaml': MODELS('claude-opus-5-5'),
       'config/profiles/pa.yaml': 'contents:\n  - modelSets/set-a\n',
       'config/runtimes/ra.yaml': 'login: la\nprofile: pa\n',
       'config/runtimes.yaml': 'defaultRuntime: ra\n',
       'state/logins/credentials/la/.credentials.json': JSON.stringify({
         claudeAiOauth: { accessToken: 'test-access', refreshToken: 'test-refresh', expiresAt: 4_102_444_800_000 },
       }),
+      // This one is held to secure browsing.
+      [`state/ferrets/${OTHER.id}/details.json`]: JSON.stringify({ options: { secureBrowser: true } }),
       'config/packs.yaml': 'routing:\n  prompt: "Everyday coding: claude-opus-5-5."\n',
     },
     { programs: { claude: '#!/bin/sh\nexec sleep 600\n' } },
@@ -45,6 +48,7 @@ interface Row {
   readonly name: string;
   readonly parent?: string;
   readonly mode?: string;
+  readonly secureBrowser?: boolean;
 }
 const fleet = async (): Promise<Row[]> => {
   const body = JSON.parse((await daemon.call('GET', '/v1/ferrets')).text) as Row[] | { ferrets: Row[] };
@@ -175,6 +179,45 @@ describe('a ferret asks for a top-level ferret', () => {
       'x-fy-request-id': crypto.randomUUID(),
     });
     expect(mismatch.text).toContain('parent_mismatch');
+    expect(await open(ASKER.id)).toEqual([]);
+  });
+
+  it('a ferret held to secure browsing starts one that is held to it too, and the card says so', async () => {
+    const before = await fleet();
+    expect(before.find(row => row.id === OTHER.id)?.secureBrowser).toBe(true);
+    expect((await asks(OTHER.id, 'Paint the bench.')).code).toBe(0);
+    const card = await one(OTHER.id);
+    expect(card.text).toContain('Browser: secure');
+    const answer = await press(OTHER.id, card.id, 'Start');
+    expect(answer.status, answer.text).toBe(200);
+    const fresh = (await fleet()).filter(row => !before.some(each => each.id === row.id));
+    expect(fresh.map(row => [row.parent, row.secureBrowser])).toEqual([[undefined, true]]);
+  });
+
+  it('a model that was changed under a card that waits: Start runs nothing, and the next card names the new one', async () => {
+    expect((await asks(ASKER.id, 'Paint the wall.')).code).toBe(0);
+    const old = await one(ASKER.id);
+    expect(old.text).toContain('Model: claude-opus-5-5');
+    const put = await daemon.call('PUT', '/v1/config/file', {
+      path: 'model-sets/set-a.yaml',
+      text: MODELS('claude-sonnet-5-5'),
+    });
+    expect(put.status, put.text).toBe(200);
+    // Another ferret's card reads the same place: once it says the new one, the change is there.
+    const until = Date.now() + 60_000;
+    let seen = '';
+    for (let round = 0; !seen.includes('Model: claude-sonnet-5-5') && Date.now() < until; round += 1) {
+      expect((await asks(HELPER.id, `Paint the step, ${String(round)}.`)).code).toBe(0);
+      seen = (await one(HELPER.id)).text;
+    }
+    expect(seen).toContain('Model: claude-sonnet-5-5');
+    await press(HELPER.id, (await one(HELPER.id)).id, 'Not now');
+    const before = await fleet();
+    const answer = await press(ASKER.id, old.id, 'Start');
+    expect(answer.text).toContain('was changed since this was asked');
+    expect(await fleet()).toHaveLength(before.length);
+    const gone = Date.now() + 30_000;
+    while ((await open(ASKER.id)).length > 0 && Date.now() < gone) await Bun.sleep(250);
     expect(await open(ASKER.id)).toEqual([]);
   });
 

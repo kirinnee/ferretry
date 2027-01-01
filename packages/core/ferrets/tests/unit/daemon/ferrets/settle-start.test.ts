@@ -93,6 +93,9 @@ test('a card of a named runtime is not true any more with another login or model
   expect(cardHolds(card, await w.settled(NAMED))).toBe(true);
   expect(cardHolds(card, { ...card, login: 'lb' })).toBe(false);
   expect(cardHolds(card, { ...card, model: 'sonnet' })).toBe(false);
+  const { model: _model, ...unnamed } = card;
+  expect(cardHolds(unnamed, card)).toBe(true);
+  expect(cardHolds(card, unnamed)).toBe(false);
   w.asks.first = false;
   expect(cardHolds(card, await w.settled(NAMED))).toBe(false);
 });
