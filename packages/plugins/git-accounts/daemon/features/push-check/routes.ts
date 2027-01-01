@@ -19,7 +19,7 @@ export function gitSshRoutes(check: GitSshCheck) {
       call.wouldPass?.({
         act,
         words: ['The ferret runs the same command again, and it goes through once.', know].filter(Boolean).join(' '),
-        capability: GIT_ACCOUNT_CAPS.configure,
+        capability: GIT_ACCOUNT_CAPS.letThrough,
         longest,
         run: async yes => {
           await check.letThrough(ferret, argv, actorOf(yes), change);

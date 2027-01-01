@@ -94,6 +94,8 @@ export interface GhCaller {
   readonly personMerge?: true;
   /** Set only by what a yes on a card runs, behind the person's own right: every row of this one command is open. */
   readonly letThrough?: true;
+  /** Called when what they said yes to is not there any more, so no later yes to the same question can do it. */
+  readonly gone?: () => void;
   /** The calling ferret's id, when it is one. */
   readonly ferret?: string;
   /** Told at a refusal that the person's own run of the same command would not get: the ferret may ask for it. */
@@ -295,7 +297,10 @@ export class GhRunner {
       });
     if (act !== undefined && caller.letThrough === true) {
       const moved = await this.#movedSince(account.id, act, repo);
-      if (moved !== undefined) return refused(moved, { account: account.id });
+      if (moved !== undefined) {
+        if (moved.gone === true) caller.gone?.();
+        return refused(moved.refused, { account: account.id });
+      }
     }
     if (act !== undefined && caller.ferret !== undefined) {
       const gate = await this.#mergeGate(caller.ferret, act, {
@@ -484,16 +489,23 @@ export class GhRunner {
   }
 
   /** Right before a merge the person let through is sent: why it is not what they were shown any more, or `undefined`. */
-  async #movedSince(account: GitAccountId, act: OneMerge, repo: string | undefined): Promise<string | undefined> {
+  async #movedSince(
+    account: GitAccountId,
+    act: OneMerge,
+    repo: string | undefined,
+  ): Promise<{ readonly refused: string; readonly gone?: true } | undefined> {
     if (act.kind === 'pr' && act.cancel) return undefined;
     const shown = heldTo(act);
     if (shown === undefined)
-      return 'This merge names no commit, so it was not sent. Run the command again and ask anew.';
+      return { refused: 'This merge names no commit, so it was not sent. Run the command again and ask anew.' };
     const pull = await this.#pullOf(account, act, repo).catch(() => ({ refused: NOT_READ }));
-    if ('refused' in pull) return pull.refused;
+    if ('refused' in pull) return { refused: pull.refused };
     return pull.sha === shown.toLowerCase()
       ? undefined
-      : `The pull request changed since the owner was asked: it was at ${shown.slice(0, 7)} and is at ${pull.sha.slice(0, 7)} now, so nothing was merged. Run the same command again and ask anew.`;
+      : {
+          refused: `The pull request changed since the owner was asked: it was at ${shown.slice(0, 7)} and is at ${pull.sha.slice(0, 7)} now, so nothing was merged. Run the same command again and ask anew.`,
+          gone: true,
+        };
   }
 
   /**

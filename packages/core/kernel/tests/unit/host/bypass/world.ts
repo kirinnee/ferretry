@@ -27,7 +27,7 @@ export const call = (
 export const refusal = (code = 'owner_only', error = 'only a person does this'): ApiResponse =>
   jsonResponse({ error, code }, 403);
 
-type Row = { id: string; raiseKey: string; closeReason?: string; open: boolean };
+type Row = { id: string; raiseKey: string; closeReason?: string; note?: string; open: boolean };
 
 /** Requests that outlive a restart: give the same ones to a second world. */
 export interface Shelf {
@@ -57,9 +57,10 @@ export function world(
       shelf.rows.push({ id, raiseKey, open: true });
       return id;
     },
-    close: async (id, { reason }) => {
+    close: async (id, { reason, note }) => {
       const row = shelf.rows.find(each => each.id === id);
-      if (row !== undefined) Object.assign(row, { open: false, closeReason: reason });
+      if (row !== undefined)
+        Object.assign(row, { open: false, closeReason: reason, ...(note === undefined ? {} : { note }) });
     },
     tell: async (ferret, text, id) => {
       if (told.some(each => each.id === id)) return 'known';

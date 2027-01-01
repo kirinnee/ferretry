@@ -606,6 +606,14 @@ describe('the grant layer', () => {
     expect(say('configure', 'device-not-granted')).toContain('`fy device grant <device> terminal --configure`');
     expect(say('use', 'undetermined')).toContain('`fy config read gate.yaml`');
     // The binary name is the caller's, never typed here.
+    // A door may call the thing by the name the person sees there; the command that grants it stays.
+    const named = describeGrantRefusal(
+      { ...cap('secrets', 'configure'), noun: 'Git accounts' },
+      'device-not-granted',
+      'fy',
+    );
+    expect(named).toContain('the settings for Git accounts');
+    expect(named).toContain('secrets --configure');
     expect(describeGrantRefusal(cap('terminal', 'use') as never, 'not-granted', 'other')).toContain(
       '`other daemon config set terminal --use`',
     );

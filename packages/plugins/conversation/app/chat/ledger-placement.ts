@@ -202,6 +202,8 @@ const bodyOf = (record: LedgerSendRecord): string => peerFrom(record.message).bo
  * the send was accepted.
  */
 const distance = (entry: TranscriptEntry, record: LedgerSendRecord, texts: ReadonlySet<string>): number | undefined => {
+  // A row that shows a notice of Ferretry stands without its tag, so it is a notice alone that it can be.
+  if (entry.notice === true && parseFerretryNotice(record.message) === null) return undefined;
   if (entry.handoff !== undefined) return handedOff(entry.handoff, record) ? -1 : undefined;
   if (!texts.has(norm(entry.text))) return undefined;
   const accepted = instant(record.acceptedAt);
@@ -213,7 +215,7 @@ const distance = (entry: TranscriptEntry, record: LedgerSendRecord, texts: Reado
 
 /** The words a row may show for this send. */
 const textsOf = (record: LedgerSendRecord): ReadonlySet<string> =>
-  new Set([norm(record.message), norm(bodyOf(record))]);
+  new Set([norm(record.message), norm(parseFerretryNotice(record.message) ?? bodyOf(record))]);
 
 /** Whether this row can be this send's message at all. */
 const carries = (entry: TranscriptEntry, record: LedgerSendRecord): boolean =>
@@ -309,7 +311,7 @@ const wearSends = (entries: readonly TranscriptEntry[], records: readonly Ledger
   for (const record of candidates) {
     const texts = textsOf(record);
     entries.forEach((entry, index) => {
-      if (entry.kind !== 'user') return;
+      if (entry.kind !== 'user' && entry.notice !== true) return;
       const away = distance(entry, record, texts);
       if (away !== undefined) pairs.push({ index, record, distance: away });
     });

@@ -39,6 +39,8 @@ export interface CapabilityDemand {
    * the wrong act. Words only: it changes nothing a device may do.
    */
   readonly limitedWords?: string;
+  /** What a refusal calls the thing, when the capability's own name ("the secret store") is not what the person sees at this door. Words only. */
+  readonly noun?: string;
   /**
    * THE HANDLER ASKS THE PASSKEY ITSELF, bound to one staged subject (the owner's value reveal): admission asks and spends
    * NO generic step-up for it, so the browser's first and only prompt is the subject-bound one. The grants (daemon-wide and
@@ -182,7 +184,7 @@ export interface PersonWouldPass {
   readonly capability: CapabilityDemand;
   /**
    * What the yes does, once, behind that question; it is handed the call of the person. It lives in memory alone: no address, header or body
-   * leads here. It writes its own line in the security log.
+   * leads here. It writes its own line in the security log. `{refused, gone: true}`: what was asked about is not there any more, so the question goes.
    */
   readonly run: RouteHandler;
   /** The longest sentence the client of this door takes: the refusal is cut before the line that asks is. */
