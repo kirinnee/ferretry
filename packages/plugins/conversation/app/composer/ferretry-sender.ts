@@ -20,6 +20,8 @@ export interface FerretryLine {
   readonly line: string;
   /** More words sit behind "Show": these. */
   readonly more?: string;
+  /** It speaks to the ferret alone: one quiet line, headed by its part's name only. */
+  readonly quiet?: true;
 }
 
 /**
@@ -29,7 +31,7 @@ export interface FerretryLine {
  */
 export function ferretryLine(text: string): FerretryLine {
   const short = saidToFerret(text);
-  if (short !== undefined) return { line: short, more: text };
+  if (short !== undefined) return { line: short, more: text, quiet: true };
   if (OWNER_SAID.test(text)) {
     const { headline, details } = splitFerretryNotice(text);
     return { line: headline, ...(details === null ? {} : { more: details }) };

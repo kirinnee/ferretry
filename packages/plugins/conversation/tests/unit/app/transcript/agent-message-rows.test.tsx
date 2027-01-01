@@ -363,7 +363,7 @@ describe('a Ferretry message from any part of Ferretry', () => {
 
   test('a notice that only tells the ferret what to do is one short sentence, its words behind Show', () => {
     const view = render(<TranscriptRow entry={entryFor('Agenda', answerNudgeMessage('fy'))} />);
-    expect(textOf(view)).toContain('Reminder: put the answer on the agenda.');
+    expect(textOf(view)).toContain('Ferretry: Agenda · Reminder: answer on the agenda. · Show');
     expect(textOf(view)).not.toContain('attention check');
     run(() => view.root.findByProps({ className: 'fy-system-details' }).props.onClick());
     expect(textOf(view)).toContain(answerNudgeMessage('fy'));

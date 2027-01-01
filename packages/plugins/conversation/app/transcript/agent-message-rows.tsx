@@ -408,7 +408,7 @@ export function FerretryMessageRow({
   const detailId = useId();
   const Icon = FEATURE_ICONS[feature] ?? Cog;
   const { body } = stripFraming(text);
-  const { line, more } = ferretryLine(body);
+  const { line, more, quiet } = ferretryLine(body);
   return (
     <div
       className="fy-message fy-message-system fy-message-chrome"
@@ -420,7 +420,8 @@ export function FerretryMessageRow({
       <Icon aria-hidden="true" className="fy-system-icon" size={12} />
       <span className="fy-system-text">
         <span className="fy-system-label" data-sender-chip>
-          Ferretry · {partOf(feature, body)}
+          {quiet === true ? <span className="sr-only">Ferretry: </span> : 'Ferretry · '}
+          {partOf(feature, body)}
         </span>
         <span aria-hidden="true"> · </span>
         <span className="fy-system-line">{line}</span>

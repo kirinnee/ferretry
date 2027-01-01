@@ -21,27 +21,27 @@ import { jevNudgeMessage } from '../../../../../warden/daemon/lib/remedy.ts';
 import { coachMessage } from '../../../../../warden/daemon/lib/request-coaching.ts';
 import { ferretryLine } from '../../../../app/composer/ferretry-sender.ts';
 
-const QUESTION = 'Reminder: put the question on the agenda.';
-const DECLINED = 'Warden declined a command: it did not run.';
-const CHECKED = 'The Warden checked on it.';
+const QUESTION = 'Reminder: ask it on the agenda.';
+const DECLINED = 'Declined a command: it did not run.';
+const CHECKED = 'Checked on this ferret.';
 const REST = { id: 'A5', title: 'The plan', repliedAt: '2026-10-18T01:00:00.000Z' };
 
 test.each([
   ['a question in the chat alone', agendaNudgeMessage(['Which port?'], { mode: 'interactive' }, 'fy'), QUESTION],
-  ['an answer in the chat alone', answerNudgeMessage('fy'), 'Reminder: put the answer on the agenda.'],
-  ['a turn that ended without a word', silentNudgeMessage('fy'), 'Reminder: put the result on the agenda.'],
+  ['an answer in the chat alone', answerNudgeMessage('fy'), 'Reminder: answer on the agenda.'],
+  ['a turn that ended without a word', silentNudgeMessage('fy'), 'Reminder: tell it on the agenda.'],
   ['a reply on an item', discussionNudgeMessage(['A5'], 'fy'), 'Reminder: answer on the agenda.'],
   ['a reply that rests', restNudgeMessage([REST as never], 'fy'), 'Reminder: answer on the agenda.'],
   ['a check that is new', '[attention check] Something new.', 'Reminder: look at the agenda.'],
   ['the coach', coachMessage(), QUESTION],
-  ['a helper that said nothing', overQuestionText('fy'), 'Reminder: say if it is done or waits.'],
-  ['the done check', DONE_ASK_MESSAGE, 'The Warden asked if it is done.'],
-  ['the liveness check', REFLEX_NUDGE_MESSAGE, 'The Warden asked if it still works.'],
+  ['a helper that said nothing', overQuestionText('fy'), 'Reminder: say if it is done.'],
+  ['the done check', DONE_ASK_MESSAGE, 'Asked if it is done.'],
+  ['the liveness check', REFLEX_NUDGE_MESSAGE, 'Asked if it still works.'],
   ['a check with a flag', wardenFixedNudge('agent_frozen'), CHECKED],
   ['a check without one', wardenFixedNudge(undefined), CHECKED],
   ...Object.values(NUDGE_MESSAGES).map(text => ['a push that was chosen', jevNudgeMessage(text), CHECKED] as const),
   ['a turn that is over', idleAlonePush('fy', false, 'otis'), CHECKED],
-  ['a turn the service cut off', idleAlonePush('fy', true), 'An error of the service cut off its last turn.'],
+  ['a turn the service cut off', idleAlonePush('fy', true), 'A service error cut off its turn.'],
   ...(Object.keys(REFUSAL_HINTS) as RefusalKind[]).map(
     kind => ['a declined command', refusalNudge(kind), DECLINED] as const,
   ),
@@ -50,9 +50,9 @@ test.each([
 ])(
   '%s speaks to the ferret: one short sentence that ends, the words of the notice behind Show',
   (_name, text, says) => {
-    expect(ferretryLine(text)).toEqual({ line: says, more: text });
-    // One line beside its part's name on the narrowest phone.
-    expect(says.length).toBeLessThanOrEqual(46);
+    expect(ferretryLine(text)).toEqual({ line: says, more: text, quiet: true });
+    // One line of a phone of 390 takes about 52 letters: the name of its part, this, and "Show".
+    expect(says.length).toBeLessThanOrEqual(35);
     expect(says).toEndWith('.');
   },
 );
@@ -77,7 +77,11 @@ test('the command the owner allowed in the Warden stands behind Show, as long as
   } as never);
   await overrules.remember('s1', 'L1', 'git push origin main', false, overrules.generation('s1'));
   await overrules.allow('once');
-  expect(ferretryLine(typed[0] as string)).toEqual({ line: 'The owner allowed a command once.', more: typed[0] });
+  expect(ferretryLine(typed[0] as string)).toEqual({
+    line: 'The owner allowed a command once.',
+    more: typed[0],
+    quiet: true,
+  });
 });
 
 const HAPPENED = 'wren was not moved from one login to the other, although its login is at its usage limit.';
