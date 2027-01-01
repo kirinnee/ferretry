@@ -830,6 +830,7 @@ for (const [width, big, item] of [
   [390, false, 4],
   [344, false, 4],
   [390, true, 4],
+  [757, false, 4],
   [1280, false, 4],
   [390, false, 3],
   [1280, false, 3],
@@ -905,6 +906,94 @@ for (const [width, big, item] of [
           await page.click('[data-item-below-fold="history"] button');
           await page.waitForSelector('[data-item-talk-entry]');
           expect(await page.locator('[data-item-talk-entry]').count()).toBe(3);
+          // A page to read: "Full screen" stands in the row of tabs, and the text begins right under that row.
+          await page.click('[data-item-tab="numbers"]');
+          await page.evaluate(() => document.querySelector('.fy-item__top')?.scrollIntoView({ block: 'center' }));
+          await settled(page);
+          const row = await page.evaluate(() => {
+            const box = (selector: string) => {
+              const rect = document.querySelector(selector)?.getBoundingClientRect() ?? new DOMRect(-1, -1, 0, 0);
+              return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width };
+            };
+            const [top, tabs, button, text] = [
+              '.fy-item__top',
+              '[role="tablist"]',
+              '[data-item-full]',
+              '.fy-item__panel',
+            ].map(box);
+            if (top === undefined || tabs === undefined || button === undefined || text === undefined) return null;
+            const on = document.elementFromPoint((button.left + button.right) / 2, (button.top + button.bottom) / 2);
+            const tab = document.querySelector('[data-item-tab="numbers"]')?.getBoundingClientRect();
+            return {
+              oneRow:
+                button.top >= top.top - 1 && button.bottom <= top.bottom + 1 && Math.abs(tabs.top - top.top) <= 1,
+              oneLine:
+                Math.abs(
+                  (document.querySelector('.fy-item__full-bar')?.getBoundingClientRect().bottom ?? -9) - top.bottom,
+                ) <= 1,
+              beside: button.left >= tabs.right - 1,
+              atTheEnd: Math.abs(button.right - text.right) <= 1,
+              finger: button.width >= 44 && button.bottom - button.top >= 44,
+              pressed: on?.closest('[data-item-full]') !== null,
+              tabInSight: tab !== undefined && tab.left >= tabs.left - 1 && tab.right <= tabs.right + 1,
+              high: Math.round(top.bottom - top.top),
+              // From the row to the words: the one gap every tab has, and no row between.
+              under: Math.round(
+                (document.querySelector('.fy-item__panel table')?.getBoundingClientRect().top ?? 9_999) - top.bottom,
+              ),
+              sideways: document.documentElement.scrollWidth > window.innerWidth,
+            };
+          });
+          console.info(`full screen in the row at ${String(width)}${big ? ' big' : ''}: ${JSON.stringify(row)}`);
+          await run.shot(page, `item-full-button-${String(width)}${big ? '-big' : ''}`);
+          expect(row).toMatchObject({
+            oneRow: true,
+            oneLine: true,
+            high: 45,
+            beside: true,
+            atTheEnd: true,
+            finger: true,
+            pressed: true,
+            tabInSight: true,
+            sideways: false,
+          });
+          expect(row?.under, 'nothing stands between the row and the text').toBeLessThan(44);
+          await page.click('[data-item-full]');
+          await page.waitForSelector('[data-reading-full]');
+          await settled(page);
+          const inside = await page.evaluate(() => {
+            const bar = document.querySelector('.fy-item__full-bar')?.getBoundingClientRect();
+            const text = document.querySelector('.fy-item__panel')?.getBoundingClientRect();
+            return {
+              tabs: document.querySelector('[role="tablist"]')?.getBoundingClientRect().height,
+              high: Math.round(bar?.height ?? -1),
+              asWideAsTheText: Math.abs((bar?.width ?? -1) - (text?.width ?? -9)) <= 1,
+              overTheText: Math.abs((bar?.left ?? -1) - (text?.left ?? -9)) <= 1,
+              focus: document.activeElement?.hasAttribute('data-item-full'),
+            };
+          });
+          await run.shot(page, `item-full-${String(width)}${big ? '-big' : ''}`);
+          expect(inside).toMatchObject({ tabs: 0, asWideAsTheText: true, overTheText: true, focus: true });
+          expect(inside.high, 'one slim line').toBeLessThanOrEqual(big ? 64 : 46);
+          // Far down a long text Back is still at the top.
+          const far = await page.evaluate(() => {
+            const [sheet, text] = ['.fy-ask-sheet', '.fy-item__panel'].map(each =>
+              document.querySelector<HTMLElement>(each),
+            );
+            if (!sheet || !text) return null;
+            text.style.minHeight = '4000px';
+            sheet.scrollTop = 2000;
+            const top =
+              (document.querySelector('.fy-item__full-bar')?.getBoundingClientRect().top ?? -9) -
+              sheet.getBoundingClientRect().top;
+            const scrolled = sheet.scrollTop;
+            text.style.minHeight = '';
+            sheet.scrollTop = 0;
+            return { scrolled, top: Math.round(top) };
+          });
+          expect(far).toEqual({ scrolled: 2000, top: 0 });
+          await page.keyboard.press('Escape');
+          await page.waitForSelector('[data-reading-full]', { state: 'detached' });
         }
         expect(run.errors).toEqual([]);
       }),
