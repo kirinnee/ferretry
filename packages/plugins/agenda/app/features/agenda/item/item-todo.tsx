@@ -10,6 +10,7 @@ import { doneCount, type ItemPageView, todoReply } from '../../../lib/item-page.
 import { Button, WorkProse } from '../../../shell.ts';
 import { useTellReply } from '../ask-form.tsx';
 import { useFerretsWordsHere } from '../merge-cards-here.tsx';
+import { ItemFoot } from './item-foot.tsx';
 import type { ItemTicks } from './use-item-ticks.ts';
 
 export function ItemTodo({
@@ -101,7 +102,7 @@ export function ItemTodo({
           {ticks.refused}
         </p>
       )}
-      <div className="fy-item__foot">
+      <ItemFoot>
         <p className="fy-item__count" data-item-count="" role="status">
           {doneCount(page.steps, ticks.isDone)}
         </p>
@@ -119,7 +120,7 @@ export function ItemTodo({
             {everyOne ? 'Finish the list' : 'Mark all as done'}
           </Button>
         ) : null}
-      </div>
+      </ItemFoot>
     </section>
   );
 }

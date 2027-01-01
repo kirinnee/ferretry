@@ -39,6 +39,7 @@ import {
 import { formatTaskRef, letterForLetter } from '../../../contract/index.ts';
 import type { DocPlace } from '../../hooks/use-doc-place.ts';
 import { useEndSeen } from '../../hooks/use-end-seen.ts';
+import { useFootOver } from '../../hooks/use-foot-over.ts';
 import { knownLink, pageOfLink, readingOrder } from '../../lib/doc-pages.ts';
 import type { PagePictures } from '../../hooks/use-page-pictures.ts';
 import { Prose } from './board-detail-sections.tsx';
@@ -232,6 +233,7 @@ export function WorkDocument({
   }, []);
   const end = useRef<HTMLSpanElement>(null);
   const buttons = useRef<HTMLDivElement>(null);
+  useFootOver(buttons, actions !== undefined);
   const surface = useReferenceSurface();
   const opening = useRef(go);
   opening.current = go;
