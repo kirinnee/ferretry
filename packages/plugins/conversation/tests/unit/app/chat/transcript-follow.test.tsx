@@ -318,6 +318,20 @@ describe('Transcript follow', () => {
     expect(element.scrollTop).toBe(1_300);
   });
 
+  test('a key that leads up somewhere else on the page is not a way up in the chat', async () => {
+    const { view, element } = await atTheEnd();
+    const menu = document.body.appendChild(document.createElement('div'));
+    try {
+      await interact(() => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })));
+      metrics.scrollHeight = 1_982;
+      await scrollTo(element, 1_582);
+      await twoCome(view);
+      expect(element.scrollTop).toBe(2_600);
+    } finally {
+      menu.remove();
+    }
+  });
+
   test('a slow finger: the first small move may go with the line, the next one leaves the end', async () => {
     const { view, element } = await atTheEnd();
     await interact(() => element.dispatchEvent(new Event('pointerdown')));
