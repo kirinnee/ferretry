@@ -57,6 +57,16 @@ describe('JobService refusals and edges', () => {
     should(stopped.signal).equal('KILL');
   });
 
+  it('should say who started a job, also after it ended, and nothing of one that is not kept', async () => {
+    const { service, files } = memoryService();
+    const its = await service.start('f1', { command: 'a' }, agent);
+    const mine = await service.start('f1', { command: 'b' }, person);
+    files.exits.set(`f1/${its.id}`, { code: 0, endedAt: '2026-11-16T00:00:01.000Z' as never });
+    should(await service.startedBy('f1', its.id)).deepEqual(agent);
+    should(await service.startedBy('f1', mine.id)).deepEqual(person);
+    should(await service.startedBy('f1', 'ffffffffffff')).be.undefined();
+  });
+
   it('should answer a stop for a job that already ended as it is', async () => {
     const { service, files, runtime } = memoryService();
     const job = await service.start('f1', { command: 'a' }, person);
