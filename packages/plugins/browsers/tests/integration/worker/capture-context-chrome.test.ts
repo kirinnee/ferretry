@@ -61,8 +61,15 @@ async function openWorld(): Promise<World> {
     if (url.hostname.endsWith('.localhost') && url.port === String(site.port)) await route.continue();
     else await route.abort();
   });
-  // Chrome chose the port itself (`0`) and wrote it where it keeps its own record of it.
-  const cdp = Number((await Bun.file(join(root, 'profile', 'DevToolsActivePort')).text()).split('\n')[0]);
+  // Chrome chose the port itself (`0`) and writes it where it keeps its own record of it, now and then only after it answered Playwright.
+  let cdp = 0;
+  await waitFor(async () => {
+    const record = await Bun.file(join(root, 'profile', 'DevToolsActivePort'))
+      .text()
+      .catch(() => '');
+    cdp = Number(record.split('\n')[0]);
+    return cdp > 0;
+  }, 'the port Chrome writes down');
   // The captured tab precedes the source in context order, so discovery must finish before geometry is masked.
   const target = await context.newPage();
   await target.goto(`${origin}/target`);
@@ -209,25 +216,49 @@ it.concurrent(
 
       // The worker dies in the middle of a picture: what it put on the page ends by itself, even where the page paused it.
       const covers = () => source.evaluate(() => document.getAnimations().length);
-      const covered = source.evaluate(
-        () =>
-          new Promise<void>(resolve => {
-            const look = () => (document.getAnimations().length > 0 ? resolve() : void setTimeout(look, 0));
-            look();
-          }),
-      );
       const sourceId = (await client.location()).pages.find(page => page.url.endsWith('/source'))?.id ?? '';
-      const cut = client.screenshot(sourceId).catch(() => 'cut');
-      await covered;
+      // On a busy machine a picture can be over before the page gets to look, and no cover ever comes again: that look ends, and another is taken.
+      const over: string[] = [];
+      let cut: Promise<string> | undefined;
+      while (cut === undefined) {
+        if (over.length === 5)
+          throw new Error(`the page saw no cover in five pictures, which ended: ${over.join(', ')}`);
+        const covered = source.evaluate(
+          () =>
+            new Promise<void>(resolve => {
+              delete document.documentElement.dataset.lookNoMore;
+              const look = () =>
+                document.getAnimations().length > 0 || document.documentElement.dataset.lookNoMore !== undefined
+                  ? resolve()
+                  : void setTimeout(look, 0);
+              look();
+            }),
+        );
+        const picture = client.screenshot(sourceId).then(
+          () => 'done',
+          () => 'cut',
+        );
+        const ended = await Promise.race([covered.then(() => undefined), picture]);
+        if (ended === undefined) cut = picture;
+        else {
+          over.push(ended);
+          await source.evaluate(() => {
+            document.documentElement.dataset.lookNoMore = '';
+          });
+          await covered;
+          // What the last picture put on the page is no cover of the next.
+          await waitFor(async () => (await covers()) === 0, 'the end of the last picture’s cover');
+        }
+      }
       workers.crash(0);
-      expect(
-        await source.evaluate(() => {
-          const all = document.getAnimations();
-          for (const each of all) each.pause();
-          return all.length;
-        }),
-      ).toBe(1);
-      expect(await cut).toBe('cut');
+      const held = await source.evaluate(() => {
+        const all = document.getAnimations();
+        for (const each of all) each.pause();
+        return all.length;
+      });
+      // Said apart from a cover that is missing: the picture was over before the worker died, so this row met no cut picture.
+      expect(await cut, 'the picture was done before the worker died').toBe('cut');
+      expect(held, 'the cover the dead worker left').toBe(1);
       await waitFor(async () => (await covers()) === 0, 'the end of the cover');
       expect(await source.evaluate(() => getComputedStyle(document.querySelector('#secret') as Element).opacity)).toBe(
         '1',
