@@ -179,7 +179,8 @@ full path-by-path check is [cross-daemon.md](cross-daemon.md).
   planned.
 - **Open a worker computer.** A worker that takes commands checks your passkey itself, over its own name, what it reaches, the ferret and the
   time. A hacked machine can use a yes you gave **while it lasts** (it says which ferret is asking), and can not make one, make one longer, or use it
-  on another computer ([how](remotes.md#commands-on-a-worker)).
+  on another computer ([how](remotes.md#commands-on-a-worker)). **End** goes through that machine too, and so does the word that a yes was not
+  taken. If the machine is hacked, end it at the worker: `fyw yes-from --remove`, or stop `fyw`.
 - **Run code in the app** with the data it sends. The app blocks inline scripts, shows text as text,
   and runs drawings and HTML previews in locked-down frames. On Chrome and Edge, Trusted Types also make
   the browser refuse any markup the app's own highlighter didn't write. No path was found.

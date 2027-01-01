@@ -1,5 +1,6 @@
 import { PasskeyCeremonyError, passkeySentence } from '@ferretry/app';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
+import { isReachesLine, REACHES_REFUSED } from '@ferretry/plugin-remotes/contract';
 import { type OpenAsk, PersonEndpoints, type WorkerCard, wordsSeen } from '../../contract/index.ts';
 import type { YesPasskeyPorts } from './kept-passkey.ts';
 import { signYes } from './sign-yes.ts';
@@ -28,9 +29,6 @@ const moved = (worker: WorkerCard): Pressed => ({
   sentence: `${worker.name} says something else of itself now. Read it again, then press again.`,
 });
 
-/** Where the browser may have offered more than one passkey, the likeliest mistake is the one that unlocks. */
-const WRONG_ONE = 'If you took your passkey for unlocking: take the one named “Ferretry, worker computers”.';
-
 /** Allow: a number of the worker's, the passkey over what the card shows, and the worker's own word. Nothing is allowed before that. */
 export async function sayYes(
   client: WorkerAccessClient,
@@ -43,7 +41,6 @@ export async function sayYes(
   const drawn = await api.askPress({ params: { ask: ask.ask }, body: { press: once } });
   if (drawn.kind === 'refused') return drawn;
   if (!same(ask.worker, drawn.worker)) return moved(ask.worker);
-  const guessed = passkeys.store.read() === undefined;
   const { id, name, user, reaches } = drawn.worker;
   const signed = await signYes(passkeys, {
     for: 'run',
@@ -60,8 +57,7 @@ export async function sayYes(
     params: { ask: ask.ask },
     body: { say: 'yes', press: once, minutes, proof: signed.proof },
   });
-  if (answered.kind === 'refused')
-    return guessed ? { kind: 'refused', sentence: `${answered.sentence} ${WRONG_ONE}` } : answered;
+  if (answered.kind === 'refused') return { kind: 'refused', sentence: `${answered.sentence} ${signed.refused()}` };
   if (answered.kind !== 'allowed') return { kind: 'gone' };
   signed.remember();
   return { kind: 'done', until: answered.until };
@@ -74,12 +70,13 @@ export async function sayReaches(
   worker: WorkerCard,
   next: string,
 ): Promise<Pressed> {
+  // Before the passkey is asked for a line the worker would not keep.
+  if (!isReachesLine(next)) return { kind: 'refused', sentence: REACHES_REFUSED };
   const api = workerAccessApi(client);
   const once = press();
   const drawn = await api.workerPress({ params: { worker: worker.id }, body: { press: once } });
   if (drawn.kind === 'refused') return drawn;
   if (!same(worker, drawn.worker)) return moved(worker);
-  const guessed = passkeys.store.read() === undefined;
   const { id, name, user, reaches } = drawn.worker;
   const signed = await signYes(passkeys, {
     for: 'reaches',
@@ -91,7 +88,7 @@ export async function sayReaches(
     next,
   });
   const kept = await api.reaches({ params: { worker: id }, body: { press: once, next, proof: signed.proof } });
-  if (kept.kind === 'refused') return guessed ? { kind: 'refused', sentence: `${kept.sentence} ${WRONG_ONE}` } : kept;
+  if (kept.kind === 'refused') return { kind: 'refused', sentence: `${kept.sentence} ${signed.refused()}` };
   signed.remember();
   return { kind: 'done' };
 }

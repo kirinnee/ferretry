@@ -14,7 +14,7 @@ import { advertise } from './advertise.ts';
 import { checkYes } from './commands/check.ts';
 import { endMarked, forgetEmpty, startCommand, whatIsLeft } from './commands/child.ts';
 import { KEEPER_COMMAND, keep, kept, startKeeper } from './commands/keeper.ts';
-import { addYesKey, OwnersYes, reachesFile, removeYesKeys, yesKeys } from './commands/owner.ts';
+import { addYesKey, keysToChange, OwnersYes, reachesFile, removeYesKeys, yesKeys } from './commands/owner.ts';
 import { CommandServer } from './commands/serve.ts';
 import { createAndroidDriver } from './drivers/android/driver.ts';
 import { serveBrowserChannels } from './drivers/browser/driver.ts';
@@ -97,12 +97,7 @@ const LOOK_FOR_KEY_MS = 3_000;
 async function yesFromCommand(text: string, env: Env): Promise<number> {
   const places = { directory: keyDirectory(env) };
   if (text === '--remove') {
-    const gone = removeYesKeys(places);
-    console.log(
-      gone === undefined
-        ? 'Nobody could say yes here.'
-        : `Taken back: ${gone} is gone, and what ran on such a yes ends now.`,
-    );
+    console.log(removeYesKeys(places));
     return 0;
   }
   const key = readYesKey(text);
@@ -111,6 +106,8 @@ async function yesFromCommand(text: string, env: Env): Promise<number> {
     throw new InstallRefusal(
       'Nobody is here to compare the signs with the app, so nothing was kept. Run it in a terminal.',
     );
+  // Before anybody compares signs for a key that could not count.
+  keysToChange(places, text);
   console.log(`The app must show exactly these signs:  ${await yesKeyMark(key)}`);
   console.log(`Ferrets that its owner says yes to can then run any command here as the user ${userInfo().username}.`);
   const answer = (prompt('Does it show them? [y/N]') ?? '').trim().toLowerCase();

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { REACHES_MAX } from './yes.ts';
+import { isReachesLine, SEEN_SIGNS_ONLY } from './yes.ts';
 
 /**
  * The link's wire (docs/remotes.md is the prose; this is the table). A worker machine dials OUT to
@@ -42,8 +42,6 @@ export const MAX_COUNT = 64;
 /** The most a hello's count may SAY before it is not a count at all: a number past `MAX_COUNT` but within this is clipped to it, with a note. */
 export const MAX_COUNT_SAID = 1_000_000;
 
-const NO_CONTROL_CHARACTERS = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u;
-
 /**
  * The worker's first message. `name` is what the worker CALLS itself: display only, never an identity (the device
  * key the session proved is the identity). `capabilities` are checked against {@link REMOTE_CAPABILITIES} by
@@ -52,7 +50,7 @@ const NO_CONTROL_CHARACTERS = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u;
 export const HelloShape = z.strictObject({
   t: z.literal('hello'),
   protocol: z.literal(REMOTES_PROTOCOL),
-  name: z.string().trim().min(1).max(WORKER_NAME_MAX).regex(NO_CONTROL_CHARACTERS),
+  name: z.string().trim().min(1).max(WORKER_NAME_MAX).regex(SEEN_SIGNS_ONLY),
   capabilities: z
     .array(z.string().max(64))
     .min(1)
@@ -74,8 +72,8 @@ export interface Hello {
 
 /** What goes with `terminal` in a hello. Not exported: a page never reads it. */
 const CommandsOfferShape = z.strictObject({
-  user: z.string().trim().min(1).max(WORKER_NAME_MAX).regex(NO_CONTROL_CHARACTERS),
-  reaches: z.union([z.literal(''), z.string().max(REACHES_MAX).regex(NO_CONTROL_CHARACTERS)]),
+  user: z.string().trim().min(1).max(WORKER_NAME_MAX).regex(SEEN_SIGNS_ONLY),
+  reaches: z.string().refine(isReachesLine),
   can: z
     .array(z.string().regex(/^[a-z]{1,16}$/u))
     .min(1)
