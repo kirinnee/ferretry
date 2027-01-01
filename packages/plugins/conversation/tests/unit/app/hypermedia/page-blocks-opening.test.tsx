@@ -1,32 +1,33 @@
 /**
- * A PAGE OF TEN DIAGRAMS COSTS ITS OPENING NOTHING: a block draws only when it comes near the screen, so none of them has started a
- * sandbox frame, a library fetch or a canvas when the page is first shown. Here every block is FAR from the screen (an observer that
- * reports nothing near), which is the page as it opens; the same page with its blocks near is the other half: they draw. The speed
- * half is `tests/perf/app/hypermedia/page-blocks-opening.test.tsx`.
+ * A PAGE OF TEN DRAWINGS COSTS ITS OPENING NOTHING: a drawing is laid out only when it comes near the screen, so none of them has started when the page is first
+ * shown. Here every one is FAR from the screen (an observer that reports nothing near), which is the page as it opens; the same page with its
+ * drawings near is the other half: they draw.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
-import { interact, mount } from '@ferretry/app/testing';
+import { interact, mount, settleUntil } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { ProvidedProse } from '../../../../app/hypermedia/provided-prose.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
 
 const FENCE = '`'.repeat(3);
-const mermaid = (n: number): string => [`${FENCE}mermaid`, 'flowchart TB', `  A${n} --> B${n}`, FENCE].join('\n');
+const diagram = (n: number): string =>
+  [`${FENCE}state title="Gate ${n}"`, '[start] -> shut', `shut -> open "turn ${n}"`, FENCE].join('\n');
 const chart = (n: number): string =>
   [
-    `${FENCE}fy-render`,
-    'type: chart',
-    `alt: Costs ${n}`,
-    '---',
-    `{kind: bar, x: [Mon, Tue], series: [{name: Cost, data: [${n + 1}, 3]}]}`,
+    `${FENCE}chart`,
+    'kind: bar',
+    `title: Costs ${n}`,
+    'x: [Mon, Tue]',
+    'series:',
+    `  - { name: Cost, data: [${n + 1}, 3] }`,
     FENCE,
   ].join('\n');
 const page = (blocks: number): string =>
   [
     '# A page',
     'Words before.',
-    ...Array.from({ length: blocks }, (_, n) => (n % 2 === 0 ? mermaid(n) : chart(n))),
+    ...Array.from({ length: blocks }, (_, n) => (n % 2 === 0 ? diagram(n) : chart(n))),
     'Words after.',
   ].join('\n\n');
 
@@ -54,11 +55,14 @@ const observing = (near: boolean): void => {
   } as never;
 };
 
-const open = async (blocks: number, illustrations = true) => {
+/** What a drawing has once it is laid out. */
+const LAID_OUT = '.scn svg, .chart-svg, canvas';
+
+const open = async (blocks: number) => {
   const surface: ReferenceSurface = fixture().surface;
   const tree = inShell(
     <ReferenceSurfaceProvider surface={surface}>
-      <ProvidedProse text={page(blocks)} {...(illustrations ? { illustrations } : {})} />
+      <ProvidedProse text={page(blocks)} />
     </ReferenceSurfaceProvider>,
   ) as ReactNode;
   const mounted = await mount(tree as never);
@@ -68,28 +72,25 @@ const open = async (blocks: number, illustrations = true) => {
 };
 
 describe('a page of blocks, opened with every block far from the screen', () => {
-  it('starts no frame and draws no block at 0, 3 and 10 blocks, and prints the opening time', async () => {
+  it('lays out none of 0, 3 and 10 drawings', async () => {
     observing(false);
-    for (const [blocks, illustrations] of [
-      [0, false],
-      [3, false],
-      [10, false],
-      [0, true],
-      [3, true],
-      [10, true],
-    ] as const) {
-      const { container, unmount } = await open(blocks, illustrations);
+    for (const blocks of [0, 3, 10]) {
+      const { container, unmount } = await open(blocks);
       expect(container.querySelectorAll('iframe').length).toBe(0);
-      expect(container.querySelectorAll('canvas').length).toBe(0);
-      expect(container.querySelectorAll('img[src^="data:image"]').length).toBe(0);
+      expect(container.querySelectorAll(LAID_OUT).length).toBe(0);
+      expect(container.textContent).toContain('Words after.');
       await unmount();
     }
   });
 
-  it('draws the blocks once they are near (the other half of the claim)', async () => {
+  it('draws them once they are near (the other half of the claim)', async () => {
     observing(true);
-    const { container, unmount } = await open(3);
-    expect(container.querySelectorAll('[data-fy-render-type]').length).toBe(3);
+    const { container, unmount } = await open(2);
+    await settleUntil(
+      () => container.querySelector('.chart-svg') !== null && container.querySelector('.scn svg') !== null,
+      'the diagram and the chart',
+      interact,
+    );
     await unmount();
   });
 });

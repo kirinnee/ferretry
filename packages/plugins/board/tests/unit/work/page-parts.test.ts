@@ -5,7 +5,7 @@ const BED: DesignPicture = { path: 'pictures/bed.png', sha: 'a'.repeat(64), byte
 const parts = (text: string): readonly PagePart[] => pageParts(text, {}, [BED]);
 const kinds = (text: string): readonly string[] => parts(text).map(part => part.kind);
 const FENCE = '```';
-const drawing = `${FENCE}mermaid\nflowchart TD\n  a --> b\n${FENCE}`;
+const drawing = `${FENCE}state\ndry -> wet\nwet -> dry\n${FENCE}`;
 
 describe('the parts of a page of a design', () => {
   it('are its text, its drawings and its pictures, in their order', () => {
@@ -32,7 +32,7 @@ describe('the parts of a page of a design', () => {
   });
 
   it('lose no line: what is not drawn is in the text beside it', () => {
-    const page = `one\n${drawing}\ntwo\n${FENCE}fy-render\ntype: svg\n---\n<svg/>\n${FENCE}\nthree`;
+    const page = `one\n${drawing}\ntwo\n${FENCE}filetree\nshed/\n  hose.txt\n${FENCE}\nthree`;
     const all = parts(page);
     expect(all.map(part => part.kind)).toEqual(['text', 'drawing', 'text', 'drawing', 'text']);
     expect(
@@ -40,19 +40,37 @@ describe('the parts of a page of a design', () => {
     ).toBe(letterForLetter(page));
   });
 
-  it('take a grid of words with its title for a drawing, and nothing else that has words behind its name', () => {
+  it('take every part of Durian Markdown for a drawing, with its title too, and no other word', () => {
     const grid = `${FENCE}tierlist title="What to sow first"\nS: Beans\n${FENCE}`;
     expect(parts(grid)).toMatchObject([{ kind: 'drawing', block: grid, plain: grid, lines: 1 }]);
-    expect(kinds(grid.replace('tierlist', 'alignment'))).toEqual(['drawing']);
-    for (const word of ['mermaid', 'fy-render', 'tabs', 'tierlists', 'terminal'])
+    for (const word of ['alignment', 'filetree', 'terminal', 'chart', 'sequence', 'class', 'gallery', 'json explore'])
+      expect(kinds(grid.replace('tierlist', word)), word).toEqual(['drawing']);
+    for (const word of ['mermaid', 'fy-render', 'tabs', 'tierlists', 'codewalk', 'ts'])
       expect(kinds(grid.replace('tierlist', word))).toEqual(['text']);
+  });
+
+  it('take tabs and rows that open for one drawing, from their first line to their last, with all that stands in them', () => {
+    const tabs = `:::tabs\n## Dry\nWater it.\n\n${FENCE}ts\n:::\n${FENCE}\n## Wet\nWait.\n:::`;
+    const all = parts(`Before.\n\n${tabs}\n\nAfter.`);
+    expect(all.map(part => part.kind)).toEqual(['text', 'drawing', 'text']);
+    expect(all[1]).toMatchObject({ block: tabs, plain: tabs, lines: 8 });
+    expect(all[2]).toMatchObject({ plain: '\nAfter.' });
+    expect(kinds(tabs.replace('tabs', 'accordion'))).toEqual(['drawing']);
+    // One that nothing closes, one in another, one in a comment, and a box that is not drawn: the words they are.
+    for (const page of [tabs.slice(0, -4), `:::tabs\n## A\n${tabs}`, `<!--\n${tabs}\n-->`, tabs.replace('tabs', 'llm')])
+      expect(kinds(page)[0], page).toBe('text');
+  });
+
+  it('show a sign nobody sees by its number in a drawing too', () => {
+    const page = `${FENCE}tierlist\nS: Be\u200bans\n${FENCE}`;
+    expect(parts(page)).toMatchObject([{ kind: 'drawing', block: page.replace('\u200b', '<U+200B>'), plain: page }]);
   });
 
   it('close a drawing for its reader where the page closes it, however far in the mark stands', () => {
     for (const end of [`    ${FENCE}`, `\t${FENCE}`, `${FENCE}\``]) {
-      const page = `${FENCE}mermaid\nflowchart TD\n${end}\n\nAfter.`;
+      const page = `${FENCE}state\ndry -> wet\n${end}\n\nAfter.`;
       expect(parts(page)).toMatchObject([
-        { kind: 'drawing', block: `${FENCE}mermaid\nflowchart TD\n${FENCE}`, plain: page.slice(0, -8), lines: 1 },
+        { kind: 'drawing', block: `${FENCE}state\ndry -> wet\n${FENCE}`, plain: page.slice(0, -8), lines: 1 },
         { kind: 'text', plain: '\nAfter.' },
       ]);
     }
@@ -72,14 +90,14 @@ describe('the parts of a page of a design', () => {
     for (const page of [
       `${four}\n${drawing}\n${four}`,
       `~~~\n${drawing}\n~~~`,
-      `${FENCE}mermaid\nflowchart TD`,
+      `${FENCE}state\ndry -> wet`,
       `<!--\n\n${drawing}\n\n-->`,
       `words <!-- one --> <!-- two\n${drawing}`,
       `- item\n\n  ${drawing.replaceAll('\n', '\n  ')}`,
       `> ${drawing.replaceAll('\n', '\n> ')}`,
-      `${FENCE}mermaid title\na\n${FENCE}`,
-      `${FENCE}Mermaid\na\n${FENCE}`,
-      drawing.replaceAll('mermaid', 'html'),
+      `${FENCE}ts title\na\n${FENCE}`,
+      `${FENCE}State\na\n${FENCE}`,
+      drawing.replaceAll('state', 'html'),
     ])
       expect(kinds(page), page).toEqual(['text']);
     expect(kinds(`<!-- done -->\n${drawing}`)).toEqual(['text', 'drawing']);

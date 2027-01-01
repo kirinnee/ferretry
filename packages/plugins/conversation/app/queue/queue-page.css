@@ -152,6 +152,10 @@
 .fy-queue-edit .fy-handoff-chips {
   margin-top: 8px;
 }
+/* A line the person ended stays a line. */
+.fy-queue-body > p {
+  white-space: pre-wrap;
+}
 .fy-queue-body > :first-child {
   margin-top: 0;
 }

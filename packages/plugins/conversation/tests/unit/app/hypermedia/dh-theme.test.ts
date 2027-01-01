@@ -83,17 +83,22 @@ describe('dh-theme.css names every colour Durian defines', () => {
   });
 
   it('finds the package tokens it is checking', () => {
-    expect(sheets).toHaveLength(23);
+    expect(sheets).toHaveLength(48);
     expect(tokens.length).toBeGreaterThan(40);
     expect(tokens).toContain('--acc');
     expect(tokens).toContain('--term');
     expect(tokens).toContain('--tip-shadow');
   });
 
-  // Tokens that are not a colour a part paints with: the page-level glow (set transparent) is named all the same. Nothing is exempt.
+  /** The same in every theme, light and dark, so they stay the package's: a picture and a film's words stand on a dark ground, and what is written on a PDF stands on white paper. */
+  const FIXED = [
+    ...['--gallery-lightbox-bg', '--video-cue-bg', '--pdf-focus', '--pdf-tick'],
+    ...['--pdf-note-ink', '--pdf-note-focus', '--pdf-acc', '--pdf-danger'],
+  ];
+  // Tokens that are not a colour a part paints with: the page-level glow (set transparent) is named all the same. Nothing else is exempt.
   const missing = tokens.filter(token => !new RegExp(`${token}\\s*:`, 'u').test(theme));
-  it('sets every one of them', () => {
-    expect(missing).toEqual([]);
+  it('sets every one of them but those that are the same in every theme', () => {
+    expect([...missing].sort()).toEqual([...FIXED].sort());
   });
 });
 
@@ -208,4 +213,35 @@ describe('the "swipe the table" line stays under its table (the browser proof is
     expect(rule).toMatch(/position:\s*static/u);
     expect(rule).toMatch(/transform:\s*none\s*!important/u);
   });
+});
+
+describe('a list a part draws with no marker keeps none', () => {
+  // The app takes the markers off every list and a message gives them back to Markdown's own, which have no class. A part's list may have none either,
+  // and stand in a box whose sheet takes its marker off: each such box has to be named, or its rows get a second bullet.
+  const sheets = [...new Bun.Glob('src/**/*.css').scanSync(durian)].map(name =>
+    withoutComments(readFileSync(join(durian, name), 'utf8')),
+  );
+  const boxes = [
+    ...new Set(
+      sheets.flatMap(sheet =>
+        [...sheet.matchAll(/(?:^|[}\s])(\.[\w-]+) (?:ul|ol)\s*\{[^}]*list-style:\s*none/gu)].map(
+          found => found[1] as string,
+        ),
+      ),
+    ),
+  ];
+  it('finds the boxes it checks', () => {
+    expect(boxes).toEqual(expect.arrayContaining(['.gr-list', '.map-values', '.chart-note-key']));
+  });
+  for (const name of ['hypermedia.css', 'md-diff.css'])
+    it(`${name} leaves every one of them alone`, () => {
+      const rules = [
+        ...withoutComments(readFileSync(join(folder, name), 'utf8')).matchAll(
+          /[uo]l:not\(\s*\[class\],\s*:is\(([^)]*)\)/gu,
+        ),
+      ];
+      expect(rules).toHaveLength(2);
+      for (const [, named = ''] of rules)
+        expect(boxes.filter(box => !named.trim().split(/,\s*/u).includes(box))).toEqual([]);
+    });
 });

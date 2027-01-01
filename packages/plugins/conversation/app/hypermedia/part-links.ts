@@ -2,13 +2,16 @@ import { useLinkBehaviour } from '@ferretry/app/ui';
 import { type MouseEvent, useCallback } from 'react';
 
 /**
- * THE LINKS DURIAN DRAWS ITSELF. A link in prose goes through our own slot (`slots.tsx`), but the references list and the card of a
- * citation or a word draw plain anchors. One listener on the message's box gives those the same two rules: an address opens where every
- * outside link opens ("Open links in"), never over the app, and an `#anchor` scrolls inside the message without touching the address bar.
+ * THE LINKS DURIAN DRAWS ITSELF. A link in prose goes through our own slot (`slots.tsx`), but the references list, the meanings of words, the card
+ * of either and the Download of a file draw plain anchors. One listener on the message's box gives those the same two rules: an address opens where
+ * every outside link opens ("Open links in"), never over the app, and an `#anchor` scrolls inside the message without touching the address bar.
  * (The URL policy has already decided which of them are links at all.)
+ *
+ * A Download of an address is one of them: a browser does not save another host's file, it opens it where the link stands, which would be in place of
+ * the app. Only a file the page made itself (a `blob:`) is left to the browser, to be saved.
  */
 
-const PART_LINK = ':is(.refs, .dh-pop) a[href]';
+const PART_LINK = ':is(.refs, .glossary, .dh-pop) a[href], a[download][href]:not([href^="blob:"], [href^="data:"])';
 
 /** The id an `#anchor` names; one with a broken `%` escape is taken as it stands, and names nothing. */
 function decoded(fragment: string): string {

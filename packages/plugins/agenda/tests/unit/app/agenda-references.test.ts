@@ -106,6 +106,26 @@ describe('agendaReferenceSurface :agent', () => {
   });
 });
 
+describe('agendaReferenceSurface, the files an ask shows', () => {
+  test('reads them for the ferret whose ask it is, over the chat of another too, through one object', async () => {
+    const asked: unknown[] = [];
+    const own = {
+      call: async (_route: string, request?: unknown) => {
+        asked.push(request);
+        return { base64: 'AAEC', size: 3 };
+      },
+    } as never;
+    const outer = { media: { read: async () => ({ refused: 'the chat of another ferret' }) } };
+    const surface = agendaReferenceSurface(outer, facts({ client: own, ferret: ferretPage() }));
+    const answer = await surface.media?.read({ folder: 'media', path: 'bed.png' }, new AbortController().signal);
+    expect(answer).toEqual({ bytes: new Uint8Array([0, 1, 2]) });
+    expect(asked).toMatchObject([{ params: { ferretId: 'f1' }, query: { path: 'bed.png', scope: 'media' } }]);
+    const again = agendaReferenceSurface({}, facts({ client: own, ferret: ferretPage() }));
+    expect(again.media).toBe(surface.media as never);
+    expect(agendaReferenceSurface({}, facts()).media).toBeUndefined();
+  });
+});
+
 describe('agendaReferenceSurface @file', () => {
   const listed = { src: { entries: [{ name: 'a.ts', type: 'file' }] } };
 
