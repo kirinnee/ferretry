@@ -31,6 +31,7 @@ import {
   SYNC_MAX_BUFFER_BYTES,
   SYNC_MAX_OBJECTS,
   SYNC_MAX_QUEUE_BYTES,
+  SYNC_MAX_TOLD,
   SYNC_PACE_BYTES,
 } from './limits.ts';
 import { SyncRegistry } from './registry.ts';
@@ -57,6 +58,8 @@ class SyncHandler implements SocketHandler {
   readonly #waiting = new Map<string, { readonly source: SyncSource; readonly from: SyncVersion | 'none' }>();
   /** Objects a source was asked to be ready for and has not answered: each once, and at most {@link SYNC_MAX_OBJECTS}, however often objects are asked for and dropped. */
   readonly #asked = new Set<string>();
+  /** How far this socket was told of each object it let go: what was sent may still be on its way when it is asked for again. */
+  readonly #told = new Map<string, SyncVersion>();
   readonly #queue: Outgoing[] = [];
   #queued = 0;
   readonly #drained: ((listener: () => void) => () => void) | undefined;
@@ -143,6 +146,7 @@ class SyncHandler implements SocketHandler {
     this.#cancelDrain = undefined;
     for (const feed of this.#feeds.values()) feed.stop();
     this.#feeds.clear();
+    this.#told.clear();
     this.#pending.clear();
     this.#waiting.clear();
     this.#asked.clear();
@@ -158,8 +162,9 @@ class SyncHandler implements SocketHandler {
   #drop(id: string): void {
     this.#waiting.delete(id);
     this.#pending.delete(id);
-    this.#feeds.get(id)?.stop();
-    this.#feeds.delete(id);
+    const feed = this.#feeds.get(id);
+    feed?.stop();
+    if (feed !== undefined) this.#ended(feed);
   }
 
   #allowed(source: SyncSource, id: string): boolean {
@@ -200,12 +205,17 @@ class SyncHandler implements SocketHandler {
       () => this.#ended(feed),
     );
     this.#feeds.set(id, feed);
-    feed.start(from);
+    // Too many objects to remember them all: for one it does not know it says everything by itself, whatever the version.
+    const unknown = this.#told.size >= SYNC_MAX_TOLD ? { epoch: -1, seq: 0 } : undefined;
+    feed.start(from, this.#told.get(id) ?? unknown);
   }
 
   /** A feed that ended itself (or was ended by a denial) is no longer followed, so it no longer counts. */
   #ended(feed: ObjectFeed): void {
-    if (this.#feeds.get(feed.id) === feed) this.#feeds.delete(feed.id);
+    if (this.#feeds.get(feed.id) !== feed) return;
+    this.#feeds.delete(feed.id);
+    if (feed.told !== undefined && (this.#told.has(feed.id) || this.#told.size < SYNC_MAX_TOLD))
+      this.#told.set(feed.id, feed.told);
   }
 
   /**
