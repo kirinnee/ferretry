@@ -178,6 +178,13 @@
   vertical-align: baseline;
 }
 
+/* A formula in a sentence that is wider than its column scrolls in itself (Durian gives that only to one on lines of its own). A flex box,
+   for by CSS 2.1 an inline block that scrolls stands on its lower edge (Chrome does not do so); a formula that fits stands as it did. */
+.fy-hm .dh-doc .math-inline {
+  display: inline-flex;
+  overflow: auto hidden;
+}
+
 /* A chart or an animation that waits for the screen, or for its turn, holds about the room it takes: the text does not jump when it comes, and those
    below it are not all near the screen at once. */
 .dh-doc .fy-hm-drawing-far {

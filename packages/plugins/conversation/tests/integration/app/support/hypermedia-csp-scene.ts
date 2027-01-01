@@ -498,6 +498,46 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
+    describe('a formula in a sentence (phone)', () => {
+      it('scrolls in itself where it is wider than its column, and stands on its line as Durian sets it where it is not', async () => {
+        const visit = await open('fixture=ours/references.dh.md');
+        try {
+          const seen = await visit.page.evaluate(() => {
+            const [short, long] = [...document.querySelectorAll<HTMLElement>('.dh-doc .math-inline')];
+            if (short === undefined || long === undefined) throw new Error('two formulas are written');
+            const at = (each: HTMLElement): readonly number[] => {
+              const { left, top, width, height } = (each.querySelector('math') ?? each).getBoundingClientRect();
+              return [left, top, width, height].map(side => Math.round(side * 2) / 2);
+            };
+            const ours = at(short);
+            short.style.display = 'inline-block';
+            short.style.overflow = 'visible';
+            const theirs = at(short);
+            long.scrollLeft = 10_000;
+            return {
+              ours,
+              theirs,
+              right: long.getBoundingClientRect().right,
+              scrolled: long.scrollLeft > 0,
+              cut: long.scrollHeight - long.clientHeight,
+              end: Math.round(
+                (long.querySelector('math')?.getBoundingClientRect().right ?? 0) - long.getBoundingClientRect().right,
+              ),
+              page: document.documentElement.scrollWidth,
+            };
+          });
+          expect(seen.ours).toEqual(seen.theirs);
+          expect(seen.right).toBeLessThanOrEqual(390);
+          expect(seen.scrolled).toBe(true);
+          expect(seen.end).toBeLessThanOrEqual(0);
+          expect(seen.cut).toBeLessThanOrEqual(1);
+          expect(seen.page).toBeLessThanOrEqual(390);
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+    });
+
     describe('a letter at rest (phone)', () => {
       const FENCE = '`'.repeat(3);
       const CHART = `${FENCE}chart\nkind: bar\nx: [Roses, Herbs]\nseries:\n  - name: Litres\n    data: [12, 4]\n${FENCE}`;

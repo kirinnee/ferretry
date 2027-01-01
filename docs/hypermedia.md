@@ -36,7 +36,7 @@ is past that, is the code it is, that one alone. What is not drawn is named, eac
 and a `codewalk`, which reads the files of a repository, are the code they are, and so are a `mermaid` and an `fy-render` fence, which older texts hold; a
 `[[type:name]]` is the words it is (but for [a live task](reference-standard.md)). A formula in dollar signs and a `:spark[…]` are drawn in a sentence. Durian's rule for
 dollar signs would read `$HOME/bin:$PATH` as one, so ours stands before it for every text (`app/hypermedia/durian-shims/dollars.ts`): nothing may touch a formula, `$$` stands on lines
-of its own, and what cannot be read stays as written. A ferret that writes one of the two old fences is told what to
+of its own, and what cannot be read stays as written. One in a sentence that is wider than its column scrolls in itself. A ferret that writes one of the two old fences is told what to
 write instead: in the answer of the command that took its item, task, spec, design, plan, comment or topic, which keeps the text as it is
 (`packages/cli/src/lib/old-drawings-line.ts`), and once in its chat ([a note that goes with the next message](message-delivery.md#a-note-that-goes-with-the-next-message)). The [`interactive`](#the-interactive-part) part is the one
 whose code runs. A `references` fence is a list of sources **only when
