@@ -469,8 +469,8 @@ describe('the spec tab', () => {
 
   it('says nothing is known of earlier reads on a device that never read it, and what changed against the copy it did read', async () => {
     const first = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' });
-    expect(first.querySelector('[data-first]')?.textContent).toBe('First time you read it on this device.');
-    expect(first.textContent).not.toContain('Changed since');
+    expect(first.querySelector('.fy-item-work__changes'), 'nothing is said of a first time').toBeNull();
+    expect(first.textContent).not.toMatch(/First time|Changed since/u);
     await view?.unmount();
     // This device last read version 1 here; version 2 is shown: the version just before.
     deviceRead('daemon/laptop', 'F1', { version: 1, markdown: V1 });
@@ -489,15 +489,6 @@ describe('the spec tab', () => {
     expect(marked.join(' ')).toContain('A square lid.');
   });
 
-  it('says "first time" only the first time', async () => {
-    const first = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' });
-    expect(first.querySelector('[data-first]')).not.toBeNull();
-    await view?.unmount();
-    const again = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' });
-    expect(again.querySelector('[data-first]')).toBeNull();
-    expect(again.textContent).not.toContain('First time');
-  });
-
   it('says nothing about earlier reads where the device cannot keep them (no machine)', async () => {
     const w = world([withSpec(2, V2)]);
     view = await mount(
@@ -507,14 +498,14 @@ describe('the spec tab', () => {
     await interact(() => flush());
     const root = view.container as HTMLElement;
     expect(root.textContent).toContain('A round lid.');
-    expect(root.querySelector('[data-first], [data-again], [data-since]')).toBeNull();
+    expect(root.querySelector('[data-again], [data-since]')).toBeNull();
   });
 
   it('keeps what one machine read apart from a task of the same id on another', async () => {
     deviceRead('daemon/desktop', 'F1', { version: 1, markdown: V1 });
     const root = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' }, 'daemon/laptop');
+    expect(root.textContent).toContain('A round lid.');
     expect(root.querySelector('[data-since]')).toBeNull();
-    expect(root.querySelector('[data-first]')).not.toBeNull();
   });
 
   it('leaves the yes to a host that says it itself: the version and the text, no button and no word about a yes', async () => {

@@ -209,7 +209,7 @@ describe('a task’s design', () => {
     const root = await show(w);
     expect(find('.fy-work-doc').dataset.docVersion).toBe('3');
     expect(root.textContent).toContain('about rain');
-    expect(find('.fy-work-doc__head').textContent).toBe(`${task.title}version 3 waits for your yes`);
+    expect(find('.fy-work-doc__head').textContent).toBe(`version 3${task.title}waits for your yes`);
     await press(must(button('Approve version 3'), 'the yes'));
     expect(w.approved).toEqual([]);
     await stoodStill();
@@ -240,7 +240,7 @@ describe('a task’s design', () => {
     const asked = design(1, { a: 'a' }, { agenda: 'A7' });
     await show(world(asked, ['a']), { approve: 'host', onDesign: each => seen.push(each) });
     expect(document.querySelector('.fy-work-approve')).toBeNull();
-    expect(find('.fy-work-doc__head').textContent).toBe(`${task.title}version 1`);
+    expect(find('.fy-work-doc__head').textContent).toBe(`version 1${task.title}`);
     await stoodStill();
     expect(seen.at(-1)).toEqual({ task: 'F1', version: 1, newest: 1, canApprove: true, whole: true, asks: 'A7' });
   });
