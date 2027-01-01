@@ -80,8 +80,10 @@ export function createUpdatesHomeStore(client: PluginClient): UpdatesHomeStore {
       if (turn !== newest) return;
       lastOkAt = Date.now();
       // One more read follows when the link came back meanwhile: this answer left before that, so it is not sure yet.
-      // The numbers of the read before stand until the door has answered this one: the words do not change twice.
-      if (live) set({ kind: 'ok', view, ...(again ? { checking: true } : {}), ...kept() });
+      // The numbers of the read before stand until the door has answered this one, so the words do not change twice; not when the answer is
+      // another one: after an update, or when a new version comes out, they would name the wrong version until then.
+      const same = held.kind === 'ok' && held.view.previewBehind === view.previewBehind;
+      if (live) set({ kind: 'ok', view, ...(again ? { checking: true } : {}), ...(same ? kept() : {}) });
       if (live && view.previewBehind !== undefined) void name(turn);
     } catch {
       if (turn !== newest) return;
