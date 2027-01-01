@@ -62,6 +62,11 @@ class FakeSessionMove implements SessionMoveSubsystem {
     return undefined;
   }
 
+  /** Nor the question whether a move would be refused. */
+  async refusal(): ReturnType<SessionMoveSubsystem['refusal']> {
+    return undefined;
+  }
+
   /** Nor does a route serve the stop. */
   async stopJobs(): ReturnType<SessionMoveSubsystem['stopJobs']> {
     return { stopped: [], survivors: [] };
@@ -712,6 +717,9 @@ describe('the session move mount, replayed', () => {
     }
     async keep() {
       return await this.#views.keep();
+    }
+    async refusal() {
+      return await this.#views.refusal();
     }
     async stopJobs() {
       return await this.#views.stopJobs();
