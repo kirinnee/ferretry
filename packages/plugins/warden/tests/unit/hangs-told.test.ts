@@ -21,7 +21,13 @@ const marks = () => {
   const stands = new Map<string, boolean | 'unread'>();
   const turns = new Map<string, string>();
   let now = Date.parse('2026-12-18T18:00:00.000Z');
+  /** The ferrets whose item the owner put away, or whose board cannot be read. */
+  const away = new Map<string, 'closed' | 'unread'>();
   const ports = {
+    itemOpen: async (ferret: string): Promise<boolean> => {
+      if (away.get(ferret) === 'unread') throw new Error('not read');
+      return !away.has(ferret);
+    },
     memory: {
       read: async () => stored,
       write: async (told: typeof stored) => {
@@ -38,7 +44,15 @@ const marks = () => {
   const pass = (minutes: number): void => {
     now += minutes * 60_000;
   };
-  return { told: new HangsTold(ports), again: () => new HangsTold(ports), stands, turns, stored: () => stored, pass };
+  return {
+    told: new HangsTold(ports),
+    again: () => new HangsTold(ports),
+    stands,
+    turns,
+    stored: () => stored,
+    pass,
+    away,
+  };
 };
 
 describe('the mark of a hang that was told', () => {
@@ -99,6 +113,15 @@ describe('the mark of a hang that was told', () => {
     should(await item('late')).be.false();
     m.pass(1);
     should(await item('later')).be.true();
+    // The owner put that one away, or nobody knows: the next one that hangs is heard, however soon it comes.
+    for (const [kid, how] of [
+      ['after', 'closed'],
+      ['last', 'unread'],
+    ] as const) {
+      await m.told.mark(kid);
+      for (const before of ['later', 'after']) m.away.set(before, how);
+      should(await item(kid)).be.true();
+    }
     // One that stood there quietly is not louder later on.
     m.pass(60);
     should(await item('late')).be.false();

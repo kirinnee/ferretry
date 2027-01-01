@@ -58,6 +58,8 @@ const OF_A_STOP = `${REPORT}stopped.`;
 /** The key of the owner's notice of one such ferret. It says whether the Warden's own stop (or restart) of it is the news. */
 export const hangRef = (id: string, ofStop: boolean): string => `${ofStop ? OF_A_STOP : REPORT}${id}`;
 export const refTellsOfStop = (sourceRef: string): boolean => sourceRef.includes(OF_A_STOP);
+/** Whether the owner's notice is about a ferret that hangs, and not about a stop. After a restart the key stands around the reference. */
+export const refTellsOfHang = (sourceRef: string): boolean => sourceRef.includes(REPORT) && !refTellsOfStop(sourceRef);
 
 /**
  * Whether what was told of a ferret still holds. One that hangs: the ladder keeps its case (a nudge alone is none), or the last sweep saw it frozen; one that does

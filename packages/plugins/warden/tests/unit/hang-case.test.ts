@@ -5,6 +5,7 @@ import {
   LADDER_BUSY_MS,
   hangRef,
   ladderHasCase,
+  refTellsOfHang,
   refTellsOfStop,
   saysItHangs,
   stillHangs,
@@ -57,7 +58,14 @@ describe('who has the case of a ferret that hangs', () => {
     should(stillHangs({ ...episode({ told: true }), lastAnomalies: [frozen] }, 'child', false, false)).be.false();
     should(stillHangs({}, 'child', false, true)).be.true();
     should(stillHangs({}, 'child', true, true)).be.false();
-    should([hangRef('a1', true), hangRef('a1', false)].map(refTellsOfStop)).eql([true, false]);
+    const refs = [
+      hangRef('a1', true),
+      hangRef('a1', false),
+      `kid:${hangRef('a1', false)}`,
+      'warden-lead-report.died.a1',
+    ];
+    should(refs.map(refTellsOfStop)).eql([true, false, false, false]);
+    should(refs.map(refTellsOfHang)).eql([false, true, true, false]);
   });
 });
 

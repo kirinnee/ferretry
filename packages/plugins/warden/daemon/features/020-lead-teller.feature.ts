@@ -5,6 +5,7 @@ import { stillFailingOnBase } from '../ci-waits.ts';
 import { wardenEscalationSourceRef } from '../lib/escalation.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { clipAtWord } from '../lib/protocol.ts';
+import { refTellsOfHang } from '../lib/hang-case.ts';
 import { HangsTold } from '../lib/hangs-told.ts';
 import { loginSignedIn } from '../lib/login-signed-in.ts';
 import { WardenLeadTeller, isFerretLeadStill } from '../lib/lead-teller.ts';
@@ -67,6 +68,9 @@ function register({
         turn,
       };
     },
+    itemOpen: async ferret =>
+      (await agenda.board(ferret))?.items.some(item => item.sourceRef !== null && refTellsOfHang(item.sourceRef)) ===
+      true,
     nowIso: () => isoFromMs(nowMs()),
   });
   const leadTeller = new WardenLeadTeller({

@@ -43,7 +43,10 @@ interface HangMark {
   readonly rang: string;
 }
 
-/** Ferrets that hang together are one alert: an item this soon after another one's alert stands there quietly. A full machine makes just this. */
+/**
+ * Ferrets that hang together are one alert: an item this soon after another one's alert stands there quietly, while that other item is still
+ * open: whoever opens it sees them all. A full machine makes just this.
+ */
 export const ONE_ALERT_MS = 10 * 60_000;
 const QUIET = 'quiet';
 
@@ -86,6 +89,8 @@ export interface HangsToldPorts {
   readonly memory: { read(): Promise<Members>; write(told: Members): Promise<void> };
   /** Throws when the ferret cannot be read: then its hang stands. */
   signs(ferret: string): Promise<HangSigns>;
+  /** Whether the owner's item of this ferret's hang is open. Not known is `false`: an alert too many, never one too few. */
+  itemOpen(ferret: string): Promise<boolean>;
   nowIso(): string;
 }
 
@@ -129,21 +134,31 @@ export class HangsTold {
 
   /**
    * Writes the owner's item of a hang: with an alert for its first one, without for every later one and for one that comes {@link ONE_ALERT_MS}
-   * or less after the alert of another ferret that hangs. `write` answers whether the item was made now; only then is it remembered.
+   * or less after the alert of another ferret that hangs, whose item is still open. `write` answers whether the item was made now; only then is it remembered.
    */
   async item<T>(ferret: string, write: (buzzes: boolean) => Promise<T>, made: (written: T) => boolean): Promise<T> {
     const written = this.items.then(async () => {
       const now = this.ports.nowIso();
       const marks = await this.ports.memory.read();
       const first = (marks[ferret] === undefined ? '' : readMark(marks[ferret]).rang) === '';
-      const near = (instantMs(now) ?? 0) - ONE_ALERT_MS;
-      const buzzes = first && !Object.values(marks).some(mark => (instantMs(readMark(mark).rang) ?? -Infinity) >= near);
+      const buzzes = first && !(await this.rangJustNow(marks, now));
       const answer = await write(buzzes);
       if (first && made(answer)) await this.rings(ferret, buzzes ? now : QUIET).catch(() => undefined);
       return answer;
     });
     this.items = written.catch(() => undefined);
     return await written;
+  }
+
+  private async rangJustNow(marks: Members, now: string): Promise<boolean> {
+    const near = (instantMs(now) ?? 0) - ONE_ALERT_MS;
+    for (const [ferret, mark] of Object.entries(marks))
+      if (
+        (instantMs(readMark(mark).rang) ?? -Infinity) >= near &&
+        (await this.ports.itemOpen(ferret).catch(() => false))
+      )
+        return true;
+    return false;
   }
 
   private async rings(ferret: string, rang: string): Promise<void> {
