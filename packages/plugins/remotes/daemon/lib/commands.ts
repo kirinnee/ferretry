@@ -27,6 +27,8 @@ import type { LiveWorker, WorkerRegistry } from './registry.ts';
 
 /** How long a worker has to answer a press, or to say that a command started. */
 const ANSWER_DEADLINE_MS = 10_000;
+/** What was printed there before stands in front of the answer, and over a slow link that takes a while. It is a stranger, so not for ever. */
+const ANSWER_BEHIND_OUTPUT_MS = 120_000;
 /** A worker tries again after a minute at the latest, and a link takes some seconds. */
 const COMES_BACK_MS = 90_000;
 
@@ -65,6 +67,8 @@ class LinkCommands {
   readonly #presses = new Map<string, (answer: Answer | undefined) => void>();
   #next = 1;
   #over = false;
+  /** Counts what came on this lane. */
+  #came = 0;
   reaches: string;
 
   constructor(
@@ -96,7 +100,7 @@ class LinkCommands {
   async ask(frame: Extract<CommandHostFrame, { press: string }>): Promise<Answer | undefined> {
     if (this.#over || this.#presses.has(frame.press)) return undefined;
     return await new Promise(resolve => {
-      const cancel = this.clock.after(milliseconds(ANSWER_DEADLINE_MS), () => answered(undefined));
+      const cancel = this.#unanswered(() => answered(undefined));
       const answered = (answer: Answer | undefined): void => {
         cancel();
         this.#presses.delete(frame.press);
@@ -176,7 +180,7 @@ class LinkCommands {
     const ended = new Promise<RemoteCommandEnd>(done => {
       const live: Live = { what, events, done, started: false, bytes: 0, cancelDeadline: () => undefined };
       this.#live.set(ch, live);
-      live.cancelDeadline = this.clock.after(milliseconds(ANSWER_DEADLINE_MS), () => {
+      live.cancelDeadline = this.#unanswered(() => {
         // Not one word about it: it may run or not. It is stopped in case it does, and its channel stays ours until the worker answers.
         stop();
         done({
@@ -190,7 +194,23 @@ class LinkCommands {
     return handle(ended, stop);
   }
 
+  /** Calls `late` when no answer came. As long as something comes, the answer may stand behind it. Returns what ends the wait. */
+  #unanswered(late: () => void): () => void {
+    let cancel: () => void;
+    const wait = (waited: number): void => {
+      const before = this.#came;
+      cancel = this.clock.after(milliseconds(ANSWER_DEADLINE_MS), () => {
+        const all = waited + ANSWER_DEADLINE_MS;
+        if (this.#came !== before && all < ANSWER_BEHIND_OUTPUT_MS) wait(all);
+        else late();
+      });
+    };
+    wait(0);
+    return () => cancel();
+  }
+
   #hear(frame: CommandWorkerFrame): void {
+    this.#came += 1;
     if (frame.t === 'over') {
       this.tell.over(frame.ferret);
       return;

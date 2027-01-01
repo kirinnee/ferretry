@@ -339,8 +339,8 @@ A shell on the worker that the person sees under Terminals, watches, types into 
 - A terminal has no end to what it prints. Over a slow link the oldest is left out, a line says so, and the screen is drawn anew. While one is open,
   everything from that worker goes in small pieces and in turns, the terminal first: over 40 KB a second a typed line is answered after four to five
   seconds beside a command that prints without end. Commands there are slower for that time, and much slower beside a phone screen. The first
-  terminal opened while such a command already runs may be refused, because the answer takes more than ten seconds;
-  open it again once the command is over.
+  terminal opened while such a command already runs comes once what was on its way is through: about a minute over such a link, and after two it is
+  given up.
 
 ### On the wire
 
