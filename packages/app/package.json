@@ -60,6 +60,8 @@
   },
   "sideEffects": [
     "**/*.css",
-    "./src/security/zod-jitless.ts"
+    "./src/security/zod-jitless.ts",
+    "./src/main.tsx",
+    "./src/early.ts"
   ]
 }
