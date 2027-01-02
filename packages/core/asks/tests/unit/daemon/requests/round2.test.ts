@@ -65,6 +65,32 @@ const promote = (lead: string, id: string, request: object) =>
     request: { expiresAt: r.iso(minutes(60)), default: 'deny', problemKey: `p-${rid()}`, yes: ['allow'], ...request },
   });
 
+describe('what a part asks for a ferret is about that ferret', () => {
+  test('its list and its chat have it, and that is no right: only the owner answers or closes it', async () => {
+    const { id } = await raise({ key: 'k-about', waiting: 'f-about' });
+    expect(await r.rig.service().row(id)).toMatchObject({
+      about_kind: 'ferret',
+      about_ref: 'f-about',
+      from_ferret: null,
+      raised_by: 'daemon',
+    });
+    const listed = await r.rig.service().find('agenda', { in: 'ferret:f-about', state: ['open'] });
+    expect(listed.rows.map(row => row.id)).toEqual([id]);
+    const { etag } = await read(id);
+    const reply = { type: 'choice', choice: 'allow' };
+    expect((await answer(id, etag, reply, agentIn('f-about'))).status).toBe(403);
+    const close = r.rig.service().view('asks').close(id, { reason: 'dismissed' }, { requestId: rid(), by: 'f-about' });
+    await expect(close).rejects.toThrow();
+    expect(await r.rig.service().row(id)).toMatchObject({ state: 'open' });
+    expect((await answer(id, etag, reply)).status).toBe(200);
+  });
+
+  test('one that no ferret waits for is the machine’s, as before', async () => {
+    const { id } = await raise({ key: 'k-machine' });
+    expect(await r.rig.service().row(id)).toMatchObject({ about_kind: 'machine', about_ref: null });
+  });
+});
+
 describe('a ferret’s raise and a daemon part’s never join each other (class: owner authority over the stack and `covered`)', () => {
   test('the lookup SKIPS ferret rows and never stops at the first: older ferret rows, even more than the lookup lists, do not hide the part’s own', async () => {
     // 22 ferrets (each holds at most 20 open asks) each write the key before the part does: the part's Request is the 23rd with it.

@@ -326,7 +326,7 @@ async function ownPlace(
     return {
       there: true,
       topic: same.id as AskId,
-      said: `${named} has this very name and is open, so the item is on it and no second topic was made.`,
+      said: `${named} has this very name and is open, so the item is linked to it and no second topic was made.`,
     };
   }
   const like = likeOpen({ title, ask: asked.ask }, topics);
@@ -725,9 +725,9 @@ async function staysWhere(ctx: TopicsContext, ref: AskRef, wanted: AskId | undef
   if (named === undefined) return undefined;
   const object = await objectOf(ctx, numberOf(ref));
   if (object.topic_id === null || named === idText(object.topic_id)) return undefined;
-  const stays = `${askReference(ref as AskId)} stays ${topicOf(object) === undefined ? 'on no topic' : `on ${topicReference(idText(object.topic_id))}`}`;
+  const stays = `${askReference(ref as AskId)} stays ${topicOf(object) === undefined ? 'with no topic' : `linked to ${topicReference(idText(object.topic_id))}`}`;
   return (await ctx.deps.store.ask(numberOf(named)))?.kind === 'topic'
-    ? `${stays}, not ${topicReference(named)}: a rewrite does not move an item. What belongs there is an item of its own.`
+    ? `${stays}, not ${topicReference(named)}: a rewrite does not change that link. What is about the other topic is an item of its own.`
     : `${stays}: ${named} is no topic.`;
 }
 

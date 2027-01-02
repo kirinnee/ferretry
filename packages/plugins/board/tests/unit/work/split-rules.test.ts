@@ -98,7 +98,7 @@ describe('when a split may move tasks', () => {
 
   test('the agenda must have asked THIS split, on this topic, showing these tasks', () => {
     expect(splitRefusal(facts({ agenda: agenda({}, undefined, 'answered', 'A9') }))?.message).toContain(
-      'was asked on ^A9',
+      'is linked to ^A9',
     );
     expect(splitRefusal(facts({ agenda: agenda({ title: 'Split Big topic into Elsewhere?' }) }))?.message).toContain(
       'did not ask to split',

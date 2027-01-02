@@ -28,7 +28,7 @@ const agendaVerbs = (prefix: 'topic agenda' | 'agenda doc') => {
       withPlugin: 'agenda',
       summary: home
         ? 'create an agenda: one ask or update, with its first round and action'
-        : 'create an agenda on a topic: one ask or update, with its first round and action',
+        : 'create an agenda linked to a topic: one ask or update, with its first round and action',
       args: [],
       options: [
         FILE,

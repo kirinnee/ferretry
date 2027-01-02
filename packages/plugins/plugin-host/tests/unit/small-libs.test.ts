@@ -163,6 +163,8 @@ describe('the review ask', () => {
   };
   test('puts what changed first, then the files, then who, and names every program and the OS limits request', () => {
     const ask = reviewAsk(facts);
+    expect(ask.about).toEqual({ kind: 'machine' });
+    expect(reviewAsk({ ...facts, changedBy: 'ferret-3' }).about).toEqual({ kind: 'ferret', ref: 'ferret-3' });
     const context = ask.context as string;
     const order = [
       '## What changed',

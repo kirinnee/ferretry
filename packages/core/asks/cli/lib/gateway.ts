@@ -15,6 +15,8 @@ import {
 import { AgendaListReadSchema } from '@ferretry/core-asks/contract/list-read';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
+import { AskRowSchema } from '../../contract/v2/find.ts';
+import type { OpenItems } from '../../contract/v2/open-items.ts';
 import type { DocumentPutResult, IAgendaGateway, OpenCount } from './ports.ts';
 
 const PutAnswerSchema = z.strictObject({
@@ -27,6 +29,24 @@ const PutAnswerSchema = z.strictObject({
 const OpenCountSchema = z.strictObject({
   open: z.number().int().nonnegative(),
   putOff: z.number().int().nonnegative(),
+});
+/** The whole list, with its numbers. */
+const OpenItemsSchema = OpenCountSchema.extend({
+  items: z.array(
+    z.object(
+      AskRowSchema.pick({
+        id: true,
+        type: true,
+        title: true,
+        waiting: true,
+        snoozedUntil: true,
+        from: true,
+        raisedBy: true,
+        at: true,
+        reply: true,
+      }).shape,
+    ),
+  ),
 });
 
 /**
@@ -84,6 +104,14 @@ export class RouteAgendaGateway implements IAgendaGateway {
       .call('GET /v1/ferrets/:ferretId/agenda', { params: { ferretId }, query: { count: 'open' } })
       .catch(() => undefined);
     return OpenCountSchema.safeParse(answer).data;
+  }
+
+  /** An older daemon answers with the whole board, and a read may fail: both are "not read", which the list says. */
+  async openItems(ferretId: string): Promise<OpenItems | undefined> {
+    const answer = await this.client
+      .call('GET /v1/ferrets/:ferretId/agenda', { params: { ferretId }, query: { list: 'open' } })
+      .catch(() => undefined);
+    return OpenItemsSchema.safeParse(answer).data;
   }
 
   async readDocument(ferretId: string, id: string): Promise<AskDocumentRead> {
