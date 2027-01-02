@@ -37,6 +37,7 @@ describe('a row of many tabs', () => {
               start: arrow('start'),
               end: arrow('end'),
               dots: names.some(each => getComputedStyle(each).textOverflow === 'ellipsis'),
+              on: on?.textContent,
               inSight: box !== undefined && at !== undefined && at.left >= box.left - 1 && at.right <= box.right + 1,
             };
           });
@@ -71,6 +72,7 @@ describe('a row of many tabs', () => {
         await page.locator('.fy-item .kt-page-tabs__list').getByRole('tab', { name: 'Part 16', exact: true }).click();
         await page.waitForTimeout(500);
         const last = await read();
+        expect(last.on, 'the pressed tab is the chosen one').toBe('Part 16');
         expect(last.inSight, 'the chosen tab is in sight').toBe(true);
         expect(last.end, 'nothing more waits beyond the last').toBe(false);
         // The row is hidden in full screen: it comes back with the same tab whole in sight; by Escape in the wide window, by the button on a phone.
@@ -92,7 +94,7 @@ describe('a row of many tabs', () => {
         await page.waitForTimeout(100);
         await (cell.width === 390 ? page.locator('[data-item-full="on"]').click() : page.keyboard.press('Escape'));
         await page.waitForSelector('[data-reading-full]', { state: 'detached' });
-        // An arrow that comes back takes its room a moment later: right is what two looks in a row say, and a slow machine gets its time.
+        // Right is what two looks in a row say, and a slow machine gets its time.
         for (let right = 0, looks = 0; right < 2 && looks < 20; looks += 1) {
           await page.waitForTimeout(100);
           const now = await read();
