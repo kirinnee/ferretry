@@ -79,9 +79,12 @@
   cursor: grab;
   user-select: none;
 }
-/* An arrow at an end of the row, drawn only while more tabs wait beyond that end. */
+/* An arrow at an end of the row, drawn only while more tabs wait beyond that end. It lies OVER the strip's end and takes no room: one that comes or goes
+   moves no tab, so nothing slides away under a finger. */
 .kt-page-tabs__arrow {
-  flex: none;
+  position: absolute;
+  inset-block: 0;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -92,6 +95,15 @@
   background: var(--surface);
   color: var(--fg-soft);
   cursor: pointer;
+}
+/* A soft edge: the names go under it, they do not end there. */
+.kt-page-tabs__arrow[data-page-tabs-arrow='start'] {
+  left: 0;
+  background: linear-gradient(to right, var(--surface) 70%, transparent);
+}
+.kt-page-tabs__arrow[data-page-tabs-arrow='end'] {
+  right: 0;
+  background: linear-gradient(to left, var(--surface) 70%, transparent);
 }
 .kt-page-tabs__arrow:hover {
   color: var(--fg);
