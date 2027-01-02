@@ -287,6 +287,35 @@ describe('joinQueue', () => {
         ]);
     });
 
+    test('of several answers that wait: they keep the order they were given in, whichever is tried again first', () => {
+      const by = { kind: 'owner', feature: 'Asks' } as const;
+      const at = (n: number) => new Date(Date.parse('2026-10-30T10:00:00.000Z') + n * 1_000).toISOString();
+      const tried = (answer: string, n: number, when: number, state: 'failed' | 'queued' | 'typing' | 'delivered') =>
+        message({ id: n === 1 ? answer : `${answer}~${n}`, by, state, enqueuedAt: at(when), stateAt: at(when + 1) });
+      const order = (...queue: QueuedMessage[]) =>
+        joinQueue([], queue)
+          .toSorted((a, b) => Date.parse(a.acceptedAt) - Date.parse(b.acceptedAt))
+          .map(row => [row.sendId, row.acceptedAt]);
+      const [one, two] = ['deliver:an_1', 'deliver:an_2'];
+      const firsts = [tried(one, 1, 0, 'failed'), tried(two, 1, 1, 'failed')];
+      for (const state of ['failed', 'queued', 'typing'] as const)
+        expect(order(...firsts, tried(one, 2, 5, state)), state).toEqual([
+          [`${one}~2`, at(0)],
+          [two, at(1)],
+        ]);
+      expect(
+        order(...firsts, tried(one, 2, 5, 'failed'), tried(two, 2, 6, 'queued'), tried(one, 3, 15, 'queued')),
+      ).toEqual([
+        [`${one}~3`, at(0)],
+        [`${two}~2`, at(1)],
+      ]);
+      // The first one reached its ferret at its second try: it stands where it arrived.
+      expect(order(...firsts, tried(one, 2, 5, 'delivered'))).toEqual([
+        [two, at(1)],
+        [`${one}~2`, at(5)],
+      ]);
+    });
+
     test('of an answer that waited and is there since: it never says that it waits, however many messages came after it that day', () => {
       const by = { kind: 'owner', feature: 'Asks' } as const;
       const at = (n: number) => new Date(Date.parse('2026-10-30T10:00:00.000Z') + n * 1_000).toISOString();

@@ -289,6 +289,30 @@ const withoutTriedAgain = (
   return rows.some(triedAgain) ? rows.filter(row => !triedAgain(row)) : rows;
 };
 
+/** The id an answer was first sent under, whichever try this is. */
+const firstTryOf = (sendId: string): string => sendId.replace(/~[1-9][0-9]*$/u, '');
+
+/**
+ * AN ANSWER THAT WAITS STANDS WHERE THE OWNER GAVE IT. Each try of it is a new message with a time of its own, and the tries of several answers come at
+ * different moments: placed by those, the bubbles changed places for as long as their ferret took nothing. One that arrived stands where it arrived.
+ */
+const atFirstTry = (
+  rows: readonly LedgerSendRecord[],
+  queue: readonly QueuedMessage[],
+): readonly LedgerSendRecord[] => {
+  const given = new Map<string, string>();
+  for (const { id, enqueuedAt } of queue) {
+    const first = firstTryOf(id);
+    const known = given.get(first);
+    if (known === undefined || Date.parse(enqueuedAt) < Date.parse(known)) given.set(first, enqueuedAt);
+  }
+  return rows.map(row => {
+    const waits = row.answerWaits !== undefined || (row.queue !== undefined && isQueueWaiting(row.queue.state));
+    const at = waits && row.queue?.by?.feature === ANSWERS ? given.get(firstTryOf(row.sendId)) : undefined;
+    return at === undefined || at === row.acceptedAt ? row : { ...row, acceptedAt: at };
+  });
+};
+
 /** Takes the pieces of a ledger row that contradict "the agent has it" off a row that arrived. */
 const joinedRow = (
   held: LedgerSendRecord,
@@ -371,7 +395,7 @@ export const joinQueue = (
   for (const message of queue)
     if (!seen.has(message.id))
       joined.push(answerThatWaits(undefined, message, takenBack, ferretStopped) ?? synthesize(message));
-  return withoutTriedAgain(joined, queue);
+  return withoutTriedAgain(atFirstTry(joined, queue), queue);
 };
 
 /**
