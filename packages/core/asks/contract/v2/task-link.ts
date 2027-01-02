@@ -23,6 +23,9 @@ export const markOf = (item: {
         ? 'owner-later'
         : 'owner';
 
+/** Whom a question is about while nobody leads its task: no ferret has this name, so it stays on the task's page and is the program's own. */
+export const NOBODY_LEADS = 'nobody';
+
 /** One (open question, task) pair: the question's id, the ferret that raised it, the task it names and its mark. */
 export interface OpenTaskLink {
   readonly ask: string;

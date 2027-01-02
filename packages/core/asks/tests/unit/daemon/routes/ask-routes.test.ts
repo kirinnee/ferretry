@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { AgendaListSnapshotSchema, AgendaSnapshotSchema, formWords } from '../../../../contract/index.ts';
-import type { AskDocument } from '../../../../contract/v2/index.ts';
+import type { AskDocument, OpenItems } from '../../../../contract/v2/index.ts';
 import { actorId, askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -187,6 +187,18 @@ describe('the list is the snapshot the app reads', () => {
     for (const who of [human, device('phone'), agentIn(COUNTED), agentIn(LEAD)])
       expect(await counted(who)).toEqual({ open: 1, putOff: 1 });
     expect(await counted(agentIn(OTHER))).toEqual({ open: 0, putOff: 0 });
+    // `list=open` names the same rows, to the same readers.
+    const listed = async (who: unknown) =>
+      jsonBody(await get(COUNTED, who, '', [['list', 'open']])) as OpenItems;
+    for (const who of [human, device('phone'), agentIn(COUNTED), agentIn(LEAD)]) {
+      const { items, ...count } = await listed(who);
+      expect(count).toEqual({ open: 1, putOff: 1 });
+      expect(items.map(each => [each.title, each.waiting]).sort()).toEqual([
+        ['Paint the door?', 'snoozed'],
+        ['Paint the gate?', 'owner'],
+      ]);
+    }
+    expect(await listed(agentIn(OTHER))).toEqual({ items: [], open: 0, putOff: 0 });
   });
 
   test('an option keeps the words the command line gave it (optionDetails), for the page to draw', async () => {
@@ -641,6 +653,34 @@ describe('the brief, the focus and the ferret’s own words', () => {
       body: JSON.stringify(ADD),
     });
     expect(ghost.status).toBe(404);
+  });
+
+  test('only the owner gives an item to a ferret, and it goes to the ferret the address names', async () => {
+    const given: string[] = [];
+    const giving = routeDispatcher(
+      askRoutes(
+        rig.service(),
+        {
+          sessions: { has: async () => true },
+          subFerrets: NO_SUB_FERRETS,
+          focus: { focusOf: async () => null },
+          reach: { mayTouch: async () => true, startedByWarden: async () => false },
+          give: async (ref, ferret) => void given.push(`${String(ref)} ${ferret}`),
+        },
+        { now: () => NOW },
+      ),
+    );
+    const give = async (headers: unknown) =>
+      await giving({
+        method: 'POST',
+        path: path(OTHER),
+        headers: headers as never,
+        body: JSON.stringify({ action: 'give', id: 'A7' }),
+      });
+    expect((await give(agentIn(OTHER))).status).toBe(403);
+    expect(given).toEqual([]);
+    expect((await give(device('phone'))).status).toBe(200);
+    expect(given).toEqual(['A7 f-other']);
   });
 });
 

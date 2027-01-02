@@ -3,7 +3,7 @@
  *
  * One column, always in this order (`ask-view.ts` decides the words, this file only places them):
  *
- *   head    the topic (short; two lines at most), a clock (Later), "…" (Skip, Later at…, Copy link, Not needed) and an X; under it only a state that matters (snoozed until, answered), never who or when; its number stands beside the topic, on a phone under it
+ *   head    the topic (short; two lines at most), a clock (Later), "…" (Skip, Later at…, Copy link, Not needed) and an X; under it whose it is (its ferret, a press to that chat) and a state that matters (snoozed until, answered), never when; its number stands beside the topic, on a phone under it
  *   about   one short part (its first lines, with "More"), so the need stands in the first screen
  *   need    WHAT I NEED FROM YOU: the ask, then the options BELOW it, all the same size, my pick marked (Skip, Later and Not needed are the clock and "…" on top)
  *   look up where we are · background (closed when long) · links · tasks, then the ferret's further tabs. The first two have no heading on screen: where they stand says what they are
@@ -22,6 +22,7 @@ import {
   INPUT_LIST_SUBJECT,
   isRightQuestionRow,
   NEED_CARD,
+  NOBODY_LEADS,
   PLAIN_INPUT_SUBJECT,
 } from '@ferretry/core-asks/contract/v2';
 import {
@@ -100,9 +101,9 @@ import {
 } from '../../lib/ask-view.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import { oneQuestion } from '../../lib/one-question.ts';
+import { GiveToFerret } from './give-to-ferret.tsx';
 import { allowsSomething, answeredInParts, bottomAnswers, ownTabsDraw } from '../../lib/plain-answers.ts';
 import { itemOnScreen } from '../../lib/reply-item.ts';
-import { beginsWithName } from '../../lib/title-names-ferret.ts';
 import {
   Button,
   composeQuotedDraft,
@@ -1027,13 +1028,6 @@ export function AskPage({
       : phase.kind === 'sending'
         ? 'Sending…'
         : `Sent${subject.raisedBy === 'agent' && who !== undefined ? ` to ${who}` : ''}.`;
-  // In a sheet that is not over THIS ferret's own chat (another ferret's chat, another page, a cold link) the head names the ferret.
-  // Where the message box is drawn it says so itself ("Reply to <name>..."): said once.
-  const namesFerret =
-    !(drawsComposer && usable !== false) &&
-    overOwnChat !== undefined &&
-    overOwnChat !== `${daemon}/${ferret ?? ''}` &&
-    who !== undefined;
   const drawn =
     shown === undefined || (from === undefined && !drawnWithoutFerret(shown.raiser))
       ? {}
@@ -2017,11 +2011,31 @@ export function AskPage({
         <div className="fy-ask-state">
           {/* On a phone the number stands here when the line says something else too; else beside the title (ask-page.css). */}
           <ItemNumber className="fy-ask-state__number" kind={number.kind} text={number.text} />
-          {namesFerret && who !== undefined && !beginsWithName(title, who) ? (
-            <p className="fy-ask-page__meta" data-ask-ferret="">
+          {/* Whose item it is, on every page of one: in the deck, over any page, its own chat too, and where the message box names the ferret as well. */}
+          {subject.type === 'topic' ? null : who === undefined || ferret === undefined || ferret === NOBODY_LEADS ? (
+            <>
+              <p className="fy-ask-page__meta" data-ask-ferret="">
+                {subject.raisedBy === 'daemon' ? 'Ferretry' : 'No ferret'}
+              </p>
+              {subject.raisedBy === 'human' && subject.type === 'agenda' && mayAnswer ? (
+                <GiveToFerret id={subject.id} onGiven={readAgain} runtime={runtime} />
+              ) : null}
+            </>
+          ) : (
+            <a
+              aria-label={`${who}: open the chat`}
+              className="fy-ask-page__meta fy-ask-state__ferret"
+              data-ask-ferret={ferret}
+              href={links.chat(daemon, ferret)}
+            >
               {who}
+            </a>
+          )}
+          {readyRound?.given === undefined ? null : (
+            <p className="fy-ask-page__meta" data-ask-given="">
+              {readyRound.given}
             </p>
-          ) : null}
+          )}
           {/* An item that gave way to a new one says why even where the owner's card above already says "Closed" (a card with its own part). */}
           {!open && (!yours || approvedStays !== null || closedLine(subject) !== closedWord(subject)) ? (
             <p className="fy-ask-page__meta" data-ask-closed="">

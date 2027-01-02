@@ -1,5 +1,6 @@
 import {
   isAgendaHeader,
+  isMachineAgendaId,
   type AgendaId,
   type AgendaListSnapshot,
   AskDocumentSchema,
@@ -46,8 +47,15 @@ export class AsksController {
 
   async list(options: AgendaCommandOptions): Promise<void> {
     const snapshot = await this.gateway.snapshot(this.#target(options));
-    const open = await this.#openBeside(options);
-    this.#report(snapshot, options, () => renderAgendaList(snapshot, new Date(this.now()).toISOString(), open));
+    // The board leaves out what is written on the Agenda: the list is the Agenda's own, the one the app shows in the chat of the ferret.
+    const ferret = this.#target(options);
+    const open = isMachineAgendaId(ferret) ? undefined : ((await this.gateway.openItems(ferret)) ?? 'unread');
+    if (options.json === true) {
+      const openItems = open === undefined || open === 'unread' ? undefined : open.items;
+      this.out.success(JSON.stringify({ ...snapshot, ...(openItems === undefined ? {} : { openItems }) }, null, 2));
+      return;
+    }
+    this.out.success(renderAgendaList(snapshot, new Date(this.now()).toISOString(), open));
   }
 
   /** Prints one item, open or resolved; read-only, so a mistyped verb can never raise anything. */
