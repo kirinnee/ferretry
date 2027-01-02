@@ -1354,8 +1354,9 @@ under the next message to that ferret in the same delivery, whoever sends it.
   Its id names the ferret alone, so leaving it again leaves nothing new.
 - Conversation leaves another after an update that reworded Ferretry's own rules: one line that names the command to read them (`RULES_NOTES`,
   [launch-settings.md](launch-settings.md#instructions-that-changed-since-the-launch)).
-- Git accounts leaves one for a ferret at rest: its folder has no account any more, or has Git again (`{ kind: 'git-accounts', delivery:
-'with-next' }`, `GIT_ACCOUNT_NOTES`). The Mailbox makes its id, so the same sentence a second time is told a second time.
+- Git accounts leaves one for every running ferret whose folder has no account any more, or has Git again (`{ kind: 'git-accounts', delivery:
+'with-next' }`, `GIT_ACCOUNT_NOTES`), whatever it is doing: a working ferret gets no turn for it either. A ferret that rests gets none at all (it reads how
+  things stand when it runs again). The Mailbox makes its id, so the same sentence a second time is told a second time.
 - **Only the known sentences** (`AGENDA_NOTES`, `WORK_NOTES`, `TOPICS_NOTES`, `DRAWING_NOTES`, `RULES_NOTES`, `GIT_ACCOUNT_NOTES`) may be left, and only they come off again, word for word. A ferret or a pasted text may write the
   same opening with other words: that line stays in the chat, because the owner must see everything the agent was told.
 - It is no message of its own in the chat (`isCarriedNoteSend`); `fy queue` lists it.
