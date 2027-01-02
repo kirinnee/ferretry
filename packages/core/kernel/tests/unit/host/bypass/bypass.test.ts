@@ -185,6 +185,11 @@ describe('the card', () => {
 
   test('asked twice it is one card; with no code it is the last call that was refused', async () => {
     const w = await asked();
+    expect(w.again).toEqual([]);
+    expect(await w.way.ask({ code: w.code, why: 'x' }, FERRET, OWN)).toContain('asked already');
+    // The owner may have written on it: it is theirs to answer again, and a store that cannot say so stops nothing.
+    expect(w.again).toEqual(['A1']);
+    w.state.askedAgainFails = true;
     expect(await w.way.ask({ code: w.code, why: 'x' }, FERRET, OWN)).toContain('asked already');
     await w.refused(call('POST', '/v1/projects/beta/archive', {}));
     await w.way.ask({ why: 'The other one.' }, FERRET, OWN);

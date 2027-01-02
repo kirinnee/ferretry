@@ -338,7 +338,7 @@ export default implementDaemon(manifest, {
       id: 'asks-ferrets-stand',
       schedule: { onceAfterStart: true },
       run: async () => {
-        for (const ferret of await v2.ferretsReplied()) await v2.ferretStands(ferret, await context.stoppedAt(ferret));
+        for (const ferret of await v2.ferretsReplied()) await v2.ferretStands(ferret, async () => await context.stoppedAt(ferret));
       },
     });
     // Archives a crash stopped before their second activity read (only rows still marked `verify_pending`): once at start, then on
@@ -492,7 +492,7 @@ export default implementDaemon(manifest, {
             return topicsLive() ? (input: StandingTopicInput) => topics.standingTopic(needer.id, input) : undefined;
           },
           raiseAgenda: (agenda, meta, ferret) => topics.raiseAgenda(needer.id, agenda, meta, ferret),
-          ferretMoved: async ferret => await v2.ferretStands(ferret, await context.stoppedAt(ferret)),
+          ferretMoved: async ferret => await v2.ferretStands(ferret, async () => await context.stoppedAt(ferret)),
           leadsNow: (raiseKey, leads) => v2.leadsNow(needer.id, raiseKey, leads),
           touchTopic: topic => topics.touch(topic),
           ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),

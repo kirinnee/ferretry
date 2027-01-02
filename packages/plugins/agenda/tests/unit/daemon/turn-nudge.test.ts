@@ -18,6 +18,7 @@ import {
   answerNudgeMessage,
   attentionNudge,
   discussionNudgeMessage,
+  planNudgeMessage,
   questionNudgeMessage,
   finishedTurn,
   nudgeSpent,
@@ -788,7 +789,7 @@ describe('an answer that stands only in the chat', () => {
       topicsLive?: () => boolean;
       working?: boolean;
       replied?: (ferret: string) => Promise<readonly string[]>;
-      questions?: (items: readonly string[]) => Promise<readonly { id: string; rests: boolean }[]>;
+      questions?: (items: readonly string[]) => Promise<readonly { id: string; rests: boolean; plan?: boolean }[]>;
     } = {},
   ): Promise<{ sent: string[]; mark: NudgeMark | undefined }> => {
     const sent: string[] = [];
@@ -1243,6 +1244,14 @@ describe('an answer that stands only in the chat', () => {
       expect((await run({ ...turn('Yes, it is washable.'), ...other, subject: helper })).sent).toEqual([]);
       const question5 = await run({ ...turn('Yes.'), ...still, ...question(true), subject: helper });
       expect(question5.sent).toEqual([questionNudgeMessage(['A5'])]);
+    });
+    test('a yes to its plan is shown again on an item of its own, and no command is promised', async () => {
+      const plan = { questions: async () => [{ id: 'A5', rests: true, plan: true }] };
+      const { sent } = await run({ ...turn('Wood is cheaper.'), ...plan });
+      expect(sent).toEqual([planNudgeMessage(['A5'], 'fy')]);
+      expect(sent[0]).toContain('fy agenda add --file f');
+      expect(sent[0]).not.toContain('same command');
+      expect(planNudgeMessage(['A5', 'A7'], 'fy')).toContain('^A5, ^A7, where a yes to your plan waits; they rest');
     });
     test('several are named together', () => {
       expect(questionNudgeMessage(['A5', 'A7'])).toContain('Owner replied about ^A5, ^A7; they rest, waiting on you.');

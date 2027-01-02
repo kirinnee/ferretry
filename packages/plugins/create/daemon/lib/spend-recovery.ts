@@ -84,7 +84,7 @@ export async function showRecovery(
       { requestId: askRequestId(entry), raiseKey: askKey(entry), mode: 'standing' },
     );
     await remember({ ...record, recovery: { ask: ref } });
-  }
+  } else await asks.askedAgain?.(ref).catch(() => false);
   return {
     kind: 'unavailable',
     sentence: `could not check the owner’s approval; nothing was sent or reserved. The owner can cancel with fy ask answer ^${ref} --done. Or retry the same request`,

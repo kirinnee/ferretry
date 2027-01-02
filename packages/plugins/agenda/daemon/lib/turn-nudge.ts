@@ -622,6 +622,12 @@ export function questionNudgeMessage(ids: readonly string[]): string {
   return `${AGENDA_NUDGE_MARK} Owner replied about ${ids.map(id => `${ASK_REFERENCE_SIGIL}${id}`).join(', ')}; ${one ? 'it rests' : 'they rest'}, waiting on you. ${one ? 'It is a question' : 'They are questions'} of Ferretry’s own, so nothing can be written on ${one ? 'it' : 'them'}: answer them in the chat, if you have not. If a command of yours waits for this yes, run the same command again: that puts the question back before them.`;
 }
 
+/** And for a yes to a plan of the ferret's: no command asks for that again, an item of its own shows it again. */
+export function planNudgeMessage(ids: readonly string[], binary: string): string {
+  const one = ids.length === 1;
+  return `${AGENDA_NUDGE_MARK} Owner replied about ${ids.map(id => `${ASK_REFERENCE_SIGIL}${id}`).join(', ')}, where a yes to your plan waits; ${one ? 'it rests' : 'they rest'}, waiting on you. Nothing can be written on ${one ? 'it' : 'them'}: put your answer on an item of yours that names the task (\`${binary} agenda add --file f\`), and the yes is asked there again. If the plan changes, write its next version: \`${binary} task spec <task> --file f\`.`;
+}
+
 /** How long after a turn ends the transcript is read: the pane shows the end before the last words reach the file (as v4). */
 export const AGENDA_NUDGE_SETTLE_MS = 2000;
 
@@ -769,7 +775,7 @@ export interface AgendaNudgePorts extends NudgeStore {
   /** Which of these items are questions of the program's own, which no ferret writes on, and whether each still waits on its ferret. Absent: none is. */
   readonly questions?: (
     items: readonly string[],
-  ) => Promise<readonly { readonly id: string; readonly rests: boolean }[]>;
+  ) => Promise<readonly { readonly id: string; readonly rests: boolean; readonly plan?: boolean }[]>;
   /** The ferret's turn documents, read only for a turn opened by a "Read the file" pointer. Absent: such a turn is unknown, so unchecked. */
   readonly turnDocuments?: (ferret: string) => Promise<readonly NudgeTurnDocument[]>;
   /**
@@ -840,7 +846,8 @@ export class AgendaTurnNudge {
       this.ports.topicsLive?.() ?? true,
       askedSomething(words) && !onlyReceives(words, finished),
     );
-    const resting = questions.filter(each => each.rests).map(each => each.id);
+    const resting = questions.filter(each => each.rests && each.plan !== true).map(each => each.id);
+    const plans = questions.filter(each => each.rests && each.plan === true).map(each => each.id);
     // A helper hears nothing else of this check, so words on an item of its own are named here; any other ferret hears of them above.
     const written =
       subject.parent && subject.agenda
@@ -851,6 +858,8 @@ export class AgendaTurnNudge {
         ? repliedNudgeMessage(silentOn, this.binary)
         : resting.length > 0
           ? questionNudgeMessage(resting)
+          : plans.length > 0
+            ? planNudgeMessage(plans, this.binary)
           : written.length > 0
             ? discussionNudgeMessage(written, this.binary)
             : undefined;
