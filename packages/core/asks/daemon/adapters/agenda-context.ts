@@ -37,6 +37,8 @@ export interface BoundAgendaContext {
         readonly parent?: string;
         /** The Warden started it. */
         readonly warden?: true;
+        /** A person's own ferret (`interactive`) or one that works on its own; not said: automatic. */
+        readonly mode?: 'auto' | 'interactive';
       }
     | undefined
   >;
@@ -151,6 +153,8 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
           ...(project === undefined ? {} : { project }),
           ...(session.parent === undefined ? {} : { parent: session.parent }),
           ...(session.origin === 'warden' ? { warden: true as const } : {}),
+          // A summary that says nothing of its mode is automatic: only a person's own ferret is named.
+          ...(session.mode === 'interactive' ? { mode: 'interactive' as const } : {}),
         };
       } catch {
         return undefined;
