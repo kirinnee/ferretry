@@ -11,6 +11,7 @@ import { readMergeHold } from './features/merge/order.ts';
 import { checksPort } from './features/ci/port.ts';
 import { ciRunsPort } from './features/ci/runs-port.ts';
 import { prFlowLaunchParts } from './features/ferret/index.ts';
+import { seenOfBranch } from './features/ferret/seen.ts';
 import { PullsCache } from './lib/cache/store.ts';
 import { WatchStore } from './features/watch/store.ts';
 import { JobLogCache } from './features/ci/index.ts';
@@ -121,6 +122,10 @@ export default implementDaemon(manifest, {
           // PJ-7: the timing of every check on a head, for Warden's CI-wait watch.
           ...ciRunsPort({ github, projects: needs.projects, nowMs: () => kernel.clock.nowMs() }),
           poke: async request => await watch.service.poke(request),
+          seenOfBranch: seenOfBranch({
+            projects: needs.projects,
+            watched: async () => await watch.service.overview({ passive: true }),
+          }),
           lookSetting: async () => (await needs.gitAccounts.lookSetting?.().catch(() => undefined)) ?? 'unknown',
           // What the board's merge gate holds a PR for (task waits and the repo order): a ferret's `gh pr merge` asks it before any
           // merge goes out and again right before it runs (rejects when Board cannot be read).
