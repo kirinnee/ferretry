@@ -87,6 +87,9 @@ done
 # the tests prepare each statement on (packages/core/kernel/tests/support/older-sqlite-guard.ts).
 rg -q -- 'in-devshell[.]sh timeout --kill-after=[0-9]+ [0-9]+ bun test --config=bunfig[.]unit[.]toml --timeout 60000 packages/core/asks/tests/unit/daemon$' "${kernel_darwin_action}" ||
   fail "${kernel_darwin_action}: must run packages/core/asks/tests/unit/daemon, every statement of the asks store on the SQLite of macOS"
+# The shipped program itself on a Mac: a ferret asks, the owner answers, the answer is read back.
+rg -q -- 'CLI_BIN="dist/bin/[$][{]prefix[}]-darwin-arm64" [.]/scripts/ci/in-devshell[.]sh timeout .* packages/cli/tests/integration/own-agenda-real-daemon[.]test[.]ts$' "${kernel_darwin_action}" ||
+  fail "${kernel_darwin_action}: must run own-agenda-real-daemon.test.ts with the compiled program (CLI_BIN), a question asked and answered on a Mac"
 workflow_job_has "${smoke_workflow}" verdict 'scripts/ci/macos-smoke-verdict[.]sh' 'must judge through scripts/ci/macos-smoke-verdict.sh'
 workflow_job_has "${smoke_workflow}" verdict 'ADVISORY: [$][{][{] inputs[.]advisory [}][}]' 'must pass inputs.advisory to the verdict'
 rg -q '^  workflow_call:' "${smoke_workflow}" || fail "${smoke_workflow}: must be a workflow_call"
