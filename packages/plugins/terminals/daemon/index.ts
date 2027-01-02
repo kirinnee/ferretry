@@ -1066,6 +1066,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     },
     of: async ferret => (await service.list(ferret).catch(() => ({ terminals: [] }))).terminals,
     holders: async () => await service.holders(),
+    runningJobs: async ferret => await jobService.running(ferret),
     // The Warden's looks at a ferret's own pane: read only, through the attach proof (`lib/session/pane-look.ts`).
     liveness: async (ferret, options) => await processes.look.liveness(ferret, options).catch(() => ({})),
     paneBrowsers: async ferret => await processes.look.browsers(ferret),

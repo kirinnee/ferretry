@@ -21,6 +21,7 @@ import {
   type JobStoppedBy,
   type JobStop,
   type JobView,
+  type NamedJob,
 } from '../../../contract/index.ts';
 import type { KeptJob } from '@ferretry/core-ferrets/contract';
 import type { TerminalClock, TerminalIdSource, TerminalSessionResolver } from '../../lib/terminal/contracts.ts';
@@ -178,6 +179,15 @@ export class JobService {
         retainedFinishedPerFerret: JOB_RETENTION_FINISHED_PER_FERRET,
       },
     };
+  }
+
+  /** What runs now for one ferret, by name, newest first: the keeper is asked once and only the running jobs' own files are read. */
+  async running(owner: string): Promise<readonly NamedJob[]> {
+    const alive = (await this.runtime.list()).filter(job => job.owner === owner);
+    const metas = await Promise.all(alive.map(async job => await this.files.readMeta(job.owner, job.id)));
+    return metas
+      .flatMap(meta => (meta === undefined ? [] : [{ id: meta.id, name: meta.name, startedAt: meta.startedAt }]))
+      .toSorted((a, b) => b.startedAt.localeCompare(a.startedAt));
   }
 
   /** One job by id or name. A name that several retained jobs share reads the running one, else the newest. */

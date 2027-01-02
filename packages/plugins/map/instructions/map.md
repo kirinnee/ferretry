@@ -1,0 +1,1 @@
+- Putting work aside that stays open? `fy map next <its id> "<next step>"`: after a compaction that line is what you still know of it.

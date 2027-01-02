@@ -185,6 +185,7 @@ loops:loops.sqlite#rulings.evidence_seen	column	1	0	629af624a6a1b405cb8434c19a28
 loops:loops.sqlite#watches.spec_json	column	1	0	2d24e1b96510bdc0352c3ba90a7963514eb58b77b3f93d7c5f739ef80958ea06	initial
 loops:loops.sqlite#watches.stats_json	column	1	0	85794ae40192e1e84c0e5456ed5d2569fa00403bc63dfa66641e9ee6bcf80cd4	initial
 mailbox:*/attempts.jsonl	jsonl	1	0	c72e7c0bed94ae1a902881e2c464644662f33a8b372b9a6504b11165abb74df5	initial
+map:ferrets/*.json	json	1	0	513d0fd26d26bb91a7f63c883628ff1994200a6a29e4835de8448e35a79f3716	initial
 mcp:catalog.json	json	1	0	0b14c946696f1fb66cccab72c316e82bcfd9222188f95b7b9527c9478442bdb0	initial
 mcp:evening.json	json	1	0	15d8febfbb0d14228ddd0f657b2eafc8cd80748dc9090230cfdbeaf54f5d5982	initial
 mcp:inventory.json	json	1	0	f375106454f2884f840684ab00699a0d8d32526fc8a842260d8acba4203a26c8	initial

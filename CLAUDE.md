@@ -89,6 +89,8 @@ CLI work: [.claude/skills/cli-authoring/SKILL.md](.claude/skills/cli-authoring/S
   fetches nothing. Chromium evidence is not Safari evidence.
 - First page: [docs/home-page.md](docs/home-page.md). Board: [docs/board.md](docs/board.md). DDD: [docs/ddd.md](docs/ddd.md), through
   the general places ([docs/places.md](docs/places.md)). Tags: [docs/ferret-tags.md](docs/ferret-tags.md).
+- The map (`packages/plugins/map`, `fy map`), what a ferret reads after a compaction: [docs/map.md](docs/map.md). It is built from
+  the records each time; only a map that read every record says that it is complete.
 - Lessons: [docs/lessons.md](docs/lessons.md). Accept never writes; Apply is a separate act.
 - Registries: [docs/registry.md](docs/registry.md), design: [docs/design/catalogs.md](docs/design/catalogs.md). Signed by the
   publisher, pinned, never auto-updated.
