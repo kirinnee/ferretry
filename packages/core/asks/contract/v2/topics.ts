@@ -551,6 +551,8 @@ export interface AgendaRead {
   /** Set while the raiser is applying the owner's reply to the current round: no whole write of the agenda is taken until it is recorded. */
   readonly answering?: true;
   readonly lead?: string;
+  /** It was given to its ferret after it was written: the program's one line that says why. Absent: its ferret wrote it. */
+  readonly given?: string;
   /** Set on an item that was joined into another and still counts: the item its number now leads to (the END of the chain). Its own words stay whole here. */
   readonly joinedInto?: AskId;
   /** The items that closed into this one. Absent: none. */
