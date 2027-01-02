@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,8 @@ export async function realCommandWorker(
   options: {
     readonly env?: Readonly<Record<string, string>> /** What it is started for. */;
     readonly offer?: string;
+    /** Waits for no link: the row has its own way to see that the program is up. */
+    readonly unlinked?: boolean;
   } = {},
 ) {
   const cleanups: (() => void | Promise<void>)[] = [];
@@ -95,6 +98,23 @@ export async function realCommandWorker(
   });
   cleanups.push(() => void server.stop(true));
 
+  // The line between the two. Dead, it carries nothing more either way and tells nobody, not even that a side has gone.
+  const line = { dead: false };
+  const wire = createServer(near => {
+    const far = connect(server.port ?? 0, '127.0.0.1');
+    for (const [from, to] of [[near, far] as const, [far, near] as const]) {
+      from.on('data', bytes => void (line.dead || to.write(bytes)));
+      from.on('error', () => undefined);
+      from.on('close', () => void (line.dead || to.destroy()));
+    }
+    cleanups.push(() => {
+      near.destroy();
+      far.destroy();
+    });
+  });
+  await new Promise<void>(done => wire.listen(0, '127.0.0.1', done));
+  cleanups.push(() => void wire.close());
+
   const output: string[] = [];
   const start = (): ChildProcess => {
     const child = spawn(process.execPath, ['--preload', PRELOAD, MAIN, 'run', '--offer', options.offer ?? 'terminal'], {
@@ -103,7 +123,7 @@ export async function realCommandWorker(
         HOME: root,
         FYW_HOME: keys,
         FYW_NAME: 'office-box',
-        FYW_TEST_RELAY_PORT: String(server.port),
+        FYW_TEST_RELAY_PORT: String((wire.address() as AddressInfo).port),
         ...options.env,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -163,7 +183,7 @@ export async function realCommandWorker(
   let child: ChildProcess;
   try {
     child = start();
-    await linked();
+    if (options.unlinked !== true) await linked();
   } catch (error) {
     await stopAll();
     throw error;
@@ -174,6 +194,7 @@ export async function realCommandWorker(
     commands,
     grants,
     home: root,
+    line,
     linked,
     machine,
     output: () => output.join(''),

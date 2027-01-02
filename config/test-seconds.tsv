@@ -7724,6 +7724,7 @@ int	2.1	packages/plugins/remotes/tests/integration/main-process.test.ts
 int	0.2	packages/plugins/remotes/tests/integration/process-fault.test.ts
 int	0.2	packages/plugins/remotes/tests/integration/register.test.ts
 int	0.8	packages/plugins/remotes/tests/integration/stay-connected.test.ts
+int	11.0	packages/plugins/remotes/tests/integration/stop-process.test.ts
 int	0.6	packages/plugins/remotes/tests/integration/worker-parent-death.test.ts
 int	4.4	packages/plugins/runtimes/tests/integration/account-materialise-apply.test.ts
 int	0.2	packages/plugins/runtimes/tests/integration/adapters-host.test.ts

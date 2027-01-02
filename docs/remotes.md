@@ -183,6 +183,9 @@ machine may be registered without a key here, and to remove it in the app.
     two copies fight for ever. One copy per machine.
   - an unusable key file (exposed, damaged, gone). Waiting does not fix it; the sentence says what does.
 - Anything else (`4429` the daemon is full, `4408`, `4400`, a refused hello) is retried on the same schedule, and the log line names the reason.
+- **A stop is heard at any moment**, also while it dials: a link that still comes of that dial is left at once and serves nothing. What ferrets
+  run there ends first (five seconds before it is killed). Then the program goes, whatever the line does: about 6 seconds after its last
+  word at the latest, 11 while a browser is still ending. A second Ctrl-C ends it at once.
 - **Exit status.** `0` after a stop by signal; `78` (`EXIT_FINAL`) after any of the three stops above and after a refused setting; `1` for a bug.
   The service definitions below stop restarting on `78`.
 
@@ -198,6 +201,8 @@ asks for `sudo` or a password.
   machine (`fyw register` first) and carries `FYW_HOME` / `FYW_NAME` from the shell that installed it, so the service finds the same key.
 - **Restart policy.** Linux: `Restart=on-failure` with `RestartPreventExitStatus=78`, so a crash returns and a final stop does not.
   macOS: `KeepAlive` on `Crashed` only (launchd cannot prevent by status), so a final stop stays stopped, and so does a plain bug exit.
+- **On a Mac, an older worker may still be ending** when the new one is loaded, and loading is refused until it is gone. So it is tried again
+  for up to 25 seconds, unless there was no older one. Not tried on a real Mac.
 - **Uninstall removes only what install wrote.** Each file starts with a marker line; a file at that path without it is left alone and
   said so. The key file and the machine's registration are untouched: remove the machine in the app to forget it.
 - **Linux and logging out.** A user unit runs while you are logged in, or while lingering is on; `fyw install` tells you the one command
