@@ -69,6 +69,11 @@ export interface CompactionExtras {
   readonly page?: string;
   /** Its place in the lists, small first; parts with the same one stand as they came. Board's task is 10, the agenda 50. */
   readonly order?: number;
+  /**
+   * Ferretry adds the map itself (`fy map`): one list of everything the ferret holds, its rules among them. In a launch where a part says so the two
+   * texts are the map's ({@link compactionHasMap}) and nobody's list of things to read again is printed; the lists stay for when no map can be had.
+   */
+  readonly map?: true;
   /** This part says how the ferret reads its rules. In a launch where none does, core prints the rules in force themselves (`standing-rules.ts`). */
   readonly says?: 'rules';
 }
@@ -82,6 +87,23 @@ export const compactionExtrasOf = (parts: readonly LaunchPart[]): readonly Compa
       return [extras];
     })
     .toSorted((one, other) => (one.order ?? 0) - (other.order ?? 0));
+
+/** Whether this launch has the map. */
+export const compactionHasMap = (extras: readonly CompactionExtras[] = []): boolean =>
+  extras.some(extra => extra.map === true);
+
+/** What the summary is for when the map comes beside it: the work, for everything else the ferret holds is added by Ferretry. */
+const MAP_KEEP_LINE =
+  'The map is added for you, do not repeat it. Summarise the work in progress, and name anything missing on the map.';
+
+/** What stands above the map. After a `/clear` there is no summary, so the ferret is told that its work may be done in part. */
+export const compactionMapOpening = (cause: ContextLoss): string =>
+  cause === 'clear'
+    ? 'Your context was cleared. The work may be done in part: look at your branch and your first message before you start.'
+    : 'You were just compacted. This is everything you hold:';
+
+/** What a harness that can add nothing after a compaction asks for: the ferret gets the map itself. */
+export const MAP_FIRST_STEP = 'First step, before anything else: run `fy map`. It lists everything you hold.';
 
 /**
  * What cleared the ferret's context: a compaction (it keeps a summary) or `/clear` (it keeps nothing). The lines say which, so the first
@@ -135,7 +157,10 @@ export const compactionPageTemplate = (
 };
 
 /** What the summary of a compaction must keep, for one launch. */
-export const compactionKeepLines = (extras: readonly CompactionExtras[] = []): readonly string[] => [
+export const compactionKeepLines = (extras: readonly CompactionExtras[] = []): readonly string[] =>
+  compactionHasMap(extras) ? [MAP_KEEP_LINE] : keepList(extras);
+
+const keepList = (extras: readonly CompactionExtras[]): readonly string[] => [
   `When you summarise this conversation, keep: ${['your assignment and how far you are', ...extras.flatMap(extra => extra.keep ?? [])].join('; ')};`,
   'every message you still owe a reply to and who sent it; and the branch and PR links you own. After the compaction',
   `you will be told to read ${['the assignment', ...extras.flatMap(extra => extra.reread ?? [])].join(', ')} and the owed messages again, so the summary must name where each one is.`,

@@ -12,7 +12,13 @@
  * search by name (`pkill -f`) hits any word of a long text there. The launch names the file only.
  */
 import { tomlString } from './toml.ts';
-import { type CompactionExtras, compactionKeepLines, compactionReabsorbLines } from '@ferretry/core-ferrets/contract';
+import {
+  type CompactionExtras,
+  compactionHasMap,
+  compactionKeepLines,
+  compactionReabsorbLines,
+  MAP_FIRST_STEP,
+} from '@ferretry/core-ferrets/contract';
 
 /** The Codex config keys its compaction (summary) prompt is read from: the text itself, or a file that holds it. */
 const CODEX_COMPACT_PROMPT_KEY = 'compact_prompt';
@@ -38,7 +44,16 @@ export const compactPromptArguments = (file: string): readonly string[] => [
 export const codexCompactPrompt = (session: string, extras?: readonly CompactionExtras[], folder?: string): string =>
   [
     'Write a handoff summary of this conversation for the agent that will resume the work: progress so far, key decisions, constraints, and what remains.',
-    ...compactionKeepLines(extras),
-    'End the summary with these instructions, word for word:',
-    ...compactionReabsorbLines(session, extras, folder),
+    // Ferretry can add nothing after Codex's compaction, so the ferret gets the map itself: nobody tells it here that the map comes by itself.
+    ...(compactionHasMap(extras)
+      ? [
+          'Do not list everything you hold: the work in progress is what the summary is for.',
+          'End the summary with this instruction, word for word:',
+          MAP_FIRST_STEP,
+        ]
+      : [
+          ...compactionKeepLines(extras),
+          'End the summary with these instructions, word for word:',
+          ...compactionReabsorbLines(session, extras, folder),
+        ]),
   ].join('\n');
