@@ -11,6 +11,7 @@ import {
   isDirectPayload,
   isDirectSend,
   isFileBackedQueue,
+  paneAtRest,
   parseSessionSendSettings,
   peerMessageKind,
   peerPreamble,
@@ -158,6 +159,30 @@ describe('routeSend', () => {
     // A half-typed human draft: not prompt-ready, not working. Still busy, because nothing proves the
     // composer is free — and queueing merely delays, while typing would submit a ghost turn.
     should(routeSend(target({ status: 'running' }), pane())).equal('busy');
+  });
+});
+
+describe('paneAtRest', () => {
+  it('is true for a drawn box with nothing in front of it, empty or holding text', () => {
+    should(paneAtRest(pane({ promptReady: true }))).be.true();
+    should(paneAtRest(pane({ draft: 'half a question' }))).be.true();
+  });
+
+  it('is false while no box is drawn at all', () => {
+    should(paneAtRest(pane())).be.false();
+  });
+
+  it.each([
+    ['the agent is gone', { alive: false }],
+    ['its process is dead', { dead: true }],
+    ['it works', { activeWork: true }],
+    ['it compacts', { compacting: true }],
+    ['a dialog is up', { blockingPrompt: 'Do you trust this folder?' }],
+    ['it holds a message until its startup ends', { startupParked: true }],
+    ['a person types', { typing: true }],
+  ] as [string, Partial<SendPaneObservation>][])('is false when %s, whatever the box shows', (_why, state) => {
+    should(paneAtRest(pane({ promptReady: true, ...state }))).be.false();
+    should(paneAtRest(pane({ draft: 'half a question', ...state }))).be.false();
   });
 });
 
