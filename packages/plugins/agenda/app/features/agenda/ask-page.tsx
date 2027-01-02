@@ -2132,6 +2132,12 @@ export function AskPage({
               waitsFor={waits.waits.find(each => each.ask === id)?.on.words}
             />
           ) : null}
+          {/* Its ferret asks anew after words of the owner: what they wrote stands here, for a question of the program's holds no talk of its own. */}
+          {open && shown?.wrote !== undefined ? (
+            <p className="fy-ask-page__meta" data-ask-wrote="">
+              {`You wrote: “${shown.wrote}” It is asked again.`}
+            </p>
+          ) : null}
           {open && later === null && subject.waiting !== 'snoozed' && whyBack !== undefined ? (
             <p className="fy-ask-page__meta" data-ask-why-back="">
               {whyBack}

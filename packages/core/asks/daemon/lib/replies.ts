@@ -11,7 +11,9 @@
 import type { AskRow } from '../../contract/v2/find.ts';
 import { isHarnessPromptKey } from '../../contract/v2/harness-prompt.ts';
 import { clipText } from '../../contract/v2/text.ts';
+import type { Plan } from './store/queries.ts';
 import type { AskDb } from './store/rows.ts';
+import type { Statement } from './store/statements.ts';
 
 /** The fixed part of the two lines an item says when its answer was given up. */
 export const GONE_FIXED = ' is gone, so your answer did not arrive.';
@@ -19,14 +21,31 @@ export const LOST_FIXED = ' may not have your answer:';
 
 const isTheirs = (column: string): string => `(${column} = 'host' OR ${column} LIKE 'device:%')`;
 
+/** Since when a row says what it says: its newest version, else when it was raised. */
+const WORDED_AT = (id: string, raised: string): string =>
+  `coalesce((SELECT v.at FROM ask_versions v WHERE v.ask_id = ${id} ORDER BY v.v DESC LIMIT 1), ${raised})`;
+
 /** When the owner replied, over a row of `asks` (`ask`: its name in the query); NULL where the item is not with a ferret after a reply. */
 export const replyAtSql = (ask: string): string => `(CASE
     WHEN ${ask}.state = 'answered' THEN CASE WHEN ${ask}.raised_by = 'agent' AND ${ask}.from_ferret IS NOT NULL AND ${ask}.close_reason IS NULL AND ${ask}.kind <> 'notice'
       AND ${isTheirs(`${ask}.answered_by`)} AND NOT (json_extract(${ask}.answer_json, '$.effect') = 'done' AND json_extract(${ask}.answer_json, '$.text') IS NULL
         AND EXISTS (SELECT 1 FROM ask_objects o WHERE o.ask_id = ${ask}.id AND o.action = 'got-it')) THEN ${ask}.closed_at END
     WHEN ${ask}.state = 'open' AND ${ask}.waiting = 'ferret' AND ${ask}.kind <> 'topic' THEN (SELECT max(m.at) FROM ask_messages m WHERE m.ask_id = ${ask}.id AND ${isTheirs('m.who')}
-      AND m.at > coalesce((SELECT v.at FROM ask_versions v WHERE v.ask_id = ${ask}.id ORDER BY v.v DESC LIMIT 1), ${ask}.raised_at))
+      AND m.at > ${WORDED_AT(`${ask}.id`, `${ask}.raised_at`)})
   END)`;
+
+/** The owner's newest words on an open question since it says what it says: what is shown beside it once its ferret asked anew. */
+export const planWrote = (id: number): Plan => ({
+  sql: `SELECT text FROM ask_messages m WHERE m.ask_id = ?1 AND ${isTheirs('m.who')} AND m.at > ${WORDED_AT('?1', '(SELECT raised_at FROM asks WHERE id = ?1)')} ORDER BY m.seq DESC LIMIT 1`,
+  params: [id],
+});
+
+/** Its ferret asks anew: the question is the owner's again, if it is with that ferret after a reply. Its version stays, as when the words went on it. */
+export const askedAnew = (id: number): Statement => ({
+  sql: `UPDATE asks SET waiting = 'owner', snoozed_until = NULL WHERE id = ? AND state = 'open' AND ${replyAtSql('asks')} IS NOT NULL`,
+  params: [id],
+  expectChanges: 1,
+});
 
 /** Whether a reply of theirs on the row of `asks` has not arrived: it waits in the outbox, or the item says that it was given up. `'0'` follows `'/'`. */
 const NOT_ARRIVED_SQL = `(EXISTS (SELECT 1 FROM outbox w WHERE w.effect_id > 'more:A' || asks.id || '/' AND w.effect_id < 'more:A' || asks.id || '0')

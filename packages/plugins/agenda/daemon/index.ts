@@ -1,6 +1,7 @@
 import {
   AGENDA_PUSH_KIND,
   ASK_REFERENCE_SIGIL,
+  type AskId,
   AskIdSchema,
   askBuzzPath,
   buzzBody,
@@ -229,6 +230,14 @@ export default implementDaemon(manifest, {
           return full?.answeredBy !== undefined && isOwner(full.answeredBy) && typeof text === 'string'
             ? text
             : undefined;
+        },
+        questions: async items => {
+          const read = await Promise.all(items.map(async item => await asks.show(item as AskId)));
+          return read.flatMap(row =>
+            row?.raisedBy === 'daemon'
+              ? [{ id: row.id as string, rests: row.state === 'open' && row.waiting === 'ferret' }]
+              : [],
+          );
         },
         replied: async ferret => {
           const rows = (await readRows(asks, { in: `ferret:${ferret}`, state: ['open', 'answered'], reply: 'only' }, 1))
