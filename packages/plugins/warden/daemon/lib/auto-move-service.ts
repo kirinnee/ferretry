@@ -2786,7 +2786,7 @@ export class WardenAutoMoveService {
         kept ??
         (made === undefined ? undefined : { subject: made, because: asked.because ?? 'the ferret is at its limit' });
       if (lastOf === undefined) {
-        await gaveUp('the ferret could not be read, so the card is not drawn once more');
+        await gaveUp('the ferret could not be read, so the question is not drawn once more');
         continue;
       }
       const failed = this.justFailed.get(id);
