@@ -31,7 +31,13 @@ let
   };
   # `fc-list` rides along on Linux so the guard can ask fontconfig what it really resolves under this file.
   fontTools = pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.fontconfig ];
-  shell = attrs: pkgs.mkShell (attrs // fonts // { buildInputs = attrs.buildInputs ++ fontTools; });
+  # The older SQLite the tests prepare every statement on (nix/packages.nix).
+  olderSqlite = {
+    FY_OLDER_SQLITE = packages.sqlite_older;
+  };
+  shell =
+    attrs:
+    pkgs.mkShell (attrs // fonts // olderSqlite // { buildInputs = attrs.buildInputs ++ fontTools; });
 in
 {
   ci = shell {

@@ -734,6 +734,16 @@ an overlay with split devices and `xino` off (a container, some CI runners) the 
 (`docs/design/kernel-fence.md`), so set `FY_TEST_TMP_BASE` to a folder on a tmpfs or the host disk, as
 `scripts/ci/test-tmp-base.sh` does on CI (it prints the facts it decided on and mounts `/fyt` only when needed).
 
+### Every statement is read by an older SQLite too
+
+On macOS bun takes the system's own SQLite, older than the one it brings on Linux, where these tiers run. A statement only the newer one reads is refused
+there, with the whole write it stands in. So in the unit and the integration tier each `SELECT`, `INSERT`, `UPDATE` and `DELETE` a test sends is prepared once
+more on a real SQLite 3.43.2, over the tables of the database it was sent to (`packages/core/kernel/tests/support/older-sqlite-guard.ts`), and the test fails
+with that SQLite's words; a refusal that the program caught and hid makes the run red at its end. The devshell names it (`FY_OLDER_SQLITE`); in CI a missing one or another version is an error,
+elsewhere a missing one is said at the start of each run. `swept.sh`, which takes every other `FY_*` away, lets it through. A test process says at its end how many
+statements were prepared. **Not seen by it:** a daemon or a worker thread a test starts, for each is a program of its own (most of their statements run in the unit tier too),
+and of one text with several statements all but the first.
+
 ### The leak guard cleans up; it does not fail (`leakGuard`)
 
 Every unit test is cleaned up after: roots that `mount` / `render` made are unmounted and `document.body` is swept
