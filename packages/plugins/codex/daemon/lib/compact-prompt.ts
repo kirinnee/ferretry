@@ -12,7 +12,12 @@
  * search by name (`pkill -f`) hits any word of a long text there. The launch names the file only.
  */
 import { tomlString } from './toml.ts';
-import { type CompactionExtras, compactionKeepLines, compactionReabsorbLines } from '@ferretry/core-ferrets/contract';
+import {
+  type CompactionExtras,
+  compactionKeepLines,
+  compactionListOf,
+  compactionReabsorbLines,
+} from '@ferretry/core-ferrets/contract';
 
 /** The Codex config keys its compaction (summary) prompt is read from: the text itself, or a file that holds it. */
 const CODEX_COMPACT_PROMPT_KEY = 'compact_prompt';
@@ -35,10 +40,21 @@ export const compactPromptArguments = (file: string): readonly string[] => [
 ];
 
 /** The compaction prompt for one ferret: the summary Codex needs, what it must keep, and what the resumed ferret must re-read. */
-export const codexCompactPrompt = (session: string, extras?: readonly CompactionExtras[], folder?: string): string =>
-  [
+export const codexCompactPrompt = (session: string, extras?: readonly CompactionExtras[], folder?: string): string => {
+  const list = compactionListOf(extras);
+  return [
     'Write a handoff summary of this conversation for the agent that will resume the work: progress so far, key decisions, constraints, and what remains.',
-    ...compactionKeepLines(extras),
-    'End the summary with these instructions, word for word:',
-    ...compactionReabsorbLines(session, extras, folder),
+    // Ferretry can print nothing after Codex's compaction, so the ferret gets the list itself: nobody tells it here that it comes by itself.
+    ...(list === undefined
+      ? [
+          ...compactionKeepLines(extras),
+          'End the summary with these instructions, word for word:',
+          ...compactionReabsorbLines(session, extras, folder),
+        ]
+      : [
+          'Do not list everything you hold: the work in progress is what the summary is for.',
+          'End the summary with this instruction, word for word:',
+          list.firstStep,
+        ]),
   ].join('\n');
+};

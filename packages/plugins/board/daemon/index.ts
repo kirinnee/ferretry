@@ -217,6 +217,7 @@ export default implementDaemon(manifest, {
       progress: async (by, id, parts) =>
         await settle(async () => (await acting.act(id, { action: 'edit', progress: parts }, callerOf(by))).card),
       heldBy: world.heldBy,
+      followed: async ferret => (await world.pulls.looks.following(ferret)).map(({ url }) => url),
       ...familyReads(world.store),
       switchOf: async project => await world.switches.read(BoardProjectIdSchema.parse(project)),
       projectOf: async ferret => await world.projectBoards.projectOf(ferret),
