@@ -151,7 +151,10 @@ export class WorkerAccess {
       if (grants.every(grant => grant !== undefined && this.#leftMs(grant) * 2 >= request.minutes * 60_000))
         return { kind: 'may', worker: card, until };
       const open = this.#waiting(ferret, card.id);
-      if (open !== undefined) return { kind: 'asked', worker: card, ask: open.ask };
+      if (open !== undefined) {
+        await this.ports.asks.again(open.ask);
+        return { kind: 'asked', worker: card, ask: open.ask };
+      }
       const no = this.#noFor(ferret, card.id);
       if (no !== undefined)
         return refused(

@@ -44,6 +44,18 @@ describe('M3 the agenda context Asks binds from agenda.context', () => {
     expect(await down.subFerrets.readable?.('child')).toBe(false);
   });
 
+  test('stoppedAt: since when, for good for one that is there no more, nothing for one that stands or cannot be read', async () => {
+    const at = '2026-12-28T20:00:00Z';
+    const ctx = of(
+      ferrets({ get: async id => (id === 'lead' ? { id, mode: 'auto', updatedAt: at, stoppedAt: at } : undefined) }),
+    );
+    expect(await ctx.stoppedAt('lead')).toBe('2026-12-28T20:00:00.000Z');
+    expect(await ctx.stoppedAt('child')).toBeUndefined();
+    expect(await ctx.stoppedAt('ghost')).toStartWith('9999-');
+    expect(await of(ferrets()).stoppedAt('lead')).toBeUndefined();
+    await expect(of().stoppedAt('lead')).rejects.toThrow('cannot be read');
+  });
+
   test('look: background and running as Ferrets says; an older record runs; none for a stranger; a failed read is not a word', async () => {
     const ctx = of(
       ferrets({

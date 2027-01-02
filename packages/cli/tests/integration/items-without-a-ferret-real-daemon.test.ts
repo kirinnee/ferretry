@@ -45,6 +45,7 @@ const read = async (path: string) =>
   JSON.parse((await daemon.call('GET', path)).text) as {
     lead?: string;
     etag?: string;
+    reply?: { ferret: string };
     action?: { options?: { id: string }[] };
   };
 const itemOf = async (id: string) => await read(`/v1/agendas/${id}`);
@@ -107,4 +108,27 @@ it('each goes to its ferret at the start, once, and the one nobody is sure of st
   expect((await itemOf(alone)).lead).toBeUndefined();
   const refused = await daemon.fy('nf-birch', ['agenda', 'done', alone, '--result', 'Swept.']);
   expect(refused.code).not.toBe(0);
+});
+
+it('what the owner answered is with its ferret until that is stopped, also after a start', async () => {
+  const wood = await add(
+    'nf-birch',
+    'agenda',
+    `type: choice\ntitle: "Which wood for the bench?"\nnow: |\n  The old bench is rotten.\n\n  Which wood do you want?\noptions:\n  - { label: Oak, detail: "It is hard." }\n  - { label: Ash, detail: "It bends." }\nrecommended: Oak\nwhy: "It lasts longer."\ntabs: not-needed\nafter: "The bench is built."\n`,
+  );
+  const { etag, action } = await itemOf(wood);
+  const reply = { type: 'choice', choice: action?.options?.[0]?.id };
+  const pressed = await daemon.call('POST', `/v1/agendas/${wood}/answer`, { etag, reply }, { 'x-fy-request-id': 'bench' });
+  expect(pressed.status).toBe(200);
+  expect((await itemOf(wood)).reply?.ferret).toBe('nf-birch');
+
+  expect((await daemon.call('POST', '/v1/ferrets/nf-birch/stop', {})).status).toBe(200);
+  let still = (await itemOf(wood)).reply;
+  for (let n = 0; n < 60 && still !== undefined; n += 1) {
+    await Bun.sleep(100);
+    still = (await itemOf(wood)).reply;
+  }
+  expect(still).toBeUndefined();
+  await daemon.again();
+  expect((await itemOf(wood)).reply).toBeUndefined();
 });
