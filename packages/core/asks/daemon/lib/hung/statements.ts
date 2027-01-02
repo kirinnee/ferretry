@@ -54,9 +54,15 @@ const about = (item: string): string =>
 /** Everything an item can hold the yes to: what it shows, and what it is about. */
 const shown = (item: string): string => `${shownInTab(item)} UNION ALL ${about(item)}`;
 
-/** Which of a ferret's items has the yes, of several that could: the one with the tab, then the one about the fewest tasks, then the newest. `i` is its row. */
-const nearestFirst = (offer: string): string =>
-  `${offer} IN (${shownInTab('i.id')}) DESC, (SELECT coalesce(json_array_length(${LINKED}), 0) FROM ask_objects so WHERE so.ask_id = i.id), i.id DESC`;
+/**
+ * Which of a ferret's items has the yes, of several that could: the one with the tab, then the one about the fewest tasks, then the newest. `i` is the
+ * item's row in `where`. What it sorts by stands in columns of its own: macOS brings an older SQLite, and that one does not find a name of the query
+ * around this one in its ORDER BY ('no such column').
+ */
+const nearest = (offer: string, where: string): string =>
+  `SELECT near.id FROM (SELECT i.id AS id, ${offer} IN (${shownInTab('i.id')}) AS in_tab,
+     (SELECT coalesce(json_array_length(${LINKED}), 0) FROM ask_objects so WHERE so.ask_id = i.id) AS tasks
+   FROM asks i WHERE ${where}) near ORDER BY near.in_tab DESC, near.tasks, near.id DESC LIMIT 1`;
 
 /** The questions an item holds: `h` is the ledger row. A range of the primary key ('0' follows '/'). */
 const held = (item: string): string =>
@@ -232,7 +238,7 @@ export const planLone = (ferret: string): Plan => ({
 /**
  * Puts every question that ask `id` touches where it belongs, in this order: what it held and holds no longer is let go; when it is a question that is over,
  * its item goes back to its ferret (only an item that asks nothing else) and its offer ends; then each offered question that stands nowhere goes onto
- * the open item of its ferret that shows its thing, or is about its task ({@link nearestFirst}); a ferret above that one has it only when its own has none. `freed`: the open questions `id` held before this write. `overdue`: let go of them whatever it shows.
+ * the open item of its ferret that shows its thing, or is about its task ({@link nearest}); a ferret above that one has it only when its own has none. `freed`: the open questions `id` held before this write. `overdue`: let go of them whatever it shows.
  */
 export function settleHung(id: number, freed: readonly number[], overdue = false): Statement[] {
   const list = JSON.stringify(freed);
@@ -261,8 +267,10 @@ export function settleHung(id: number, freed: readonly number[], overdue = false
     },
     {
       sql: `INSERT INTO raise_keys (raiser, raise_key, ask_id) SELECT '${ON}', CAST(placed.question AS TEXT), placed.item FROM (
-              SELECT f.ask_id AS question, f.raise_key = q.about_ref || substr(f.raise_key, instr(f.raise_key, '/')) AS own, (SELECT i.id FROM asks i WHERE i.from_ferret = substr(f.raise_key, 1, instr(f.raise_key, '/') - 1) AND i.state = 'open'
-                AND i.kind = 'agenda' AND i.raised_by = 'agent' AND (?3 = 0 OR i.id <> ?1) AND f.raise_key IN (${shown('i.id')}) ORDER BY ${nearestFirst('f.raise_key')} LIMIT 1) AS item
+              SELECT f.ask_id AS question, f.raise_key = q.about_ref || substr(f.raise_key, instr(f.raise_key, '/')) AS own, (${nearest(
+                'f.raise_key',
+                `i.from_ferret = substr(f.raise_key, 1, instr(f.raise_key, '/') - 1) AND i.state = 'open' AND i.kind = 'agenda' AND i.raised_by = 'agent' AND (?3 = 0 OR i.id <> ?1) AND f.raise_key IN (${shown('i.id')})`,
+              )}) AS item
               FROM raise_keys f JOIN asks q ON q.id = f.ask_id
               WHERE f.raiser = '${OFFERED}' AND q.state = 'open' AND NOT EXISTS (SELECT 1 FROM raise_keys o WHERE o.raiser = '${ON}' AND o.raise_key = CAST(f.ask_id AS TEXT))
                 AND (f.ask_id = ?1 OR f.ask_id IN (SELECT value FROM json_each(?2)) OR f.raise_key IN (${shown('?1')}))) placed WHERE placed.item IS NOT NULL ORDER BY placed.own DESC, placed.item DESC
@@ -294,7 +302,10 @@ export function settleHung(id: number, freed: readonly number[], overdue = false
 
 /** The open item of the offer's ferret that shows its thing: where {@link settleHung} puts it. */
 export const planShowing = (key: string): Plan => ({
-  sql: `SELECT i.id FROM asks i WHERE i.from_ferret = substr(?1, 1, instr(?1, '/') - 1) AND i.state = 'open' AND i.kind = 'agenda' AND i.raised_by = 'agent' AND ?1 IN (${shown('i.id')}) ORDER BY ${nearestFirst('?1')} LIMIT 1`,
+  sql: nearest(
+    '?1',
+    `i.from_ferret = substr(?1, 1, instr(?1, '/') - 1) AND i.state = 'open' AND i.kind = 'agenda' AND i.raised_by = 'agent' AND ?1 IN (${shown('i.id')})`,
+  ),
   params: [key],
 });
 
