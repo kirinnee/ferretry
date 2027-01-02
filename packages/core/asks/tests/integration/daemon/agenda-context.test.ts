@@ -103,7 +103,12 @@ describe('the agenda context Asks binds from agenda.context, over real lineage',
     const { facts } = bind({ ferrets: known });
     expect(await facts?.('gone')).toEqual({ ended: true, project: 'garden', parent: 'lead' });
     expect(await facts?.('busy')).toEqual({ ended: false });
-    expect(await facts?.('rests')).toEqual({ ended: false, stoppedAt: '2026-12-01T00:00:00.000Z' });
+    // Only a person's own ferret says its mode: a summary that names none is automatic.
+    expect(await facts?.('rests')).toEqual({
+      ended: false,
+      stoppedAt: '2026-12-01T00:00:00.000Z',
+      mode: 'interactive',
+    });
     expect(await facts?.('ghost')).toBeUndefined();
     expect(await bind({}).facts?.('gone')).toBeUndefined();
     const down = bind({ ferrets: { ...known, get: async () => Promise.reject(new Error('down')) } });
