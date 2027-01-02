@@ -88,3 +88,54 @@ describe('the news of a topic a helper made, read through the daemon’s own fac
     expect(counts()).toEqual({ ada: 2, bo: 1, cy: 0, di: 0 });
   });
 });
+
+const itemOn = async (by: string, shape: Record<string, unknown>): Promise<AskId> =>
+  (
+    await topics.createItem(
+      'asks',
+      {
+        item: {
+          topic: await topicOf(by),
+          title: `Item ${sign()}`,
+          overview: [{ label: 'Context', text: `Why: ${sign()}` }],
+          tabs: 'not-needed',
+          after: 'Then it goes on.',
+          links: { tasks: ['F12'], artifacts: [] },
+          ...shape,
+        } as never,
+      },
+      { requestId: crypto.randomUUID(), by },
+      { near: false },
+    )
+  ).id;
+const CHOICE = {
+  type: 'choice',
+  now: 'Two ways stand open.\n\nPick the one you want.',
+  options: [{ label: 'North' }, { label: 'South', detail: 'It is slower.' }],
+  recommended: 'North',
+  why: 'It is nearer.',
+};
+
+describe('the news of two joined items, read through the daemon’s own facts', () => {
+  test('an item of a helper goes into the item of another person’s ferret: each of them is told once, the helper’s lead not, and an Undo reaches only the lead', async () => {
+    const keeps = await itemOn('bo', CHOICE);
+    const goes = await itemOn('cy', { type: 'got-it', now: 'The report is ready.' });
+    const read = await topics.readAgenda(goes, { existing: false });
+    await topics.answerAgenda(
+      'asks',
+      goes,
+      { etag: (read as { etag: string }).etag, reply: { type: 'got-it' } } as never,
+      { requestId: crypto.randomUUID(), by: 'device:phone' },
+    );
+    told = [];
+    await topics.joinItems('host', keeps, { from: [goes], why: 'the same subject' });
+    // The helper is told where to write; the ferret that keeps the item hears that it gained a tab; the person above the helper hears nothing.
+    expect(counts()).toEqual({ ada: 0, bo: 1, cy: 1, di: 0 });
+    expect(told.find(line => line.ferret === 'cy')?.text).toEndWith('Write there from now on.');
+    expect(told.find(line => line.ferret === 'bo')?.text).toContain('Its words stand in a tab');
+    told = [];
+    await topics.unjoinItem('host', goes);
+    // Only the item that comes back on its own is news, and a helper's news goes to the person above it.
+    expect(counts()).toEqual({ ada: 1, bo: 0, cy: 0, di: 0 });
+  });
+});

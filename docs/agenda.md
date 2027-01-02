@@ -1524,6 +1524,12 @@ leads to the other. The shape is the one of
   the other's topic when that is another open one (a ferret's own item only when it names its task and the owner has said nothing on it yet, so no word of theirs counts for other work), the two name each other (`beside` on both reads), and the answer of the command says so. Their version does not move, so a press on its way still
   counts. `--same` says that both ask the same: then an open question of the ferret's own closes as withdrawn, never as answered, and stands whole in the tab (or of a ferret below it); only while the other still waits for
   the owner, else it stays open.
+- **Who hears of it.** One ferret at most, and only one that has something to do or to know. The ferret that KEEPS the item (the target that stays open; in a tie, the item that is not tied
+  away) hears that they go together, or that its item gained a tab. The other ferret hears nothing of a tie, and of a join only where its OWN question ends by it: it is told where to write
+  ("Write there from now on"), which is the end of its question and not news, so it goes to that ferret itself, whoever stands above it. An Undo reaches only the ferret whose item stands on its
+  own again. Where a line is news it goes to the ONE hearer of the ferret the item belongs to (`whoHears`, [topics](topics.md#a-lead-ferret-tidies-its-own-topics)): the person's own ferret,
+  else the first interactive ferret above it, else its nearest lead, else nobody. Where one ferret owns both items: one line. The ferret that did it is never told of its own act. The same goes for
+  what the owner writes on the old number of a joined item: the ferret that first asked hears where it went, unless that is the ferret the words went to.
 - **What an older build joined between two ferrets** (A9 of one lead into A7 of another; `standing-items.ts`) is made no more, by no command. What stands so is answered to both until it is over.
   - **When the owner puts away all the ferret of A9 has** (they stop it, or clear the list): the standing ends too (`end-standing.ts`, counted with the items). What is said on A7 is then not told to it and starts nobody, and A9 does not open again by itself; its tab stays.
   - **What the ferret of A9 hears.** The very text the ferret of A7 gets, in the same commit, under a line that says whose item it is and that it is no yes for its own tasks, plans or topics. It is
