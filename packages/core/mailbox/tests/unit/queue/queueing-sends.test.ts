@@ -208,7 +208,6 @@ describe('a producer sending through the queue', () => {
   });
 
   it('should say who each message is from as data, with the producer’s feature, never as text', async () => {
-    // The owner: "there should not be any append or prepend on any feature".
     const requests: QueueRequest[] = [];
     const sends = (kind: 'human' | 'daemon', feature?: string) =>
       new QueueingSends(

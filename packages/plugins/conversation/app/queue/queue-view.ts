@@ -5,7 +5,7 @@
 // a network or a clock.
 
 import { relativeTime } from '@ferretry/app';
-import { type QueuedMessage, scriptOf } from '@ferretry/core-mailbox/contract';
+import { type QueuedMessage, automaticSourceOf } from '@ferretry/core-mailbox/contract';
 import { messageText } from '../composer/seam.ts';
 import { type OutboxEntry, type OutboxFile, WAITING_REASON } from '../composer/send-outbox.ts';
 import { automaticLabel } from '../chat/automatic-source.ts';
@@ -64,7 +64,7 @@ const originOf = (message: QueuedMessage): QueueRow['origin'] =>
 const senderOf = (message: QueuedMessage): string | undefined => {
   const origin = originOf(message);
   const by = message.by;
-  const script = scriptOf(by);
+  const script = automaticSourceOf(by);
   if (script !== undefined) return automaticLabel(script);
   if (origin === 'owner') return undefined;
   if (origin === 'ferret')

@@ -1,11 +1,11 @@
-import { type AutomaticSource, scriptOf } from '@ferretry/core-mailbox/contract';
+import { type AutomaticSource, automaticSourceOf } from '@ferretry/core-mailbox/contract';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import type { TranscriptEntry } from './transcript-entries.ts';
 
 /** Whose script sent this, by the daemon's own record; `undefined` for a message a person typed, a ferret's and Ferretry's own. */
 export const scriptBehind = (record: LedgerSendRecord | undefined): AutomaticSource | undefined =>
-  scriptOf(record?.queue?.by ?? record?.by);
+  automaticSourceOf(record?.queue?.by ?? record?.by);
 
 /** Where a row's message comes from when nobody typed it: its own first line says so, or the record of the send it is. */
 export const automaticOf = (entry: TranscriptEntry): AutomaticSource | undefined =>

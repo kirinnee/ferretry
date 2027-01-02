@@ -1,3 +1,5 @@
+import { automaticMessage } from './automatic-message.ts';
+
 /**
  * A NOTE OF FERRETRY'S THAT GOES WITH THE NEXT MESSAGE: it starts no turn and stands under the sender's own words in the same delivery (a
  * switch that was pressed for this ferret). The agent reads whose words they are from the opening; the app takes the note off again, so a
@@ -69,8 +71,10 @@ export const CUT_NOTES = {
   script: 'Your step was interrupted by a script, not by the owner. Go on with your work after reading this.',
 } as const;
 
-/** The note as it is typed: under the sender's words, on one line. */
-export const carriedNote = (words: string): string => `\n\nFrom Ferretry, not from the owner: ${words}`;
+/** The note as it is typed: under the sender's words, below the line every message nobody typed opens with. */
+export const carriedNote = (words: string): string => `\n\n${automaticMessage({ kind: 'ferretry' }, words)}`;
+/** How it was typed before: read for the messages that carried it. */
+const earlierNote = (words: string): string => `\n\nFrom Ferretry, not from the owner: ${words}`;
 
 /** A delivered message without the notes under it; Claude Code may have closed its paste mark behind them. */
 export const withoutCarriedNotes = (text: string): string => {
@@ -82,7 +86,9 @@ export const withoutCarriedNotes = (text: string): string => {
   return words.length === end ? text : words + text.slice(end);
 };
 const noteUnder = (words: string): string | undefined =>
-  [...NOTES, ...Object.values(CUT_NOTES)].map(carriedNote).find(note => words.endsWith(note));
+  [...NOTES, ...Object.values(CUT_NOTES)]
+    .flatMap(note => [carriedNote(note), earlierNote(note)])
+    .find(note => words.endsWith(note));
 
 const NOTE_SEND = 'with-next-';
 
