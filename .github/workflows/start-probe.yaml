@@ -1,0 +1,26 @@
+name: Start probe
+on:
+  push:
+    branches: ['wip/victoria-start-probe']
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: Start probe
+    timeout-minutes: 30
+    runs-on:
+      [
+        nscloud-ubuntu-24.04-amd64-8x16-with-cache,
+        nscloud-cache-tag-ferretry-nix,
+        nscloud-cache-size-10gb,
+        nscloud-cache-allow-commit-from-main,
+      ]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Choose where the test homes live
+        run: ./scripts/ci/test-tmp-base.sh
+      - name: The cured row, and red without each half
+        run: ./scripts/ci/in-devshell.sh bash ./scripts/ci/start-probe.sh
