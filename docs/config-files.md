@@ -1121,6 +1121,8 @@ autoMigrate:
 - **Nowhere to go.** The ferret stays where it is and **resumes by itself at the reset time its login showed**, with Jev and
   investigations off (a rule, listed as an `auto` resume under Recent triggers; once per reset; only while
   `mayActAlone.resume` is on, and never under something of yours). The same one notice says when, in Pacific time.
+  While a login is only near its limit nothing is cut and you are not asked: each **lead** with a ferret on it hears once per login and
+  window that no other login has room.
   A ferret whose limit shows no reset time waits for you.
 - **On what.** The same model and effort. A ferret that was started with no model named and has not answered yet (its very first turn met a
   full login) runs on the model its runtime launches with, and keeps that one; where nothing says which that is, it is not moved.
@@ -1152,8 +1154,8 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   writes it into its log, read every 30 s. The end of a turn starts a look of the Warden, so a resting ferret is moved seconds after the turn that
   brought the number; a sweep is the fallback. The number of a **target** is asked for just before the move, at most once a minute.
   Declared GAPs: a login nobody works on is read by no timer and shows as unknown until a move or a person asks; a Codex login that holds an API key
-  has no such window to ask for, so before its limit it is a target only while a ferret on it has just told a number; a number Codex wrote before Ferretry
-  first looked at a ferret's turns is left out, and that ferret's next turn brings one. Two more declared GAPs: the Warden's own
+  has no such window to ask for, so before its limit it is a target only while a ferret on it has just told a number; for a ferret whose record does not say since when it
+  is on its login, a number from before Ferretry first looked is left out, and its next turn brings one. Two more declared GAPs: the Warden's own
   account failover (`failover.ts`, `confirmedUsableAccount`) restores a demoted account from a feed row with no age
   (it needs a timestamp on the row), and `fy recommend` (`packs/daemon/lib/quota.ts`, `recommend.ts`) still ranks an
   unmeasured login as 100 % left, so the two copies of the quota reading have drifted.

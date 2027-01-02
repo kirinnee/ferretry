@@ -39,6 +39,14 @@ export default {
                   ...(ferret.login === undefined ? {} : { login: ferret.login }),
                   // Only where its login's `since` is first taken from; Logins keeps that record itself.
                   stateAt: Date.parse(ferret.stateAt),
+                  onLoginSince: async () => {
+                    const spent = await ferrets.loginTimeline?.(ferret.id);
+                    // A ferret that records no launch (one brought over) says only where it is now, not since when.
+                    if (spent === undefined || spent.launches === 0) return undefined;
+                    // A change is written with the launch that made it; with none, it has been on its first login since it was made.
+                    const { login, at } = spent.changes.at(-1) ?? { login: spent.first, at: ferret.createdAt };
+                    return login !== undefined && login === ferret.login ? Date.parse(at) : undefined;
+                  },
                   // The ferret as it is now, asked again once its transcript was read (a move may have come between).
                   current: async () => {
                     const now = await ferrets.get(ferret.id);

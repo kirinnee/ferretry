@@ -13,9 +13,10 @@
  *   read again only when its stamp (token, size, modification time) moved since it was last read.
  * - **Whose reading it is.** A rollout can outlive the login a ferret started on (a same-harness move keeps the
  *   conversation, and a daemon restart rereads it), so a reading is accepted only when it carries its OWN valid event
- *   timestamp (a file's modification time proves nothing) at or after the instant Logins first saw the ferret on its
- *   current login. That instant is Logins' own durable record ({@link PassiveAssignmentsPort}): it moves only when the
- *   login seen for the ferret differs from the recorded one, never on a working/idle change of the ferret.
+ *   timestamp (a file's modification time proves nothing) at or after the instant the ferret's launches say it came onto
+ *   its current login; where they do not say, when Logins first saw it there. That instant is Logins' own durable record
+ *   ({@link PassiveAssignmentsPort}): it moves only when the login seen for the ferret differs from the recorded one, never
+ *   on a working/idle change of the ferret.
  * - **A move during a read.** The ferret's login is asked again after its transcript was read
  *   ({@link PassiveSession.current}); a reading read across a move is dropped and tried again next pass.
  * - **Never wrong, only late.** A reading is recorded only when it is newer than the one this pass last recorded, and a
@@ -47,6 +48,11 @@ export interface PassiveSession {
    */
   readonly stateAt: number;
   /**
+   * Since when it has been on the login it names now (epoch ms), by its own launches; `undefined` where they do not say. Asked only when Logins
+   * sees it on that login for the first time: `stateAt` is then already the end of the turn whose number would be lost.
+   */
+  onLoginSince?(): Promise<number | undefined>;
+  /**
    * The ferret's runtime and login as they are NOW, asked again after its transcript was read; `undefined` when it is
    * gone or stopped. A reading is dropped when this no longer names the login it was listed on.
    */
@@ -70,7 +76,7 @@ export interface PassiveAssignmentsPort {
 export interface PassiveAssignment {
   /** The login Logins saw the ferret on (a login id, or `runtime:<name>` for a ferret naming none). */
   readonly login: string;
-  /** The ferret's `stateAt` at the moment Logins first saw it on that login (now, when it had none). */
+  /** Since when it was on that login when Logins first saw it there: by its launches, else its `stateAt` then, else now. */
   readonly since: number;
 }
 
@@ -144,7 +150,7 @@ export class CodexPassiveReading {
 
   /**
    * What each live ferret's assignment is now. A ferret keeps its recorded `since` for as long as the login seen for it
-   * is the recorded one; a different login starts a new one at the ferret's `stateAt` (now when it has none). A
+   * is the recorded one; a different login starts a new one where its launches say it began (`#sinceOf`). A
    * ferret gone from the list is forgotten. The record is written only when it changed, and a write that failed is
    * tried again next pass.
    */
@@ -159,10 +165,7 @@ export class CodexPassiveReading {
       const login = seenOn(session);
       if (login === undefined) continue;
       const before = held[session.id];
-      next[session.id] =
-        before?.login === login
-          ? before
-          : { login, since: Number.isFinite(session.stateAt) ? Math.trunc(session.stateAt) : this.ports.now() };
+      next[session.id] = before?.login === login ? before : { login, since: await this.#sinceOf(session) };
     }
     this.#assignments = next;
     const text = JSON.stringify(next);
@@ -175,6 +178,13 @@ export class CodexPassiveReading {
       }
     }
     return next;
+  }
+
+  /** Since when a ferret seen on a login for the first time has been on it. */
+  async #sinceOf(session: PassiveSession): Promise<number> {
+    const launched = await session.onLoginSince?.().catch(() => undefined);
+    const since = [launched, session.stateAt].find(at => at !== undefined && Number.isFinite(at));
+    return since === undefined ? this.ports.now() : Math.trunc(since);
   }
 
   async #login(

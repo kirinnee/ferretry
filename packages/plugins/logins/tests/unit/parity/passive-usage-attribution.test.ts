@@ -2,6 +2,7 @@ import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
+import type { Instant } from '@ferretry/std';
 import daemon, { CODEX_PASSIVE_USAGE_JOB } from '../../../daemon/index.ts';
 import { LoginListSchema } from '../../../contract/index.ts';
 import { CREDENTIAL_LIST_FRESH_MS } from '../../../daemon/lib/credentials/credentials-service.ts';
@@ -55,6 +56,8 @@ async function rig(text: string, login: string, stateAt: string, mtimeMs: number
   await host.settle();
   return {
     host,
+    ferrets,
+    id,
     rollout,
     record,
     pass: () => host.runJob(CODEX_PASSIVE_USAGE_JOB),
@@ -97,6 +100,44 @@ test('review: short completed turns must eventually publish the final quota on t
     expect(await r.usage('a')).toBe(99);
   } finally {
     await r.host.stop();
+  }
+});
+
+test('a first turn that is over before the first look still tells its login’s number, and a move’s old number tells the new login nothing', async () => {
+  // The stand-in's ferret is made at 00:00 on November 1.
+  const r = await rig(event(96, '2026-11-01T00:00:05Z'), 'a', '2026-11-01T00:00:05.002Z', 1);
+  try {
+    r.ferrets.setLoginTimeline(r.id, { first: 'a', changes: [], transcripts: 1, launches: 1 });
+    await r.pass();
+    expect(await r.usage('a')).toBe(96);
+
+    r.record('b', '2026-11-01T00:01:09Z');
+    const at = '2026-11-01T00:01:00.000Z' as Instant;
+    r.ferrets.setLoginTimeline(r.id, { first: 'a', changes: [{ at, login: 'b' }], transcripts: 1, launches: 2 });
+    await r.pass();
+    expect(await r.usage('b')).toBeUndefined();
+    r.rollout.text += event(7, '2026-11-01T00:01:04Z');
+    await r.pass();
+    expect(await r.usage('b')).toBe(7);
+  } finally {
+    await r.host.stop();
+  }
+});
+
+test('a ferret that records no launch, or whose launches name another login, is held to the first look', async () => {
+  for (const timeline of [
+    { first: 'a', changes: [], transcripts: 1, launches: 0 },
+    { first: undefined, changes: [], transcripts: 1, launches: 3 },
+    { first: 'b', changes: [], transcripts: 1, launches: 1 },
+  ]) {
+    const r = await rig(event(96, '2026-11-01T00:00:05Z'), 'a', '2026-11-01T00:00:05.002Z', 1);
+    try {
+      r.ferrets.setLoginTimeline(r.id, timeline);
+      await r.pass();
+      expect(await r.usage('a')).toBeUndefined();
+    } finally {
+      await r.host.stop();
+    }
   }
 });
 

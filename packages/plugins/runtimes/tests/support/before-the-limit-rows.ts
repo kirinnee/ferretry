@@ -57,7 +57,7 @@ export function beforeTheLimitRows(tool: Tool, run: { readonly skip?: boolean; r
       const think = Promise.withResolvers<void>();
       const never = Promise.withResolvers<void>();
       let begun = 0;
-      // A number Codex wrote before the daemon first looked at the ferret is not taken: small steps bring new ones until it is known.
+      // Codex's log is read every 30 s: small steps keep it at work until its number is known.
       let warming = true;
       let heardAtTheEnd = -1;
       world.model.script = async ({ ferret, login }) => {

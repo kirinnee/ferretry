@@ -444,6 +444,58 @@ describe('CodexPassiveReading — the login assignment is Logins’ own record, 
   });
 });
 
+describe('CodexPassiveReading — the first look comes after the turn: the ferret’s launches say since when it is on its login', () => {
+  const made = at('2026-10-13T08:00:00.000Z');
+  // The turn wrote its number, then ended: `stateAt` is a moment later than the number.
+  const first = tokenCount('2026-10-13T08:00:05.000Z', 96);
+  const ended = at('2026-10-13T08:00:05.002Z');
+  const ferret = (rollout: Rollout, who: string, onLoginSince?: PassiveSession['onLoginSince']): PassiveSession => ({
+    ...session('f', rollout, { login: who }, ended),
+    ...(onLoginSince === undefined ? {} : { onLoginSince }),
+  });
+
+  test('the number of its very first turn counts, and is asked for once', async () => {
+    let asked = 0;
+    const one = ferret(new Rollout(first), 'a', async () => {
+      asked += 1;
+      return made;
+    });
+    const { reading, written, assignments } = rig([login('a', [])], () => [one]);
+    await reading.pass();
+    await reading.pass();
+
+    expect(written.map(entry => entry.record.fiveHour?.usedPercent)).toEqual([96]);
+    expect(assignments.held).toEqual({ f: { login: 'a', since: made } });
+    expect(asked).toBe(1);
+  });
+
+  test('the number of the login it came from does not count for the one it moved to', async () => {
+    const rollout = new Rollout(first);
+    const { reading, written } = rig([login('b', [])], () => [
+      ferret(rollout, 'b', async () => at('2026-10-13T08:00:06.000Z')),
+    ]);
+    await reading.pass();
+    expect(written).toEqual([]);
+
+    rollout.text += tokenCount('2026-10-13T08:00:09.000Z', 4);
+    await reading.pass();
+    expect(written.map(entry => entry.record.fiveHour?.usedPercent)).toEqual([4]);
+  });
+
+  for (const [what, says] of [
+    ['do not say', async () => undefined],
+    ['say no time', async () => Number.NaN],
+    ['cannot be read', async () => await Promise.reject(new Error('unreadable'))],
+  ] as const)
+    test(`where its launches ${what}, a number from before the first look is left out`, async () => {
+      const { reading, written, assignments } = rig([login('a', [])], () => [ferret(new Rollout(first), 'a', says)]);
+      await reading.pass();
+
+      expect(written).toEqual([]);
+      expect(assignments.held).toEqual({ f: { login: 'a', since: ended } });
+    });
+});
+
 describe('CodexPassiveReading — a reading is the login’s only if the ferret stayed on it while it was read', () => {
   test('a move to B while the transcript is opened records nothing for A, and B gets its reading on its own next pass', async () => {
     const rollout = new Rollout(tokenCount('2026-10-13T08:31:00.000Z', 3));

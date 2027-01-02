@@ -410,6 +410,23 @@ describe('moving a ferret before its login is cut off', () => {
     expect(r.notices).toEqual([]);
   });
 
+  it('should tell each lead once that the login of its ferret has nowhere to go, and ferrets with no lead once together', async () => {
+    const r = rig({ others: { b: 97, c: 96 } });
+    const of = (id: string, parent?: string): WardenSessionView => {
+      const one = view(id);
+      return parent === undefined ? one : { ...one, config: { ...one.config, parent } };
+    };
+    const fleet = [of('s1'), of('s2', 'lead-1'), of('s3', 'lead-1'), of('s4', 'lead-2'), of('s5')];
+    const first = await r.sweep(fleet);
+    expect(r.moves).toEqual([]);
+    expect(r.leads.map(lead => lead.sessionId)).toEqual(['s1', 's2', 's4']);
+    expect(new Set(r.leads.map(lead => lead.causeKey)).size).toBe(3);
+    expect(first.actions).toHaveLength(3);
+    const second = await r.sweep(fleet, config(), NOW + 60_000);
+    expect(second.actions).toEqual([]);
+    expect(r.leads).toHaveLength(3);
+  });
+
   it('should still say "no room" when the logins are marked and really none has room', async () => {
     const r = rig({ others: { b: 97, c: 96 } });
     const first = await r.sweep([view('s1')]);
