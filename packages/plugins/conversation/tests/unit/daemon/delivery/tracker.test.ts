@@ -2111,6 +2111,38 @@ describe('a message the harness received joined to its neighbour', () => {
     should(world.records.get('send-2')).match({ fate: 'delivered', evidence: { tier: 'merged-text' } });
   });
 
+  const yard = record({ sendId: 'send-1', message: 'And the yard, please.', matchText: 'And the yard, please.' });
+  const shed = record({
+    sendId: 'send-2',
+    message: 'And the shed, please.',
+    matchText: 'And the shed, please.',
+    acceptedAt: at(1_000),
+  });
+  const BOTH = 'And the yard, please.And the shed, please.';
+
+  it('proves both of two long ones: the first does not take the record for merely standing in it', async () => {
+    const world = new World(yard, shed);
+    world.evidence(new CodexObservedInputObserver(), [codex.user(BOTH, 1_500)]);
+
+    await world.checkAt(2_000);
+
+    for (const id of ['send-1', 'send-2'])
+      should(world.records.get(id)).match({ fate: 'delivered', evidence: { tier: 'merged-text' } });
+  });
+
+  it('still proves the first by it when the second has a record of its own', async () => {
+    const world = new World(yard, shed);
+    world.evidence(new CodexObservedInputObserver(), [
+      codex.user('And the shed, please.', 1_200),
+      codex.user(BOTH, 1_500),
+    ]);
+
+    await world.checkAt(2_000);
+
+    should(world.records.get('send-1')).match({ fate: 'delivered', evidence: { tier: 'exact-text' } });
+    should(world.records.get('send-2')).match({ fate: 'delivered', evidence: { tier: 'exact-text' } });
+  });
+
   it('refuses a join that is not exactly consecutive sends, or that predates one of them', async () => {
     const hi = record({ sendId: 'send-1', message: 'hi', matchText: 'hi' });
     const hello = record({ sendId: 'send-2', message: 'hello', matchText: 'hello', acceptedAt: at(60_000) });

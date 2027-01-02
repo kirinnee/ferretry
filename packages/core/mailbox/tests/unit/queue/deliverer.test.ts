@@ -16,8 +16,8 @@ import {
   type QueueDeliverySettings,
 } from '../../../daemon/lib/queue/deliverer.ts';
 import { foldQueue, type QueueEvent } from '../../../contract/index.ts';
-import { type LedgerFate as SendFate } from '../../../contract/index.ts';
-import { type SendPaneObservation, type SendTarget } from '../../../contract/index.ts';
+import type { LedgerFate as SendFate } from '../../../contract/index.ts';
+import type { SendPaneObservation, SendTarget } from '../../../contract/index.ts';
 import { OWNER_FIRST_MS, parseSessionId, type SessionId } from '../../../contract/index.ts';
 
 const ID = parseSessionId('session-1');
@@ -87,6 +87,8 @@ class World {
   sleepForever = false;
   /** What the send path says of a draft in the box: a person's unless a test says it is a send of ours. */
   ownDraft: () => OwnDraft = () => ({ kind: 'foreign' });
+  /** Whether the send path typed a message the box never showed. */
+  unshown = false;
   /** How many times the deliverer asked the send path to finish a draft of ours. */
   clears = 0;
   /** How many times the deliverer asked the send tracker to look; a test may make the look settle a send. */
@@ -139,6 +141,7 @@ class World {
             return this.fates.get(messageId);
           },
           neverTyped: async (_id, id) => this.untyped.has(id),
+          typedUnshown: () => this.unshown,
           clearOwnDraft: async () => {
             this.clears += 1;
             return this.ownDraft();
@@ -221,6 +224,33 @@ describe('handing over a queue', () => {
     should(world.state('a')?.waitReason).equal('draft');
     should(world.state('a')?.waitBehind).equal('stranded-1');
     should(world.scheduled.at(-1)).equal(defaultQueueDeliverySettings.gatedLookMs);
+  });
+
+  it('should type nothing behind a message of ours the empty box has not shown yet, and say which', async () => {
+    const world = new World(message('b', 'human'));
+    world.pane = pane({ activeWork: false });
+    world.unshown = true;
+    world.ownDraft = () => ({ kind: 'stuck', sendId: 'a', tried: false });
+
+    await world.deliverer.enqueued(ID);
+
+    should(world.handed).be.empty();
+    should(world.state('b')).match({ state: 'queued', waitReason: 'draft', waitBehind: 'a' });
+
+    // It is given up, or was proven: the box is free, and the message goes.
+    world.ownDraft = () => ({ kind: 'clear' });
+    await world.deliverer.enqueued(ID);
+    should(world.handed).eql(['b']);
+  });
+
+  it('should not ask about an empty box behind which nothing was typed unseen', async () => {
+    const world = new World(message('a', 'human'));
+    world.pane = pane({ activeWork: false });
+
+    await world.deliverer.enqueued(ID);
+
+    should(world.clears).equal(0);
+    should(world.handed).eql(['a']);
   });
 
   it('should wait as unreadable when the box cannot be read again after clearing a draft of ours', async () => {
@@ -872,6 +902,7 @@ describe('handing over a queue', () => {
         handOver: async () => ({ kind: 'landed' }),
         fate: async () => undefined,
         neverTyped: async () => false,
+        typedUnshown: () => false,
         clearOwnDraft: async () => ({ kind: 'foreign' }),
         mayStop: async () => true,
         recheck: async () => undefined,
