@@ -181,8 +181,12 @@ export const existingSummary = (row: AskDb, now: string): AgendaSummary => ({
   action: existingAction(row).type,
   urgency: row.urgency,
   at: row.raised_at,
-  ...(row.from_ferret === null ? {} : { whose: row.from_ferret }),
+  ...(whoseOf(row) === undefined ? {} : { whose: whoseOf(row) }),
 });
+
+/** Whose an old row is: the ferret that raised it, else the ferret it is about (a yes of the Board's about its task's ferret), else nobody's. */
+const whoseOf = (row: Pick<AskDb, 'from_ferret' | 'about_kind' | 'about_ref'>): string | undefined =>
+  row.from_ferret ?? (row.about_kind === 'ferret' && row.about_ref !== null ? row.about_ref : undefined);
 
 /** What an old row is read as a topic with: its own pending ask is its one agenda, then the agendas written on it (read at the same id). */
 export const existingTopicRead = (
