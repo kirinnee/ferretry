@@ -110,7 +110,9 @@ of 23 commands read off 2.1.327 and 2.1.353 at four pane sizes) is `other` too, 
 never offered: Enter changes a setting on one screen and rewinds the conversation on another. Only `/login` keeps its rows, the
 ways to sign in. Before, the command echoed above such
 a screen passed for a draft, and the lit row of `/mcp`, `/rewind` or `/tasks` for the grey hint of an empty box, so the next
-message could be typed into the screen and entered there. Claude's question form keeps its own reader.
+message could be typed into the screen and entered there. Somebody opened such a screen
+and is reading it, so the Warden puts up no notice for it, offers no rule and closes none (`isCommandScreen`); one left open for a
+minute is Conversation's one item, which closes itself after Esc. Claude's question form keeps its own reader.
 
 Any other screen of the same shape — a header, a list with a cursor on one row, and a key-hint footer that
 names Enter or Esc ("enter confirm · esc skip", "Press enter to continue", "Enter to confirm · Esc to
