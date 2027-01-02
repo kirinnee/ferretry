@@ -3,7 +3,8 @@
  * flag, taking one out too, except the short list here. A `statusLine`, an `apiKeyHelper`, `hooks`, `env` (an address),
  * `permissions`, `enabledPlugins` and any flag that loads a program or changes what may be done all wait, and so does a key this
  * list does not know: a new Claude version adds keys, so a list of bad ones would always be behind. The owner's own ways in are
- * not held (`loosens` keeps its own, narrower meaning).
+ * not held (`loosens` keeps its own, narrower meaning). One kind of change to `permissions` and `skillOverrides` does pass: one that
+ * only denies a tool more or hides a skill (`light-start.ts`).
  *
  * How to add a key: read it in https://code.claude.com/docs/en/settings-reference and write the one line why it can start
  * nothing, load nothing and point nowhere, with a check of its value. NOT here on purpose: `outputStyle` (a set of
@@ -13,6 +14,7 @@
 import type { HeldWords } from '@ferretry/kernel/contract';
 import { type HarmlessValue, heldSettingsItem, isModelWord, isOnOff, oneOfWords } from '@ferretry/std';
 import { launchFlagsKept, launchPassesAll } from './launch-flags.ts';
+import { onlyMakesLighter } from './light-start.ts';
 import type { SettingsItem } from './wire.ts';
 
 const HARMLESS_SETTINGS: ReadonlyMap<string, HarmlessValue> = new Map([
@@ -57,8 +59,31 @@ const harmlessFlag = (word: string): boolean => {
 const flagsThatWait = (words: readonly string[]): readonly string[] =>
   launchPassesAll(words) ? launchFlagsKept(words).filter(word => !harmlessFlag(word)) : words;
 
+/**
+ * The keys whose change only takes away (a tool denied, a skill hidden) leave both sides, so nothing waits for them. Judged against
+ * what stood before, so they are no entry of {@link HARMLESS_SETTINGS}, which sees the new value alone. A file that is deleted takes its
+ * rules with it and keeps every key.
+ */
+function withoutLighter(
+  before: SettingsItem | undefined,
+  after: SettingsItem | undefined,
+): readonly [SettingsItem | undefined, SettingsItem | undefined] {
+  if (after === undefined) return [before, after];
+  const lighter = new Set(
+    Object.keys(after.settings).filter(key => onlyMakesLighter(key, before?.settings[key], after.settings[key])),
+  );
+  const rest = (item: SettingsItem): SettingsItem => ({
+    ...item,
+    settings: Object.fromEntries(Object.entries(item.settings).filter(([key]) => !lighter.has(key))),
+  });
+  return [before === undefined ? undefined : rest(before), rest(after)];
+}
+
 export const settingsItemAgentHeld = (
   before: SettingsItem | undefined,
   after: SettingsItem | undefined,
 ): readonly HeldWords[] =>
-  heldSettingsItem('Claude Code settings file', before, after, { settings: HARMLESS_SETTINGS, flagsThatWait });
+  heldSettingsItem('Claude Code settings file', ...withoutLighter(before, after), {
+    settings: HARMLESS_SETTINGS,
+    flagsThatWait,
+  });

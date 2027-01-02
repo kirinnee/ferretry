@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import should from 'should';
 import { CLAUDE_CODE_CONFIG, HarnessConfigSchema } from '../../../contract/index.ts';
+import { LIGHT_START_TOOLS } from '../../../contract/light-start.ts';
 import manifest from '../../../manifest.ts';
 import { mergeClaudeJson } from '../../../daemon/lib/harness/claude-json.ts';
 import { fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
@@ -190,14 +191,14 @@ describe('what the fixed layer never writes (O11b, invariant 10)', () => {
     >[];
   };
 
-  it('should carry no Bash deny or ask rule, and no deny or ask list at all, in either mode', () => {
+  it('should carry no Bash deny or ask rule, deny only the tools every start leaves out, and ask for nothing, in either mode', () => {
     for (const permissionMode of ['auto', 'skip'] as const)
       for (const document of surveyed(permissionMode)) {
         const permissions = (document.permissions ?? {}) as Record<string, unknown>;
         for (const list of ['deny', 'ask'] as const) {
           const rules = (permissions[list] ?? []) as unknown[];
           should(rules.filter(bashRule)).eql([]);
-          should(rules).eql([]);
+          should(rules.filter(rule => list === 'ask' || !LIGHT_START_TOOLS.includes(rule as never))).eql([]);
         }
       }
   });
