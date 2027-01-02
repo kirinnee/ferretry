@@ -174,8 +174,14 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   private readonly debtLooks = new Map<SessionId, number>();
   /** When this process last pressed Enter for an unconfirmed send seen late in the composer, by send id (B187). */
   private readonly pressedAt = new Map<string, number>();
-  /** When a look first saw an unprovable send at a pane at rest, by send id; gone at its proof, its settling or the next work. */
-  private readonly restingSince = new Map<string, number>();
+  /**
+   * When a look first saw an unprovable send at a pane at rest, by send id, and the attempt it saw: another attempt starts over.
+   * Gone at its proof, its settling or the next work.
+   */
+  private readonly restingSince = new Map<
+    string,
+    Pick<SendRecord, 'attempt' | 'attemptAt'> & { readonly since: number }
+  >();
   /** When the look somebody asked for (`track`) is due, per session, until its timer fires. */
   private readonly askedAt = new Map<SessionId, number>();
   /** Set by a disarm: nothing is scheduled, and no scheduled look fires, until `arm` runs again. */
@@ -933,7 +939,8 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       const since = new Date(
         Math.min(...watching.map(row => Date.parse(row.acceptedAt))) - this.settings.matchSlackMs,
       ).toISOString();
-      if (this.freshReads.has(id)) return await this.holdUnlessAtRest(id, current, now);
+      const slowly = this.settings.slowReadLimitMs;
+      if (this.freshReads.has(id)) return await this.holdUnlessAtRest(id, current, now, slowly);
       const pending = this.ports.evidence.read(id, since).catch(() => UNREADABLE);
       this.freshReads.set(id, pending);
       void pending.then(() => this.freshReads.delete(id));
@@ -942,8 +949,10 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         cancel = this.ports.after(milliseconds(5_000), () => resolve(UNREADABLE));
       });
       const fresh = await Promise.race([pending, timeout]).finally(() => cancel());
+      const read = readableSince(fresh, this.lookedForSince(current));
+      const limit = read ? this.settings.restLimitMs : slowly;
       const gate = await gateProofs(this.ports.proofs, { ferret: id, rows: latest, inputs: fresh.inputs });
-      if (gate?.delivered.get(current.sendId) === null) return await this.holdUnlessAtRest(id, current, now);
+      if (gate?.delivered.get(current.sendId) === null) return await this.holdUnlessAtRest(id, current, now, limit);
       const claimed = evidenceClaims(latest);
       for (const key of gate?.claimed ?? []) claimed.add(key);
       const verdicts = new Map(judgeWatchedSends(watching, claimed, fresh.inputs, this.settings.matchSlackMs));
@@ -967,8 +976,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       if (again?.delivered !== undefined) {
         return { ...current, fate: 'delivered', evidence: again.delivered };
       }
-      if (!readableSince(fresh, this.lookedForSince(current)) || again?.holding === true)
-        return await this.holdUnlessAtRest(id, current, now);
+      if (!read || again?.holding === true) return await this.holdUnlessAtRest(id, current, now, limit);
       // A claimed receipt cannot prove delivery twice, but its words still rule out absence.
       const alone = judgeWatchedSends([current], new Set(), fresh.inputs, this.settings.matchSlackMs).get(
         record.sendId,
@@ -1167,20 +1175,29 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
    *
    * TWO LOOKS IN A ROW, `firstCheckMs` apart: a turn that ends between a look's read of the transcript and its read of the
    * pane looks at rest with its proof just written, and the second look reads that proof.
+   *
+   * `limitMs` is longer where the last read before a retype failed or was too slow (`slowReadLimitMs`): the message may have been
+   * swallowed, and a busy computer must not turn "typed again a minute later" into "given up after two seconds".
    */
-  private async holdUnlessAtRest(id: SessionId, record: SendRecord, now: number): Promise<SendRecord> {
-    const reason = await this.unprovenAtRest(id, record, now);
+  private async holdUnlessAtRest(
+    id: SessionId,
+    record: SendRecord,
+    now: number,
+    limitMs: number = this.settings.restLimitMs,
+  ): Promise<SendRecord> {
+    const reason = await this.unprovenAtRest(id, record, now, limitMs);
     if (reason === undefined) {
       this.restingSince.delete(record.sendId);
       return await this.holdOff(id, record, now);
     }
-    const since = this.restingSince.get(record.sendId) ?? now;
+    const { attempt, attemptAt } = record;
+    const seen = this.restingSince.get(record.sendId);
+    const since = seen !== undefined && seen.attempt === attempt && seen.attemptAt === attemptAt ? seen.since : now;
     const settledAt = since + this.settings.firstCheckMs;
     if (now < settledAt) {
-      this.restingSince.set(record.sendId, since);
+      this.restingSince.set(record.sendId, { attempt, attemptAt, since });
       return (await this.patch(id, record, { deadlineAt: new Date(settledAt).toISOString() })) ?? record;
     }
-    this.restingSince.delete(record.sendId);
     return await this.settle(id, record, 'unaccounted', reason);
   }
 
@@ -1189,12 +1206,13 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     id: SessionId,
     record: SendRecord,
     now: number,
+    limitMs: number,
   ): Promise<SendUnaccountedReason | undefined> {
     // A send the harness is proven to hold blocks nobody, and one nothing was typed for is the queue's own to type.
     if (record.fate !== 'accepted' || record.untyped === true) return undefined;
     // Past the hold ceiling `holdOff` ends it, in its own words.
     if (now - Date.parse(record.acceptedAt) >= this.settings.holdLimitMs) return undefined;
-    if (now - this.typedSince(record) < this.settings.restLimitMs) return undefined;
+    if (now - this.typedSince(record) < limitMs) return undefined;
     const pane = await this.ports.terminal.observe(id).catch(() => undefined);
     if (pane === undefined || !paneAtRest(pane)) return undefined;
     const hold = await this.paneHold(id, record);
@@ -1232,6 +1250,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     fate: 'unaccounted' | 'timed_out',
     reason: SendUnaccountedReason,
   ): Promise<SendRecord> {
+    this.restingSince.delete(record.sendId);
     // A combined turn is ledgered once, but every sender whose message was in it is owed the news, each
     // under its own message id. The debt is written WITH the fate, in one ledger line, so no crash after
     // the fate can leave a final record that forgot whom it still had to tell.
