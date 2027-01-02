@@ -10,6 +10,10 @@ if (port === undefined || port === '') throw new Error('FYW_TEST_RELAY_PORT is n
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  if (new URL(url).pathname === '/v1/default-relay' && process.env.FYW_TEST_RELAY_HANGS === 'yes') {
+    console.log('asked where the relay is, and nobody answers');
+    return await new Promise<Response>(() => undefined);
+  }
   if (new URL(url).pathname === '/v1/default-relay')
     return Response.json({ version: 1, relayUrl: 'https://relay.example' });
   return await realFetch(input, init);

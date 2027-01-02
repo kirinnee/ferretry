@@ -129,4 +129,50 @@ describe('staying connected', () => {
     expect((await stayConnected(run.ports)).kind).toBe('stopped');
     expect(run.dials()).toBe(1);
   });
+
+  /** One dial in the test's hand, and a link that stays up until it is left. */
+  const held = () => {
+    const stop = new AbortController();
+    const left: string[] = [];
+    let leave = (): void => undefined;
+    const ended = new Promise<LinkEnd>(done => {
+      leave = () => {
+        left.push('left');
+        done(dropped(5_000, 1000));
+      };
+    });
+    const link: RunningLink = { ended, leave, send: () => undefined, queued: () => 0 };
+    const over = (dial: StayPorts['dial']) =>
+      stayConnected({ signal: stop.signal, dial, sleep: async () => undefined, random: () => 1, say: () => undefined });
+    return { stop, left, link, over };
+  };
+
+  test('stopped while a dial hangs: it ends at once, and a link that still comes of it is left', async () => {
+    const { stop, left, link, over } = held();
+    let through = (_link: RunningLink): void => undefined;
+    const end = over(
+      () =>
+        new Promise(done => {
+          through = done;
+        }),
+    );
+    stop.abort();
+    expect((await end).kind).toBe('stopped');
+    expect(left).toEqual([]);
+    through(link);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(left).toEqual(['left']);
+  });
+
+  test('stopped in the moment a dial is through: the link is left, and its end is waited for', async () => {
+    const { stop, left, link, over } = held();
+    const end = over(() => {
+      const dialled = Promise.resolve(link);
+      queueMicrotask(() => stop.abort());
+      return dialled;
+    });
+    expect((await end).kind).toBe('stopped');
+    expect(left).toEqual(['left']);
+  });
 });

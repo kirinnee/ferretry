@@ -199,15 +199,15 @@ class LinkCommands {
   /** Calls `late` when no answer came. As long as something comes, the answer may stand behind it. Returns what ends the wait. */
   #unanswered(most: number, late: () => void): () => void {
     let cancel: () => void;
-    const wait = (waited: number): void => {
+    const tenSeconds = (gone: number): void => {
       const before = this.#came;
       cancel = this.clock.after(milliseconds(ANSWER_DEADLINE_MS), () => {
-        const all = waited + ANSWER_DEADLINE_MS;
-        if (this.#came !== before && all < most) wait(all);
+        const all = gone + ANSWER_DEADLINE_MS;
+        if (this.#came !== before && all < most) tenSeconds(all);
         else late();
       });
     };
-    wait(0);
+    tenSeconds(0);
     return () => cancel();
   }
 
