@@ -1,0 +1,55 @@
+{
+ "name": "A walk on other systems",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/macasks1"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "mac": {
+   "strategy": {
+    "fail-fast": false,
+    "matrix": {
+     "os": [
+      "macos-14",
+      "macos-15",
+      "macos-26",
+      "ubuntu-24.04"
+     ]
+    }
+   },
+   "runs-on": "${{ matrix.os }}",
+   "timeout-minutes": 35,
+   "env": {
+    "FY_RELAY_DIRECTORY_ORIGIN": "off"
+   },
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "4b3bbbd60cebc0346fc04f28ba1ebd5a0581ac9f",
+      "persist-credentials": false
+     }
+    },
+    {
+     "name": "The walk",
+     "run": "set +e\nnpm i -g bun >/dev/null 2>&1; command -v tmux >/dev/null || brew install tmux >/dev/null 2>&1; sw_vers | tr '\\n' ' '; echo \"WALK bun $(bun --version)\"\necho 'import { Database } from \"bun:sqlite\"; console.log(\"WALK sqlite \" + (new Database(\":memory:\").query(\"select sqlite_version() v\").get() as any).v + \" \" + process.argv[0]);' > /tmp/v.ts; bun /tmp/v.ts\nbun build --compile /tmp/v.ts --outfile /tmp/v.bin >/dev/null 2>&1; /tmp/v.bin | sed 's/^WALK/WALK one compiled file:/'\nbun install --frozen-lockfile 2>&1 | tail -1; bash scripts/local/gen.sh 2>&1 | tail -1; git log -1 --format='WALK Ferretry is %H'\nmkdir -p /tmp/shots; cd packages/cli/tests/integration; L=\"agenda-real-daemon.test.ts item-door-real-daemon.test.ts ask-buzz-real-daemon.test.ts\"; cd - >/dev/null\nfor f in $L; do bun test --config=bunfig.int.toml --timeout 200000 packages/cli/tests/integration/$f > /tmp/shots/$f.txt 2>&1; echo \"WALK $f: exit $?\"; grep -aE '^ +[0-9]+ (pass|fail)' /tmp/shots/$f.txt | tr '\\n' ' '; grep -ao 'no such column: [a-z._]*' /tmp/shots/$f.txt | sort | uniq -c; grep -aE '^\\((fail|pass)\\)' /tmp/shots/$f.txt | cut -c1-160 | head -12; done\nbun test --config=bunfig.int.toml --timeout 100000 packages/core/asks/tests/integration > /tmp/shots/asks-int.txt 2>&1; echo \"WALK the store's own rows: exit $?\"; grep -aE '^ +[0-9]+ (pass|fail)' /tmp/shots/asks-int.txt | tr '\\n' ' '; grep -ao 'no such column: [a-z._]*' /tmp/shots/asks-int.txt | sort | uniq -c; grep -aE '^\\(fail\\)' /tmp/shots/asks-int.txt | cut -c1-160 | head -30\nexit 0\n"
+    },
+    {
+     "if": "always()",
+     "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+     "with": {
+      "name": "mac-${{ matrix.os }}",
+      "path": "/tmp/shots/",
+      "retention-days": 2
+     }
+    }
+   ]
+  }
+ }
+}
