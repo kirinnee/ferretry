@@ -716,7 +716,7 @@ export class Reconciler {
     const holder = task.assignee;
     if (holder === null) return;
     await this.ports
-      .told(holder, leadFailedNote(task), intent.key, { task: task.id, start: false })
+      .told(holder, leadFailedNote(task), intent.key, { task: task.id, start: false, news: true })
       .catch((error: unknown) => {
         this.ports.diagnostics.warn(`could not tell ${holder}: ${wordsOf(error)}`);
       });

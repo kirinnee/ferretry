@@ -1,4 +1,5 @@
 import type { FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
+import type { HearerFacts } from '@ferretry/core-ferrets/contract/who-hears';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { TaskRef } from '../../contract/index.ts';
 import type {
@@ -30,6 +31,16 @@ export class FerretsHelpers implements HelperDirectory {
 
   async leadOf(ferret: string): Promise<string | undefined> {
     return (await this.ferrets.get(asId(ferret)))?.parent;
+  }
+
+  async facts(ferret: string): Promise<HearerFacts | undefined> {
+    const found = await this.ferrets.get(asId(ferret));
+    if (found === undefined) return undefined;
+    return {
+      ...(found.parent === undefined ? {} : { parent: found.parent }),
+      mode: found.mode === 'interactive' ? 'interactive' : 'auto',
+      ended: found.ended === true,
+    };
   }
 
   async addressOf(ferret: string): Promise<string> {
