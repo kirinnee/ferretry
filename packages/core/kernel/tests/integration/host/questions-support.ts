@@ -2,7 +2,7 @@ import { expect } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { Harnesses, Runners } from '../../../../ferrets/contract/index.ts';
-import { FakeHarness, FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
+import { FakeHarness, type FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
 import { FakeVault } from '../../../../vault/contract/testing/index.ts';
 import { QUESTION_STATE } from '../../../../../plugins/conversation/contract/index.ts';

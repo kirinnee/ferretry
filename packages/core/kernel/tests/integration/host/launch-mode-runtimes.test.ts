@@ -14,7 +14,7 @@ import {
 } from '../../../../ferrets/contract/index.ts';
 import { FakeLoginKind, FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
-import { type SecretName } from '../../../../vault/contract/index.ts';
+import type { SecretName } from '../../../../vault/contract/index.ts';
 import { FakeVault, fakeChildEnvironmentValues } from '../../../../vault/contract/testing/index.ts';
 import {
   fakeLoginChanges,

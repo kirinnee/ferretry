@@ -262,7 +262,7 @@ describe('an agent writes an MCP server through config_write', () => {
     );
     for (const [what, narrower] of [
       ['a removed environment variable', `${BASE_MCP}everywhere: true\n`],
-      ['\`everywhere\` turned off', `${BASE_MCP}env:\n  EXTRA: one\n`],
+      ['`everywhere` turned off', `${BASE_MCP}env:\n  EXTRA: one\n`],
       ['a pin', `${BASE_MCP}env:\n  EXTRA: one\neverywhere: true\npinned: true\n`],
     ] as const) {
       const answer = await write(w, narrower);
