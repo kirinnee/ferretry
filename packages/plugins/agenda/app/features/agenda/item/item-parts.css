@@ -16,8 +16,12 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-/* The line under the tabs runs on under the button. */
-.kt-page-tabs + .fy-item__full-bar {
+/* As wide as the button that stands there on a page to read. */
+.fy-item__full-room {
+  width: 2.75rem;
+}
+/* The line under the tabs runs on under the button, or its free room. */
+.kt-page-tabs + :is(.fy-item__full-bar, .fy-item__full-room) {
   flex: none;
   align-self: stretch;
   border-bottom: var(--stroke) solid var(--border-soft);
