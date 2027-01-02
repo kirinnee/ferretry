@@ -1,6 +1,6 @@
 import type { RuntimesHarnessKit } from '@ferretry/plugin-runtimes/contract';
 import { claudeFastSupport } from '../harness/fast-mode.ts';
-import { CLAUDE_KEPT_CHATS, CLAUDE_WAIT_ENV } from '../harness/unattended.ts';
+import { CLAUDE_KEPT_CHATS } from '../harness/kept-chats.ts';
 
 /**
  * Claude's plain words: the command that starts it, the variable that points it at its home, the skill folders it keeps for itself
@@ -22,7 +22,7 @@ export const claudeWordsKit: RuntimesHarnessKit = {
   comfortSettings: {
     harness: 'claude',
     document: { ...CLAUDE_KEPT_CHATS },
-    env: { ...CLAUDE_WAIT_ENV },
+    env: { BASH_DEFAULT_TIMEOUT_MS: '600000', MCP_TIMEOUT: '60000' },
   },
   assets: [{ field: 'mcp', dest: '.mcp.json', materialization: 'link' }],
 };

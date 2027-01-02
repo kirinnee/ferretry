@@ -39,7 +39,7 @@ export function topLevelWorld({ claude, ...options }: { readonly preload?: strin
         'config/profiles/pa.yaml': 'contents:\n  - modelSets/set-a\n',
         'config/runtimes/ra.yaml': 'login: la\nprofile: pa\n',
         'config/runtimes.yaml': 'defaultRuntime: ra\n',
-        // A start waits in line on a full machine; these starts are not about that.
+        // Where a ferret really starts, it runs without a memory slice of its own, as in the other worlds that start one.
         ...(claude === undefined ? {} : { 'config/limits.yaml': 'enabled: false\n' }),
         'state/logins/credentials/la/.credentials.json': JSON.stringify({
           claudeAiOauth: { accessToken: 'test-access', refreshToken: 'test-refresh', expiresAt: 4_102_444_800_000 },

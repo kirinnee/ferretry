@@ -3,6 +3,7 @@
  * the state file over a restart. Ferrets and Conversation are stand-ins: one page of events per ferret.
  */
 import { expect, test } from 'bun:test';
+import { NOTICE_BUZZ_URGENCY } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
@@ -49,7 +50,10 @@ async function world() {
         from: 0,
         end: 9,
         size: 9,
-        events: [message(seconds + 1, 'user', 40), usage(seconds + 2, { contextTokens: start.tokens, messageId: 'a' })],
+        events: [
+          message(seconds + 1, 'user', 40),
+          ...(start.tokens === 0 ? [] : [usage(seconds + 2, { contextTokens: start.tokens, messageId: 'a' })]),
+        ],
       };
       return ok(page);
     },
@@ -112,7 +116,7 @@ test('an update that makes every start larger is told once, quietly, also over a
   const [notice, ...more] = await w.notices();
   expect(more).toEqual([]);
   expect(notice).toMatchObject({ type: 'notice', title: 'Each Claude Code start is larger now' });
-  expect(notice?.urgency ?? 0).toBe(0);
+  expect(notice?.urgency).toBeLessThan(NOTICE_BUZZ_URGENCY);
   // 26,000 against 21,000: each without the 1,000 tokens of Ferretry's own instructions.
   const file = JSON.parse(h.state('usage').raw(START_SIZE_STATE)!);
   expect(file.now.groups[0].least - file.before.groups[0].least).toBe(5_000);
@@ -123,6 +127,20 @@ test('an update that makes every start larger is told once, quietly, also over a
   await h.runJob('usage-start-size');
   expect(await w.notices()).toHaveLength(1);
   await h.stop();
+});
+
+test('ferrets whose first number never comes do not stop the count of the others', async () => {
+  const w = await world();
+  await w.h.runJob('usage-start-size');
+  await w.clock.advance(MINUTE);
+  // One whole look of them, and all older than the one that has a number.
+  for (let index = 0; index < 20; index += 1) w.launch(`mute-${index}`, 0);
+  await w.h.runJob('usage-start-size');
+  w.launch('speaks', 21_000);
+  await w.h.runJob('usage-start-size');
+  expect(w.read).toContain('speaks');
+  expect(JSON.parse(w.h.state('usage').raw(START_SIZE_STATE)!).counted).toEqual(['speaks']);
+  await w.h.stop();
 });
 
 test('nothing is counted for a Claude that is not there, and a damaged file begins anew', async () => {

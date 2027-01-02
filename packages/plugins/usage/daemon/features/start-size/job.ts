@@ -59,6 +59,8 @@ export function startSizeJob({ kernel, ferrets, reads, rates, asks }: StartSizeD
     );
     return true;
   };
+  // How often a ferret was read that has no first number yet. Those wait behind the ones never read, so none of them stops the count.
+  let tries = new Map<string, number>();
   const look = async (): Promise<void> => {
     const install = ferrets.harnessInstall?.(CLAUDE_CODE)?.install;
     if (install?.found !== true || ferrets.launchRecord === undefined) return;
@@ -73,12 +75,15 @@ export function startSizeJob({ kernel, ferrets, reads, rates, asks }: StartSizeD
     const catalog = await rates();
     const deadline = kernel.clock.nowMs() + LOOK_MS;
     let read = 0;
-    for (const ferret of await ferrets.list()) {
+    const due = (await ferrets.list()).filter(one => one.harness === CLAUDE_CODE && isDue(file, one));
+    tries = new Map(due.map(one => [one.id, tries.get(one.id) ?? 0]));
+    const triesOf = (id: string): number => tries.get(id) ?? 0;
+    for (const ferret of due.toSorted((a, b) => triesOf(a.id) - triesOf(b.id))) {
       if (read >= READS_PER_LOOK || kernel.clock.nowMs() >= deadline) break;
-      if (ferret.harness !== CLAUDE_CODE || !isDue(file, ferret)) continue;
       const launch = await ferrets.launchRecord(ferret.id as FerretId).catch(() => undefined);
       if (launch === undefined) continue;
       read += 1;
+      tries.set(ferret.id, triesOf(ferret.id) + 1);
       const seen = await reads
         .read(ferret.id as FerretId, catalog, false, { bytes: READ_BYTES, deadline })
         .catch(() => undefined);

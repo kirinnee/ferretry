@@ -74,22 +74,11 @@ describe('beside the person`s own rules', () => {
   });
 });
 
-describe('what keeps a ferret nobody watches from being cut short', () => {
-  test('Claude keeps its chats for 90 days and waits long for a command and a server', () => {
-    const { settings } = started({});
-    expect(settings.cleanupPeriodDays).toBe(90);
-    expect(settings.env).toEqual({ BASH_DEFAULT_TIMEOUT_MS: '600000', MCP_TIMEOUT: '60000' });
-  });
-
-  test('the person`s own words win, and the rest of their environment stays', () => {
-    const { settings } = started({ mine: { cleanupPeriodDays: 7, env: { MCP_TIMEOUT: '5000', MINE: 'x' } } });
-    expect(settings.cleanupPeriodDays).toBe(7);
-    expect(settings.env).toEqual({ BASH_DEFAULT_TIMEOUT_MS: '600000', MCP_TIMEOUT: '5000', MINE: 'x' });
-    expect(started({ mine: { env: 'x' } }).settings.env).toEqual({
-      BASH_DEFAULT_TIMEOUT_MS: '600000',
-      MCP_TIMEOUT: '60000',
-    });
-  });
+test('Claude keeps a ferret`s chats for 90 days, unless the person names a number', () => {
+  expect(started({}).settings.cleanupPeriodDays).toBe(90);
+  expect(started({ mine: { cleanupPeriodDays: 7 } }).settings.cleanupPeriodDays).toBe(7);
+  // A variable in this file would stand above the one a person set on the login.
+  expect(started({}).settings).not.toHaveProperty('env');
 });
 
 describe('switched back on', () => {
@@ -100,6 +89,11 @@ describe('switched back on', () => {
       expect(started({ mine: { permissions: { allow } } }).settings.permissions.deny).toEqual(without('Workflow'));
     // A name that only begins the same is another tool.
     expect(started({ mine: { permissions: { allow: ['WorkflowX'] } } }).settings.permissions.deny).toEqual(TOOLS);
+  });
+
+  test('a tool the person wants to be asked about', () => {
+    const { permissions } = started({ mine: { permissions: { ask: ['Workflow'] } } }).settings;
+    expect(permissions).toMatchObject({ ask: ['Workflow'], deny: without('Workflow') });
   });
 
   test('a tool, by the project`s approved settings', () => {

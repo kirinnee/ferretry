@@ -23,7 +23,7 @@ import { sandboxInstruction, sandboxSettings } from './own-sandbox.ts';
 import { startupEffortArguments, startupModelArguments } from './startup.ts';
 import { ownStatusLine, USAGE_STAMP_FILE, usageStatusLine } from './statusline.ts';
 import { withLightStart } from './light-start.ts';
-import { withUnattended } from './unattended.ts';
+import { CLAUDE_KEPT_CHATS } from './kept-chats.ts';
 import { SEND_NOW_KEYBINDINGS } from './send-now.ts';
 
 /**
@@ -217,7 +217,7 @@ export function homeText(inputs: HomeInputs): HomeText {
     inputs.tokenLogin !== true && onACloud(own)
       ? undefined
       : inputs.parts.flatMap(part => (part.kind === 'model' ? [part.model] : [])).at(-1);
-  const light = withLightStart(withUnattended(own), pin?.documents);
+  const light = withLightStart({ ...CLAUDE_KEPT_CHATS, ...own }, pin?.documents);
   const settings = deepMergeSettings({ ...light, ...(model === undefined ? {} : { model }) }, fixed.settings);
   // The compaction trigger a login publishes (a `compact` part), where Claude reads it: `autoCompactWindow`.
   const compactAt = inputs.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);

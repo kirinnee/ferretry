@@ -662,16 +662,16 @@ It is written into the ferret's own `settings.json` at every start, a lead's and
 touched. Two things follow from how Claude reads its files: a list in one of our settings files replaces the same list of the file before,
 and a tool one file denies no other file can allow. So the list is added **beneath** the person's settings and never as a file beside them,
 and **`permissions.deny` adds up** over the settings files of a profile, as it does over Claude's own files: no guard goes because a second
-file denies something too.
+file denies something too. That holds for a ferret's home and for the command a person starts by hand.
 
 **Switching something back on** is said in Claude's own words, in a settings file of the profile or in the project's approved
 `.claude/settings.json`:
 
-| To get back | Write                                                            |
-| ----------- | ---------------------------------------------------------------- |
-| a tool      | `permissions: { allow: [Workflow] }` (also for some calls of it) |
-| Artifact    | `enableArtifact: true`, or the tool in `permissions.allow`       |
-| a skill     | `skillOverrides: { loop: on }`                                   |
+| To get back | Write                                                              |
+| ----------- | ------------------------------------------------------------------ |
+| a tool      | `permissions: { allow: [Workflow] }` (or `ask`, or for some calls) |
+| Artifact    | `enableArtifact: true`, or the tool in `permissions.allow`         |
+| a skill     | `skillOverrides: { loop: on }`                                     |
 
 It counts from the ferret's next start. Where the person switched Artifact off themselves, a project cannot switch it on. With Pack mode on,
 `Agent` and `Workflow` stay off whatever a file says. The list is part of the `fixed-layer` fingerprint, so a ferret that started before

@@ -21,10 +21,12 @@ const fields = (value: unknown): Document =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Document) : {};
 const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
-/** The tools a document asks for by name: allowed whole (`Workflow`) or for some calls (`Workflow(review)`). */
+/** The tools a document asks for by name: allowed, or to be asked about, whole (`Workflow`) or for some calls (`Workflow(review)`). */
 const wanted = (document: Document): readonly string[] => [
-  ...list(fields(document.permissions).allow).flatMap(rule =>
-    typeof rule === 'string' ? [rule.replace(/\(.*$/su, '').trim()] : [],
+  ...['allow', 'ask'].flatMap(key =>
+    list(fields(document.permissions)[key]).flatMap(rule =>
+      typeof rule === 'string' ? [rule.replace(/\(.*$/su, '').trim()] : [],
+    ),
   ),
   ...(document[ARTIFACT_SWITCH] === true ? [ARTIFACT_TOOL] : []),
 ];

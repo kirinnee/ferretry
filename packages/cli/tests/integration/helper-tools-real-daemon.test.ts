@@ -10,7 +10,13 @@ import { ASKER, HELPER, topLevelWorld } from './support/top-level-world.ts';
 setDefaultTimeout(240_000);
 
 const world = topLevelWorld({
-  claude: '#!/bin/sh\n[ -n "$CLAUDE_CONFIG_DIR" ] && echo "$*" >> "$CLAUDE_CONFIG_DIR/started.txt"\nexec sleep 600\n',
+  preload: join(import.meta.dir, 'support/quiet-machine-preload.ts'),
+  // Asked for its version it answers and ends, as the real one does: a start waits for that answer.
+  claude: `#!/bin/sh
+[ "$1" = --version ] && { echo '2.1.353 (Claude Code)'; exit 0; }
+[ -n "$CLAUDE_CONFIG_DIR" ] && echo "$*" >> "$CLAUDE_CONFIG_DIR/started.txt"
+exec sleep 600
+`,
 });
 const homeOf = (ferret: string) => join(world.daemon.home, 'state/claude-code/agent-homes', ferret);
 const WITH_PACK = '--disallowed-tools=AskUserQuestion,Task,Agent,Workflow';
