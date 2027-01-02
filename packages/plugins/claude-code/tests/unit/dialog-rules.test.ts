@@ -62,6 +62,16 @@ describe('the Claude rules over every real Claude fixture', () => {
     // The page speaks about billing: a person or the lead decides, so no rule ever presses its Continue (80 and 120 columns).
     'claude-2.1.353-auto-mode-notice-80': null,
     'claude-2.1.353-auto-mode-notice-120': null,
+    // Somebody typed a command: its screen is theirs to close.
+    'claude-2.1.327-panel-model-60': null,
+    'claude-2.1.327-panel-rewind-80': null,
+    'claude-2.1.353-panel-tasks-80': null,
+    'claude-2.1.353-panel-add-dir-80': null,
+    'claude-2.1.353-panel-login-80': null,
+    'claude-2.1.353-panel-cost-80': null,
+    'claude-2.1.353-panel-mcp-80': null,
+    'claude-2.1.353-panel-model-80': null,
+    'claude-2.1.353-panel-rewind-80': null,
   };
 
   it('has a disposition for every fixture, and none is left out', () => {
