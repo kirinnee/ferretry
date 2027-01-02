@@ -126,7 +126,16 @@
     {
       "name": "shard-3",
       "job": "a",
-      "prefixes": ["packages/plugins/codex/"]
+      "prefixes": [
+        "packages/cli/tests/integration/board-moves-real-daemon.test.ts",
+        "packages/cli/tests/integration/board-steps-loops-off-real-daemon.test.ts",
+        "packages/cli/tests/integration/board-steps-loops-real-daemon.test.ts",
+        "packages/cli/tests/integration/board-steps-real-daemon.test.ts",
+        "packages/cli/tests/integration/board-work-real-daemon.test.ts",
+        "packages/cli/tests/integration/decision-buzz-real-daemon.test.ts",
+        "packages/cli/tests/integration/plan-seen-on-an-item.test.ts",
+        "packages/plugins/codex/"
+      ]
     },
     {
       "name": "shard-4",
@@ -159,6 +168,9 @@
       "name": "shard-5",
       "job": "a",
       "prefixes": [
+        "packages/cli/tests/integration/loops-off-keeps-a-running-loop-real-daemon.test.ts",
+        "packages/cli/tests/integration/watch-look-asks-real-daemon.test.ts",
+        "packages/cli/tests/integration/watch-look-real-daemon.test.ts",
         "packages/plugins/connections/",
         "packages/plugins/loops/",
         "packages/plugins/updates/",
