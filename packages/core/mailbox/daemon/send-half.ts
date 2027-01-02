@@ -1041,12 +1041,16 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * checks decide.
    */
   const unsafePane = async (
+    ferret: SessionId,
     bound: Awaited<ReturnType<typeof terminal.bind>>,
     request: TypedSend,
   ): Promise<'busy' | 'dialog' | 'draft' | 'typing' | undefined> => {
     const pane = await bound.observe();
     if (pane === undefined) return undefined;
     if (heldForTyping(pane, typingSenderOf(request))) return 'typing';
+    // The box only looks empty: a message typed before this one is not drawn yet. Whoever sends, the two would stand there as one.
+    const behind = await sendActs.behindUnshown(ferret, pane);
+    if (behind !== undefined && behind !== request.sendId) return 'draft';
     if (request.warden === true || request.notice === true) return undefined;
     if (pane.compacting === true) return 'busy';
     if (pane.blockingPrompt !== undefined) return 'dialog';
@@ -1231,7 +1235,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     /** Set once the message went to the harness's own queue: the row's path is then today's busy path. */
     let viaQueue = false;
     // THE PANE MUST BE SAFE BEFORE A KEY GOES (2026-11-15): an unsafe one keeps the send `untyped` for the tracker's next look.
-    const unsafe = await unsafePane(bound, request);
+    const unsafe = await unsafePane(ferret, bound, request);
     if (unsafe !== undefined) {
       const kept = await keepUntyped(ferret, request.sendId, unsafe);
       if (kept !== undefined) return kept;
@@ -1264,7 +1268,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
         // Typed, not proven: never withdrawn (that would invite a second copy), settled so a retry of this id says so.
         // A settle that fails leaves the row `accepted`, which a retry of this id would read as sent: that is the
         // uncertain 500 instead (the record is kept, nothing is typed again), never a quiet unconfirmed answer.
-        await ledger
+        const settled = await ledger
           .settle(ferret, request.sendId, {
             fate: 'unaccounted',
             fateAt: kernel.clock.now(),
@@ -1275,6 +1279,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
           .catch(() => {
             throw new SessionSendError('failed', `${error.message}. ${UNSETTLED_SENTENCE}`);
           });
+        // Not for one that stands in the box unsent: that one was shown, and its own repair looks after it.
+        if (!error.stranded) await sendActs.noteUnshown(ferret, settled ?? accepted.record);
         throw new SessionSendError('unconfirmed', error.message, undefined, request.sendId);
       }
       // NEVER DROPPED: a box that could not be proven empty, or a person typing (the hold), typed nothing: the send is KEPT
@@ -1517,6 +1523,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
             }
           },
           finishOwnDraft: async id => await sendActs.finishOwnDraft(id),
+          typedUnshown: id => sendActs.typedUnshown(id),
           mayStop: async (id, request) => (await rightsOf(request, id)).stop,
         },
         ledger,

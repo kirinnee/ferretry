@@ -82,6 +82,7 @@ function world(rotateEvents: number) {
         },
         fate: async (_id: SessionId, messageId: string) => fates.get(messageId),
         neverTyped: async () => false,
+        typedUnshown: () => false,
         clearOwnDraft: async () => ({ kind: 'foreign' }),
         mayStop: async () => true,
         recheck: async () => undefined,

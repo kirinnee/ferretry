@@ -1,4 +1,5 @@
-69.31 | - | Messages behind a command no longer wait for ever
+69.32 | - | Two messages sent quickly no longer stick together
+69.31 | 2027-01-02T01:39-08:00 | Messages behind a command no longer wait for ever
 69.30 | 2027-01-02T00:02-08:00 | An agenda item belongs to the ferret that wrote it
 69.29 | 2027-01-01T22:47-08:00 | A long-running ferret's commands keep working
 69.28 | 2027-01-01T18:45-08:00 | On a Mac, a ferret's question is saved
