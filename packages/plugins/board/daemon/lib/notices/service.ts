@@ -365,10 +365,8 @@ export class Notices implements PullNotices {
     const lines = new Map<string, ToldLine[]>();
     const add = (to: string, line: ToldLine): void => void lines.set(to, [...(lines.get(to) ?? []), line]);
     const last = new Map<number, 'left' | 'passed'>();
-    for (const { notice, next, from, lead } of steps) {
+    for (const { notice, next, from } of steps) {
       if (next === 'again') add(from, { notice, step: next });
-      else if (next === 'lead' && lead !== undefined)
-        add(lead, { notice, step: next, of: await this.ports.nameOf(from) });
       // News that nobody reads is no matter of the owner's: it counts as taken, so the look does not hand it over as new.
       else last.set(notice.n, notice.once === true ? 'passed' : 'left');
     }
