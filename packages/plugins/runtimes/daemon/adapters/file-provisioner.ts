@@ -1497,7 +1497,8 @@ export class FileFleetProvisioner implements FleetProvisioner {
     operation: Extract<FleetWriteOperation, { kind: 'settings' }>,
     state: ApplyState,
   ): Promise<boolean> {
-    if (!(await this.modeStands(operation))) return false;
+    // Written without what stands there, a key too many would have to go: that is the write's to do.
+    if (!operation.preserveExisting || !(await this.modeStands(operation))) return false;
     const found = await this.readExistingSettings(operation.path, operation.format).catch(() => undefined);
     if (found?.kind !== 'settings') return false;
     const record = operation.record === undefined ? NO_RECORD : await this.recordView(operation.record, state);
