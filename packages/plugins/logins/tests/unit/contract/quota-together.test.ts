@@ -989,6 +989,72 @@ describe('the next refresh and the sentence under the total', () => {
   });
 });
 
+describe('a number that is old', () => {
+  const week = { used: 40, reset: NOW + 3 * DAY };
+  const rests = {
+    word: 'refresh_due',
+    label: 'Refresh due',
+    reason: 'access_expired_refreshable',
+    explanation: 'x',
+    lastCheckInconclusive: false,
+  } as const;
+
+  it('says its own age on its row once it is older than an hour, and a check is offered for it', () => {
+    const { rows, total } = quotaTogether(
+      [
+        claude('ada', 'ada', { ...week, at: NOW - HOUR }),
+        claude('bo', 'bo', { ...week, at: NOW - HOUR - MIN }),
+        codex('cy', 'cy', { ...week, at: NOW - 26 * HOUR }),
+        claude('dee', 'dee', week),
+      ],
+      NOW,
+      ZONE,
+    );
+    expect(rows.map(row => row.age)).toEqual([undefined, 'read 1 h ago', 'read 1 day ago', undefined]);
+    expect(total.checkIds).toEqual(['bo', 'cy']);
+  });
+
+  it('a Claude login whose key has run out keeps its number and its age, and no check is offered: it could bring nothing', () => {
+    const view = (status: LoginView['status']) =>
+      quotaTogether([claude('ada', 'ada', { ...week, at: NOW - DAY }, { status })], NOW, ZONE);
+    expect(view(rests).rows[0]).toMatchObject({ counts: true, age: 'read 1 day ago', resting: true });
+    expect(view(rests).total.checkIds).toEqual([]);
+    // The key was renewed: the button is back with the next list.
+    const renewed = view({ ...rests, word: 'ready', reason: 'not_checked_yet' });
+    expect(renewed.rows[0]?.resting).toBeUndefined();
+    expect(renewed.total.checkIds).toEqual(['ada']);
+    // Codex has a renewal of its own: a press renews it, so the button stays.
+    const due = quotaTogether([codex('cy', 'cy', { ...week, at: NOW - DAY }, { status: rests })], NOW, ZONE);
+    expect(due.total.checkIds).toEqual(['cy']);
+  });
+
+  it('offers no check either for one that rests and does not count, never read or refilled since', () => {
+    const { rows, total, kinds } = quotaTogether(
+      [
+        claude('ada', 'ada', {}, { status: rests }),
+        claude('bo', 'bo', { used: 90, reset: NOW - HOUR, at: NOW - DAY }, { status: rests }),
+      ],
+      NOW,
+      ZONE,
+    );
+    expect(rows.map(row => [row.counts, row.resting, row.age])).toEqual([
+      [false, true, undefined],
+      [false, true, undefined],
+    ]);
+    expect([total.checkIds, kinds[0]?.checkIds]).toEqual([[], []]);
+  });
+
+  it('the top line does not take the age of a login that is used up until a refill still ahead, unless all of them are', () => {
+    const usedUp = claude('ada', 'ada', { used: 100, reset: NOW + 2 * DAY, at: NOW - DAY });
+    const fresh = claude('bo', 'bo', { ...week, at: NOW - MIN });
+    expect(quotaTogether([usedUp, fresh], NOW, ZONE).total.oldestReadAt).toBe(NOW - MIN);
+    expect(quotaTogether([usedUp], NOW, ZONE).total.oldestReadAt).toBe(NOW - DAY);
+    // Used up with no refill known: it may have moved.
+    const open = claude('cy', 'cy', { used: 100, at: NOW - 2 * DAY });
+    expect(quotaTogether([open, fresh], NOW, ZONE).total.oldestReadAt).toBe(NOW - 2 * DAY);
+  });
+});
+
 describe('the age of the total', () => {
   it('is the OLDEST counted reading, and absent when any counted one has no known age', () => {
     const week = { used: 40, reset: NOW + 3 * DAY };

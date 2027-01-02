@@ -118,8 +118,8 @@ describe('every pair of Codex windows: a known length always beats position', ()
         const text = (usageBars(view, 0) ?? []).map(usageBarText);
 
         // Assert
-        const five = wanted[0] === undefined ? '5h: not measured yet' : `5h: ${wanted[0]}% used`;
-        const week = wanted[1] === undefined ? 'Week: not measured yet' : `Week: ${wanted[1]}% used`;
+        const five = wanted[0] === undefined ? '5h: never read' : `5h: ${wanted[0]}% used, read time not known`;
+        const week = wanted[1] === undefined ? 'Week: never read' : `Week: ${wanted[1]}% used, read time not known`;
         // Nothing measured at all is said in words by the page, not drawn as two empty bars.
         expect(text).toEqual(wanted.every(percent => percent === undefined) ? [] : [five, week]);
       });
@@ -167,7 +167,10 @@ describe('every pair of Codex windows: a known length always beats position', ()
     });
 
     // Assert: the page shows the 5h reading and no Week figure at all.
-    expect((usageBars(view, 0) ?? []).map(usageBarText)).toEqual(['5h: 3% used', 'Week: not measured yet']);
+    expect((usageBars(view, 0) ?? []).map(usageBarText)).toEqual([
+      '5h: 3% used, read time not known',
+      'Week: never read',
+    ]);
   });
 
   it('should leave a lone window with no length off the Week bar', () => {

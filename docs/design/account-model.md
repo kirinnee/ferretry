@@ -878,8 +878,8 @@ interval (on macOS one `security` process), and listing logins costs none.
    `usage.json` (atomic) and then runs the person's own statusLine command, if their settings named
    one, passing stdin through. The wrapper exports `FY_CREDENTIAL=<C>`, which the statusLine child
    inherits (INFERRED). Only interactive TUI sessions render a statusLine.
-2. **Active:** `GET /api/oauth/usage` on the existing usage pass, used when no
-   passive reading is younger than the pass interval.
+2. **Active:** `GET /api/oauth/usage`, asked by the quota clock when the login's number is 15 minutes
+   old ([provider-quotas.md](../provider-quotas.md)), and by a person's Check now.
 
 **A Claude login kept in the terminal (`store: host`)** has the same `usage.json` in a folder of Ferretry's own
 (`state/logins/credentials/<id>/`), and its list row and the Warden's near-limit reading take that number, the newer of it and

@@ -72,6 +72,7 @@ import { FleetManifestUnreadableError } from './lib/manifest-reading.ts';
 import { FleetPublication } from './lib/service/publication.ts';
 import { type RepliesSource, repliesCatalog } from './lib/service/replies-catalog.ts';
 import { startableCatalog } from './lib/service/startable-catalog.ts';
+import { LoginStanding } from './lib/service/login-standing.ts';
 import { assembleServices, unavailableCatalogDeps, unavailableSetupDeps } from './lib/service/assembly.ts';
 import type { FleetCatalogService } from './lib/service/catalog-service.ts';
 import { autoLaunchCheck } from './lib/service/auto-launch-check.ts';
@@ -600,6 +601,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           );
         }
       };
+      const standing = new LoginStanding(async id => await ctx.needs.logins.get(id));
       const fromFiles = fleetFromFiles({
         republish: async () => {
           watchOwners();
@@ -960,8 +962,9 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         subscribers: {
           'ferrets.changed': async change => await ending.onChanged(change),
           // A login switched off or on, or its `until` moved: the expiry timer reads the logins again.
-          'logins.changed': async () => {
-            fromFiles.soon();
+          // A new number of a login is told with the same word, and plans nothing.
+          'logins.changed': async news => {
+            if (await standing.moved(news)) fromFiles.soon();
             await expiry.rearm();
           },
           // Other model catalogs: the rows and wrappers follow (docs/model-catalog.md); the same rows are left as they are.

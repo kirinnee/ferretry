@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { UsageAccountView } from '@ferretry/plugin-usage/contract';
-import { fullAgain, leftRank, loginLeft } from '../../../app/lib/login-left.ts';
+import { fullAgain, leftRank, loginLeft, REFILLED } from '../../../app/lib/login-left.ts';
 
 /** A fixed instant: the clock is always handed in, never read. */
 const NOW = Date.parse('2026-12-22T12:00:00.000Z');
@@ -65,12 +65,23 @@ describe('loginLeft: what is left on a login', () => {
     expect(loginLeft(row({ fiveHourPercent: 50 }), NOW).fiveHour).toEqual({ left: 50 });
   });
 
-  it('reads a window whose reset has passed since the reading as full again', () => {
-    expect(loginLeft(row({ fiveHourPercent: 100, fiveHourResetAt: NOW - HOUR }), NOW).fiveHour).toEqual({ left: 100 });
-    expect(
-      loginLeft(row({ fiveHourPercent: 100, fiveHourResetAt: NOW }), NOW).fiveHour,
-      'the very instant it resets',
-    ).toEqual({ left: 100 });
+  it('never says "100% left" of a window that refilled since it was read: nobody has looked', () => {
+    for (const fiveHourResetAt of [NOW - HOUR, NOW])
+      expect(loginLeft(row({ fiveHourPercent: 100, fiveHourResetAt }), NOW)).toEqual({ note: REFILLED });
+    // The window that still runs keeps its number.
+    expect(loginLeft(row({ fiveHourPercent: 100, fiveHourResetAt: NOW - HOUR, weeklyPercent: 20 }), NOW)).toEqual({
+      week: { left: 80 },
+    });
+  });
+
+  it('says the age of a number an hour old or more, and nothing of a younger one', () => {
+    const read = (ago: number) =>
+      loginLeft(
+        row({ weeklyPercent: 20, weeklyResetAt: NOW + 3 * DAY, readAt: new Date(NOW - ago).toISOString() as never }),
+        NOW,
+      ).note;
+    expect(read(HOUR - 1)).toBeUndefined();
+    expect(read(9 * HOUR)).toBe('Read 9 h ago');
   });
 
   it('says money where a login counts in money', () => {
@@ -100,6 +111,10 @@ describe('leftRank: the one with the most left comes first', () => {
 
   it('counts a window that rolled over as full', () => {
     expect(leftRank(row({ fiveHourPercent: 100, fiveHourResetAt: NOW - HOUR }), NOW)).toBe(100);
+    expect(
+      leftRank(row({ fiveHourPercent: 100, fiveHourResetAt: NOW - HOUR, weeklyPercent: 70 }), NOW),
+      'and the other window still decides',
+    ).toBe(30);
   });
 
   it('puts money that is there above a half-used window, and money that is gone last', () => {

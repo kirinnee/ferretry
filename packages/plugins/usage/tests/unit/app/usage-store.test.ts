@@ -324,6 +324,88 @@ describe('DaemonUsageStore.watch', () => {
     for (const release of releases) release();
   });
 
+  describe('at the computer’s word of a new number', () => {
+    const listening = () => {
+      const world = { percent: 40, reads: 0, hidden: false, hold: undefined as Promise<void> | undefined };
+      const words = new Set<() => void>();
+      const shown = new Set<() => void>();
+      const on = (set: Set<() => void>) => (listener: () => void) => {
+        set.add(listener);
+        return () => void set.delete(listener);
+      };
+      const store = new DaemonUsageStore(
+        {
+          usage: async () => {
+            world.reads += 1;
+            const answer = feed(world.percent);
+            await world.hold;
+            return answer;
+          },
+        },
+        { isHidden: () => world.hidden, whenNewNumber: on(words), whenShown: on(shown) },
+      );
+      const say = async (set: Set<() => void>) => {
+        for (const listener of set) listener();
+        for (let turn = 0; turn < 10; turn += 1) await settled();
+      };
+      const percent = () => store.usage(laptop.daemonId).feed?.accounts[0]?.fiveHourPercent;
+      return { world, words, shown, store, say, percent };
+    };
+
+    it('reads at once, one read for all who watch', async () => {
+      const { world, words, store, say, percent } = listening();
+      store.watch(laptop);
+      store.watch({ daemonId: laptop.daemonId });
+      await settled();
+      world.percent = 52;
+      await say(words);
+      expect([world.reads, percent()]).toEqual([2, 52]);
+    });
+
+    it('reads once more behind a read that was already out, however many words came', async () => {
+      const { world, words, store, say, percent } = listening();
+      let free = (): void => undefined;
+      world.hold = new Promise(resolve => (free = resolve));
+      store.watch(laptop);
+      await settled();
+      world.percent = 52;
+      await say(words);
+      await say(words);
+      expect(world.reads).toBe(1);
+      world.hold = undefined;
+      free();
+      for (let turn = 0; turn < 10; turn += 1) await settled();
+      expect([world.reads, percent()]).toEqual([2, 52]);
+    });
+
+    it('waits while the page is hidden and reads when it is shown; shown with nothing owed reads nothing', async () => {
+      const { world, words, shown, store, say, percent } = listening();
+      store.watch(laptop);
+      await settled();
+      await say(shown);
+      expect(world.reads).toBe(1);
+      world.hidden = true;
+      world.percent = 52;
+      await say(words);
+      expect(world.reads).toBe(1);
+      world.hidden = false;
+      await say(shown);
+      expect([world.reads, percent()]).toEqual([2, 52]);
+    });
+
+    it('listens only while somebody watches', async () => {
+      const { world, words, shown, store, say } = listening();
+      expect(words.size + shown.size).toBe(0);
+      const release = store.watch(laptop);
+      await settled();
+      expect([words.size, shown.size]).toEqual([1, 1]);
+      release();
+      expect(words.size + shown.size).toBe(0);
+      await say(words);
+      expect(world.reads).toBe(1);
+    });
+  });
+
   it('reads once per daemon: two daemons watched by distinct objects make two reads', async () => {
     const reads: string[] = [];
     const answer = (id: string) => async () => {

@@ -3,14 +3,14 @@
  * second line of each row and the one line under the box. Pure: the clock is handed in. New ferret draws cards and does not use this.
  *
  * NOT KNOWN IS NOT MUCH ROOM. The login chosen for a person is only one that is ready (it can start, nobody has to sign in, its
- * limit is not spent) AND whose reading says what is left. A login with no number, one that needs a person, one that cannot start
+ * limit is not spent, or has refilled since) AND whose reading says what is left. A login with no number, one that needs a person, one that cannot start
  * and the ferret's own login are never chosen for them; when none is ready nothing is chosen and the page says so.
  */
 
 import { modelWords } from '../../contract/index.ts';
 import type { AccountPickerOption } from './daemon-picker-model.ts';
 import { leftRank } from './login-left.ts';
-import { cardWords } from './runtime-tile-model.ts';
+import { cardWords, limitHolds } from './runtime-tile-model.ts';
 
 /** What the page says when no other login can take the ferret: each one cannot start, needs a person or is spent. */
 export const NO_OTHER_READY = 'No other login is ready to take it.';
@@ -26,7 +26,7 @@ const needsPerson = (option: AccountPickerOption, now: number): boolean =>
 const readyWithNumber = (option: AccountPickerOption, now: number): boolean =>
   option.available &&
   !needsPerson(option, now) &&
-  option.quota?.atLimit !== true &&
+  !limitHolds(option, now) &&
   option.quota?.authOk !== false &&
   leftRank(option.quota, now) >= 0;
 
@@ -48,7 +48,7 @@ export const emptyBoxLine = (options: readonly AccountPickerOption[], current: s
   if (bestOtherLogin(options, current, now) !== undefined) return CHOOSE_A_LOGIN;
   const others = options.filter(option => option.wrapper !== current);
   const couldStart = (option: AccountPickerOption): boolean =>
-    option.available && !needsPerson(option, now) && option.quota?.atLimit !== true;
+    option.available && !needsPerson(option, now) && !limitHolds(option, now);
   return others.some(couldStart) ? NOT_KNOWN_YET : NO_OTHER_READY;
 };
 
@@ -92,6 +92,7 @@ export const moveRowHint = (option: AccountPickerOption, current: string, now: n
     option.wrapper === current ? 'now' : undefined,
     model,
     left,
+    words.age,
     words.problem === undefined ? undefined : words.problem.toLowerCase(),
     option.available ? undefined : (option.unavailableReason ?? 'it cannot start'),
   ];

@@ -1,7 +1,7 @@
 import { provideToShell } from '@ferretry/app';
 import { implementApp, type PanelProps } from '@ferretry/kernel/manifest';
 import type { FerretListRowMarkSlotProps } from '@ferretry/core-ferrets/contract';
-import type { LoginMeterSlotProps } from '@ferretry/plugin-logins/contract';
+import { LoginChanged, type LoginMeterSlotProps } from '@ferretry/plugin-logins/contract';
 import type { ComposerToolsProps } from '@ferretry/plugin-conversation/contract';
 import { createElement } from 'react';
 import manifest from '../manifest.ts';
@@ -45,7 +45,10 @@ const half = implementApp(manifest, {
     const recorder = new PerformanceRecorder({ now: () => globalThis.performance.now() });
     observeLongTasks(recorder, browserLongTaskObserver());
     const client = recordingClient(shellClient, recorder);
-    const usage = new DaemonUsageStore(daemonUsagePort(client));
+    // At the word every other page listens to, so the side bar, the composer and Info change with them.
+    const usage = new DaemonUsageStore(daemonUsagePort(client), {
+      whenNewNumber: listener => client.subscribe?.(LoginChanged, listener) ?? (() => undefined),
+    });
     holdUsageStore(shellClient, usage);
     return {
       screens: {
