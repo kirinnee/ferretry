@@ -440,7 +440,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
     throw Object.assign(new Error('not an agenda'), { status: 404, code: 'not_found' });
   if (route === 'GET /v1/agenda/asks/:ask')
     return {
-      ...row(60, { type: 'agenda', title: ITEM_TITLE, from: undefined }),
+      ...row(60, { type: 'agenda', title: ITEM_TITLE }),
       why: ITEM_TITLE,
       howToResolve: 'Where shall it stand this year?',
       version: 1,

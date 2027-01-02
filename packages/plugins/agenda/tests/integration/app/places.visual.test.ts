@@ -628,8 +628,12 @@ for (const [width, wide, column] of [
               lineWithPress: seenOnce('button'),
             };
           })(),
-          firstWords:
-            (document.querySelector('.fy-now-text p')?.getBoundingClientRect().top ?? 999) - (page?.top ?? 0) <= 180,
+          // Under the title and the line that names the ferret. Where they begin, when that is too low: a red row then says by how much.
+          firstWords: (top => top <= 190 || top)(
+            Math.round(
+              (document.querySelector('.fy-now-text p')?.getBoundingClientRect().top ?? 999) - (page?.top ?? 0),
+            ),
+          ),
           middle: Math.abs((page?.left ?? 0) * 2 + (page?.width ?? 0) - window.innerWidth) <= 1,
           sideways: document.documentElement.scrollWidth > window.innerWidth,
         };
@@ -901,7 +905,8 @@ for (const [width, big, item] of [
           all: item === 3 && width === 390,
           sideways: false,
         });
-        if (!big) expect(seen.content, 'the content begins near the top').toBeLessThanOrEqual(width < 640 ? 390 : 330);
+        // Under the title stand whose item it is and its topic, a line each.
+        if (!big) expect(seen.content, 'the content begins near the top').toBeLessThanOrEqual(width < 640 ? 390 : 350);
         if (item === 4) {
           await page.click('[data-item-below-fold="history"] button');
           await page.waitForSelector('[data-item-talk-entry]');
@@ -998,7 +1003,37 @@ for (const [width, big, item] of [
       }),
   );
 
-// With no ferret's name the small line is there for the sleep alone, and goes with it.
+// WHOSE ITEM IT IS stands in sight under the title, whole, and a finger finds it.
+for (const width of [390, 1280])
+  check(`an item names its ferret in sight, as a press to that chat, at ${width}`, () =>
+    scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
+      await run.goto(`/?theme=watercolour-light&style=paint&item=1`);
+      await page.waitForSelector('.fy-dock-answer');
+      await settled(page);
+      const look = await page.evaluate(() => {
+        const link = document.querySelector<HTMLAnchorElement>('.fy-ask-state > a[data-ask-ferret]');
+        const rect = link?.getBoundingClientRect();
+        const head = document.querySelector('.fy-ask-head')?.getBoundingClientRect();
+        if (link == null || rect === undefined || head === undefined) return { link: false };
+        const over = (dy: number) =>
+          document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2 + dy) === link;
+        return {
+          link: link.href !== '' && (link.textContent ?? '') !== '',
+          under: rect.top >= head.bottom - 1 && rect.top - head.bottom < 24,
+          // The name on one line, nothing of it cut: its finger room around it is no part of it.
+          whole: rect.width > 0 && rect.right <= window.innerWidth && link.getClientRects().length === 1,
+          // Up to the head and as far below. With a mouse the words are enough.
+          finger: over(0) && (window.innerWidth > 640 || (over(-14) && over(18))),
+          sideways: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+      await run.shot(page, `item-ferret-${width}`);
+      expect(look).toEqual({ link: true, under: true, whole: true, finger: true, sideways: false });
+      expect(run.errors).toEqual([]);
+    }),
+  );
+
+// The small line names the ferret and says until when the item sleeps; the sleep goes, the name stays.
 for (const width of [390, 1280])
   check(`an item that sleeps says until when and can be brought back, at ${width}`, () =>
     scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
@@ -1023,12 +1058,12 @@ for (const width of [390, 1280])
           sideways: document.documentElement.scrollWidth > window.innerWidth,
         };
       });
-      expect(look).toEqual({ names: 0, words: true, button: true, numbers: 1, sideways: false });
+      expect(look).toEqual({ names: 1, words: true, button: true, numbers: 1, sideways: false });
       await run.shot(page, `item-asleep-${width}`);
       await page.click('[data-ask-bring-back]');
       await page.waitForSelector('[data-ask-sleeps]', { state: 'detached' });
-      const line = await page.evaluate(() => document.querySelector('.fy-ask-state')?.getBoundingClientRect().height);
-      expect(line, 'awake: no empty line is left').toBe(0);
+      const names = await page.evaluate(() => document.querySelectorAll('.fy-ask-state > [data-ask-ferret]').length);
+      expect(names, 'awake: the ferret still stands there').toBe(1);
       expect(run.errors).toEqual([]);
     }),
   );
