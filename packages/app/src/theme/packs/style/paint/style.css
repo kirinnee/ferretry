@@ -162,6 +162,7 @@
   --pp-cut-lg: 20px 15px 22px 13px / 15px 21px 13px 19px;
   --pp-stroke: 26px 9px 28px 12px / 22px 14px 24px 10px;
   --pp-ew: 3px;
+  --pad-message-x: 16px; /* the brush takes 2px more than a plain frame, inside the box */
   /* the grain is as coarse on every screen: one tile pixel is about two device pixels (a 3x phone shows it smaller, not as blocks) */
   --pp-grain-size: 256px;
   /* the brush: heavy where it was set down, dry where it lifts, every end runs out over about 56px */

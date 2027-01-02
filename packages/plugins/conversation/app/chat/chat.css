@@ -838,6 +838,9 @@ button.fy-receipt {
 /* THE COMPACT COMPOSER: one rounded row — ＋, the growing line, 🎙, send — and one small status line
  * under it. Focus is the row's border stepping up to the strong border, never a heavy accent ring. */
 .fy-composer {
+  /* ONE LEFT LINE, ONE RIGHT LINE: the words, the + under them and Send, the files over the box and the readouts under it all begin (end) here, clear of
+     the corner's bend. Measured from the form's own edge, so it holds outside the box too: the frame's stroke and the theme's room inside it. */
+  --composer-line-x: calc(var(--pad-message-x, 14px) + var(--stroke-control, 1px));
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -868,6 +871,9 @@ button.fy-receipt {
 }
 /* A finger gets the full 44px target on ＋, 🎙 and ↑. */
 @media (pointer: coarse) {
+  .fy-composer .fy-composer-row {
+    --composer-key: 44px;
+  }
   .fy-composer .fy-composer-row button,
   .fy-composer-icon,
   .fy-composer-send,
@@ -911,6 +917,9 @@ button.fy-receipt {
      icon; the controls sit 2px apart and the box is only as tall as its tallest control plus the frame. */
   --composer-inset-x: calc(var(--gap-xs, 4px) + var(--stroke-control, 1px));
   --composer-inset-y: calc(2px + var(--stroke-control, 1px));
+  /* What is left to the words' line after that inset. Keys keep the inset; words, which have no target of their own around them, take the rest. */
+  --composer-words-x: max(0px, calc(var(--pad-message-x, 14px) - var(--composer-inset-x)));
+  --composer-key: 36px;
   padding: var(--composer-inset-y) var(--composer-inset-x);
 }
 /* FOCUS IS ONE THIN RING, the one every other input wears (`.kt-input:focus-visible` in @ferretry/app ui/design-system.css): the border
@@ -1725,11 +1734,40 @@ button.fy-receipt {
   grid-area: field;
   min-height: 38px;
 }
+.fy-composer[data-composer-size='large'] .fy-composer-row > .fy-composer-input-layer,
+.fy-composer[data-composer-layout='phone'][data-composer-tall] .fy-composer-row > .fy-composer-input-layer {
+  padding-inline: var(--composer-words-x);
+}
 .fy-composer[data-composer-size='large'] .fy-composer-row > .fy-composer-dock,
 .fy-composer[data-composer-layout='phone'][data-composer-tall] .fy-composer-row > .fy-composer-dock {
   align-items: flex-end;
   display: flex;
   flex-direction: row;
+}
+/* THE KEYS STAND ON THE WORDS' LINES. Send is a drawn block, so its edge is the line. The + is a 18px drawing in the middle of a bigger target, and its
+   stroke begins 3px into the drawing: the TARGET steps back until the stroke is on the line, but never over the frame; what a 44px target has left
+   over, the drawing goes by itself. */
+.fy-composer[data-composer-size='large'] .fy-composer-row,
+.fy-composer[data-composer-layout='phone'][data-composer-tall] .fy-composer-row {
+  /* A theme that draws an edge round a quiet button (`--ghost-drawn: 1`): there the button itself is the drawing. */
+  --plus-stroke-x: calc((1 - var(--ghost-drawn, 0)) * ((var(--composer-key) - 18px) / 2 + 3px));
+  --plus-back: calc(var(--composer-words-x) - var(--plus-stroke-x));
+}
+.fy-composer[data-composer-size='large'] .fy-composer-row > .fy-composer-dock[data-composer-dock='start']:has([data-composer-attach]),
+.fy-composer[data-composer-layout='phone'][data-composer-tall]
+  .fy-composer-row
+  > .fy-composer-dock[data-composer-dock='start']:has([data-composer-attach]) {
+  margin-inline-start: max(calc(-1 * var(--composer-inset-x)), var(--plus-back));
+}
+.fy-composer[data-composer-size='large'] .fy-composer-row [data-composer-attach] > svg,
+.fy-composer[data-composer-layout='phone'][data-composer-tall] .fy-composer-row [data-composer-attach] > svg {
+  translate: min(0px, calc(var(--plus-back) + var(--composer-inset-x))) 0;
+}
+.fy-composer[data-composer-size='large'] .fy-composer-row > .fy-composer-dock[data-composer-dock=''],
+.fy-composer[data-composer-layout='phone'][data-composer-tall]
+  .fy-composer-row
+  > .fy-composer-dock[data-composer-dock=''] {
+  margin-inline-end: var(--composer-words-x);
 }
 .fy-composer[data-composer-size='large'] .fy-composer-row > .fy-composer-dock[data-composer-dock='start'],
 .fy-composer[data-composer-layout='phone'][data-composer-tall]
@@ -1820,6 +1858,17 @@ button.fy-receipt {
 .fy-composer[data-composer-layout='phone'] .fy-live-editor [data-line] {
   min-height: 24px;
 }
+/* ONE ROW WITH NO KEY ON A SIDE (a box that takes no files, or one whose Send is the host's): there the words stand at the frame and take the line. */
+.fy-composer .fy-composer-row:not(:has(> .fy-composer-dock[data-composer-dock='start'] button)) > .fy-composer-input-layer {
+  padding-inline-start: var(--composer-words-x);
+}
+.fy-composer .fy-composer-row:not(:has(> .fy-composer-dock[data-composer-dock=''] button)) > .fy-composer-input-layer {
+  padding-inline-end: var(--composer-words-x);
+}
+/* The files over the box begin on the words' line too. */
+.fy-composer > [data-composer-files] {
+  padding-inline-start: var(--composer-line-x);
+}
 /* THE DOCK, FROM THE TOP, EVERYTHING TOUCHING (the owner: "i want MORE space for content"): the work line (24), the answers (an item's, 44 on a phone,
    36 big), the box, the row (28 big, 32 phone). A place with nothing in it has no height, no margin and no line. */
 .fy-chat-input [data-dock-place]:empty {
@@ -1893,6 +1942,13 @@ button.fy-receipt {
   gap: 4px 10px;
   min-height: 28px;
   padding: 0 4px;
+}
+/* The readouts begin on the words' line too (less the first one's own 4px and stroke), where that is free: a phone's row is full, and there the same step
+   would be taken from the model's name and the thinking level's word. */
+@media (min-width: 641px) {
+  .fy-composer .fy-composer-actions {
+    padding-inline-start: calc(var(--pad-message-x, 14px) - 4px);
+  }
 }
 .fy-composer[data-composer-layout='phone'] .fy-composer-actions {
   min-height: 32px;

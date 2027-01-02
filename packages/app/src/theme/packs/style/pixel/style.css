@@ -93,6 +93,7 @@
   --ghost-bg: var(--surface);
   --ghost-edge: var(--border);
   --ghost-shadow: var(--shadow-control);
+  --ghost-drawn: 1;
   /* The page is a faint pixel grid (the contract's grid tile, 1px rules every 8px) in the palette's own texture ink; panels
      stay flat so text never sits on a pattern. No wash, no grain. */
   --body-wash: none;

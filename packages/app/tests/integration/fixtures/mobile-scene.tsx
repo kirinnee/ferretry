@@ -41,6 +41,7 @@ import { THEME_PREFERENCES_KEY, ThemePreferenceStore } from '../../../src/theme/
 import { FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
 import { answerFor, CONVERSATION_ROWS } from './mobile-fake-daemon.ts';
 import { conversationSync } from './conversation-sync.ts';
+import { u3Answer } from './zz-u3-machine.ts';
 import { startOnStudio } from '../../support/browser/studio-start.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -72,6 +73,8 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
   if (params.get('noRuntimes') === '1' && request.method === 'GET' && request.path === '/v1/runtimes')
     return json({ format: 'present', runtimes: [] });
   // `?holdRuntimes=<ms>` / `?holdProjects=<ms>`: a read arrives late, so a page that waits for it is on screen while it does.
+  const u3 = u3Answer(request);
+  if (u3 !== undefined) return u3 as never;
   if ((held[request.path] ?? 0) > 0 && request.method === 'GET')
     return new Promise(resolve =>
       window.setTimeout(
