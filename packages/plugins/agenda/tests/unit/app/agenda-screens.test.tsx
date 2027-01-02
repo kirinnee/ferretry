@@ -214,8 +214,8 @@ describe('the Agenda screen', () => {
     expect(closed).toEqual(['closed']);
   });
 
-  it('an answer pressed on the item that ?ask= opens leads to the next one of that ferret, and with none left to the list', async () => {
-    const w = askWorld({ '': page([row(1, { from: 'ferret-1' }), row(2, { from: 'ferret-1' })]) });
+  it('an answer pressed on the item that ?ask= opens leads to the next one of the Inbox, whoever asks it, and with none left to the list', async () => {
+    const w = askWorld({ '': page([row(1, { from: 'ferret-1' }), row(2, { from: 'ferret-2' })]) });
     w.daemon.asks.A1 = full(1, { from: 'ferret-1', type: 'choice', options: [{ label: 'Blue' }] });
     const table = tableOf(w, DAEMON);
     goTo('/d/x/agenda?ask=A1');
@@ -224,7 +224,7 @@ describe('the Agenda screen', () => {
     await click(root, { text: 'Blue' });
     expect(here()).toContain('A2');
     await mounted?.unmount();
-    const last = askWorld({ '': page([row(1, { from: 'ferret-1' }), row(2, { from: 'ferret-2' })]) });
+    const last = askWorld({ '': page([row(1, { from: 'ferret-1' })]) });
     last.daemon.asks.A1 = w.daemon.asks.A1;
     goTo('/d/x/agenda?ask=A1');
     const Last = createAgendaScreen(tableOf(last, DAEMON).runtime);

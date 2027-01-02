@@ -580,6 +580,11 @@ describe('SessionChatPage', () => {
     ]);
     expect(aboutOf(leaves('the roses', true)), 'an interrupt is a message about it').toEqual({ item, others: [] });
     expect(aboutOf(leaves('/compact', true))).toBeUndefined();
+    // Words that are older than the question are no reply to it, however short.
+    run(() => slot().itemAtBox({ title: item.title, answer, older: () => true, about: [{ item }] }));
+    expect([referencesOf(leaves('the roses')), aboutOf(leaves('the roses'))]).toEqual([[], undefined]);
+    run(() => slot().itemAtBox({ title: item.title, answer, older: () => false, about: [{ item }] }));
+    expect(leaves('the roses')).toBeUndefined();
     // Several wait: every one of them goes along, with files alone too.
     const other = { item: { id: 'A6', title: 'Which pot?', questions: [] }, needsPress: true };
     const onWords = () => undefined;

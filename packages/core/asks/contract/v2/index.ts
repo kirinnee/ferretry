@@ -17,6 +17,7 @@ export * from './reconcile-one-off.ts';
 export { clipText, unstorablePath, UNSTORABLE_TEXT_MESSAGE } from './text.ts';
 export * from './page.ts';
 export * from './item-page.ts';
+export * from './asked-anew.ts';
 export * from './item-talk.ts';
 export { NOT_NEEDED, NOTHING_FOLLOWS, tidyItem } from './item-tidy.ts';
 export * from './item-words.ts';

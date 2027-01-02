@@ -1,6 +1,7 @@
 import {
   AGENDA_PUSH_KIND,
   ASK_REFERENCE_SIGIL,
+  type AskId,
   AskIdSchema,
   askBuzzPath,
   buzzBody,
@@ -230,6 +231,25 @@ export default implementDaemon(manifest, {
             ? text
             : undefined;
         },
+        questions: async items => {
+          const read = await Promise.all(items.map(async item => await asks.show(item as AskId)));
+          return read.flatMap(row =>
+            row?.raisedBy === 'daemon'
+              ? [
+                  {
+                    id: row.id as string,
+                    rests: row.state === 'open' && row.waiting === 'ferret',
+                    plan: row.raiser === 'board',
+                  },
+                ]
+              : [],
+          );
+        },
+        replied: async ferret => {
+          const rows = (await readRows(asks, { in: `ferret:${ferret}`, state: ['open', 'answered'], reply: 'only' }, 1))
+            .rows;
+          return rows.flatMap(row => (row.reply?.ferret === ferret && row.reply.state === 'working' ? [row.id] : []));
+        },
         enabled: () => config().agendaNudge,
         topicsLive: () => kernel.plugins.inventory().some(plugin => plugin.id === 'topics' && plugin.on),
         subject: async ferret => {
@@ -442,6 +462,18 @@ export default implementDaemon(manifest, {
             .catch(error => warn(`agenda could not check the end of a turn of ${ferret}: ${String(error)}`));
         },
         'ferret.changed': ({ ferret, state: now, previous, change }) => {
+          // What the owner answered is with a ferret only while it is not stopped.
+          if (
+            now === 'stopped' ||
+            previous === 'stopped' ||
+            change === 'started' ||
+            change === 'archived' ||
+            change === 'revived' ||
+            change === 'removed'
+          )
+            void asks
+              .ferretMoved?.(ferret)
+              .catch(error => warn(`agenda could not say that the ferret ${ferret} moved: ${String(error)}`));
           // An archived (or removed) ferret keeps no row in the agenda's files; a revived one starts from the machine default.
           if (change === 'archived' || change === 'removed') {
             void forget

@@ -6,6 +6,7 @@
 import { viewerMoment } from '@ferretry/app';
 import type { AskRow } from '../../contract/index.ts';
 import { groupOf } from './group-asks.ts';
+import { repliedWords } from './with-ferret.ts';
 
 export interface RowState {
   readonly words: string;
@@ -24,9 +25,10 @@ const CLOSED: Readonly<Record<Exclude<AskRow['state'], 'open'>, RowState>> = {
 
 /** `from`: the ferret's name, for a row that rests with it. */
 export const rowState = (
-  row: Pick<AskRow, 'state' | 'type' | 'waiting' | 'snoozedUntil' | 'told' | 'noticeAs'>,
+  row: Pick<AskRow, 'state' | 'type' | 'waiting' | 'snoozedUntil' | 'told' | 'noticeAs' | 'reply'>,
   from: string | undefined,
 ): RowState => {
+  if (row.reply !== undefined) return { words: repliedWords(row.reply, from) };
   if (row.noticeAs === 'seen' || (row.told === true && row.state === 'answered')) return SEEN;
   if (row.state !== 'open') return CLOSED[row.state];
   switch (groupOf(row)) {

@@ -542,6 +542,14 @@ export class StubAsksV2 implements AsksApiV2 {
     );
   }
 
+  async askedAgain(ref: AskRef): Promise<boolean> {
+    const held = this.#store.asks.get(ref);
+    if (held === undefined || held.raiser !== this.#caller) return false;
+    if (held.full.state !== 'open' || held.full.waiting !== 'ferret') return false;
+    this.#store.asks.set(ref, { ...held, full: { ...held.full, waiting: 'owner' } });
+    return true;
+  }
+
   async show(ref: AskRef): Promise<AskFull | undefined> {
     const full = this.#store.asks.get(ref)?.full;
     if (full === undefined) return undefined;

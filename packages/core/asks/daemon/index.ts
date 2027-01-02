@@ -243,6 +243,7 @@ export default implementDaemon(manifest, {
       // The item says its answer waits (a stopped ferret) at the first such refusal, and that it arrived when it did.
       waits: async ({ effectId, ferret }) => await v2.answerWaits(effectId, await callName(ferret)),
       arrived: async ({ effectId, ferret }) => await v2.answerArrived(effectId, await callName(ferret)),
+      began: async ({ effectId }) => await v2.replyBegan(effectId),
       lost: async ({ effectId, ferret }) => await v2.answerNotConfirmed(effectId, await callName(ferret)),
     });
     // The marks left from before a restart (a crash, the last writes before a stop) are taken with no write and no search.
@@ -332,6 +333,15 @@ export default implementDaemon(manifest, {
         schedule,
         run: async () => void (await topics.reopenPass(warn, undefined, resting)),
       });
+    // What was answered to a ferret that stands stopped is over: read once at a start, and then at each change of a ferret (`ferretMoved`).
+    kernel.jobs.add({
+      id: 'asks-ferrets-stand',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        for (const ferret of await v2.ferretsReplied())
+          await v2.ferretStands(ferret, async () => await context.stoppedAt(ferret));
+      },
+    });
     // Archives a crash stopped before their second activity read (only rows still marked `verify_pending`): once at start, then on
     // the housekeeping lane under the Pacer like the retention work. One indexed read when nothing is marked.
     for (const [id, schedule] of [
@@ -483,6 +493,7 @@ export default implementDaemon(manifest, {
             return topicsLive() ? (input: StandingTopicInput) => topics.standingTopic(needer.id, input) : undefined;
           },
           raiseAgenda: (agenda, meta, ferret) => topics.raiseAgenda(needer.id, agenda, meta, ferret),
+          ferretMoved: async ferret => await v2.ferretStands(ferret, async () => await context.stoppedAt(ferret)),
           leadsNow: (raiseKey, leads) => v2.leadsNow(needer.id, raiseKey, leads),
           touchTopic: topic => topics.touch(topic),
           ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),

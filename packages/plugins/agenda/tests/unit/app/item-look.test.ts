@@ -17,6 +17,16 @@ const list = read('app/features/agenda/ask-list.css');
 const item = read('app/features/agenda/item/item-parts.css');
 const overlay = read('../../app/src/styles/overlay-screen.css');
 
+describe('a card over the tabs', () => {
+  it('draws the words that are still being read in the size they are drawn in then, so nothing under the card moves', () => {
+    const cards = read('app/features/agenda/item/item-overview.css');
+    const sizes = (css: string): readonly string[] => css.match(/(?:font-size|line-height): [^;]+;/gu) ?? [];
+    const drawn = sizes(rule(cards, '.fy-item-cards .fy-item-card .fy-work-prose p'));
+    expect(drawn).toHaveLength(2);
+    expect(sizes(rule(cards, '.fy-item-cards .fy-item-card .fy-work-prose .fy-hm-awaited'))).toEqual(drawn);
+  });
+});
+
 describe('an answer button', () => {
   it('is as tall as every other button, with its words in the middle', () => {
     const answer = rule(page, '.kt-btn.fy-ask-choice');

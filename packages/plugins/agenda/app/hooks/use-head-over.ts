@@ -11,8 +11,10 @@ export const useHeadOver = (head: RefObject<HTMLElement | null>): void => {
     const box = element?.parentElement;
     if (element === null || box === null || box === undefined) return undefined;
     const say = (): void => {
-      box.style.setProperty('--fy-head-over', `${String(element.offsetHeight)}px`);
-      box.style.setProperty('--fy-box-h', `${String(box.clientHeight)}px`);
+      // Both are read before either is written: a write between them lays the whole page out twice, in the frame of a press.
+      const [over, high] = [element.offsetHeight, box.clientHeight];
+      box.style.setProperty('--fy-head-over', `${String(over)}px`);
+      box.style.setProperty('--fy-box-h', `${String(high)}px`);
     };
     say();
     if (typeof ResizeObserver === 'undefined') return undefined;

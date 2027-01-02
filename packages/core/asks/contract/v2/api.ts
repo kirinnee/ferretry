@@ -216,6 +216,14 @@ export interface AsksApiV2 {
     raiseKey: string,
     leads: { readonly ferret: string; readonly alsoOn?: readonly string[] },
   ): Promise<boolean>;
+  /** A ferret stopped, started, or went away: what the owner answered it is with it only while it stands. Asks reads the ferret itself; saying it again changes nothing. */
+  ferretMoved?(ferret: string): Promise<void>;
+  /**
+   * The ferret asks this question of the caller ANEW (it ran the command that waits for the yes once more): a question that is with its ferret since the
+   * owner wrote on it is the owner's again. The same question with the same version, so nothing is asked twice and a press on its way still counts.
+   * Answers whether it came back: not when it was the owner's already, or is over. For an act of the ferret alone, never for a clock.
+   */
+  askedAgain?(ask: AskRef): Promise<boolean>;
   /**
    * A task, a watch or an agenda has been put on this topic: a topic that was archived is open again (nothing was deleted), and any
    * other topic, or an id that is no topic, is left as it is. Owners of work call it AFTER the thing is stored. Absent on a build with no topics.

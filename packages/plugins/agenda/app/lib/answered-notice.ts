@@ -24,6 +24,8 @@ export interface AnsweredItem {
   readonly href: string;
   /** The round that was answered; none for an item that is no agenda. */
   readonly etag: string | undefined;
+  /** Words that pressed nothing: the item is open as before, so what is typed there is written on it anew and follows no answer. */
+  readonly open?: true;
 }
 
 /** Which line it is: one is taken back by the press that said it, never by an older one. */

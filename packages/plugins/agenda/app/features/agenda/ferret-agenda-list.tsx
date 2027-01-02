@@ -12,6 +12,7 @@ import { ferretQuery } from '../../lib/ask-find.ts';
 import { ferretOrder } from '../../lib/ferret-order.ts';
 import { groupAsks } from '../../lib/group-asks.ts';
 import { countLabel } from '../../lib/places.ts';
+import { useFerretList } from '../../hooks/use-with-ferret.ts';
 import { useFerretRows } from './ferret-rows.tsx';
 
 export function FerretAgendaList({
@@ -25,10 +26,11 @@ export function FerretAgendaList({
   readonly onOpen: (row: AskRow, board: string) => void;
 }) {
   const { list, names, more } = useAskList(runtime, ferretQuery(ferret));
+  const rows = useFerretList(runtime, ferret, list, true);
   const { draw, menu } = useFerretRows({
     runtime,
     ferret,
-    rows: list.rows,
+    rows,
     names,
     held: list.held,
     onOpen: row => onOpen(row, boardOf(row)),
@@ -40,7 +42,7 @@ export function FerretAgendaList({
         Couldn’t read this ferret’s agenda.
       </p>
     );
-  const groups = groupAsks(list.rows);
+  const groups = groupAsks(rows);
   const daemon = runtime.connection.daemonId;
   const refusals = runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon);
   // More pages wait behind what was read: every number is a floor, and the list ends in the way to the rest.

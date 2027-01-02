@@ -246,6 +246,8 @@ export interface ConversationItemAtBox {
    * throw the one sentence the box shows. Absent where words cannot answer: several items wait, or only a press counts.
    */
   readonly answer?: { readonly send: () => void; readonly takes: (words: string) => boolean };
+  /** Asked at the press: what stands in the box is KNOWN to be older than what is asked here, so it is no reply to it: it goes as a plain message and names nothing. */
+  readonly older?: () => boolean;
   /** The items as they stand on the screen, one or more: words that are no answer go as a message that carries them all. */
   readonly about: readonly [WaitingItem, ...WaitingItem[]];
   /** Told what stands in the box, at every change of it: what several items ask is read only once he writes. */

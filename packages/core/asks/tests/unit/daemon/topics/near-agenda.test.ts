@@ -287,7 +287,10 @@ describe('one yes never stands for two questions', () => {
     expect((await send('POST', `/v1/agendas/${first.id}/answer`, human, typed)).status).toBe(200);
 
     expect(await refusedFor(who, question(two))).toStartWith(`The owner answered ^${first.id} «${two.title}»`);
-    expect((await post(who, { item: question({ ...two, after: 'The table is gone.' }) })).id).not.toBe(first.id);
+    // The same question with something else beside it: what they said is told once, and with a reason it is made.
+    const more = { item: question({ ...two, after: 'The table is gone.' }) };
+    expect(await refusedFor(who, more.item)).toContain('«Keep it until Monday.»');
+    expect((await post(who, { ...more, newItem: { reason: 'It is Monday.' } })).id).not.toBe(first.id);
   });
 
   test('one put away as not needed comes back only with something else in it', async () => {

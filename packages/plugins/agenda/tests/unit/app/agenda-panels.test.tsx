@@ -90,6 +90,12 @@ const answersOnItsRow = async (root: HTMLElement, world: AskWorld) => {
   ]);
 };
 
+/** Each list the machine was asked for: whose, and whether only what the owner replied to. */
+const listQueries = (table: ReturnType<typeof tableOf>) =>
+  table.world.daemon.asked
+    .filter(each => each.route === 'GET /v1/agenda/asks')
+    .map(({ query }) => [query?.in, (query as { readonly reply?: string } | undefined)?.reply]);
+
 describe('a ferret’s agenda panel', () => {
   it('draws nothing without a ferret', async () => {
     const Panel = createAgendaPanel(tableOf(askWorld({ '': page(MIXED) }), DAEMON).runtime);
@@ -97,7 +103,7 @@ describe('a ferret’s agenda panel', () => {
     expect(root.innerHTML).toBe('');
   });
 
-  it('reads that ferret’s open asks in ONE query and groups them by whose turn it is', async () => {
+  it('reads that ferret’s open asks in one query, what is with it in another, and groups them by whose turn it is', async () => {
     const table = tableOf(askWorld({ '': page(MIXED) }), DAEMON);
     table.ferrets = [{ id: 'ferret-1', name: 'ms-98' }];
     const Panel = createAgendaPanel(table.runtime);
@@ -105,7 +111,10 @@ describe('a ferret’s agenda panel', () => {
     expect(table.world.daemon.asked.find(each => each.route === 'GET /v1/agenda/asks')?.query?.in).toBe(
       'ferret:ferret-1',
     );
-    expect(listRequests(table)).toBe(1);
+    expect(listQueries(table)).toEqual([
+      ['ferret:ferret-1', undefined],
+      ['ferret:ferret-1', 'only'],
+    ]);
     const group = (id: string) =>
       [...root.querySelectorAll(`[data-asks-group="${id}"] .fy-ask-row__title`)].map(t => t.textContent);
     // The one that waited longest first, as its chat opens them.
@@ -324,8 +333,11 @@ describe('the agenda number in the row under the message box (T3)', () => {
     expect(sheet(root)?.querySelector('h2')?.textContent).toBe('Agenda2 need you');
     expect(here(), 'the chat’s own address').toBe(before);
     expect(chip.getAttribute('aria-expanded')).toBe('true');
-    // The list draws what the chip counted: it asks the machine for nothing more.
-    expect(listRequests(table)).toBe(1);
+    // The list draws what the chip counted, and asks once for what is with its ferret.
+    expect(listQueries(table)).toEqual([
+      ['ferret:ferret-1', undefined],
+      ['ferret:ferret-1', 'only'],
+    ]);
     await click(root, '[data-agenda-line]');
     expect(sheet(root)).toBeNull();
   });
@@ -650,7 +662,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
     expect(line(root)?.getAttribute('aria-label')).toMatch(/^Agenda, 1 waits for you/);
   });
 
-  it('counts the ITEMS, and stays quiet, when only the ferret has a turn', async () => {
+  it('says no number, and stays the way to the list, when only the ferret has a turn', async () => {
     const table = tableOf(
       askWorld({ '': page([MIXED[2] as never, row(7, { from: 'ferret-1', waiting: 'ferret' }) as never]) }),
       DAEMON,
@@ -662,8 +674,11 @@ describe('the agenda number in the row under the message box (T3)', () => {
         <Panel {...props('ferret-1')} />
       </Foot>,
     );
-    expect(line(root)?.textContent).toBe('2');
+    expect(line(root)?.textContent).toBe('');
+    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 2 with the ferret');
     expect(line(root)?.getAttribute('data-tone')).toBe('quiet');
+    await click(root, '[data-agenda-line]');
+    expect(sheet(root)?.querySelectorAll('[data-ask]')).toHaveLength(2);
   });
 
   // A ferret waiting on a harness dialog has the harness's own card in its chat WHILE that card is shown; only then does the line

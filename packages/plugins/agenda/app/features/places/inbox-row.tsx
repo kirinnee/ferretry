@@ -30,6 +30,8 @@ export interface InboxRowProps {
   /** What the machine said when it refused the last answer to this row. */
   readonly refused: string | undefined;
   readonly held: boolean;
+  /** How a row stands that is with its ferret, in words ("Awaiting Mira"). */
+  readonly replied?: string | undefined;
   /** What a row that is put off waits for, in words ("pull request 41 is merged"); its page names the last time too. */
   readonly waitsFor?: string | undefined;
   readonly onOpen: (row: AskRow) => void;
@@ -46,6 +48,7 @@ export function InboxRow({
   answer,
   refused,
   held,
+  replied,
   waitsFor,
   onOpen,
   onOpenTopic,
@@ -58,9 +61,9 @@ export function InboxRow({
   // UNDER DONE nothing stands before the row and every row begins at one place: what became of it is said at the END of the quiet line, in words
   // ("Nova · 20m · answered", "… · not needed", "… · answered by Mira"). A notice that only told is over once it was seen, also while its raiser
   // keeps it open: "seen", never "answered". The badge is only for a row that is put away (a date).
-  const ended = row.state !== 'open' || row.noticeAs === 'seen';
+  const ended = replied === undefined && (row.state !== 'open' || row.noticeAs === 'seen');
   const over = ended ? (answeredBy ?? rowState(row, from).words.toLowerCase()) : undefined;
-  const state = !ended && row.snoozedUntil !== undefined;
+  const state = !ended && replied === undefined && row.snoozedUntil !== undefined;
   return (
     <li
       className="fy-ask-row fy-inbox-row"
@@ -80,6 +83,11 @@ export function InboxRow({
         <span className="fy-ask-row__meta fy-inbox-row__meta">
           {state ? <RowStateBadge from={from} row={row} waitsFor={waitsFor} /> : null}
           {from === undefined ? null : <span className="fy-ask-row__from">{from}</span>}
+          {replied === undefined ? null : (
+            <span className="fy-ask-row__from" data-row-replied={row.reply?.state}>
+              {replied}
+            </span>
+          )}
           <span className="fy-ask-row__age">{askAge(row.at)}</span>
           {over === undefined ? null : (
             <span

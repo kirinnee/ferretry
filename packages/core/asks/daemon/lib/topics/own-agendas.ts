@@ -7,6 +7,7 @@
  */
 
 import type { AskId, TopicRead } from '../../../contract/v2/index.ts';
+import { replyAtSql } from '../replies.ts';
 import { idText } from '../store/rows.ts';
 import { MAX_OPEN_PER_FERRET } from '../store/statements.ts';
 import { STANDING_OF_SQL } from '../../find/plans.ts';
@@ -32,6 +33,8 @@ export interface OwnAgenda {
   readonly onTheirs?: true;
   /** A Request: the question that blocks the ferret. */
   readonly request?: true;
+  /** The owner wrote on it and it still waits for their press: it is the ferret's turn (`../replies.ts`). Their newest words. */
+  readonly said?: string;
 }
 
 interface Row {
@@ -42,10 +45,10 @@ interface Row {
   readonly topic_id: number | null;
   readonly is_request: number;
   readonly on_theirs: number;
+  readonly said: string | null;
 }
 
-const SELECT =
-  "SELECT a.id, a.title, a.waiting, COALESCE(a.closed_at, a.raised_at) AS at, o.topic_id, r.ask_id IS NOT NULL AS is_request, (t.kind IS 'topic' AND t.raised_by IS 'agent' AND t.raiser IS NOT a.raiser AND t.from_ferret IS NOT a.raiser) AS on_theirs FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id LEFT JOIN asks t ON t.id = o.topic_id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raiser = ?";
+const SELECT = `SELECT a.id, a.title, a.waiting, COALESCE(a.closed_at, a.raised_at) AS at, o.topic_id, r.ask_id IS NOT NULL AS is_request, (t.kind IS 'topic' AND t.raised_by IS 'agent' AND t.raiser IS NOT a.raiser AND t.from_ferret IS NOT a.raiser) AS on_theirs, CASE WHEN a.state = 'open' AND ${replyAtSql('a')} IS NOT NULL THEN (SELECT m.text FROM ask_messages m WHERE m.ask_id = a.id AND (m.who = 'host' OR m.who LIKE 'device:%') ORDER BY m.seq DESC LIMIT 1) END AS said FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id LEFT JOIN asks t ON t.id = o.topic_id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raiser = ?`;
 const OPEN = `${SELECT} AND a.state = 'open' ORDER BY a.id DESC LIMIT ?`;
 const ANSWERED = `${SELECT} AND a.state = 'answered' AND a.close_reason IS NULL AND o.action IS NOT 'got-it' ORDER BY a.closed_at DESC, a.id DESC LIMIT ?`;
 
@@ -58,6 +61,7 @@ const itemOf = (row: Row, state: OwnAgenda['state']): OwnAgenda => ({
   ...(row.topic_id === null || row.topic_id === row.id ? {} : { topic: idText(row.topic_id) }),
   ...(row.on_theirs === 1 ? { onTheirs: true as const } : {}),
   ...(row.is_request === 1 ? { request: true as const } : {}),
+  ...(row.said === null ? {} : { said: row.said }),
 });
 
 /** The open items `by` raised, newest first, then the latest answered ones the ferret has not closed, newest first. */

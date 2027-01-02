@@ -25,6 +25,9 @@ interface Read {
   readonly row: Box;
   readonly field: Box;
   readonly buttons: readonly Box[];
+  /** The + as it is DRAWN (its target is bigger), and Send. */
+  readonly plus: number;
+  readonly send: number;
   readonly sameNode: boolean;
   readonly focused: boolean;
   readonly cursor: number;
@@ -47,6 +50,8 @@ const read = (page: Page): Promise<Read> =>
       buttons: [...row.querySelectorAll<HTMLElement>('button')]
         .filter(b => b.getBoundingClientRect().width > 0)
         .map(box),
+      plus: (row.querySelector('[data-composer-attach] > svg')?.getBoundingClientRect().x ?? Number.NaN) + 3,
+      send: row.querySelector('[data-composer-send]')?.getBoundingClientRect().right ?? Number.NaN,
       sameNode: field.dataset.mark === 'kept',
       focused: document.activeElement === field,
       cursor: field instanceof HTMLTextAreaElement ? field.selectionStart : (window.getSelection()?.anchorOffset ?? 0),
@@ -85,6 +90,11 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
             `${state}: every button is under the text`,
           ).toBe(true);
           expect(new Set(r.buttons.map(b => Math.round(b.y))).size, `${state}: one row of buttons`).toBe(1);
+          // ONE LINE LEFT, ONE LINE RIGHT, clear of the corner's bend: the words, the + as drawn and Send's edge (17px in Paint, its brush included).
+          expect(r.field.x - r.row.x, `${state}: room before the words`).toBeCloseTo(17, 0);
+          expect(r.row.x + r.row.w - (r.field.x + r.field.w), `${state}: room after the words`).toBeCloseTo(17, 0);
+          expect(r.plus - r.field.x, `${state}: the + begins with the words`).toBeCloseTo(0, 0);
+          expect(r.send - (r.field.x + r.field.w), `${state}: Send ends with the words`).toBeCloseTo(0, 0);
           for (const b of r.buttons) {
             expect(b.x, `${state}: inside at the left`).toBeGreaterThanOrEqual(r.row.x);
             expect(b.x + b.w, `${state}: inside at the right`).toBeLessThanOrEqual(r.row.x + r.row.w + 0.5);
@@ -283,9 +293,10 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
         expect(Math.abs((words.group?.y ?? 0) - (empty.group?.y ?? 0)), 'the group does not drop').toBeLessThanOrEqual(
           1,
         );
-        expect(words.send!.x + words.send!.w, 'Send is at the end').toBeGreaterThanOrEqual(
-          words.row!.x + words.row!.w - 12,
-        );
+        expect(
+          words.row!.x + words.row!.w - (words.send!.x + words.send!.w),
+          'Send ends on the words’ line',
+        ).toBeCloseTo(17, 0);
         expect(words.send!.x, 'Send is right of the group').toBeGreaterThanOrEqual(
           words.group!.x + words.group!.w - 0.5,
         );

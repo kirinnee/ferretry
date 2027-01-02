@@ -53,7 +53,6 @@ const closePage = async (): Promise<void> => {
   // The next page is not one a press led to: its box would take no Send for half a second.
   answeredNotice.clear();
 };
-const STAYS_OPEN = 'Your words are in the chat. This stays open until you answer it.';
 
 afterEach(closePage);
 
@@ -451,8 +450,8 @@ describe('the composer under an open ask', () => {
 
     it('stands with the whole command in the card, and its yes can be pressed without reading to any end', async () => {
       const { root, box, posts } = await open(COMMAND, TABS);
-      // Send and Enter are a message to the ferret here, whatever is typed: this question is answered by a press alone.
-      expect(box.props.answerForm).toBeUndefined();
+      // Send is words to the ferret here, whatever is typed: this question is answered by a press alone.
+      expect(box.props.about).toMatchObject({ needsPress: true });
       const text = root.querySelector<HTMLElement>('.fy-ask-need__facts') as HTMLElement;
       expect(text.textContent).toContain('gh pr edit 7 --add-label tidy');
       expect(text.textContent).toContain('In octo/demo, as @zoe-made-up.');
@@ -717,29 +716,33 @@ describe('the composer under an open ask', () => {
     expect(box.closed).toBe(1);
   });
 
-  it('sends a question about a part of what the program asks in words as a message, never as the answer; without the quote it is the answer', async () => {
-    const { root, box, type } = await open({ type: 'reply', context: 'They go back to 2014.' });
+  it('sends a question about a part of what the program asks in words as words with the item, never as the answer; without the quote it is the answer', async () => {
+    const { root, box, posts, type } = await open({ type: 'reply', context: 'They go back to 2014.' });
     await askAbout(root);
     await type(box.draft);
-    expect(box.props.answerForm).toBeUndefined();
-    expect(root.querySelector('[data-ask-asking]')?.textContent).toBe('Send asks your question; this stays open.');
+    expect(root.querySelector('[data-ask-asking]')?.textContent).toBe('Send asks your question. It is no answer yet.');
     expect(root.querySelector('[data-ask-asking] button'), 'no switch').toBeNull();
     // It goes with the item and its question, and nothing in it says that a press is missing: words are its answer.
     expect(box.props.about).toMatchObject({ item: { id: 'A1' } });
     expect(box.props.about).not.toHaveProperty('needsPress');
     await type('All of them.');
-    expect(box.props.answerForm).toBeDefined();
     expect(root.querySelector('[data-ask-asking]')).toBeNull();
+    await type('> Background: They go back to 2014.\n\nAll of them?');
+    await interact(() => (box.props.answerForm as () => void)());
+    await spin();
+    expect(posts().map(each => each.body)).toEqual([
+      { more: '> Background: They go back to 2014.\n\nAll of them?', etag: expect.stringMatching(/^A1\.v\d+$/u) },
+    ]);
   });
 
   it('knows a question that was written before by its quote, and an emptied box is for the answer again', async () => {
-    const { box, posts, type } = await open({ type: 'reply' });
+    const { root, posts, type } = await open({ type: 'reply' });
     // It went and the box is empty: the box is for the answer again.
     await type('');
-    expect(box.props.answerForm).toBeDefined();
+    expect(root.querySelector('[data-ask-asking]')).toBeNull();
     // A question that was written before the page was closed is still one when it is opened again.
     await type('> Background: They go back to 2014.\n\nAll of them?');
-    expect(box.props.answerForm).toBeUndefined();
+    expect(root.querySelector('[data-ask-asking]')).not.toBeNull();
     expect(posts()).toEqual([]);
   });
 
@@ -891,7 +894,8 @@ describe('the composer under an open ask', () => {
       expect(back.root.querySelector('[data-ask-wanted]')).toBeNull();
       expect(back.box.props.says).toBeUndefined();
       expect(back.box.props.fields).toBeUndefined();
-      expect(back.box.props.answerForm).toBeUndefined();
+      await arrow(back.box).catch(() => undefined);
+      expect(back.posts(), 'an empty box answers nothing any more').toEqual([]);
       await closePage();
 
       const other = await onSpec();
@@ -912,9 +916,13 @@ describe('the composer under an open ask', () => {
       await interact(() => world.changed());
       await spin();
       expect(root.querySelector('[data-ask-wanted]')).toBeNull();
-      expect(box.props.answerForm).toBeUndefined();
       expect(box.draft).toBe('the lid should be round');
       expect(posts()).toEqual([]);
+      await arrow(box);
+      expect(
+        posts().map(each => each.body),
+        'words about what stands there now',
+      ).toEqual([{ more: 'the lid should be round', etag: 'etag-2' }]);
     });
 
     it('words that are too long for it are never cut: they follow it whole, as his message', async () => {
@@ -1396,12 +1404,33 @@ describe('the composer under an open ask', () => {
     expect(root.textContent).not.toContain('example.com');
   });
 
-  it('leaves Send an ordinary message for an ask with options, and says the ask stays open', async () => {
-    const { root, box, posts } = await open(CHOICE);
+  it('leaves Send an ordinary message only where the ferret stands in a dialog and reads nothing, and says why the ask stays', async () => {
+    const { root, box, posts } = await open({
+      type: 'permission',
+      raisedBy: 'daemon',
+      raiser: 'conversation',
+      raiseKey: 'conversation.prompt:p:permission:0011:2233',
+      harnessPrompt: true,
+    } as never);
     expect(box.props.answerForm).toBeUndefined();
     await interact(() => (box.props.onReplied as () => void)());
-    expect(root.querySelector('[data-ask-hint]')?.textContent).toContain('This stays open until you answer it.');
+    expect(root.querySelector('[data-ask-hint]')?.textContent).toMatch(
+      /^Your words are in the chat\. This stays: .+ stands still in a dialog and reads nothing before your press\.$/u,
+    );
     expect(posts()).toEqual([]);
+  });
+
+  it('takes words on an ask with options to its ferret, with the ask and the version he read', async () => {
+    const { box, posts } = await open(CHOICE);
+    await interact(() => {
+      box.draft = 'What is the third one?';
+      (box.props.onDraft as (words: string) => void)(box.draft);
+    });
+    await interact(() => (box.props.answerForm as () => void)());
+    expect(posts().map(each => each.body)).toEqual([
+      { more: 'What is the third one?', etag: expect.stringMatching(/^A1\.v\d+$/u) },
+    ]);
+    expect(box.draft).toBe('');
   });
 });
 
@@ -1587,9 +1616,9 @@ describe('words typed on an item a ferret raised', () => {
 
   it('are kept in the box when they are too long, with how much is too much; nothing is sent', async () => {
     const { box, posts, type } = await open(ITEM, undefined, colour());
-    await type('x'.repeat(2_050));
+    await type('x'.repeat(16_002));
     expect(() => (box.props.answerForm as () => void)()).toThrow('2 characters too long');
-    expect(box.draft).toHaveLength(2_050);
+    expect(box.draft).toHaveLength(16_002);
     expect(posts()).toEqual([]);
   });
 
@@ -1624,10 +1653,28 @@ describe('words typed on an item a ferret raised', () => {
 
   it('longer than an answer holds and alone, they are the box’s to send as a message; beside filled fields they are not', async () => {
     const { box } = await open(ITEM, undefined, colour());
-    expect(box.props.most).toBe(2_048);
+    expect(box.props.most).toBe(16_000);
     expect(box.props.about).toMatchObject({ item: { id: 'A1' } });
     const older = await open(CHOICE);
-    expect(older.box.props.most).toBeUndefined();
+    expect(older.box.props.most, 'words that go with an item too').toBe(16_000);
+  });
+
+  it('longer than an answer holds, and not than an item: they go to the ferret whole, with the item, and the page goes on', async () => {
+    for (const ask of [ITEM, { type: 'reply' } as const]) {
+      const { box, type, posts } = await open(ask as never, undefined, ask === ITEM ? colour() : undefined);
+      const long = 'x'.repeat(2_049);
+      await type(long);
+      await send(box);
+      await spin();
+      expect(posts().map(each => each.body)).toEqual([
+        { more: long, etag: ask === ITEM ? 'etag-1' : expect.stringMatching(/^A1\.v\d+$/u) },
+      ]);
+      expect([box.closed, box.draft]).toEqual([1, '']);
+      // Right after an answer the next item takes no Send for a moment.
+      answeredNotice.clear();
+      await mounted?.unmount();
+      mounted = null;
+    }
   });
 
   it('too long beside a pressed option: the option goes, and they follow it whole, as his message', async () => {
@@ -1646,7 +1693,7 @@ describe('words typed on an item a ferret raised', () => {
     expect(reading.posts()).toEqual([]);
   });
 
-  it('while a yes waits on the item they are words about it: it stays with its Approve, and so does the page', async () => {
+  it('while a yes waits on the item they go to the ferret with it, never as that yes, and the page goes on', async () => {
     const act = {
       id: 'A10',
       kind: 'spec',
@@ -1656,25 +1703,25 @@ describe('words typed on an item a ferret raised', () => {
       title: 'Approve the spec: The gate',
       state: 'open',
     };
-    const { root, box, posts } = await open(ITEM, undefined, colour({ hung: [act] }));
-    expect(box.props.answerForm, 'the words answer nothing by themselves').toBeUndefined();
-    await interact(() => (box.props.onReplied as () => void)());
-    await spin();
-    expect(box.closed, 'only an answer goes on').toBe(0);
-    expect(answeredNotice.snapshot()).toBeNull();
-    expect(root.querySelector('[data-ask-hint]')?.textContent).toBe(STAYS_OPEN);
-    expect(posts()).toEqual([]);
+    const { root, box, posts, type } = await open(ITEM, undefined, colour({ hung: [act] }));
     expect(root.textContent).not.toMatch(/reads it first|Show the button/u);
+    await type('Is it heavy?');
+    await send(box);
+    await spin();
+    expect(box.closed).toBe(1);
+    expect(
+      posts().map(each => each.body),
+      'with the item, not with the yes on it',
+    ).toEqual([{ more: 'Is it heavy?', etag: 'etag-1' }]);
   });
 
   it('while a Request waits on the item they are words about it too; once it is over they are the answer again', async () => {
     const page = await open(ITEM, undefined, colour({ requests: [{ id: 'A12', state: 'open' }] }));
-    expect(page.box.props.answerForm, 'the words answer nothing by themselves').toBeUndefined();
     expect(page.box.props.about).toMatchObject({ needsPress: true });
-    await interact(() => (page.box.props.onReplied as () => void)());
+    await page.type('Is it heavy?');
+    await send(page.box);
     await spin();
-    expect([page.box.closed, page.posts()]).toEqual([0, []]);
-    expect(page.root.querySelector('[data-ask-hint]')?.textContent).toBe(STAYS_OPEN);
+    expect(page.posts().map(each => each.body)).toEqual([{ more: 'Is it heavy?', etag: 'etag-1' }]);
     await mounted?.unmount();
     const ended = { said: 'yes', at: '2026-12-09T23:14:00.000Z', by: 'device:phone' };
     const over = await open(ITEM, undefined, colour({ requests: [{ id: 'A12', state: 'ended', ended }] }));
@@ -1685,12 +1732,21 @@ describe('words typed on an item a ferret raised', () => {
   it.each([
     ['a part of the machine asks', { raisedBy: 'daemon', raiser: 'board' }, {}],
     ['it is a Request', {}, { request: { place: 'request', yes: [] } }],
-  ])('are a message where only a press counts (%s), and the item stays open', async (_case, ask, round) => {
-    const { root, box } = await open({ ...(ITEM as object), ...ask } as never, undefined, colour(round));
-    expect(box.props.answerForm).toBeUndefined();
+  ])('go to the ferret with the item where only a press counts (%s), and answer nothing', async (_case, ask, round) => {
+    const { box, posts, type } = await open({ ...(ITEM as object), ...ask } as never, undefined, colour(round));
     expect(box.props.about, 'the ferret is told that nothing was answered').toMatchObject({ needsPress: true });
+    await type('Is it heavy?');
+    await send(box);
+    await spin();
+    expect(posts().map(each => each.body)).toEqual([{ more: 'Is it heavy?', etag: 'etag-1' }]);
+    expect(box.closed).toBe(1);
+  });
+
+  it('longer than an item holds they went as a message: the page goes on all the same', async () => {
+    const { box } = await open(ITEM, undefined, colour({ requests: [{ id: 'A12', state: 'open' }] }));
     await interact(() => (box.props.onReplied as () => void)());
-    expect(root.querySelector('[data-ask-hint]')?.textContent).toBe(STAYS_OPEN);
+    await spin();
+    expect(box.closed).toBe(1);
   });
 });
 

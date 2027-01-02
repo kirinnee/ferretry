@@ -45,6 +45,11 @@
   font-size: 15px;
   line-height: 1.45;
 }
+/* The words while their document is read, a frame or two: the size they are drawn in then, so nothing under the card moves. */
+.fy-item-cards .fy-item-card .fy-work-prose .fy-hm-awaited {
+  font-size: 15px;
+  line-height: 1.45;
+}
 /* A target may be a finger tall; the card is not taller for it. */
 .fy-item-card > .fy-ask-part__more {
   margin-block: -12px;

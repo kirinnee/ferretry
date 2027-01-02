@@ -280,7 +280,7 @@ export function Deck({
       facts: setFact,
       laterAt: (seen, at) => laterPick.current(seen, at),
       onSending: id => !freshNow.current && take(id, 'answer'),
-      onSent: (id, sent, round) => {
+      onSent: (id, sent, round, stillOpen) => {
         if (lockNow.current?.item !== id || lockNow.current.act !== 'answer') return;
         // Taken here, while the card is still on screen: the way back to it is the version that was answered.
         const answered = rowsNow.current.get(id);
@@ -294,6 +294,7 @@ export function Deck({
                 href: `${window.location.pathname}${window.location.search}`,
                 // The round that was answered: a question asked anew on the item is told from it when he comes back.
                 etag: round,
+                ...(stillOpen === true ? { open: true as const } : {}),
               };
         pass(id, true);
         handle(id);

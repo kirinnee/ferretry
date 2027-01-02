@@ -122,6 +122,37 @@ describe("the chat's own stylesheet", () => {
     expect(rule(css, '.fy-composer-row')).toContain('display: flex;');
   });
 
+  it('gives the words, the + , Send, the files and the readouts one line at the message box’s frame, from the theme’s token', () => {
+    // The browser's own numbers are in packages/app/tests/realworld/chat-box-under.realworld.test.ts.
+    const room = 'var(--pad-message-x, 14px)';
+    expect(css).toContain(`--composer-line-x: calc(${room} + var(--stroke-control, 1px));`);
+    expect(rule(css, '.fy-composer-row')).toContain(`max(0px, calc(${room} - var(--composer-inset-x)))`);
+    for (const where of [
+      /data-composer-size='large'\] \.fy-composer-row > \.fy-composer-input-layer,[^{]*\{\s*padding-inline: var\(--composer-words-x\);/u,
+      /data-composer-dock=''\] \{\s*margin-inline-end: var\(--composer-words-x\);/u,
+      /\.fy-composer > \[data-composer-files\] \{\s*padding-inline-start: var\(--composer-line-x\);/u,
+      /@media \(min-width: 641px\) \{\s*\.fy-composer \.fy-composer-actions \{\s*padding-inline-start: calc\(var\(--pad-message-x, 14px\) - 4px\);/u,
+    ])
+      expect(css).toMatch(where);
+    // On a phone that row is full: the readouts keep their whole width there.
+    expect(rule(css, '.fy-composer-actions')).toContain('padding: 0 4px;');
+    // A finger's target is never pushed over the frame: what is left over moves the drawing alone.
+    expect(css).toContain('margin-inline-start: max(calc(-1 * var(--composer-inset-x)), var(--plus-back));');
+  });
+
+  it('keeps the words off the frame in a one-row box that has no key on that side', () => {
+    for (const [dock, side] of [
+      ["'start'", 'start'],
+      ["''", 'end'],
+    ] as const)
+      expect(css).toMatch(
+        new RegExp(
+          `:not\\(:has\\(> \\.fy-composer-dock\\[data-composer-dock=${dock}\\] button\\)\\)\\s*> \\.fy-composer-input-layer \\{\\s*padding-inline-${side}: var\\(--composer-words-x\\);`,
+          'u',
+        ),
+      );
+  });
+
   it('draws a send’s time, chips and read-out at the app’s normal small-text size, never a hand-picked smaller one', () => {
     for (const selector of ['.fy-receipt-line .fy-receipt', '.fy-receipt-chip', '.fy-receipt-detail'])
       expect(rule(css, selector)).toContain('font-size: var(--text-xs);');

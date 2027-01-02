@@ -28,6 +28,7 @@
   --ghost-bg: transparent;
   --ghost-edge: var(--border-strong);
   --ghost-shadow: none;
+  --ghost-drawn: 1;
   /* No flourish: a choice is shown by its state, never by moving, and nothing eases. */
   --select-pop: 1;
   --press-translate: 0px;

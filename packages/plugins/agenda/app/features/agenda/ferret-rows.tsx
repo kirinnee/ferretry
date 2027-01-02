@@ -11,6 +11,7 @@ import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { ferretOf } from '../../lib/ask-answer.ts';
 import { type FerretName, ferretLabel } from '../../lib/ferret-names.ts';
 import { inPlaceAnswer } from '../../lib/places.ts';
+import { repliedWords } from '../../lib/with-ferret.ts';
 import { InboxRow } from '../places/inbox-row.tsx';
 import { useRowMenu } from './row-menu.tsx';
 
@@ -51,7 +52,12 @@ export function useFerretRows({
       <ul className="fy-asks__rows" inert={fresh}>
         {some.map(row => (
           <InboxRow
-            answer={offered(row)}
+            answer={row.reply === undefined ? offered(row) : undefined}
+            replied={
+              row.reply === undefined
+                ? undefined
+                : repliedWords(row.reply, ferretLabel(runtime.names.getSnapshot(), row.reply.ferret))
+            }
             waitsFor={
               row.snoozedUntil === undefined ? undefined : waits.waits.find(each => each.ask === row.id)?.on.short
             }
