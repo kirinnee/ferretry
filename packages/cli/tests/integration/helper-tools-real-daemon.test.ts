@@ -34,9 +34,39 @@ async function refused(ferret: string, count: number): Promise<readonly (string 
     const lines = (await readFile(join(homeOf(ferret), 'started.txt'), 'utf8').catch(() => ''))
       .split('\n')
       .flatMap(line => line.split(' ').find(word => word.startsWith('--disallowed-tools')) ?? []);
-    if (lines.length >= count || Date.now() > until) return lines;
+    if (lines.length >= count || Date.now() > until) {
+      console.log(
+        `PROBE ${ferret}: ${String(lines.length)} of ${String(count)} after ${String(Date.now() - until + 60_000)} ms`,
+      );
+      if (lines.length < count) await tell(ferret);
+      return lines;
+    }
     await Bun.sleep(100);
   }
+}
+/** All that a start says of itself when nothing came of it. */
+async function tell(ferret: string): Promise<void> {
+  const { home, run } = world.daemon;
+  const sock = join(home, 'state/terminals/tmux.sock');
+  const sh = async (title: string, line: string) => {
+    const ran = await run('owner', ['sh', '-c', line], home);
+    console.log(`PROBE-${title}\n${(ran.out + ran.err).slice(-9000)}`);
+  };
+  console.log('PROBE-row', (await world.daemon.call('GET', `/v1/ferrets/${ferret}`)).text.slice(0, 5000));
+  await sh(
+    'files',
+    `ls -la '${home}/state/ferrets/${ferret}' '${homeOf(ferret)}'; cat '${home}/state/ferrets/${ferret}/ferret.json'`,
+  );
+  await sh(
+    'panes',
+    `tmux -S '${sock}' list-panes -a -F '#{session_name} #{pane_pid} #{pane_current_command} dead=#{pane_dead} #{pane_start_command}' | cut -c1-900; for p in $(tmux -S '${sock}' list-panes -a -F '#{pane_id}'); do echo "== $p"; tmux -S '${sock}' capture-pane -p -t "$p" | grep -v '^$' | tail -25; done`,
+  );
+  await sh(
+    'machine',
+    'nproc; uptime; free -m; df -h "$TMPDIR" /tmp "$HOME"; df -i "$TMPDIR" | tail -1; command -v claude fy tmux sh bun; ls -ld "$TMPDIR"; echo "$TMPDIR" | wc -c',
+  );
+  await sh('processes', "ps -eo pid,ppid,etimes,stat,args | grep -v ' ps -eo' | cut -c1-220 | tail -60");
+  await sh('log', `tail -n 70 '${home}/logs/fyd.log' | cut -c1-700`);
 }
 async function helperOf(parent: string): Promise<string> {
   const before = new Set((await world.fleet()).map(row => row.id));
