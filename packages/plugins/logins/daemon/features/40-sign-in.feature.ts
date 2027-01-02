@@ -42,6 +42,8 @@ export default {
         // The sign-in counter goes up, and THEN the events are published, so a consumer keyed on it never reads the old number.
         void (async () => {
           await late.health?.health.onSignedIn(loginId).catch(() => undefined);
+          // A finished sign-in may be another account: the number of the one before is not this login's.
+          await late.status?.forgetRecord(loginId);
           events.publish(LoginSignedIn, { loginId: loginId as LoginId });
           events.publish(LoginChanged, { loginId: loginId as LoginId, change: 'status' });
           await late.newUsage?.(loginId, 'person');

@@ -19,6 +19,19 @@ describe('quotaReaches', () => {
   });
 });
 
+describe('a window that refilled since it was read', () => {
+  const NOW = Date.parse('2026-12-26T20:00:00.000Z');
+  it('is not high, and its limit is over', () => {
+    const quota = { fiveHourPercent: 100, fiveHourResetAt: NOW, atLimit: true };
+    expect(quotaReaches(quota, 50, NOW - 1)).toBe(true);
+    expect(quotaReaches(quota, 50, NOW)).toBe(false);
+    expect(quotaChip(quota, 50, NOW)).toBeNull();
+    const chip = quotaChip({ ...quota, weeklyPercent: 88 }, 50, NOW);
+    expect(chip).toMatchObject({ weeklyPercent: 88, atLimit: false });
+    expect(chip?.fiveHourPercent).toBeUndefined();
+  });
+});
+
 describe('quotaChip', () => {
   it('is null when nothing reaches the threshold', () => {
     expect(quotaChip({ fiveHourPercent: 10, weeklyPercent: 49 }, 50)).toBeNull();

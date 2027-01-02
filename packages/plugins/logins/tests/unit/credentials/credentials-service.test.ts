@@ -353,6 +353,19 @@ describe('FleetCredentialsService — a read just before a move', () => {
     should(seen.filter(line => line.startsWith('host usage'))).eql([]);
   });
 
+  it('should name the logins nobody was asked about, and only those', async () => {
+    const { service } = serviceOf({
+      status: {
+        readForMove: async (subject: { readonly id: string }) => ({
+          ...statusOf(subject.id),
+          ...(subject.id === 'codex-team' ? { held: true } : {}),
+        }),
+      } as never,
+    });
+    should(await service.observeForMove(['claude-work', 'codex-team'])).eql(['codex-team']);
+    should(await service.observeForMove(['claude-work'])).eql([]);
+  });
+
   it('should say nothing when the catalog cannot be read', async () => {
     const { service, seen } = serviceOf(
       {},
@@ -1097,6 +1110,63 @@ describe('FleetCredentialsService — an environment login in the list, and the 
     held = new Set(['ZAI_API_KEY']);
     await service.list();
     should(seen.length).be.above(asked);
+  });
+});
+
+describe('FleetCredentialsService — a new number on a list', () => {
+  const world = () => {
+    const held = { percent: 40, at: 1_000, now: 1_000 };
+    const told: string[] = [];
+    const atWord = { do: async (): Promise<void> => undefined, done: Promise.resolve() };
+    const { service } = serviceOf({
+      listCache: { now: () => held.now, freshMs: 100 },
+      newNumber: id => {
+        told.push(id);
+        atWord.done = atWord.do();
+      },
+      status: {
+        view: async (subject: { readonly id: string }) => ({
+          ...statusOf(subject.id),
+          ...(subject.id === 'claude-work'
+            ? {
+                usage: {
+                  fiveHour: {},
+                  weekly: { usedPercent: held.percent },
+                  source: 'claude-statusline',
+                  at: held.at,
+                },
+              }
+            : {}),
+        }),
+      } as never,
+    });
+    return { held, told, service, atWord };
+  };
+
+  it('should be told once, for its login alone, by the first list that carries it; a list answered again tells nothing', async () => {
+    const { held, told, service } = world();
+    await service.list();
+    should(told).eql([]);
+    Object.assign(held, { percent: 52, at: 2_000, now: 2_000 });
+    await service.list({ settled: true });
+    should(told).eql(['claude-work']);
+    await service.list({ settled: true });
+    await service.list();
+    should(told).eql(['claude-work']);
+  });
+
+  it('should already answer the new number to whoever reads at the word, without making the list again', async () => {
+    const { held, service, atWord } = world();
+    const read: (number | undefined)[] = [];
+    atWord.do = async () => {
+      const list = await service.list();
+      read.push(list.logins.find(login => login.id === 'claude-work')?.usage.weekly.usedPercent);
+    };
+    await service.list();
+    Object.assign(held, { percent: 60, at: 3_000, now: 3_000 });
+    await service.list();
+    await atWord.done;
+    should(read).eql([60]);
   });
 });
 

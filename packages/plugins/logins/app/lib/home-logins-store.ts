@@ -3,13 +3,15 @@
  * lines of "Needs you"): one store per client, so two panels cost one request.
  *
  * It reads when the first panel mounts, again when Logins says a login changed or a sign-in finished, and again when the page is
- * shown again after being hidden. There is no timer. A burst of events is one read (`ListRefresh`'s trailing read), and the last
+ * shown again after being hidden. The store has no timer, because every open chat holds one too: a panel that draws NUMBERS looks at
+ * their age itself (`useListOfNow`, over `times` and `fresh`). A burst of events is one read (`ListRefresh`'s trailing read), and the last
  * panel to leave stops the subscriptions. A failed read keeps the last good list but says so (`newestFailed`): the list may stand, the all-clear may not.
  */
 import {
   answeredNow,
   browserListRefreshEnvironment,
   ListRefresh,
+  type ListOnPage,
   type ListRefreshEnvironment,
   staleAfterGap,
   useComputerBack,
@@ -46,6 +48,8 @@ export class HomeLogins {
   #stops: (() => void)[] = [];
   /** When the last read that answered did (epoch ms); `undefined` while none has, or after the first one failed. */
   #lastOkAt: number | undefined;
+  /** When the read that brought the list LEFT, and when the newest read failed, on the store's own clock. */
+  #times: ListOnPage = {};
   #returning = false;
   #loading = false;
   /** The computer came back while a read was out: that answer left before the return, and one more read follows it. */
@@ -55,7 +59,7 @@ export class HomeLogins {
 
   constructor(
     private readonly client: HomeLoginsClient,
-    environment: ListRefreshEnvironment = browserListRefreshEnvironment,
+    private readonly environment: ListRefreshEnvironment = browserListRefreshEnvironment,
     private readonly doc: HomeLoginsDocument = document,
   ) {
     this.#refresh = new ListRefresh(() => this.#load(), environment, HOME_LOGINS_MIN_MS);
@@ -103,6 +107,25 @@ export class HomeLogins {
     await this.#refresh.invalidate().catch(() => undefined);
   }
 
+  /** The clock `times` is written on. */
+  readonly clock = (): number => this.environment.now();
+
+  /** What the list on screen says of its own age. */
+  get times(): ListOnPage {
+    return this.#times;
+  }
+
+  /**
+   * The list is old: brings a new one, or throws when it could not be read. It JOINS a read that is out or about to start, so a panel
+   * that looks in the same moment the store reads by itself (the computer is back, the tab is shown) costs no second request.
+   */
+  async fresh(): Promise<void> {
+    // What the store begins in this same moment goes first.
+    await Promise.resolve();
+    await this.#refresh.request();
+    if (this.#times.failedAt !== undefined) throw new Error('the logins could not be read');
+  }
+
   #start(): void {
     const again = (): void => void this.#refresh.invalidate().catch(() => undefined);
     void this.#refresh.request().catch(() => undefined);
@@ -131,11 +154,14 @@ export class HomeLogins {
   async #load(): Promise<void> {
     this.requests += 1;
     this.#loading = true;
+    const leftAt = this.clock();
     try {
       const list = await readLogins(this.client);
       this.#lastOkAt = Date.now();
+      this.#times = { readAt: leftAt };
       this.#set({ kind: 'ready', list, ...(this.#behind || this.#watching === 0 ? { checking: true } : {}) });
     } catch {
+      this.#times = { ...this.#times, failedAt: this.clock() };
       if (this.#read.kind !== 'ready') this.#set({ kind: 'failed' });
       else this.#set({ kind: 'ready', list: this.#read.list, newestFailed: true });
     } finally {

@@ -287,11 +287,14 @@ describe('usage parity · Model pricing and the session surface', () => {
     const feedOf = () => ({
       at: '2026-08-01T09:00:00.000Z',
       stale: false,
-      accounts: credentialUsageRows([
-        sampleLogin('claude-auto-work', { usage: { fiveHour: { usedPercent: 42 }, weekly: {} } }),
-        sampleLogin('codex-tight', { usage: { fiveHour: { usedPercent: 95 }, weekly: {} } }),
-        sampleLogin('runtime-a', { usage: { fiveHour: { usedPercent: 91 }, weekly: {} } }),
-      ]),
+      accounts: credentialUsageRows(
+        [
+          sampleLogin('claude-auto-work', { usage: { fiveHour: { usedPercent: 42 }, weekly: {} } }),
+          sampleLogin('codex-tight', { usage: { fiveHour: { usedPercent: 95 }, weekly: {} } }),
+          sampleLogin('runtime-a', { usage: { fiveHour: { usedPercent: 91 }, weekly: {} } }),
+        ],
+        Date.parse('2026-08-01T09:00:00.000Z'),
+      ),
     });
     const { half } = halfOver({ 'GET /v1/usage': feedOf });
     const named = await mount(

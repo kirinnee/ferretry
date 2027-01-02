@@ -5,16 +5,16 @@
  *
  * The two sources are not redundant:
  *
- *   1. `state.usage*` — stamped onto a session by its own monitor loop. Live
- *      and authoritative, but only present while that session is monitored: a
- *      session in its first minute, an idle one, and every terminal one carry
- *      nothing.
- *   2. `GET /v1/usage` — the daemon's cached upstream feed, one row per agent
- *      wrapper. Available immediately, and identical for every session sharing
- *      a wrapper.
+ *   1. `GET /v1/usage` — one row per login, from the one record the daemon keeps
+ *      of each. Identical for every session on that login, and it says when its
+ *      numbers were read.
+ *   2. `state.usage*` — what a session's own monitor loop stamped on it. A copy
+ *      with no time of its own, so its numbers never stand in front of (1): two
+ *      ferrets on one login would show two different percents.
  *
- * (1) wins when present — it is the same feed already reconciled into that
- * session's state. (2) fills in the rest. When NEITHER has a record the answer
+ * (1) wins whenever it has the login. (2) adds the one thing it can know first,
+ * that this ferret was just told "at limit", and is the answer alone only when
+ * the feed does not name the login. When NEITHER has a record the answer
  * is `null`, and a caller must render "no data": zero percent is a claim the
  * daemon never made, and quota is exactly the readout a reader acts on.
  *
@@ -59,6 +59,8 @@ export interface ResolvedQuota {
   /** When THIS login's own reading was taken (an instant), when the daemon knows it. */
   readonly readAt?: string;
   readonly atLimit?: boolean;
+  /** When the limit ends, when the daemon or the ferret was told. */
+  readonly retryAt?: number;
   readonly authOk?: boolean;
   /** An environment login's prepaid credit, when its provider reports one. */
   readonly balance?: ProviderQuotaBalance;
@@ -85,6 +87,22 @@ const stateQuota = (state: QuotaState): ResolvedQuota | null => {
     atLimit: state.usageAtLimit,
     authOk: state.usageAuthOk,
   };
+};
+
+/** When the limit a ferret was told of ends: the latest refill of the windows it says are full; `undefined` when it names none. */
+const stateLimitEnds = (state: QuotaState): number | undefined => {
+  const ends = [
+    [state.usage5hPercent, state.usage5hResetAt],
+    [state.usageWeeklyPercent, state.usageWeeklyResetAt],
+  ].flatMap(([percent, at]) => (percent !== undefined && percent >= 100 && at !== undefined ? [at] : []));
+  return ends.length === 0 ? undefined : Math.max(...ends);
+};
+
+/** The feed's row, with the limit this ferret met when the row does not know of it yet. */
+const withStateLimit = (row: ResolvedQuota, state: QuotaState): ResolvedQuota => {
+  if (state.usageAtLimit !== true || row.atLimit === true) return row;
+  const ends = stateLimitEnds(state);
+  return { ...row, atLimit: true, ...(ends === undefined ? {} : { retryAt: ends }) };
 };
 
 /**
@@ -133,6 +151,7 @@ export class DaemonUsageIndex {
         weeklyResetAt: account.weeklyResetAt,
         ...(account.readAt === undefined ? {} : { readAt: account.readAt }),
         atLimit: account.atLimit,
+        ...(account.retryAt === undefined ? {} : { retryAt: account.retryAt }),
         authOk: account.authOk,
         ...(account.balance === undefined ? {} : { balance: account.balance }),
         ...(account.spendUsd === undefined ? {} : { spendUsd: account.spendUsd }),
@@ -156,9 +175,8 @@ export class DaemonUsageIndex {
    */
   quotaFor(daemonId: DaemonId, view: QuotaSubject): ResolvedQuota | null {
     const { agent } = view.config;
-    return (
-      stateQuota(view.state) ?? (agent === undefined ? undefined : this.#accounts.get(daemonId)?.get(agent)) ?? null
-    );
+    const row = agent === undefined ? undefined : this.#accounts.get(daemonId)?.get(agent);
+    return row === undefined ? stateQuota(view.state) : withStateLimit(row, view.state);
   }
 
   /** Drops one disconnected daemon's feed and leaves every other daemon's. */

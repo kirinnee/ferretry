@@ -95,7 +95,7 @@ export interface HealthReading {
  * asking ahead about whatever needs a person, W1-21). The slot exists so each adds a group, not a second loop; it must never throw.
  */
 export interface RenewalGroup {
-  readonly id: 'tools' | 'mcp-servers' | 'ask-ahead';
+  readonly id: 'tools' | 'mcp-servers' | 'ask-ahead' | 'quota-clock';
   pass(signal: AbortSignal): Promise<void>;
 }
 

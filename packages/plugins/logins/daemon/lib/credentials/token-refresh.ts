@@ -89,6 +89,11 @@ export class SingleFlight<T> {
     return await attempt;
   }
 
+  /** The work running for this key, for a caller that waits for its end and then does its own. */
+  running(key: string): Promise<T> | undefined {
+    return this.#inFlight.get(key);
+  }
+
   /** Whether work for this key is running now: what makes a status read "Checking". */
   busy(key: string): boolean {
     return this.#inFlight.has(key);

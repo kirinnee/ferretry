@@ -19,6 +19,7 @@ import {
   type ProviderPresetCatalog,
   ProviderPresetCatalogSchema,
 } from '../../contract/index.ts';
+import type { BackgroundRead } from '@ferretry/app';
 import type { LoginsClient } from './client.ts';
 
 export const ROUTES = {
@@ -29,8 +30,8 @@ export const ROUTES = {
 } as const;
 
 /** Every login on this machine, from what the daemon already knows. It calls no provider. */
-export const readLogins = async (client: LoginsClient): Promise<LoginList> =>
-  LoginListSchema.parse(await client.call(ROUTES.list));
+export const readLogins = async (client: LoginsClient, call?: BackgroundRead): Promise<LoginList> =>
+  LoginListSchema.parse(await (call === undefined ? client.call(ROUTES.list) : client.call(ROUTES.list, call)));
 
 /** A person's **Check now** on one login. For Codex it is a refresh. */
 export const checkLogin = async (client: LoginsClient, loginId: string): Promise<LoginView> =>

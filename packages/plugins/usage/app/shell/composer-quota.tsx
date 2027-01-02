@@ -1,5 +1,6 @@
-import { usageReadAgo } from '@ferretry/plugin-logins/contract';
+import { type QuotaMeaning, quotaWords, usageReadAgo } from '@ferretry/plugin-logins/contract';
 import { type RingSpec, RingsGroup, useComposerRings } from '@ferretry/app';
+import { quotaNow } from '../../contract/index.ts';
 import type { ResolvedQuota } from '../lib/usage.ts';
 import { quotaMoneyText } from './quota-readout.tsx';
 
@@ -12,6 +13,7 @@ type Quota = Pick<
   | 'weeklyResetAt'
   | 'readAt'
   | 'atLimit'
+  | 'retryAt'
   | 'authOk'
   | 'balance'
   | 'spendUsd'
@@ -23,18 +25,25 @@ export const composerQuotaPercent = (value: number): string => `${Math.max(0, Ma
 /** A window's value only when the daemon actually reported a finite number for it. */
 const known = (value: number | undefined): value is number => value !== undefined && Number.isFinite(value);
 
-export const composerQuotaSpoken = (quota?: Quota | null): string => {
+/** One window for a screen reader: its percent, that it has refilled and nobody read it since, or unknown. */
+const spokenWindow = (meaning: QuotaMeaning | undefined, percent: number | undefined, now: number): string =>
+  meaning?.kind === 'refilled'
+    ? quotaWords(meaning, now)
+    : known(percent)
+      ? `${composerQuotaPercent(percent)} used`
+      : 'unknown';
+
+export const composerQuotaSpoken = (quota: Quota | null | undefined, now: number): string => {
   if (quota?.authOk === false)
     return 'Usage is not known: this ferret’s login needs you. Open it under Settings › Machines › Logins.';
+  const read = quota == null ? undefined : quotaNow(quota, now);
   const five = quota?.fiveHourPercent;
   const week = quota?.weeklyPercent;
-  const limit = quota?.atLimit === true ? ' Account is at limit; work is blocked until the window resets.' : '';
+  const limit = read?.atLimit === true ? ' Account is at limit; work is blocked until the window resets.' : '';
   const money = quotaMoneyText(quota);
   if (!known(five) && !known(week) && money !== null) return `Account usage: ${money}.${limit}`;
   if (!known(five) && !known(week)) return `Usage not available for this login.${limit}`;
-  const fiveCopy = known(five) ? `${composerQuotaPercent(five)} used` : 'unknown';
-  const weekCopy = known(week) ? `${composerQuotaPercent(week)} used` : 'unknown';
-  return `Account usage: 5-hour window ${fiveCopy}; weekly window ${weekCopy}.${limit}`;
+  return `Account usage: 5-hour window ${spokenWindow(read?.fiveHour, five, now)}; weekly window ${spokenWindow(read?.weekly, week, now)}.${limit}`;
 };
 
 /** When a window is free again, in words a person reads: `free in 2 h 10 min`; unknown stays unknown. */
@@ -69,10 +78,16 @@ export interface ComposerQuotaProps {
 export function ComposerQuota({ quota, pending = false, login, now = Date.now() }: ComposerQuotaProps) {
   const { context, onOpenContext } = useComposerRings();
   const authFailed = quota?.authOk === false;
-  const five = authFailed ? undefined : quota?.fiveHourPercent;
-  const week = authFailed ? undefined : quota?.weeklyPercent;
+  const read = quota == null || authFailed ? undefined : quotaNow(quota, now);
+  const atLimit = read?.atLimit === true;
+  // A window that has refilled since it was read has no number: its ring is empty and its words say so.
+  const five = read?.fiveHour.kind === 'live' ? quota?.fiveHourPercent : undefined;
+  const week = read?.weekly.kind === 'live' ? quota?.weeklyPercent : undefined;
+  const refilled = read?.fiveHour.kind === 'refilled' || read?.weekly.kind === 'refilled';
+  const freeWords = (meaning: QuotaMeaning | undefined, resetAt: number | undefined): string | undefined =>
+    meaning?.kind === 'refilled' ? quotaWords(meaning, now) : ringFreeWords(resetAt, now);
   const money = quotaMoneyText(quota);
-  const spoken = composerQuotaSpoken(quota);
+  const spoken = composerQuotaSpoken(quota, now);
   // Nothing read yet is not a reason to wait: the two windows stand there EMPTY at once, so the row never moves.
   const windows: RingSpec[] = [
     {
@@ -80,17 +95,17 @@ export function ComposerQuota({ quota, pending = false, login, now = Date.now() 
       word: '5h',
       short: '5h',
       percent: known(five) ? five : undefined,
-      free: ringFreeWords(quota?.fiveHourResetAt, now),
+      free: freeWords(read?.fiveHour, quota?.fiveHourResetAt),
     },
     {
       key: 'week',
       word: '1w',
       short: '1w',
       percent: known(week) ? week : undefined,
-      free: ringFreeWords(quota?.weeklyResetAt, now),
+      free: freeWords(read?.weekly, quota?.weeklyResetAt),
     },
   ];
-  const nothingKnown = !authFailed && quota?.atLimit !== true && money === null && !known(five) && !known(week);
+  const nothingKnown = !authFailed && !atLimit && !refilled && money === null && !known(five) && !known(week);
   // O9-17: silence cannot be told from a broken readout. Said in words once a read has answered; credit money stays in the row.
   const quiet = authFailed
     ? undefined
@@ -98,10 +113,10 @@ export function ComposerQuota({ quota, pending = false, login, now = Date.now() 
       ? pending
         ? undefined
         : 'no usage data'
-      : !known(five) && !known(week) && quota?.atLimit !== true
+      : !known(five) && !known(week) && !atLimit
         ? (money ?? undefined)
         : undefined;
-  const alert = authFailed ? 'login needs you' : quota?.atLimit === true ? 'at limit' : undefined;
+  const alert = authFailed ? 'login needs you' : atLimit ? 'at limit' : undefined;
   const age = usageReadAgo(quota?.readAt, now);
   const note = [login, money, age].filter((part): part is string => part !== undefined && part !== null).join(' · ');
   // NO USAGE DATA AT ALL (nothing read yet, or a login that reports none): the two windows are not drawn, never two empty rings. The row is the

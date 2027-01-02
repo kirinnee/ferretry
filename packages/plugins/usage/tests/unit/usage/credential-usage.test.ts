@@ -5,6 +5,8 @@ import should from 'should';
 import { CredentialUsageSource, credentialUsageRows } from '../../../daemon/lib/usage/credential-usage.ts';
 import { quotaFromUsage } from '../../../daemon/lib/usage/index.ts';
 
+/** Before every refill time in these rows. */
+const NOW = Date.parse('2026-01-01T00:00:00.000Z');
 const at = (iso: string) => instantFromEpochMs(Date.parse(iso));
 
 const login = (overrides: Partial<Omit<LoginView, 'id'>> & { readonly id?: string } = {}): LoginView => ({
@@ -39,7 +41,7 @@ describe('credentialUsageRows', () => {
    */
   it('should key each row by the login id, one row per login', () => {
     // Act
-    const rows = credentialUsageRows([login(), login({ id: 'review' })]);
+    const rows = credentialUsageRows([login(), login({ id: 'review' })], NOW);
 
     // Assert
     should(rows.map(row => row.agent)).deepEqual(['work', 'review']);
@@ -55,7 +57,7 @@ describe('credentialUsageRows', () => {
     });
 
     // Act
-    const [row] = credentialUsageRows([reading]);
+    const [row] = credentialUsageRows([reading], NOW);
 
     // Assert
     should(row).deepEqual({
@@ -75,9 +77,10 @@ describe('credentialUsageRows', () => {
 
   it('should leave an absent window absent rather than reporting zero percent', () => {
     // Act
-    const [row] = credentialUsageRows([
-      login({ status: status('refresh_due'), usage: { fiveHour: { usedPercent: 12 }, weekly: {} } }),
-    ]);
+    const [row] = credentialUsageRows(
+      [login({ status: status('refresh_due'), usage: { fiveHour: { usedPercent: 12 }, weekly: {} } })],
+      NOW,
+    );
 
     // Assert — unknown is not exhausted, and it is not empty either.
     should(row?.fiveHourPercent).equal(12);
@@ -90,7 +93,7 @@ describe('credentialUsageRows', () => {
 
   it('should carry a signed-out login as a proven unavailability for auth', () => {
     // Act
-    const [row] = credentialUsageRows([login({ status: status('needs_sign_in') })]);
+    const [row] = credentialUsageRows([login({ status: status('needs_sign_in') })], NOW);
 
     // Assert
     should(row).deepEqual({
@@ -107,7 +110,7 @@ describe('credentialUsageRows', () => {
 
   it('should state nothing about a login whose check has not concluded', () => {
     // Act
-    const [row] = credentialUsageRows([login({ status: status('checking') })]);
+    const [row] = credentialUsageRows([login({ status: status('checking') })], NOW);
 
     // Assert
     should(row).deepEqual({ agent: 'work', ok: false, billing: 'plan' });
@@ -117,7 +120,12 @@ describe('credentialUsageRows', () => {
 
 describe('CredentialUsageSource', () => {
   const source = (overrides: Partial<ConstructorParameters<typeof CredentialUsageSource>[0]> = {}) =>
-    new CredentialUsageSource({ enabled: async () => true, credentials: async () => [login()], ...overrides });
+    new CredentialUsageSource({
+      now: () => NOW,
+      enabled: async () => true,
+      credentials: async () => [login()],
+      ...overrides,
+    });
 
   it('should read the logins through Logins', async () => {
     // Act
@@ -193,7 +201,7 @@ describe('credentialUsageRows — environment logins (docs/provider-quotas.md)',
     });
 
     // Act
-    const rows = credentialUsageRows([ds, quiet]);
+    const rows = credentialUsageRows([ds, quiet], NOW);
 
     // Assert
     should(rows[0]).containDeep({
@@ -215,7 +223,7 @@ describe('credentialUsageRows with a limit proven by a pane', () => {
 
   it('should read a spend-limited login as at its limit, unavailable for spend_limit, until the reset', () => {
     // Act
-    const rows = credentialUsageRows([login(), login({ id: 'other' })], limits);
+    const rows = credentialUsageRows([login(), login({ id: 'other' })], NOW, limits);
 
     // Assert
     should(rows[0]).containEql({
@@ -232,7 +240,7 @@ describe('credentialUsageRows with a limit proven by a pane', () => {
 
   it('should leave a login that needs signing in an auth problem', () => {
     // Act
-    const [row] = credentialUsageRows([login({ status: status('needs_sign_in') })], limits);
+    const [row] = credentialUsageRows([login({ status: status('needs_sign_in') })], NOW, limits);
 
     // Assert
     should(row?.unavailableReason).equal('auth');
@@ -242,9 +250,41 @@ describe('credentialUsageRows with a limit proven by a pane', () => {
 describe('credentialUsageRows: when this login was read', () => {
   it('should carry the login’s own reading time as readAt, and nothing when the login has none', () => {
     const read = at('2026-10-13T08:00:00.000Z');
-    const [withTime] = credentialUsageRows([login({ usage: { fiveHour: {}, weekly: {}, at: read } })]);
+    const [withTime] = credentialUsageRows([login({ usage: { fiveHour: {}, weekly: {}, at: read } })], NOW);
     should(withTime?.readAt).equal(read);
-    const [without] = credentialUsageRows([login()]);
+    const [without] = credentialUsageRows([login()], NOW);
     should(without).not.have.property('readAt');
+  });
+});
+
+describe('credentialUsageRows: a limit ends with its window', () => {
+  const HOUR = 3_600_000;
+  const full = (resetsIn: number | undefined, weekly = 30) =>
+    login({
+      status: status('refresh_due'),
+      usage: {
+        fiveHour: {
+          usedPercent: 100,
+          ...(resetsIn === undefined ? {} : { resetsAt: instantFromEpochMs(NOW + resetsIn) }),
+        },
+        weekly: { usedPercent: weekly, resetsAt: instantFromEpochMs(NOW + 48 * HOUR) },
+        at: instantFromEpochMs(NOW - 6 * HOUR),
+      },
+    });
+
+  it('should say at limit until the refill time and not from it on, though nobody has read the login since', () => {
+    should(credentialUsageRows([full(1), full(0), full(-HOUR)], NOW).map(row => row.atLimit)).deepEqual([
+      true,
+      false,
+      false,
+    ]);
+    // No refill time: the window is over when it has run its five hours from the reading.
+    should(credentialUsageRows([full(undefined)], NOW)[0]?.atLimit).be.false();
+  });
+
+  it('should stay at limit while the other window is full, or a ferret on it was just refused', () => {
+    should(credentialUsageRows([full(-HOUR, 100)], NOW)[0]?.atLimit).be.true();
+    const refused = new Map([['work', { notice: 'limit', spend: false }]]);
+    should(credentialUsageRows([full(-HOUR)], NOW, refused)[0]?.atLimit).be.true();
   });
 });
