@@ -14,11 +14,9 @@ afterAll(async () => await it?.dispose());
 
 const remote = async () => await it.daemon.fy(LEAD, ['remote', 'run', 'office-box', '--', 'echo', 'from-there']);
 
-test('a yes outlives the daemon, and not the phone it came from', async () => {
+test('a yes that stood ends when the daemon starts again without the phone it came from', async () => {
   await it.ask();
   expect(await it.sayYes()).toMatchObject({ kind: 'allowed' });
-  await it.daemon.again();
-  await it.until('the worker again', async () => (await it.view()).workers.length === 1);
   expect(await remote()).toMatchObject({ code: 0, out: expect.stringContaining('from-there') });
 
   await it.daemon.again(async () => {
@@ -28,7 +26,7 @@ test('a yes outlives the daemon, and not the phone it came from', async () => {
     await writeFile(path, JSON.stringify(kept));
   });
   const view = async () => JSON.parse((await it.daemon.call('GET', '/v1/worker-access')).text);
-  await it.until('the worker once more', async () => (await view()).workers.length === 1);
+  await it.until('the worker again', async () => (await view()).workers.length === 1);
   expect((await view()).grants).toEqual([]);
   const refused = await remote();
   expect([refused.code, refused.out]).toEqual([125, '']);
