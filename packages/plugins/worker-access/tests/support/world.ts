@@ -93,6 +93,11 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
     reaches: { kind: 'ok' } as Awaited<ReturnType<WorkerAccessPorts['commands']['reaches']>>,
     logFails: false,
     ledgerFails: false,
+    /** The devices that are paired; `undefined`: the list can not be read. */
+    paired: [PHONE, OFFICE, LAB] as readonly string[] | undefined,
+    pairedWaits: undefined as Promise<void> | undefined,
+    /** Whose grants the office computer would have heard of the moment anybody could be named. */
+    namedFirst: undefined as readonly string[] | undefined,
     /** How often the pages were told that something is new. */
     changes: 0,
     vaultFails: false,
@@ -171,6 +176,7 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
       },
       grantsOn: answer => {
         grantsOn = answer;
+        state.namedFirst = answer(OFFICE);
         return () => undefined;
       },
       number: async id => {
@@ -221,6 +227,11 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
       close: async (ask, how) => void closed.push({ ask, how }),
       open: async ask => !closed.some(each => each.ask === ask),
       tell: async (ferret, text) => void told.push({ ferret, text }),
+    },
+    paired: async () => {
+      await state.pairedWaits;
+      if (state.paired === undefined) throw new Error('the list is damaged');
+      return new Set(state.paired);
     },
     ledger: {
       read: async () => ledger,

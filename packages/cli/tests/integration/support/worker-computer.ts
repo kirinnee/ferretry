@@ -173,6 +173,8 @@ export async function workerComputer() {
     },
     dispose: async (): Promise<void> => {
       worker.kill('SIGTERM');
+      // One that linked anew may wait long for the last word on its older line.
+      if ((await Promise.race([worker.exited, Bun.sleep(5_000)])) === undefined) worker.kill('SIGKILL');
       await worker.exited;
       await daemon.dispose();
       relay.stop();

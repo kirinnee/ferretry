@@ -48,6 +48,8 @@ export interface WorkerAccessPorts {
     open(ask: string): Promise<boolean>;
     tell(ferret: FerretId, text: string, once: string): Promise<void>;
   };
+  /** The ids of the devices that are paired now. Rejects when that can not be looked at. */
+  readonly paired: () => Promise<ReadonlySet<string>>;
   readonly ledger: { read(): Promise<Ledger>; write(ledger: Ledger): Promise<void> };
   readonly security: (line: SecurityLine) => Promise<void>;
   readonly redaction: <T>(fn: (scope: RedactionScope) => T | Promise<T>) => Promise<T>;
