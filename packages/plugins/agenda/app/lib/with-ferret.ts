@@ -1,16 +1,20 @@
 /**
- * AFTER A REPLY THE ITEM IS WITH ITS FERRET (docs/agenda.md "After a reply"): which items are, the two states in words, and which words on an item reach a ferret at all.
+ * AFTER A REPLY THE ITEM IS WITH ITS FERRET (docs/agenda.md "After a reply"): which items are, its states in words, and which words on an item reach a ferret at all.
  * The machine says it on the row (`reply`); until it has the reply, this device says it from its own outbox (`ask-answers.ts`).
  *
- * NOTHING OF IT STANDS IN THE INBOX, in no list and no number: it is named on the item's own page, in the list of its ferret and by the search.
+ * NOTHING OF IT STANDS IN THE INBOX, in no list and no number (but for Done, while its ferret stands stopped): it is named on the item's own page, in the list of its ferret and by the search.
  */
 
 import { isHarnessPromptKey } from '@ferretry/core-asks/contract/v2';
 import type { AskRow } from '../../contract/index.ts';
 
-/** "Awaiting Mira", then "Mira is working on it". */
+/** "Awaiting Mira", then "Mira is working on it"; on one that is open still, "Mira was stopped before it finished". */
 export const repliedWords = (reply: Pick<NonNullable<AskRow['reply']>, 'state'>, name: string | undefined): string =>
-  reply.state === 'working' ? `${name ?? 'Your ferret'} is working on it` : `Awaiting ${name ?? 'your ferret'}`;
+  reply.state === 'working'
+    ? `${name ?? 'Your ferret'} is working on it`
+    : reply.state === 'stopped'
+      ? `${name ?? 'Your ferret'} was stopped before it finished`
+      : `Awaiting ${name ?? 'your ferret'}`;
 
 /** What a person reads of an item to know whether its ferret can read words. */
 type Asked = Partial<Pick<AskRow, 'type' | 'harnessPrompt' | 'raisedBy' | 'raiser'>> & {

@@ -1491,14 +1491,23 @@ never removes a finished item. A bare `done` on a question nobody answered takes
 
 **After a reply the item is WITH ITS FERRET** (`daemon/lib/replies.ts`). Every read of an item (a list row, `GET /v1/agendas/:id`) has `reply: { ferret, state, at }` from the owner's reply, a press or words, until the
 ferret writes on it again: `awaiting` while the reply is on its way, `working` once the ferret's own record shows it in a turn (the outbox row is gone by then; `changed` is told once more). It is worked out from the answer, the messages and
-the outbox, and stored nowhere. Such an item is on no list of what waits for the owner; `find` with `reply: 'only'` gives those of one ferret, and `fy agenda all` says "the owner replied, your turn". Nothing but the ferret brings it back: no
+the outbox. Such an item is on no list of what waits for the owner; `find` with `reply: 'only'` gives those of one ferret, and `fy agenda all` says "the owner replied, your turn". Nothing but the ferret brings it back: no
 time that went by, no restart, no Later that ends (it wakes as what it was when it was put off), and no yes to a plan that is only about the same task (one whose text the item shows still comes to it). A bare Got it is no reply.
+
+**A reply that reaches nobody is no reply.** Given up (the ferret is gone, or what was typed was never confirmed): an answered item is over, in Done, and an open one is the owner's again; the item says what happened (`delivery`). An
+answered item is with its ferret only while that is not stopped or archived, and again once it runs (`daemon/lib/stopped.ts` keeps which ferrets stand stopped; Agenda tells Asks of each change with `ferretMoved`, and a start looks once). An
+answer given after the stop is `awaiting`: it starts the ferret, and when it cannot, the item is over and says that the answer waits. An OPEN item they wrote on keeps its `reply` while its ferret stands stopped, with the state `stopped`: it is under Done and says that the ferret
+was stopped before it finished, and with the ferret again once that runs.
+
+**A question of the program's that a command waits for** (a git or GitHub command, a paid call, a tool, access to another computer) is one its ferret cannot write on. The same command run again after words of the owner is the ferret asking
+anew (`askedAgain`): the same question is the owner's again and shows what they wrote (`wrote`). A command that was waiting already when the words came asks nothing anew.
 
 **Words on an item that waits for a press** (`POST /v1/agendas/:id/answer` with `{ more, etag }`) answer nothing: they are kept on the item and told to its ferret (its own, else the one it is about, else the one in whose chat it stands), whose
 turn it is then, while the question stays open with every button. They may hold 16,000 letters (`MORE_LIMIT`; an answer 2,048): the ferret gets all of them, the item keeps the beginning. The version does not move, so a press that was read before the words still counts. Refused (`invalid`) where no ferret can read them: a dialog of its harness (a tool to allow),
 a sign-in, a code or a secret, a topic.
 
-**A reply nobody followed up** is the ferret's to hear of: the turn that an answer opened ended and nothing is on the item since, so the turn-end check tells it once, with the number (`repliedNudgeMessage`). A helper hears this one line of the check too.
+**A reply nobody followed up** is the ferret's to hear of: the turn that an answer opened ended and nothing is on the item since, so the turn-end check tells it once, with the number (`repliedNudgeMessage`). A helper hears this line of the check too, and the
+one about words on an item of its own. On a question of the program's the check says to answer in the chat or to run the command again (`questionNudgeMessage`).
 
 **What a ferret is told of an answer holds the item.** The text of an answer or of words about an item carries what the owner read: the question,
 every choice with the pressed one marked, and (for words that answer nothing) `Nothing was answered`. A form has a question per field. The text, its one-line

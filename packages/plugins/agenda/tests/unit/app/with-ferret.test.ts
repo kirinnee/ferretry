@@ -41,6 +41,15 @@ describe('an item he replied to', () => {
     expect(requestsOf([row(8, { type: 'permission', request: 'own', reply })])).toEqual([]);
   });
 
+  it('is found under Done while its ferret stands stopped, open as it is, and in no number', () => {
+    const stopped = row(8, { type: 'agenda', waiting: 'ferret', reply: { ...reply, state: 'stopped' } });
+    expect(doneOf(answered, [...rows, stopped]).map(each => each.id as string)).toEqual(['A7', 'A8']);
+    for (const filter of ['needs', 'updates', 'later'] as const) expect(inboxRows([stopped], filter)).toEqual([]);
+    expect(inboxCounts([stopped])).toEqual({ needs: 0, updates: 0, later: 0 });
+    expect(repliedWords({ state: 'stopped' }, 'Mira')).toBe('Mira was stopped before it finished');
+    expect(repliedWords({ state: 'stopped' }, undefined)).toBe('Your ferret was stopped before it finished');
+  });
+
   it('stands in the list of its ferret, where it is no number and no new answer', () => {
     const groups = groupAsks([...rows, ...answered]);
     expect(groups.map(({ id, rows: of }) => [id, of.map(each => each.id as string)])).toEqual([

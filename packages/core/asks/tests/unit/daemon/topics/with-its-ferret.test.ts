@@ -570,6 +570,41 @@ describe('a ferret that stands stopped works on nothing', () => {
     expect(await withFerret()).toEqual([]);
   });
 
+  test('an open item they wrote on says that its ferret was stopped, is asked of nobody, and is with it again once it runs', async () => {
+    const own = await make(COLOUR);
+    const program = (await rig
+      .service()
+      .view('git-accounts')
+      .raise(
+        {
+          kind: 'task',
+          title: 'Look at the gate of wren',
+          why: 'All is green.',
+          raisedBy: 'daemon',
+          about: { kind: 'ferret', ref: WREN },
+          urgency: 2,
+        } as never,
+        { requestId: crypto.randomUUID() } as never,
+      )) as AskId;
+    later();
+    for (const id of [own, program]) await write(id, 'Is the white one washable?');
+    await deliver();
+    expect(await rig.service().ferretsReplied()).toEqual([WREN]);
+    later();
+    await rig.service().ferretStands(WREN, now());
+    for (const id of [own, program]) {
+      expect(await rowOf(id)).toMatchObject({ state: 'open', reply: { ferret: WREN, state: 'stopped' } });
+      expect((await read(id))?.reply?.state).toBe('stopped');
+    }
+    expect(await needsThem()).toEqual([]);
+    // Words after the stop start it: they are on their way.
+    later();
+    await write(own, 'And the green one?');
+    expect((await rowOf(own))?.reply?.state).toBe('awaiting');
+    await rig.service().ferretStands(WREN, undefined);
+    expect((await rowOf(program))?.reply?.state).toBe('working');
+  });
+
   test('a list that reads only what changed hears of a stop, and a ferret that holds no answer writes nothing', async () => {
     const id = await make(COLOUR);
     await rig.service().ferretStands(WREN, now());

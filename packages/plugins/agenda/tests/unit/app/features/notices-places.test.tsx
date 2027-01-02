@@ -157,6 +157,26 @@ describe('a notice that only tells', () => {
     expect(sent(world)).toEqual([{ act: 'seen', asks: [{ id: 'A1', version: 1 }] }]);
   });
 
+  it('an open item or Request the owner wrote on stands under Done while its ferret is stopped, and says so, with nothing to press', async () => {
+    const reply = { ferret: 'f1', state: 'stopped', at: '2026-12-08T12:00:00.000Z' } as const;
+    const { root } = await draw([
+      row(1, { type: 'agenda', waiting: 'ferret', title: 'Which colour?', reply }),
+      row(2, { type: 'permission', request: 'own', waiting: 'ferret', title: 'Merge it?', reply }),
+      row(3, { type: 'agenda', waiting: 'ferret', title: 'Which wood?', reply: { ...reply, state: 'working' } }),
+    ]);
+    for (const filter of ['needs', 'updates', 'later']) {
+      await show(root, filter);
+      expect(titles(root), filter).toEqual([]);
+    }
+    await show(root, 'done');
+    expect([...titles(root)].sort()).toEqual(['Merge it?', 'Which colour?']);
+    for (const id of ['A1', 'A2'])
+      expect(root.querySelector(`[data-ask="${id}"] [data-row-replied="stopped"]`)?.textContent).toContain(
+        'was stopped before it finished',
+      );
+    expect(root.querySelector('[data-row-answer]')).toBeNull();
+  });
+
   it('stands under Done as Seen, though its raiser still holds it open', async () => {
     const { root } = await draw([notice(1, 'seen')]);
     await show(root, 'updates');
