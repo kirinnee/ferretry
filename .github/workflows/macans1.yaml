@@ -1,0 +1,53 @@
+{
+ "name": "A walk on other systems",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/macans1"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "mac": {
+   "strategy": {
+    "fail-fast": false,
+    "matrix": {
+     "os": [
+      "macos-15",
+      "ubuntu-24.04"
+     ]
+    }
+   },
+   "runs-on": "${{ matrix.os }}",
+   "timeout-minutes": 35,
+   "env": {
+    "FY_RELAY_DIRECTORY_ORIGIN": "off"
+   },
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "4b3bbbd60cebc0346fc04f28ba1ebd5a0581ac9f",
+      "persist-credentials": false
+     }
+    },
+    {
+     "name": "The walk",
+     "run": "set +e\nnpm i -g bun >/dev/null 2>&1; command -v tmux >/dev/null || brew install tmux >/dev/null 2>&1; [ \"$(uname)\" = Darwin ] && sw_vers | tr '\\n' ' '; echo \"WALK bun $(bun --version)\"\ncase \"$(uname)-$(uname -m)\" in Darwin-arm64) A=fy_darwin_arm64;; Linux-x86_64) A=fy_linux_amd64;; *) echo \"WALK no file for $(uname -m)\"; exit 1;; esac\nmkdir -p /tmp/pub; U=https://github.com/kirinnee/ferretry/releases/download/v5-preview; curl -fsSL $U/$A.tar.gz | tar xz -C /tmp/pub; curl -fsSL $U/preview.txt | grep commit= | sed 's/^/WALK public /'\nD=$(find /tmp/pub -name fyd -type f | head -1); F=$(find /tmp/pub -name fy -type f | head -1); echo \"WALK program $D $F\"; \"$F\" --version 2>&1 | head -2\nbun install --frozen-lockfile 2>&1 | tail -1; bash scripts/local/gen.sh 2>&1 | tail -1; git log -1 --format='WALK the rows are of %H'\nR=packages/cli/tests/integration/support/real-daemon.ts\nbun -e 'const f = process.argv[1]; let t = await Bun.file(f).text(); for (const [a, b] of [[\"const fyd = [...launch.cmd];\", \"const fyd = [\\\"/bin/sh\\\", \\\"/tmp/which.sh\\\"];\"]]) { if (t.split(a).length !== 2) throw new Error(\"not found: \" + a); t = t.replace(a, () => b); } await Bun.write(f, t); console.log(\"WALK the public program stands in the rows\");' $R || exit 1\nexport ZZ_FYD=\"$D\" ZZ_FY=\"$F\"; mkdir -p /tmp/shots\ngit fetch -q --depth 1 origin 2085da716ecdaf447b684c791612914ffd8c4e94 && git show 2085da716ecdaf447b684c791612914ffd8c4e94:packages/core/asks/daemon/lib/hung/statements.ts > packages/core/asks/daemon/lib/hung/statements.ts; git diff --stat -- packages/core | tail -1 | sed 's/^/WALK cured:/'\necho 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 | base64 -d | gunzip > packages/cli/tests/integration/zz-answer.test.ts\nbun test --config=bunfig.int.toml --timeout 400000 packages/cli/tests/integration/zz-answer.test.ts > /tmp/shots/answer.txt 2>&1; echo \"WALK exit $?\"; grep -a 'WALK\\|rror:\\|^(fail)\\|^(pass)' /tmp/shots/answer.txt | cut -c1-900\nexit 0\n"
+    },
+    {
+     "if": "always()",
+     "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+     "with": {
+      "name": "mac-${{ matrix.os }}",
+      "path": "/tmp/shots/",
+      "retention-days": 2
+     }
+    }
+   ]
+  }
+ }
+}
