@@ -1,0 +1,52 @@
+{
+ "name": "A walk on other systems",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/macpub2"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "mac": {
+   "strategy": {
+    "fail-fast": false,
+    "matrix": {
+     "os": [
+      "macos-15"
+     ]
+    }
+   },
+   "runs-on": "${{ matrix.os }}",
+   "timeout-minutes": 35,
+   "env": {
+    "FY_RELAY_DIRECTORY_ORIGIN": "off"
+   },
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "886ef9090e2737376333690b8c5c59cbaf1de587",
+      "persist-credentials": false
+     }
+    },
+    {
+     "name": "The walk",
+     "run": "set +e\nnpm i -g bun >/dev/null 2>&1; command -v tmux >/dev/null || brew install tmux >/dev/null 2>&1; [ \"$(uname)\" = Darwin ] && sw_vers | tr '\\n' ' '; echo \"WALK bun $(bun --version)\"\ncase \"$(uname)-$(uname -m)\" in Darwin-arm64) A=fy_darwin_arm64;; Linux-x86_64) A=fy_linux_amd64;; *) echo \"WALK no file for $(uname -m)\"; exit 1;; esac\nmkdir -p /tmp/pub; U=https://github.com/kirinnee/ferretry/releases/download/v5-preview; curl -fsSL $U/$A.tar.gz | tar xz -C /tmp/pub; curl -fsSL $U/preview.txt | grep commit= | sed 's/^/WALK public /'\nD=$(find /tmp/pub -name fyd -type f | head -1); F=$(find /tmp/pub -name fy -type f | head -1); echo \"WALK program $D $F\"; \"$F\" --version 2>&1 | head -2\nbun install --frozen-lockfile 2>&1 | tail -1; bash scripts/local/gen.sh 2>&1 | tail -1; git log -1 --format='WALK the rows are of %H'\nR=packages/cli/tests/integration/support/real-daemon.ts\nbun -e 'const f = process.argv[1]; let t = await Bun.file(f).text(); for (const [a, b] of [[\"const fyd = [...launch.cmd];\", \"const fyd = [process.env.ZZ_FYD as string];\"], [\"export const FY_COMMAND: readonly string[] = [process.execPath, FY];\", \"export const FY_COMMAND: readonly string[] = [process.env.ZZ_FY as string]; void FY;\"]]) { if (t.split(a).length !== 2) throw new Error(\"not found: \" + a); t = t.replace(a, () => b); } await Bun.write(f, t); console.log(\"WALK the public program stands in the rows\");' $R || exit 1\nexport ZZ_FYD=\"$D\" ZZ_FY=\"$F\"; mkdir -p /tmp/shots\nfor f in own-agenda-real-daemon item-door-real-daemon plan-seen-on-an-item ferret-config-holds top-level-start-real-daemon side-question-real-daemon lead-closes-real-daemon; do bun test --config=bunfig.int.toml --timeout 200000 packages/cli/tests/integration/$f.test.ts > /tmp/shots/$f.txt 2>&1; echo \"WALK $f: exit $?\"; grep -aE '^ +[0-9]+ (pass|fail)' /tmp/shots/$f.txt | tr '\\n' ' '; grep -ao 'no such column: [a-z._]*\\|asks database failed[^\"]\\{0,80\\}' /tmp/shots/$f.txt | sort | uniq -c; grep -aE '^\\((fail|pass)\\)' /tmp/shots/$f.txt | cut -c1-170 | head -12; done\nexit 0\n"
+    },
+    {
+     "if": "always()",
+     "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+     "with": {
+      "name": "mac-${{ matrix.os }}",
+      "path": "/tmp/shots/",
+      "retention-days": 2
+     }
+    }
+   ]
+  }
+ }
+}
