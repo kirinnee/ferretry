@@ -117,6 +117,10 @@ the kernel's framed transport: a plugin does not import the kernel's engine.
   links with one name are refused ("Two workers call themselves …"), never guessed between, and an open that carries a secret
   (`byId`) reaches only the worker whose **device id** it names, after its `before` step (the audit record) has succeeded. The other plugins reach the machines through the `remotes` port
   (`state` and `open`), which is optional for them: with Remotes off, every named machine is unknown.
+- **Over a slow line a browser's picture gives way**, by the rules of a [page under a yes](#a-web-page): of each page only the newest picture waits, and
+  every other word goes before it. The daemon says nothing on this lane of what it has taken, so more goes once the last has left the worker's own
+  side: a word typed in a terminal beside it can take some three seconds over 40 KB a second. A browser that says more than may ever wait is closed by
+  itself, with that reason.
 - **A drop ends every channel**, each with a sentence naming the machine ("The link to … ended: …"). Nothing is reopened or run elsewhere.
 
 ## The browser driver (the worker's half)

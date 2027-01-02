@@ -1,12 +1,12 @@
 import {
   type ByteLink,
-  chunksOf,
   FrameLink,
   HostFrameSchema,
   MAX_CHANNELS,
   type HostFrame,
   type WorkerFrame,
 } from '../../../contract/index.ts';
+import { Outgoing, WINDOW_MIN_CHARS } from './outgoing.ts';
 
 /**
  * THE BROWSER DRIVER, on the worker: it answers the daemon's `open` for a `browser` channel by starting the machine's own browser
@@ -38,10 +38,66 @@ export interface BrowserDriverPorts {
 
 /** How long a program asked to stop gets before it is killed. It reaps Chrome itself, so this is generous. */
 export const STOP_GRACE_MS = 10_000;
+/** How soon it is looked again whether what was sent has left this side: the link says nothing when it has. */
+const LOOK_AGAIN_MS = 25;
+const TOO_MUCH = 'The browser there said more than this link could carry, so it was closed. Open it again.';
+
+/**
+ * What one browser says, by the rules of {@link Outgoing}. A daemon on this road does not say what it took, and many are older than this worker:
+ * so more goes once the last of it has left this side, and never much at a time.
+ */
+function paced(
+  frames: FrameLink<HostFrame, WorkerFrame>,
+  ch: number,
+  after: BrowserDriverPorts['after'],
+  tooMuch: () => void,
+) {
+  let here = 0;
+  let over = false;
+  let again: (() => void) | undefined;
+  const look = (): void => {
+    while (!over && here > 0 && frames.bufferedBytes === 0) {
+      const left = here;
+      here = 0;
+      outgoing.took(left);
+    }
+    if (over || here === 0 || again !== undefined) return;
+    again = after(LOOK_AGAIN_MS, () => {
+      again = undefined;
+      look();
+    });
+  };
+  const outgoing = new Outgoing(
+    text => {
+      here += text.length;
+      frames.send({ t: 'data', ch, text });
+    },
+    () => 0,
+    tooMuch,
+    WINDOW_MIN_CHARS,
+  );
+  return {
+    say: (text: string): void => {
+      outgoing.say(text);
+      look();
+    },
+    ended: async (): Promise<void> => {
+      const done = outgoing.ended();
+      look();
+      await done;
+    },
+    stop: (): void => {
+      over = true;
+      again?.();
+      outgoing.stop();
+    },
+  };
+}
 
 /** Serves the daemon's channels on one link. Returns what to call when the link ends: every program it started is stopped. */
 export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink): () => void {
   const running = new Map<number, DriverChild>();
+  const saying = new Map<number, ReturnType<typeof paced>>();
   const identities = ports.identities ?? new Map<string, DriverChild>();
   const frames = new FrameLink<HostFrame, WorkerFrame>(pipe, HostFrameSchema);
 
@@ -98,17 +154,26 @@ export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink):
       child.write(`${frame.launch}\n`);
       // The asynchronous output loop must not retain the secret-bearing launch document.
       frame.launch = '';
+      let sentence: string | undefined;
+      const says = paced(frames, frame.ch, ports.after, () => {
+        sentence = TOO_MUCH;
+        ports.say(TOO_MUCH);
+        stop(child);
+      });
+      saying.set(frame.ch, says);
       // Its last words are carried before its end is told: an end that overtook them would drop what the browser said last.
       void (async () => {
         try {
-          for await (const text of child.output)
-            for (const chunk of chunksOf(text)) frames.send({ t: 'data', ch: frame.ch, text: chunk });
+          for await (const text of child.output) says.say(text);
         } catch {
           // The pipe closing with the program is the normal end of this stream.
         }
+        await says.ended();
         const code = await child.exited;
+        says.stop();
+        saying.delete(frame.ch);
         running.delete(frame.ch);
-        frames.send({ t: 'ended', ch: frame.ch, code });
+        frames.send({ t: 'ended', ch: frame.ch, code, ...(sentence === undefined ? {} : { sentence }) });
       })();
       return;
     }
@@ -119,6 +184,7 @@ export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink):
   });
   frames.onEnd(reason => {
     ports.say(`The link ended (${reason}); stopping ${String(running.size)} browser(s).`);
+    for (const says of saying.values()) says.stop();
     for (const child of running.values()) stop(child);
   });
   // Closing ends the frames, and the end above stops every program once.

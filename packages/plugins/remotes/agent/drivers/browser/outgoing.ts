@@ -38,6 +38,7 @@ export class Outgoing {
     private readonly now: () => number,
     /** More waits than may: this page is to be closed, and nothing else. */
     private readonly tooMuch: () => void,
+    private readonly mostAhead = WINDOW_MAX_CHARS,
   ) {}
 
   /** What the program said, cut anywhere. */
@@ -72,7 +73,7 @@ export class Outgoing {
       this.#window =
         this.now() - first.at > SOON_MS
           ? Math.max(WINDOW_MIN_CHARS, this.#window / 2)
-          : Math.min(WINDOW_MAX_CHARS, this.#window + first.chars);
+          : Math.min(this.mostAhead, this.#window + first.chars);
     }
     this.#go();
   }
