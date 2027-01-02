@@ -72,6 +72,14 @@ describe('Paint on the parts', () => {
     expect(widths[0]).toMatch(/padding:\s*calc\(var\(--composer-inset-y\) - var\(--pp-ew\)/u);
   });
 
+  it('puts the message box’s words as far from its 3px brush as they are from a plain frame', () => {
+    const px = (sheet: string, name: string): number =>
+      Number(new RegExp(`${name}:\\s*(\\d+)px`, 'u').exec(sheet)?.[1] ?? Number.NaN);
+    const base = readFileSync(join(import.meta.dir, '../../src/styles/tokens/base-style.css'), 'utf8');
+    expect(px(base, '--pad-message-x')).toBe(14);
+    expect(px(css, '--pad-message-x') - px(css, '--pp-ew')).toBe(px(base, '--pad-message-x') - 1);
+  });
+
   it('gives the message box a focus step of its own, and keeps the filled button clear of grain', () => {
     expect(css).toMatch(/\.fy-composer-row, \.kt-composer\):focus-within/u);
     const primary = /\.kt-btn\[data-variant='primary'\]:not\(:disabled\)[^{]*\{([^}]*)\}/u.exec(css)?.[1] ?? '';
