@@ -74,6 +74,19 @@ describe('a row of many tabs', () => {
         expect(last.inSight, 'the chosen tab is in sight').toBe(true);
         expect(last.end, 'nothing more waits beyond the last').toBe(false);
         // The row is hidden in full screen: it comes back with the same tab whole in sight; by Escape in the wide window, by the button on a phone.
+        // The item stands at its top, and nothing is read on inside: the whole page stands as it did after it. (Its short page gets the length of a long one,
+        // else there is nothing to scroll.) The line of who read on: `full-screen-line.visual.test.ts`; every way out: the agenda's `item-round.test.tsx`.
+        const stands = () =>
+          page.evaluate(() => ({
+            down: Math.round(document.querySelector('.fy-ask-sheet')?.scrollTop ?? -1),
+            row: Math.round(document.querySelector('.fy-item .kt-page-tabs__list')?.getBoundingClientRect().top ?? -1),
+          }));
+        await page.evaluate(() => {
+          const text = document.querySelector<HTMLElement>('.fy-item__panel');
+          if (text !== null) text.style.minHeight = '4000px';
+        });
+        const before = await stands();
+        expect(before.down, 'the item at its top').toBe(0);
         await page.locator('[data-item-full="off"]').click();
         await page.waitForSelector('[data-reading-full]');
         await page.waitForTimeout(100);
@@ -86,6 +99,7 @@ describe('a row of many tabs', () => {
           right = now.inSight && !now.end ? right + 1 : 0;
         }
         expect(await read(), 'after full screen').toMatchObject({ inSight: true, end: false });
+        expect(await stands(), 'nothing read on: the page stands as it did').toEqual(before);
         await page.locator('.fy-item .kt-page-tab[aria-selected="true"]').focus();
         // The first again by key: in sight at the other end.
         await page.keyboard.press('Home');
