@@ -1517,6 +1517,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
             }
           },
           finishOwnDraft: async id => await sendActs.finishOwnDraft(id),
+          typedUnshown: id => sendActs.typedUnshown(id),
           mayStop: async (id, request) => (await rightsOf(request, id)).stop,
         },
         ledger,

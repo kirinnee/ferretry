@@ -69,6 +69,8 @@ export interface QueueTransport {
    * verified, counted Enter — and says whose it is (`OwnDraft`).
    */
   clearOwnDraft(id: SessionId): Promise<OwnDraft>;
+  /** Whether the last message typed here was never shown in the box: {@link clearOwnDraft} then says whether it may still come. */
+  typedUnshown(id: SessionId): boolean;
   /** Whether a delivery that asks for the running turn to be stopped (`--now`) may stop it: only then need it not wait for it. */
   mayStop(id: SessionId, delivery: QueueDelivery): Promise<boolean>;
   /**
@@ -393,10 +395,15 @@ export class QueueDeliverer {
     // NEVER QUEUE BEHIND A GHOST (B144). A "draft" that is a send of this session's own, typed by the daemon
     // and never submitted, is nobody's to clear: it is finished here and the box read again. One that will
     // not leave is named, so the sender is told exactly what its message is waiting behind.
-    if (reason === 'draft') {
+    // An EMPTY box is asked about too: a message of ours typed into it may not be drawn yet, and a second one typed behind it
+    // would stand there joined to it.
+    if (reason === 'draft' || (reason === undefined && this.ports.transport.typedUnshown(id))) {
       const own = await this.ports.transport.clearOwnDraft(id).catch((): OwnDraft => ({ kind: 'foreign' }));
-      if (own.kind === 'stuck') behind = own.sendId;
-      if (own.kind === 'clear') {
+      if (own.kind === 'stuck') {
+        behind = own.sendId;
+        reason = 'draft';
+      }
+      if (own.kind === 'clear' && reason === 'draft') {
         try {
           view = await this.ports.view(id);
         } catch {

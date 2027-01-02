@@ -61,6 +61,7 @@ function transport(answer: SendResult | Error, records: readonly LedgerRecord[] 
         return answer;
       },
       finishOwnDraft: async () => ({ kind: 'clear' as const }),
+      typedUnshown: id => id === ID,
       mayStop: async (_id, request) => request.now === true && request.senderSessionId === undefined,
     },
     { list: async () => records },
@@ -313,6 +314,7 @@ describe('SendPathQueueTransport', () => {
     const { subject } = transport(sent());
 
     should(await subject.clearOwnDraft(ID)).deepEqual({ kind: 'clear' });
+    should(subject.typedUnshown(ID)).be.true();
   });
 
   it('should ask the typing send whether a message that wants the turn stopped may stop it', async () => {

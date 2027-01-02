@@ -10,6 +10,7 @@ test('the Tail gate preserves every ordinary act and its receiver when it delega
     'authorize',
     'releaseHeld',
     'finishOwnDraft',
+    'typedUnshown',
     'resolveDraft',
     'retractedDraft',
     'reattempt',

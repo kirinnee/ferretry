@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import { queuedMessageInstruction, turnFileInstruction } from '../../../contract/index.ts';
 import should from 'should';
-import { type LedgerRecord as SendRecord } from '../../../contract/index.ts';
+import type { LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
   retractedText,
   sameComposerText,
@@ -9,6 +9,7 @@ import {
   strandablePointer,
   strandableText,
   strandedPointerSend,
+  strandedRow,
   strandedSend,
   showsOwnText,
 } from '../../../contract/index.ts';
@@ -47,6 +48,66 @@ function wrapped(text: string, width: number): string {
   for (let at = 0; at < text.length; at += width) rows.push(text.slice(at, at + width));
   return rows.join('\n  ');
 }
+
+describe('several messages of ours joined in one box', () => {
+  const said = (sendId: string, message: string, second: number, overrides: Partial<SendRecord> = {}): SendRecord =>
+    record({
+      sendId,
+      message,
+      matchText: message,
+      path: 'direct',
+      acceptedAt: at(`2026-10-22T09:00:0${second}.000Z`),
+      fate: 'unaccounted',
+      ...overrides,
+    });
+  const first = said('a', 'And the yard, please.', 1);
+  const second = said('b', 'And the shed, please.', 2);
+  const BOTH = 'And the yard, please.And the shed, please.';
+  const ids = (draft: string, records: readonly SendRecord[]) =>
+    strandedRow(draft, records)?.sends.map(each => each.sendId);
+
+  it('is ours when they are the whole box, in the order they were typed, however the box wraps them', () => {
+    should(ids(BOTH, [second, first])).eql(['a', 'b']);
+    should(ids(wrapped(BOTH, 17), [first, second])).eql(['a', 'b']);
+    should(strandedRow(BOTH, [first, second])?.text).equal(BOTH);
+    // No single send is that text, which is why it stood there as a person's draft.
+    should(strandedSend(BOTH, [first, second])).be.undefined();
+  });
+
+  it('takes a short word inside the row, and a pointer, for the row is claimed by all of its words', () => {
+    should(ids('And the yard, please.yes', [first, said('b', 'yes', 2)])).eql(['a', 'b']);
+    should(ids(`${OURS}yes`, [record({ sendId: 'p' }), said('b', 'yes', 2)])).eql(['p', 'b']);
+    should(ids('yesno', [said('a', 'yes', 1), said('b', 'no', 2)])).be.undefined();
+  });
+
+  it('is nobody’s to press when one more word stands there, before, between or after', () => {
+    for (const draft of [`hm ${BOTH}`, `${BOTH} wait`, 'And the yard, please. or And the shed, please.'])
+      should(ids(draft, [first, second])).be.undefined();
+  });
+
+  it('is never one message alone, two in the wrong order, or one with another typed between them', () => {
+    should(ids('And the yard, please.', [first, second])).be.undefined();
+    should(ids('And the shed, please.And the yard, please.', [first, second])).be.undefined();
+    should(
+      ids(BOTH, [
+        first,
+        said('x', 'And the roof, please.', 2),
+        { ...second, acceptedAt: at('2026-10-22T09:00:03.000Z') },
+      ]),
+    ).be.undefined();
+  });
+
+  it('never counts one that arrived, was taken back by its sender, was never typed, or is clipped', () => {
+    for (const change of [{ fate: 'delivered' }, { fate: 'cancelled' }, { untyped: true }, { passive: true }] as const)
+      should(ids(BOTH, [first, { ...second, ...change }])).be.undefined();
+    should(ids('And the yard, please.And the sh…', [first, second])).be.undefined();
+  });
+
+  it('takes the newest of two rows that read alike', () => {
+    const again = (sendId: string, at: number) => said(sendId, 'go on, please', at);
+    should(ids('go on, pleasego on, please', [again('a', 1), again('b', 2), again('c', 3)])).eql(['b', 'c']);
+  });
+});
 
 describe('recognising our own stranded pointer', () => {
   it('matches the pointer exactly, re-wrapped at any width, and clipped after the whole path', () => {

@@ -255,8 +255,11 @@ class FakeTerminal implements SendTerminal {
 
   /** Whether each Enter asked for the strict whole-text check (&B153). */
   readonly submitStrict: boolean[] = [];
+  /** The words each Enter was asked for. */
+  readonly submitted: (string | undefined)[] = [];
 
-  async submitComposer(_id?: SessionId, _text?: string, strict = false, by?: string): Promise<ComposerSubmitOutcome> {
+  async submitComposer(_id?: SessionId, text?: string, strict = false, by?: string): Promise<ComposerSubmitOutcome> {
+    this.submitted.push(text);
     this.by.push(by);
     this.calls.push('submitComposer');
     this.submitStrict.push(strict);
@@ -365,7 +368,9 @@ class RecordingSerial implements SerialExecutor {
   }
 }
 
-const clock: ClockPort = { now: () => NOW };
+/** What the clock says; a test that moves it puts it back. */
+let nowText = NOW;
+const clock: ClockPort = { now: () => nowText };
 
 interface Parts {
   readonly service: SessionSendService;
@@ -2693,6 +2698,175 @@ describe('the refusals a queue asks before it accepts a message', () => {
 
     should(refused).be.instanceof(SendUnavailable);
     should(asking.terminal.typed).be.empty();
+  });
+});
+
+describe('a message typed into a box that never showed it', () => {
+  const FIRST = 'And the yard, please.';
+  const SECOND = 'And the shed, please.';
+  const AFTER = (ms: number) => at(new Date(Date.parse(NOW) + ms).toISOString());
+
+  /** One message typed while the harness drew nothing: its keys may still be on their way. */
+  async function unshown(): Promise<Parts> {
+    const built = parts(target(), [pane({ promptReady: true })]);
+    built.terminal.deliverFailure = new SendLandingUnconfirmed('typed, and never shown');
+    await built.service.send(request({ sendId: 'first', message: FIRST })).catch(() => undefined);
+    built.terminal.deliverFailure = undefined;
+    built.terminal.calls.length = 0;
+    return built;
+  }
+
+  it('lets nothing else be typed behind it, and names it to the queue', async () => {
+    const built = await unshown();
+
+    should(built.service.typedUnshown(ID)).be.true();
+    should(await built.service.finishOwnDraft(ID)).eql({ kind: 'stuck', sendId: 'first', tried: false });
+    const refused = await built.service.send(request({ sendId: 'second', message: SECOND })).catch((e: unknown) => e);
+
+    should(refused).be.instanceof(SendDraftRefused);
+    should((refused as SendDraftRefused).draft).equal(FIRST);
+    should(built.terminal.typed).eql([FIRST]);
+    should(built.terminal.calls).not.containEql('submitComposer');
+  });
+
+  it('goes on once the box shows it: one Enter for it, then the next is typed', async () => {
+    const built = await unshown();
+    built.terminal.frozen = pane({ draft: FIRST });
+
+    should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+    built.terminal.frozen = pane({ promptReady: true });
+    await built.service.send(request({ sendId: 'second', message: SECOND }));
+
+    should(built.terminal.submitted).eql([FIRST]);
+    should(built.terminal.typed).eql([FIRST, SECOND]);
+  });
+
+  it('holds the others for two minutes at the most: a message that was lost must not stop them', async () => {
+    const built = await unshown();
+    try {
+      nowText = AFTER(defaultSessionSendSettings.unshownHoldMs - 1);
+      should(await built.service.finishOwnDraft(ID)).eql({ kind: 'stuck', sendId: 'first', tried: false });
+      nowText = AFTER(defaultSessionSendSettings.unshownHoldMs);
+      should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+    } finally {
+      nowText = NOW;
+    }
+    should(defaultSessionSendSettings.unshownHoldMs).equal(120_000);
+    should(built.service.typedUnshown(ID)).be.false();
+    await built.service.send(request({ sendId: 'second', message: SECOND }));
+    should(built.terminal.typed).eql([FIRST, SECOND]);
+  });
+
+  it.each([
+    ['it arrived', { fate: 'delivered' }],
+    ['it was cancelled', { fate: 'cancelled' }],
+    ['it was typed again', { attemptAt: '2026-08-01T12:00:09.000Z' }],
+    ['it was seen in the box', { typedNotSent: true }],
+    ['a later look gave it up', { unaccountedReason: 'typed_not_submitted' }],
+  ] as [string, Partial<SendRecord>][])('holds nothing any more once %s', async (_why, change) => {
+    const built = await unshown();
+    built.ledger.records.set('first', { ...(built.ledger.records.get('first') as SendRecord), ...change });
+
+    should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+    should(built.service.typedUnshown(ID)).be.false();
+  });
+
+  it('holds nothing any more once its pane is gone', async () => {
+    const built = await unshown();
+    built.terminal.frozen = pane({ alive: false });
+
+    await built.service.finishOwnDraft(ID);
+
+    should(built.service.typedUnshown(ID)).be.false();
+  });
+});
+
+describe('two messages of ours joined in the box', () => {
+  const FIRST = 'And the yard, please.';
+  const SECOND = 'And the shed, please.';
+  const lost = (sendId: string, message: string, acceptedAt: string, overrides: Partial<SendRecord> = {}): SendRecord =>
+    ({
+      sendId,
+      acceptedAt: at(acceptedAt),
+      attemptAt: at(acceptedAt),
+      acceptedTurn: 3,
+      path: 'direct',
+      message,
+      matchText: message,
+      turn: sendId === 'first' ? 4 : 5,
+      fate: 'unaccounted',
+      unaccountedReason: 'landing_unconfirmed',
+      attempt: 1,
+      senderKind: 'human',
+      ...overrides,
+    }) as SendRecord;
+
+  function glued(frame: Partial<SendPaneObservation> = {}, change: Partial<SendRecord> = {}): Parts {
+    const built = parts(target({ turn: 5 }), [pane({ draft: FIRST + SECOND, ...frame })]);
+    built.ledger.records.set('first', lost('first', FIRST, '2026-08-01T11:58:00.000Z'));
+    built.ledger.records.set('second', lost('second', SECOND, '2026-08-01T11:58:05.000Z', change));
+    return built;
+  }
+
+  it('sends them with one Enter, as the one line they are, and looks for both again', async () => {
+    const built = glued();
+
+    should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+
+    should(built.terminal.submitted).eql([FIRST + SECOND]);
+    should(built.terminal.submitStrict).eql([true]);
+    should(built.terminal.typed).be.empty();
+    for (const id of ['first', 'second'])
+      should(built.ledger.records.get(id)).match({ fate: 'accepted', submitNudges: 1, attempt: 1, attemptAt: NOW });
+    should(built.repository.journal_.filter(line => line.event === 'control.send_resubmitted')).have.length(2);
+    // One line is one turn: the one the last of them reserved.
+    should(built.repository.transitions.filter(change => change.event === 'turn.started')).match([{ turn: 5 }]);
+  });
+
+  it('does the same for the tracker’s look at either of them, and for the Warden', async () => {
+    for (const id of ['first', 'second']) {
+      const built = glued();
+      should(await built.service.resubmit(ID, id)).match({ sendId: id, fate: 'accepted' });
+      should(built.terminal.submitted).eql([FIRST + SECOND]);
+    }
+    const warden = glued();
+    should(await warden.service.resubmitStuck(ID, 'second')).equal('submitted');
+    should(warden.terminal.submitted).eql([FIRST + SECOND]);
+  });
+
+  it('clears the way for a new send, which is typed after it and not behind it', async () => {
+    const built = parts(target({ turn: 5 }), [pane({ draft: FIRST + SECOND }), pane({ promptReady: true })]);
+    built.ledger.records.set('first', lost('first', FIRST, '2026-08-01T11:58:00.000Z'));
+    built.ledger.records.set('second', lost('second', SECOND, '2026-08-01T11:58:05.000Z'));
+
+    await built.service.send(request());
+
+    should(built.terminal.submitted).eql([FIRST + SECOND]);
+    should(built.terminal.typed).eql(['ship it']);
+  });
+
+  it('presses nothing while the agent works, a prompt is up or a person types, and nothing past the limit', async () => {
+    for (const built of [
+      glued({ activeWork: true }),
+      glued({ blockingPrompt: 'Do you trust this folder?' }),
+      glued({ typing: true }),
+      glued({}, { submitNudges: STRANDED_ENTER_LIMIT }),
+    ]) {
+      should(await built.service.finishOwnDraft(ID)).eql({ kind: 'stuck', sendId: 'first', tried: false });
+      should(built.terminal.submitted).be.empty();
+      should(built.ledger.records.get('first')?.submitNudges).be.undefined();
+    }
+  });
+
+  it('opens neither again when the Enter did not take them, and refuses the new send', async () => {
+    const built = glued();
+    built.terminal.submitOutcome = 'holding';
+
+    should(await built.service.finishOwnDraft(ID)).eql({ kind: 'stuck', sendId: 'first', tried: true });
+    should(await built.service.send(request()).catch((e: unknown) => e)).be.instanceof(SendDraftRefused);
+
+    for (const id of ['first', 'second']) should(built.ledger.records.get(id)?.fate).equal('unaccounted');
+    should(built.terminal.typed).be.empty();
   });
 });
 
