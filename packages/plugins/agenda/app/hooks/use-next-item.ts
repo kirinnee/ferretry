@@ -10,6 +10,7 @@ import { plainTitle } from '../lib/ask-view.ts';
 import { nextItem } from '../lib/next-item.ts';
 import { OPEN_QUERY } from '../lib/places.ts';
 import { readAhead } from '../lib/read-ahead.ts';
+import { zz } from '../lib/ask-store.ts';
 import { useAskList } from './use-ask-list.ts';
 
 /** The way on from an item, asked for while it still stands in its list: a press takes it, and a page that stays names where it leads. */
@@ -48,14 +49,18 @@ export function useNextItem(
     if (id !== undefined) void readAhead(runtime.client, id, agenda);
   }, [runtime, id, agenda, version]);
   return useCallback(
-    () =>
-      nextItem(
-        runtime.store.list(daemon, OPEN_QUERY).rows,
+    () => {
+      const rows = runtime.store.list(daemon, OPEN_QUERY).rows;
+      const to = nextItem(
+        rows,
         current,
         runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon),
         from,
         skipped?.(),
-      ),
+      );
+      zz('NEXT of', current.slice(-4), 'is', to?.id.slice(-4) ?? 'none', 'rows', rows.slice(0, 8).map(r => r.id.slice(-4) + (r.reply ? 'r' : '')).join(' '));
+      return to;
+    },
     [runtime, daemon, current, from, skipped],
   );
 }

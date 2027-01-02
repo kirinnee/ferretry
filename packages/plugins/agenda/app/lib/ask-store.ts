@@ -79,6 +79,8 @@ const merge = (rows: readonly AskRow[], page: readonly AskRow[]): readonly AskRo
 
 const totalOf = (page: AskRowsPage): number | undefined => (page.total?.exact === true ? page.total.n : undefined);
 
+export const zz = (...what: unknown[]): void => { const g = globalThis as any; (g.__zz ??= []).push([Date.now() % 1000000, ...what]); };
+const zi = (rows: readonly AskRow[]) => rows.slice(0, 8).map(r => r.id.slice(-4) + (r.reply ? 'r' : '') + (r.waiting ?? '').slice(0, 1)).join(' ');
 export class AskStore {
   readonly #lists = new Map<string, AskList>();
   readonly #listeners = new Set<() => void>();
@@ -361,7 +363,7 @@ export class AskStore {
    */
   settle(daemon: DaemonId, id: string): void {
     const settled = this.#settled.get(daemon) ?? new Set<string>();
-    settled.add(id);
+    settled.add(id); zz('SETTLE', id.slice(-4));
     this.#settled.set(daemon, settled);
     // Answered, not closed: one that comes back (refused, taken back) stands as if it was never opened.
     closedItems.forget(daemon, id);
@@ -370,11 +372,13 @@ export class AskStore {
 
   /** The machine confirmed the answer: the ask stays hidden only until the next live read says so itself. */
   confirm(daemon: DaemonId, id: string): void {
+    zz('CONFIRM', id.slice(-4));
     this.#settled.get(daemon)?.delete(id);
   }
 
   /** The answer was refused: the ask shows again where it was. */
   restore(daemon: DaemonId, id: string, row: AskRow): void {
+    zz('RESTORE', id.slice(-4));
     this.#settled.get(daemon)?.delete(id);
     for (const [key, list] of this.#lists) {
       if (!key.startsWith(`${daemon}|`) || list.rows.some(existing => existing.id === id)) continue;
@@ -467,6 +471,7 @@ export class AskStore {
   }
 
   #set(key: string, list: AskList): void {
+    if (this.#lists.get(key)?.rows !== list.rows) zz('SET', key.slice(-60), 'left', (list.readAt ?? 0) % 1000000, zi(list.rows));
     this.#lists.set(key, list);
     this.#notify();
   }
