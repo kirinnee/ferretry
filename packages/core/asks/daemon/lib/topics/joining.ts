@@ -37,7 +37,7 @@ import { type AskDb, idText } from '../store/rows.ts';
 import { closedOf, mayTidy } from './closing.ts';
 import { mark, numberOf } from './service-parts.ts';
 import { type ObjectDb, type ObjectWrite, planObject, rewriteObject, sizeProblem } from './statements.ts';
-import { tellWhileStopped } from './tidied-while-stopped.ts';
+import { tellHearer } from './hearer.ts';
 import { type TidyFact, tidyFact, tidyFactOf } from './tidy.ts';
 import type { TopicsContext } from './context.ts';
 
@@ -702,7 +702,10 @@ async function itemsOf(
   return { items: found?.n ?? list.length, open: found?.waiting ?? 0 };
 }
 
-/** The lead of a topic is told, once and quietly, unless it is the one that did it. A failure to tell never undoes the join. */
+/**
+ * The ONE ferret that hears of the topic (`hearer.ts`: the ferret that made it when a person's own, else the first interactive one above it)
+ * is told, once and quietly, unless it is the one that did it or the one that made it did. A failure to tell never undoes the join.
+ */
 async function tellLead(
   ctx: TopicsContext,
   row: Pick<AskDb, 'from_ferret'>,
@@ -710,15 +713,7 @@ async function tellLead(
   sentence: string,
   sendId: string,
 ): Promise<void> {
-  const lead = row.from_ferret;
-  if (ctx.deps.tell === undefined || lead === null || lead === '' || isOwner(lead) || lead === by) return;
-  // A lead that was stopped hears ONE line for all that other ferrets did meanwhile, not one for each (`tidied-while-stopped.ts`).
-  if (await tellWhileStopped(ctx, lead, by)) return;
-  try {
-    await ctx.deps.tell(lead, sentence, sendId);
-  } catch {
-    // What was done stays done; the lead reads it from the redirect on its next write.
-  }
+  await tellHearer(ctx, row.from_ferret, { text: sentence, sendId, actor: by, tidy: by });
 }
 
 // ─── Undo ────────────────────────────────────────────────────────────────────────────────────────────────────
