@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -204,6 +204,86 @@ test('the link lost, and the worker killed hard: the browser ends there and its 
   world.child().kill('SIGKILL');
   await gone(second);
 });
+
+/** The processes of one browser, by number and by when each began: everything of the groups in which one names its folder. */
+function processesOf(place: string): readonly { readonly pid: number; readonly began: string }[] {
+  const all = readdirSync('/proc').flatMap(name => {
+    try {
+      const pid = Number(name);
+      if (!Number.isSafeInteger(pid) || pid === process.pid) return [];
+      const stat = readFileSync(`/proc/${name}/stat`, 'latin1');
+      const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      const named = ['cmdline', 'environ'].some(file =>
+        readFileSync(`/proc/${name}/${file}`, 'latin1').includes(place),
+      );
+      return [{ pid, group: fields[2], began: fields[19] ?? '', named }];
+    } catch {
+      return [];
+    }
+  });
+  const groups = new Set(all.filter(each => each.named).map(each => each.group));
+  return all.filter(each => groups.has(each.group)).map(({ pid, began }) => ({ pid, began }));
+}
+/** The keeper of this worker: what it started itself with that word. */
+const keeperOf = (worker: number): number =>
+  Number(
+    readdirSync('/proc').find(name => {
+      try {
+        const stat = readFileSync(`/proc/${name}/stat`, 'latin1');
+        const parent = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1];
+        return parent === String(worker) && readFileSync(`/proc/${name}/cmdline`, 'latin1').includes('__keep');
+      } catch {
+        return false;
+      }
+    }) ?? 0,
+  );
+const stillRuns = ({ pid, began }: { readonly pid: number; readonly began: string }): boolean => {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'latin1');
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    return fields[0] !== 'Z' && fields[19] === began;
+  } catch {
+    return false;
+  }
+};
+
+test.skipIf(process.platform !== 'linux').each(['never', 'once it is gone', 'while it still goes'])(
+  'stopped with a page that does not close, and started again %s: nothing of the old one is left, and a new page stands',
+  async when => {
+    await began();
+    await world.allow(FERRET, 60, undefined, ALL);
+    await opened();
+    const [old = ''] = folders();
+    const left = processesOf(old);
+    expect(left.length).toBeGreaterThan(3);
+    // It hears no soft signal any more. These are this row's own.
+    for (const { pid } of left) process.kill(pid, 'SIGSTOP');
+    const worker = world.child();
+    const exit = new Promise<void>(done => worker.once('exit', () => done()));
+    // As a service manager does it: every process of the worker is told at once, its keeper too.
+    const keeper = keeperOf(worker.pid ?? 0);
+    expect(keeper).toBeGreaterThan(1);
+    worker.kill('SIGTERM');
+    process.kill(keeper, 'SIGTERM');
+    if (when !== 'while it still goes') await exit;
+    // Started again, a worker looks for what was left behind. After an uninstall nobody does.
+    if (when !== 'never') await world.restart();
+    await until('the old processes are gone', () => !left.some(stillRuns), 30_000);
+    await gone(old);
+    await exit;
+    if (when === 'never') return;
+    await pagesAre();
+    await world.allow(FERRET, 60, undefined, ALL);
+    const next = await opened();
+    const standing = folders();
+    expect(standing).toHaveLength(1);
+    expect(await seen(next, '/in')).toContain('hello');
+    await Bun.sleep(8_000);
+    expect(next.ended()).toBeUndefined();
+    expect(folders()).toEqual(standing);
+    expect(await seen(next)).toContain('you are who=guest');
+  },
+);
 
 test('a browser program from before this opens nothing, and the hello says why', async () => {
   writeFileSync(join(root, 'older'), '#!/bin/sh\necho \'{"type":"ready"}\'\nread -r launch\n', { mode: 0o755 });

@@ -420,6 +420,8 @@ async function run(argv: readonly string[], env: Env): Promise<number> {
   }
   if (command === 'yes-from' && args[0] !== undefined) return await yesFromCommand(args[0], env);
   if (command === KEEPER_COMMAND && args[0] !== undefined) {
+    // A service manager tells every process of the service to stop at once. That is when the keeper has its work: it goes when that is done.
+    for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => undefined);
     await keep(args[0], process.stdin, foldersHere(env, keyDirectory(env)).standing);
     return 0;
   }
