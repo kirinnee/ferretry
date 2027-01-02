@@ -550,8 +550,11 @@ export function paneHoldOf(visible: string, cursor: ComposerCursor, text: string
   return queue.complete ? 'absent' : 'unknown';
 }
 
-/** A slash-menu row Claude draws UNDER the composer's closing rule: indented, the lit row marked `❯`, then the command's name. */
-const MENU_LIT_ROW = /^[^\S\n]+[❯>][\s ]+(\/\S+)/u;
+/**
+ * A slash-menu row Claude draws UNDER the composer's closing rule: indented, the lit row marked `❯`, then the command's name and,
+ * when another of its names was typed, that one in brackets (`/usage (cost)` under a typed `/cost`).
+ */
+const MENU_LIT_ROW = /^[^\S\n]+[❯>][\s ]+(\/\S+)(?: \(([^()\s]+)\))?/u;
 /** How many rows under the closing rule the menu may be read from. */
 const MENU_WINDOW_LINES = 12;
 
@@ -562,14 +565,19 @@ const MENU_WINDOW_LINES = 12;
  * RUNS THE LIT ROW, not the words that were typed (a half-typed `/cl` with `/clear` lit runs `/clear`).
  */
 export function litSlashMenuRow(visible: string): string | undefined {
+  return litSlashMenuNames(visible)?.[0];
+}
+
+/** Every name the lit row of an open slash menu goes by, the one Claude lists it under first; `undefined` when none is open. */
+function litSlashMenuNames(visible: string): readonly [string, ...string[]] | undefined {
   const rows = composerRows(visible);
   if (rows === undefined) return undefined;
   const lines = visible.replaceAll('\r\n', '\n').split('\n');
   for (let index = rows.last + 1; index < lines.length; index += 1) {
     if (!FLUSH_RULE.test(lines[index] as string)) continue;
     for (const line of lines.slice(index + 1, index + 1 + MENU_WINDOW_LINES)) {
-      const lit = MENU_LIT_ROW.exec(line)?.[1];
-      if (lit !== undefined) return lit;
+      const [, lit, alias] = MENU_LIT_ROW.exec(line) ?? [];
+      if (lit !== undefined) return alias === undefined ? [lit] : [lit, `/${alias}`];
     }
     return undefined;
   }
@@ -578,14 +586,14 @@ export function litSlashMenuRow(visible: string): string | undefined {
 
 /**
  * The lit row of an open slash menu when pressing Enter would run a DIFFERENT command than the one `text` writes, else
- * `undefined`. Enter is safe only when the lit row's name is exactly the command written (its first word: `/compact`, or
- * `/model opus` with `/model` lit); a half word (`/cl`, `/comp`), a bare `/` or another name leaves the text unsent.
+ * `undefined`. Enter is safe only when a name of the lit row is exactly the command written (its first word: `/compact`,
+ * `/model opus` with `/model` lit, `/cost` with `/usage (cost)` lit, which is the same command); a half word (`/cl`, `/comp`), a bare `/` or another name leaves the text unsent.
  * Only text that starts with `/` can be a command; a menu of another kind (`@file`) is not read here.
  */
 export function slashMenuOtherCommand(visible: string, text: string): string | undefined {
   const typed = text.trim();
   if (!typed.startsWith('/')) return undefined;
-  const lit = litSlashMenuRow(visible);
-  if (lit === undefined) return undefined;
-  return lit === (typed.split(/\s+/u)[0] as string) ? undefined : lit;
+  const names = litSlashMenuNames(visible);
+  if (names === undefined) return undefined;
+  return names.includes(typed.split(/\s+/u)[0] as string) ? undefined : names[0];
 }

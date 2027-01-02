@@ -1712,7 +1712,7 @@ describe('what the pane shows, on every look', () => {
 
     should(early.typedNotSent).be.undefined();
     should(settled).match({ fate: 'accepted', typedNotSent: true });
-    should(world.only).match({ fate: 'accepted', typedNotSent: true, deadlineAt: at(121_000) });
+    should(world.only).match({ fate: 'accepted', typedNotSent: true, deadlineAt: at(63_000) });
     should(world.retyped).be.empty();
     should(world.events.filter(event => event === 'control.send_typed_not_sent')).have.length(1);
   });
@@ -3271,5 +3271,200 @@ describe('the sender checks every second before it types', () => {
     world.retypeFails = false;
     await world.checkAt(3 * untypedLookMs);
     should(world.retyped).eql(['send-1']);
+  });
+});
+
+/**
+ * A `/compact` typed in the moment a turn ended: the pane still looked busy, so it went in by the busy road, and Claude Code ran
+ * it at once. Its queue never recorded it, and the transcript names a command in tags of its own. The send stayed `accepted`, and
+ * every message behind it stood still at an idle ferret.
+ */
+describe('a typed command, in the words Claude Code writes for it', () => {
+  const typed = (message: string, overrides: Partial<SendRecord> = {}) =>
+    record({ path: 'native-inline', busyTyped: true, message, matchText: message, turn: undefined, ...overrides });
+  const ran = (name: string, words: string) =>
+    `<command-name>${name}</command-name>\n            <command-message>${name.slice(1)}</command-message>\n            <command-args>${words}</command-args>`;
+
+  it('is proven by the record of that very command, with its words, whatever the order of the tags', async () => {
+    for (const [message, text] of [
+      ['/compact', ran('/compact', '')],
+      ['/compact keep the names', ran('/compact', 'keep the names')],
+      ['/tidy', '<command-message>tidy is running…</command-message>\n<command-name>/tidy</command-name>'],
+    ] as const) {
+      const world = new World(typed(message));
+      world.evidence(new ClaudeObservedInputObserver(), [claude.user(text, 900, 'the-command')]);
+
+      await world.checkAt(2_000);
+
+      should(world.only).match({ fate: 'delivered', evidence: { key: 'the-command', tier: 'exact-text' } });
+    }
+  });
+
+  it('gives each of two equal commands a record of its own', async () => {
+    const world = new World(
+      typed('/compact'),
+      typed('/compact', { sendId: 'send-2', acceptedAt: at(500), attemptAt: at(500) }),
+    );
+    world.evidence(new ClaudeObservedInputObserver(), [claude.user(ran('/compact', ''), 900, 'first')]);
+
+    await world.checkAt(2_000);
+
+    should(world.only.evidence?.key).equal('first');
+    should(world.records.get('send-2')?.fate).equal('accepted');
+  });
+
+  it('has its Enter pressed again when it still stands in the box, as any longer message has', async () => {
+    const world = new World(typed('/compact'));
+    world.evidence(new ClaudeObservedInputObserver(), []);
+    world.inPane = 'composer';
+    world.enterTakes = true;
+
+    await world.checkAt(4_000);
+
+    should(world.resubmitted).eql(['send-1']);
+    should(world.only.fate).equal('accepted');
+  });
+
+  it('is never typed a second time when no record says it ran, where a message that begins with a path still is', async () => {
+    const world = new World(typed('/cost', { path: 'direct', busyTyped: undefined }));
+    world.evidence(new ClaudeObservedInputObserver(), []);
+    const path = new World(typed('/srv/app is where it broke', { path: 'direct', busyTyped: undefined }));
+    path.evidence(new ClaudeObservedInputObserver(), []);
+
+    for (const ms of [60_000, 62_000, 120_000]) await world.checkAt(ms);
+    await path.checkAt(60_000);
+
+    should(world.retyped).be.empty();
+    should(world.only).match({ fate: 'unaccounted', unaccountedReason: 'landing_unconfirmed' });
+    should(path.retyped).eql(['send-1']);
+  });
+
+  it('is not proven by another command, by other words, or by a message that only speaks of it', async () => {
+    for (const text of [
+      ran('/model', ''),
+      ran('/compact', 'keep the names'),
+      `what does ${ran('/compact', '')} mean?`,
+      '<local-command-stdout>/compact</local-command-stdout>',
+    ]) {
+      const world = new World(typed('/compact'));
+      world.evidence(new ClaudeObservedInputObserver(), [claude.user(text, 900)]);
+
+      await world.checkAt(2_000);
+
+      should(world.only.fate).equal('accepted');
+    }
+  });
+});
+
+describe('a send nothing can prove, at a ferret at rest', () => {
+  const busyPane = () => pane({ activeWork: true, promptReady: false });
+  const behind = (overrides: Partial<SendRecord> = {}) =>
+    record({ path: 'native-inline', busyTyped: true, turn: undefined, ...overrides });
+  /** Its words are in the transcript, which rules out absence, in a record that proves nothing. */
+  const spokenOf = claude.user('the owner said: shipitnowplease and left', 900);
+
+  it('is said unconfirmed after a minute, so the queue goes on, and is never typed again', async () => {
+    const world = new World(behind());
+    world.evidence(new ClaudeObservedInputObserver(), [spokenOf]);
+
+    await world.checkAt(60_000);
+    const first = world.only;
+    await world.checkAt(62_000);
+    const second = world.only;
+    await world.checkAt(200_000);
+
+    // One look may have met a turn just as it ended: the next one, two seconds later, decides.
+    should(first).match({ fate: 'accepted', deadlineAt: at(62_000) });
+    should(second).match({ fate: 'unaccounted', unaccountedReason: 'landing_unconfirmed' });
+    should(world.retyped).be.empty();
+    should(world.resubmitted).be.empty();
+  });
+
+  it('is still proven by a record that turns up later', async () => {
+    const world = new World(behind());
+    world.evidence(new ClaudeObservedInputObserver(), [spokenOf]);
+    for (const ms of [60_000, 62_000]) await world.checkAt(ms);
+
+    world.evidence(new ClaudeObservedInputObserver(), [spokenOf, claude.user('ship it now please', 63_000)]);
+    await world.checkAt(70_000);
+
+    should(world.only.fate).equal('delivered');
+  });
+
+  it('is delivered, not doubted, when its proof is written between the two looks', async () => {
+    const world = new World(behind());
+    world.evidence(new ClaudeObservedInputObserver(), [spokenOf]);
+    await world.checkAt(60_000);
+
+    world.evidence(new ClaudeObservedInputObserver(), [spokenOf, claude.user('ship it now please', 60_500)]);
+    await world.checkAt(62_000);
+
+    should(world.events).eql(['control.send_delivered']);
+  });
+
+  it('is waited for while the ferret works, compacts, starts, shows a dialog or is typed into', async () => {
+    for (const shown of [
+      busyPane(),
+      pane({ compacting: true }),
+      pane({ startupParked: true }),
+      pane({ typing: true }),
+      pane({ promptReady: false }),
+    ]) {
+      const world = new World(behind());
+      world.evidence(new ClaudeObservedInputObserver(), [spokenOf]);
+      world.pane = shown;
+
+      for (const ms of [60_000, 62_000, 120_000, 600_000]) await world.checkAt(ms);
+
+      should(world.only).match({ fate: 'accepted', attempt: 1 });
+      should(world.retyped).be.empty();
+    }
+  });
+
+  it('starts its two looks over when the ferret worked in between', async () => {
+    const world = new World(behind());
+    world.evidence(new ClaudeObservedInputObserver(), [spokenOf]);
+    await world.checkAt(60_000);
+    world.pane = busyPane();
+    await world.checkAt(62_000);
+    world.pane = pane();
+    await world.checkAt(122_000);
+
+    should(world.only).match({ fate: 'accepted', deadlineAt: at(124_000) });
+  });
+
+  it('is given up the same way while a person has their own words in the box', async () => {
+    const world = new World(behind());
+    world.evidence(new ClaudeObservedInputObserver(), []);
+    world.pane = pane({ promptReady: false, draft: 'words of a person' });
+
+    for (const ms of [60_000, 62_000]) await world.checkAt(ms);
+
+    should(world.only).match({ fate: 'unaccounted', unaccountedReason: 'landing_unconfirmed' });
+    should(world.retyped).be.empty();
+  });
+
+  it('is said to sit typed in the box when that is where it is, a short word too, which no Enter is pressed for', async () => {
+    const world = new World(behind({ message: 'yes', matchText: 'yes' }));
+    world.evidence(new ClaudeObservedInputObserver(), []);
+    world.pane = pane({ promptReady: false, draft: 'yes' });
+    world.inPane = 'composer';
+
+    for (const ms of [60_000, 62_000]) await world.checkAt(ms);
+
+    should(world.only).match({ fate: 'unaccounted', unaccountedReason: 'typed_not_submitted', typedNotSent: true });
+    should(world.resubmitted).be.empty();
+  });
+
+  it('is given up when nobody can say whose a proof is, or the last read before the keys never ends', async () => {
+    const world = new World(record());
+    world.evidence(new ClaudeObservedInputObserver(), []);
+    world.readOverride = async index =>
+      index % 2 === 0 ? { readable: false, inputs: [] } : { readable: true, inputs: [] };
+
+    for (const ms of [60_000, 62_000]) await world.checkAt(ms);
+
+    should(world.only).match({ fate: 'unaccounted', unaccountedReason: 'landing_unconfirmed' });
+    should(world.retyped).be.empty();
   });
 });

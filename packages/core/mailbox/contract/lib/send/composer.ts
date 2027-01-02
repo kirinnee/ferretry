@@ -67,3 +67,12 @@ export function lonePasteOf(composer: string, text: string): boolean {
   const counted = Number(chars[1]);
   return counted === text.length || counted === [...text].length;
 }
+
+/**
+ * Whether these words are a command of the harness itself (`/compact`, `/cost`), and not a message that begins with a path.
+ * The transcript can never prove one absent: of `/cost`, `/status` or a command it does not know, Claude Code writes no record a
+ * reader is given, so "not in the file" is no reason to type it again. A command typed twice runs twice.
+ */
+export function isHarnessCommand(text: string): boolean {
+  return /^\s*\/[a-z][\w:-]*(?:\s|$)/iu.test(text);
+}

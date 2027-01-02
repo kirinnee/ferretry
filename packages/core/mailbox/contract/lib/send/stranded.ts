@@ -1,6 +1,6 @@
 import { sameTypedText } from '@ferretry/std';
 import { parseHandoffPointer } from '../../turn-handoff.ts';
-import { composerTransport, lonePasteOf } from './composer.ts';
+import { composerTransport, isHarnessCommand, lonePasteOf } from './composer.ts';
 import type { SendPath, SendRecord } from '../../stores.ts';
 
 /**
@@ -34,6 +34,13 @@ const INLINE_PATHS: ReadonlySet<SendPath> = new Set<SendPath>(['direct', 'native
 
 /** Below this many characters (whitespace ignored) a message could be a person's own words, so it is never claimed. */
 const OWN_TEXT_MIN = 12;
+
+/**
+ * Whether a message typed as itself may be claimed at all: long enough, or a command of the harness. `/compact` has eight
+ * characters, and left in the box by a swallowed Enter it kept everything behind it waiting for a person who never wrote it.
+ * A command is claimed only WHOLE ({@link showsOwnText}), and its Enter is pressed by the same verified key as any other.
+ */
+const claimable = (text: string): boolean => squeezed(text).length >= OWN_TEXT_MIN || isHarnessCommand(text);
 
 /** The fates of a send whose pointer may still be sitting typed: open, or settled without proof. */
 const UNSETTLED: ReadonlySet<SendRecord['fate']> = new Set<SendRecord['fate']>(['accepted', 'queued', 'unaccounted']);
@@ -220,7 +227,7 @@ export function strandableText(record: SendRecord, records?: readonly SendRecord
   if (record.held === true || record.untyped === true || !UNSETTLED.has(record.fate)) return undefined;
   if (!INLINE_PATHS.has(record.path)) return undefined;
   const text = record.matchText ?? record.message;
-  return squeezed(text).length >= OWN_TEXT_MIN ? text : undefined;
+  return claimable(text) ? text : undefined;
 }
 
 /**
@@ -232,7 +239,7 @@ export function showsOwnText(draft: string, text: string): boolean {
   if (parseHandoffPointer(text) !== null) return showsOwnPointer(draft, text);
   const shown = squeezed(draft);
   const wanted = squeezed(text);
-  if (wanted.length < OWN_TEXT_MIN || shown === '') return false;
+  if (!claimable(text) || shown === '') return false;
   if (shown === wanted) return true;
   if (composerTransport(text) === 'paste' && lonePasteOf(draft, text)) return true;
   if (!shown.endsWith('…')) return false;

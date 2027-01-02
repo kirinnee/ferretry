@@ -900,8 +900,11 @@ describe('an open slash menu: Enter only for the command that was written', () =
     ['/comp', '/compact', '/compact'],
     ['/', '/add-dir', '/add-dir'],
     ['/clear', '/compact', '/compact'],
+    // Another name of another command, and half of this one's.
+    ['/clear', '/usage (cost)', '/usage'],
+    ['/cos', '/usage (cost)', '/usage'],
   ] as const)('leaves %j unsent while %s is lit: it names the lit row', (typed, lit, named) => {
-    should(litSlashMenuRow(frameWith(typed, lit))).equal(lit);
+    should(litSlashMenuRow(frameWith(typed, lit))).equal(named);
     should(slashMenuOtherCommand(frameWith(typed, lit), typed)).equal(named);
   });
 
@@ -909,6 +912,9 @@ describe('an open slash menu: Enter only for the command that was written', () =
     ['/compact', '/compact'],
     ['/compact keep the notes', '/compact'],
     ['/model opus', '/model'],
+    // Claude Code 2.1.327 lists a command under its first name and says in brackets which other one was typed.
+    ['/cost', '/usage (cost)'],
+    ['/usage', '/usage (cost)'],
   ] as const)('lets %j go when %s is lit: it is the command written', (typed, lit) => {
     should(slashMenuOtherCommand(frameWith(typed, lit), typed)).be.undefined();
   });

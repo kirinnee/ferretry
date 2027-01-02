@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import { queuedMessageInstruction, turnFileInstruction } from '../../../contract/index.ts';
 import should from 'should';
-import { type LedgerRecord as SendRecord } from '../../../contract/index.ts';
+import type { LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
   retractedText,
   sameComposerText,
@@ -135,6 +135,16 @@ describe('B144: a message of ours typed as itself', () => {
       'please rerun it',
     );
     should(strandableText(record())).equal(OURS);
+  });
+
+  it('claims a command of the harness however short, whole and only whole, and no other short word', () => {
+    const command = record({ path: 'direct', message: '/compact', matchText: '/compact' });
+
+    should(strandedSend('/compact', [command])?.sendId).equal(command.sendId);
+    for (const draft of ['/comp', '/compact now', 'compact', '/comp…'])
+      should(strandedSend(draft, [command])).be.undefined();
+    for (const word of ['yes', '/', '/tmp/a.txt'])
+      should(strandableText(record({ path: 'direct', message: word, matchText: word }))).be.undefined();
   });
 
   it('claims nothing settled, held, never typed, or carried by a revive', () => {
