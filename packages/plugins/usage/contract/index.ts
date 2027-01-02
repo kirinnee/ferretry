@@ -28,6 +28,7 @@ export * from './port.ts';
 export * from './reach.ts';
 export * from './readings.ts';
 export * from './spend.ts';
+export * from './start-size.ts';
 export * from './state.ts';
 export * from './time.ts';
 export * from './time-between.ts';

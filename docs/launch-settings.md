@@ -680,6 +680,13 @@ It counts from the ferret's next start. Where the person switched Artifact off t
 `Agent` and `Workflow` stay off whatever a file says. The list is part of the `fixed-layer` fingerprint, so a ferret that started before
 it is never marked **Restart needed** for it.
 
+**When an update makes every start larger.** Once an hour Usage reads the first request of each Claude ferret started since (it starts no
+Claude and spends nothing) and keeps, per version of Claude Code, the smallest start without what Ferretry, the project and the brief
+added (`state/usage/start-size.json`: counts and versions, no text). When three starts of the new version and three of the one before
+it can be compared (same runtime, model, servers, skills and instructions) and the new ones are more than 3,000 tokens larger, the owner
+gets **one** agenda notice without a ping. Not seen: an update in the same hours as an update of Ferretry itself (the count begins anew,
+since nobody could say whose change it was), and a version fewer than three comparable ferrets were started on.
+
 ## Claude's questions reach the app from the screen, not a hook
 
 An interactive ferret's `AskUserQuestion` is offered as a question only when the daemon knows the question is
