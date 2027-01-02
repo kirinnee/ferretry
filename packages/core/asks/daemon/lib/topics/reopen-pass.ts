@@ -184,7 +184,7 @@ async function wayFrom(ctx: TopicsContext, fact: TidyFact): Promise<readonly Ste
 const OPENED = (item: string, other: string): string =>
   `${item} is open again, on your own agenda: it was joined into ${other} of another ferret, and every ferret keeps its own questions. Everything written on it is still there, and it asks the owner as before.`;
 const UNTIED = (item: string, other: string): string =>
-  `${item} is no longer tied to ${other} of another ferret: it stands on its own again, on the topic it came from.`;
+  `${item} is no longer tied to ${other} of another ferret: it stands on its own again, linked to the topic it came from.`;
 
 /** What the pass does with one item. */
 type Done = 'opened' | 'handed' | 'stays' | 'later' | 'waits';
