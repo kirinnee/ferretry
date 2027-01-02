@@ -1,5 +1,6 @@
 import {
   type HandoffPointer,
+  parseAutomaticMessage,
   parseCombinedDelivery,
   parseFerretryNotice,
   parsePeerEnvelope,
@@ -17,7 +18,9 @@ import { stripFraming } from './message-framing.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import type { SendReceipt } from './send-receipt-model.ts';
 import { type AgentRunMark, screenIdOf, type TranscriptEntry } from './transcript-entries.ts';
+import { automaticOf } from './automatic-source.ts';
 import {
+  AutomaticMessageRow,
   BoardNudgeRow,
   FerretryMessageRow,
   HandoffNoticeRow,
@@ -132,6 +135,22 @@ export function TranscriptRow({
         rhythm={rhythm}
       />
     );
+  const source = entry.handoff === undefined ? automaticOf(entry) : undefined;
+  if (source !== undefined && entry.kind === 'ledger' && entry.ledger !== undefined)
+    return (
+      <LedgerActionsHost
+        onCancel={onCancel}
+        onCollapse={entry.settled === 'expanded' ? onExpand : undefined}
+        onDismiss={onDismiss}
+        onRetry={onRetry}
+        onSubmit={onSubmit}
+        record={entry.ledger}
+      >
+        {actions => <AutomaticMessageRow actions={actions} entry={entry} rhythm={rhythm} source={source} />}
+      </LedgerActionsHost>
+    );
+  if (source !== undefined && entry.kind === 'user')
+    return <AutomaticMessageRow entry={entry} rhythm={rhythm} source={source} />;
   if (entry.kind === 'ledger' && entry.ledger !== undefined) {
     if (isBoardNudge(entry.ledger))
       return <BoardMessageRow entry={entry} onItsWay rhythm={rhythm} text={entry.ledger.message} />;
@@ -381,6 +400,24 @@ function HandoffRow({
   if (ferretryFeature !== undefined && reading.state === 'read')
     return (
       <FerretryMessageRow entry={entry} feature={ferretryFeature} rhythm={rhythm} text={reading.handoff.message} />
+    );
+  // Its record says a script sent it before the document is read, and the document's own first line says it where no record does.
+  const automatic = reading.state === 'read' ? parseAutomaticMessage(reading.handoff.message) : undefined;
+  const script = automatic?.source ?? automaticOf(entry);
+  if (script !== undefined)
+    return (
+      <AutomaticMessageRow
+        body={
+          automatic !== undefined && source !== null && reading.state === 'read' ? (
+            <HandoffBody handoff={{ ...reading.handoff, message: automatic.message }} peer source={source} />
+          ) : (
+            <HandoffView peer pointer={handoff} pointerText={entry.text} reading={reading} source={source} />
+          )
+        }
+        entry={entry}
+        rhythm={rhythm}
+        source={script}
+      />
     );
   const combined = reading.state === 'read' ? parseCombinedDelivery(reading.handoff.message) : null;
   if (combined !== null && source !== null && reading.state === 'read')
@@ -702,6 +739,8 @@ function speakerOf(entry: TranscriptEntry): string | undefined {
   if (isBoardNudgeEntry(entry)) return undefined;
   // Another agent is its own speaker, so a peer message after yours reads as a change of turn.
   if (entry.kind === 'user' && entry.peer !== undefined) return `peer:${entry.peer.name}`;
+  const source = automaticOf(entry);
+  if (source !== undefined) return `automatic:${source.kind === 'script' ? source.ferret : source.kind}`;
   if (entry.kind === 'user' || entry.kind === 'ledger') return 'user';
   return entry.kind === 'assistant' ? 'assistant' : undefined;
 }

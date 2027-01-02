@@ -6,6 +6,7 @@ export * from './events.ts';
 export * from './ferret-types.ts';
 export * from './host.ts';
 export * from './lines.ts';
+export * from './automatic-message.ts';
 export * from './peer-messages.ts';
 export * from './port.ts';
 export * from './protocol-names.ts';

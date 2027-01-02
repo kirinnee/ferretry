@@ -52,6 +52,19 @@ const entry = (overrides: Partial<OutboxEntry> = {}): OutboxEntry => ({
 });
 
 describe('queueRowOf', () => {
+  test('a script’s message names the script, and waits behind everything the owner typed', () => {
+    const row = (id: string, at: string, by?: object) =>
+      queueRowOf('d1', 's1', 'Casen', message({ id, enqueuedAt: at, ...(by === undefined ? {} : { by }) }));
+    const script = row('s', '2026-10-30T10:00:00.000Z', { kind: 'owner', feature: 'Script', name: 'nova' });
+    expect(fromLabel(script)).toBe('Automatic · script of Nova');
+    expect(fromLabel(row('n', '2026-10-30T10:00:00.000Z', { kind: 'owner', feature: 'Script' }))).toBe(
+      'Automatic · script on this computer',
+    );
+    const typed = row('t', '2026-10-30T10:05:00.000Z');
+    expect(fromLabel(typed)).toBe('You');
+    expect(orderedRows([script, typed]).map(({ id }) => id)).toEqual(['t', 's']);
+  });
+
   test('a queued message is editable and says why it waits', () => {
     expect(queueRowOf('d1', 's1', 'Casen', message()).why).toBe('waiting for its turn');
     const start = queueRowOf(

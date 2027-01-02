@@ -13,6 +13,8 @@ import type { Environment } from './credential.ts';
 /**
  * - `FY_SESSION_ID`: the ferret this process runs inside (`fy pack`, `fy task --mine`, `fy instructions`).
  * - `FY_TERMINAL`: the name of the terminal or job it was typed in, sent with a start and with what Ferretry runs or opens for one.
+ * - `FY_UNATTENDED`: `1` when this process has no terminal at all, so nobody can have typed the command (a timer, a hook, a service). The shell finds
+ *   it out itself: an inherited variable of that name is never read.
  * - `FY_SESSION_MODE`, `FY_SUB_FERRET`, `FY_HYPERMEDIA`, `FY_PACK`, `FY_AGENDA`, `FY_BROWSER_STEALTH`, `FY_LEARNING_PASSIVE`: the launch switches
  *   `fy instructions` reports, the same variables the runtime wrapper composed the appended prompt from.
  * - `PWD`: where `fy` was run, for a folder typed relative to it (`fy pack <folder>`). It is NOT copied from the
@@ -78,11 +80,12 @@ export function declaredEnvironment(
 }
 
 /** The allowed names that are set, with their values as they are, except `PWD`, which is `cwd` (the real working directory). */
-export function pluginEnvironment(environment: Environment, cwd: string): CliEnvironment {
+export function pluginEnvironment(environment: Environment, cwd: string, unattended = false): CliEnvironment {
   const allowed: Record<string, string> = {};
   for (const name of PLUGIN_ENV_NAMES) {
     const value = name === 'PWD' ? cwd : environment[name];
     if (value !== undefined) allowed[name] = value;
   }
+  if (unattended) allowed['FY_UNATTENDED'] = '1';
   return Object.freeze(allowed);
 }
