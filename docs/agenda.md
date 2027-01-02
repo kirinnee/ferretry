@@ -892,6 +892,9 @@ ferret whose items are linked to it, when that is one ferret. At the start of th
 From then on it is that ferret's: it may write and finish it, and an answer reaches it. Where nobody is sure the owner gives it to one by hand (`{ action: 'give', id }` on that
 ferret's agenda, the owner's alone). Never a Request, never a question of the program.
 
+**What a stopped ferret asked about its one task goes to the ferret that leads the task now** (`topics/taken-over.ts`), after ten minutes: the answer reaches that one and does not start the old one. Not a Request, not an item that holds the
+yes to a plan, not one the owner replied to since its ferret wrote, and nothing while the old ferret still has the task.
+
 **The page of an item says whose it is**, under its state: the name of its ferret, and a press opens that chat. An item of the program says "Ferretry"; one without a ferret says that nobody would read an answer there, with **Give it to a ferret** beside it, the ferrets
 that run first. An answer given before that is kept: it goes to the ferret the owner picks, and starts it; where the program finds the ferret itself, that one hears it when it runs. Where an item was given to its ferret later, one line says so (`given` on the read).
 Every time the app shows (until when an item sleeps, its history, an answer) is on the reader's own clock with the zone named, the same clock a
