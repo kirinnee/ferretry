@@ -38,6 +38,7 @@ import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
 import { decisionOf } from './lib/topics/decision.ts';
+import { orphansToTheirFerrets } from './lib/topics/orphans.ts';
 import { itemsToTheirFerrets } from './lib/topics/whose-item.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
@@ -300,7 +301,25 @@ export default implementDaemon(manifest, {
       ['asks-whose', { onceAfterStart: true }],
       ['asks-whose-tick', { every: milliseconds(SNOOZE_WAKE_MS) }],
     ] as const)
-      kernel.jobs.add({ id, schedule, run: async () => void (await itemsToTheirFerrets(whose)) });
+      kernel.jobs.add({
+        id,
+        schedule,
+        run: async () => {
+          await itemsToTheirFerrets(whose);
+          // What was typed in a ferret's terminal before the daemon knew whose that is stands with no ferret: it gets one. Answered ones once, at the start.
+          await orphansToTheirFerrets(
+            {
+              store,
+              publish: whose.publish,
+              now,
+              ferretsOf: context.ferretsOf,
+              facts: async ferret => await context.facts?.(ferret),
+              nameOf: async ferret => (await callName(ferret)) ?? 'another ferret',
+            },
+            id === 'asks-whose',
+          );
+        },
+      });
     // What an older build joined between ferrets that are not one above the other opens again at its own ferret, once (`reopen-pass.ts`); what the owner said
     // on the other and its ferret did not hear is handed over. One indexed read when nothing is joined.
     const resting = { quiet: false };
