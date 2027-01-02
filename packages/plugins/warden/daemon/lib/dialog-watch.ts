@@ -62,6 +62,17 @@ export const WatchedDialogSchema = z.object({
 });
 export type WatchedDialogWords = z.infer<typeof WatchedDialogSchema>;
 
+/** What the harness's own command screen is, and no other: no rows to choose, no text read off it, and a key that closes it. */
+const CommandScreenSchema = z.object({
+  kind: z.literal('other'),
+  body: z.undefined().optional(),
+  options: z.array(z.unknown()).length(0),
+  escape: z.string().min(1),
+});
+
+/** Whether this dialog is a screen a command of the harness opened (`/model`, `/config`): somebody asked for it, and nothing waits for a choice. */
+export const isCommandScreen = (dialog: unknown): boolean => CommandScreenSchema.safeParse(dialog).success;
+
 /** A tool-permission prompt (Ferrets' `permissionRequest`): only that it is one, and which. */
 const WatchedPermissionSchema = z.object({
   id: z.string().min(1),
@@ -93,6 +104,8 @@ export interface WatchedDialog {
   /** Whether the owner drives this ferret's terminal (Ferrets' own word for the session). Absent: not known, read as interactive. */
   readonly mode?: 'auto' | 'interactive';
   readonly dialog: WatchedDialogWords;
+  /** The dialog is a screen a command of the harness opened ({@link isCommandScreen}). */
+  readonly commandScreen?: true;
   /**
    * The REQUEST this prompt is, where there is one: the transcript's own tool-use id, set by the command-prompt handler on a prompt it
    * handed back. The dialog id is only a digest of what the pane shows, so two prompts with the same words share it; a request id does
