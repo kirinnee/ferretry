@@ -939,11 +939,7 @@ export class SessionSendService {
       deadlineAt: undefined,
       retryable: undefined,
     });
-    this.unshown.set(id, {
-      sendId: record.sendId,
-      attemptAt: record.attemptAt ?? record.acceptedAt,
-      text: record.matchText ?? record.message,
-    });
+    await this.noteUnshown(id, record);
     await this.ports.repository.journal(id, 'control.send_unaccounted', {
       sendId: record.sendId,
       reason: 'landing_unconfirmed',
@@ -955,6 +951,28 @@ export class SessionSendService {
         'sent. It may still appear: press Enter on it, clear it, or retry',
       record.sendId,
     );
+  }
+
+  /**
+   * Remembers a message whose keys went into this box while no frame showed them, so that nothing is typed behind it
+   * ({@link stillUnshown}). Told by every road that types: a first send settles its own row and would otherwise say nothing here.
+   *
+   * The pane is looked at once more. Words in its box, or a screen that stands over it, say the message WAS drawn: its Enter did not
+   * take, or a command opened that screen, and no later message waits for that. A pane that cannot be read is taken for too slow.
+   */
+  async noteUnshown(id: SessionId, record: SendRecord): Promise<void> {
+    const pane = await this.ports.terminal.observe(id).catch(() => undefined);
+    if (pane !== undefined && (pane.draft !== undefined || pane.blockingPrompt !== undefined)) return;
+    this.unshown.set(id, {
+      sendId: record.sendId,
+      attemptAt: record.attemptAt ?? record.acceptedAt,
+      text: record.matchText ?? record.message,
+    });
+  }
+
+  /** The send nothing may be typed behind in this box now ({@link stillUnshown}), for a road that looked at the pane itself. */
+  async behindUnshown(id: SessionId, pane: SendPaneObservation): Promise<string | undefined> {
+    return (await this.stillUnshown(id, pane))?.sendId;
   }
 
   /** Whether the last message typed into this box was not shown there, as far as anyone has looked ({@link stillUnshown} looks). */
