@@ -6,7 +6,7 @@ import {
   queryValue,
   TERMINAL_QUERY,
 } from '@ferretry/kernel/contract';
-import { isCommandName, type TerminalHand } from './terminal-hand.ts';
+import { isCommandName, type TerminalHand } from '../../../contract/index.ts';
 
 export interface TypedInPorts {
   /** The id of this Ferretry: the name of another one's terminal is no name here. */

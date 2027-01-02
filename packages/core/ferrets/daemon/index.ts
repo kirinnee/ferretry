@@ -78,8 +78,8 @@ import {
   FerretSummaryFiles,
   FerretWaitFiles,
   TerminalRoots,
-  typedIn,
 } from '../contract/index.ts';
+import { typedIn } from './lib/ferrets/typed-in.ts';
 import manifest from '../manifest.ts';
 import { harnessFrom, harnessKeysFrom } from './lib/harnesses.ts';
 import { archivedNameClaims } from './lib/names/session-names.ts';
