@@ -73,8 +73,9 @@ const ROUND = (over: object = {}) => ({
   ...over,
 });
 
-/** The item over `under`: the chat of its own ferret, another one's, or the Inbox over nothing. */
-const open = async (under: string, over: object = {}) => {
+const toItem: { now?: (to: string) => void } = {};
+/** The item over `under`, opened by its address or, with `before`, from that page: the chat of its own ferret, another one's, or the Inbox over nothing. */
+const open = async (under: string, over: object = {}, before?: string) => {
   const ask = { from: 'ferret-1', type: 'agenda', title: 'The garden door' } as const;
   const world = askWorld({ '': page([row(1, ask)]) });
   world.daemon.asks.A1 = full(1, ask);
@@ -97,6 +98,7 @@ const open = async (under: string, over: object = {}) => {
   };
   const Pages = () => {
     const { navigate } = useRouter();
+    toItem.now = navigate;
     const { pathname } = window.location;
     const chat = /\/chat\/([^/]+)$/u.exec(pathname)?.[1] ?? /\/chat\/([^/]+)$/u.exec(under)?.[1];
     const isItem = pathname.endsWith('/A1');
@@ -122,7 +124,7 @@ const open = async (under: string, over: object = {}) => {
     );
   };
   resetSpoken();
-  goTo(ITEM);
+  goTo(before ?? ITEM);
   mounted = await mount(
     <ScreenHrefProvider href={href as never}>
       <RouterProvider screens={SCREENS}>
@@ -130,6 +132,8 @@ const open = async (under: string, over: object = {}) => {
       </RouterProvider>
     </ScreenHrefProvider>,
   );
+  await spin();
+  if (before !== undefined) await interact(() => toItem.now?.(ITEM));
   await spin();
   const root = mounted.container;
   return {
@@ -166,6 +170,43 @@ describe('Open in chat', () => {
         says: 'Write about this item',
         about: [{ item: { id: 'A1' } }],
       });
+      await mounted?.unmount();
+      mounted = null;
+      release?.();
+      chatSubject.drop();
+    }
+  });
+
+  it('takes the item’s place: Back leads to the page it was opened from, and to the Inbox where nothing was open before it', async () => {
+    for (const before of [INBOX, chatOf('ferret-2'), undefined]) {
+      const { root, send } = await open(INBOX, {}, before);
+      expect(here()).toBe(ITEM);
+      const steps: [string, string][] = [];
+      const { pushState, replaceState } = window.history;
+      window.history.pushState = function (this: History, ...step) {
+        steps.push(['a step on', String(step[2])]);
+        pushState.apply(this, step);
+      };
+      window.history.replaceState = function (this: History, ...step) {
+        steps.push(['in its place', String(step[2])]);
+        replaceState.apply(this, step);
+      };
+      try {
+        await click(root, '[data-ask-in-chat]');
+        await spin();
+        await send('Green, and the handle too.');
+      } finally {
+        Object.assign(window.history, { pushState, replaceState });
+      }
+      expect(here()).toBe(chatOf('ferret-1'));
+      expect(steps, String(before)).toEqual(
+        before === undefined
+          ? [
+              ['in its place', INBOX],
+              ['a step on', chatOf('ferret-1')],
+            ]
+          : [['in its place', chatOf('ferret-1')]],
+      );
       await mounted?.unmount();
       mounted = null;
       release?.();

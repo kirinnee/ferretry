@@ -250,6 +250,40 @@ describe('the held page', () => {
     expect(ids(store)).toEqual(['A1', 'A2']);
   });
 
+  it('a read that left before an answer and lands after it never brings the item back; the next one says whether it is open', async () => {
+    // A first read, a re-read, and both in the very millisecond of the answer.
+    for (const how of ['read', 'refresh'] as const) {
+      for (const later of [0, 5]) {
+        let now = 1_000;
+        const world = askWorld({ '': page([row(1), row(2)]) });
+        const store = new AskStore(() => now);
+        await store.read(D, world.client(), AGENDA_QUERY);
+        // The answer of the machine as it was when it was asked, held on the way.
+        const way = Promise.withResolvers<void>();
+        const slow = askWorld({ '': page([row(1), row(2)]) });
+        const client = slow.client();
+        const late = {
+          ...client,
+          call: async (...asked: Parameters<typeof client.call>) => {
+            const answer = await client.call(...asked);
+            await way.promise;
+            return answer;
+          },
+        } as typeof client;
+        const out = how === 'read' ? store.read(D, late, AGENDA_QUERY) : store.refresh(D, late);
+        now += later;
+        store.settle(D, 'A1');
+        store.confirm(D, 'A1');
+        now += later;
+        way.resolve();
+        await out;
+        expect(ids(store), `${how}, ${later} ms`).toEqual(['A2']);
+        await store.refresh(D, world.client());
+        expect(ids(store), 'asked again by its ferret').toEqual(['A1', 'A2']);
+      }
+    }
+  });
+
   it('a 304 keeps an answer that is still on its way hidden (settled, not yet confirmed)', async () => {
     const world = askWorld({ '': page([row(1), row(2)]) });
     const store = new AskStore();
