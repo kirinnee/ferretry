@@ -4,8 +4,11 @@ import {
   decodeParameter,
   jsonResponse,
   type PlainApiResponse,
+  queryValue,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
+import { TERMINAL_QUERY } from '@ferretry/core-ferrets/contract';
+import { ferretOf } from '@ferretry/core-gate/contract';
 import {
   McpApprovePreviewRequestSchema,
   RepoFilesApproveRequestSchema,
@@ -69,7 +72,8 @@ import { SessionMcpRefusal } from './lib/session/service.ts';
 export interface McpInventorySubsystem {
   machine(): Promise<McpInventory>;
   ferret(ferretId: string): Promise<McpInventory>;
-  check(id: string, ferretId?: string): Promise<McpCheckResult>;
+  /** @param asker the ferret that asked, `undefined` for a person; `terminal` the one it was typed in, where no ferret is known. */
+  check(id: string, ferretId?: string, asker?: string, terminal?: string): Promise<McpCheckResult>;
   /** What approving one project server would let run, and the approval itself (owner !A676). */
   approvePreview(ferretId: string, id: string): Promise<McpApprovePreview>;
   approve(ferretId: string, request: McpApproveRequest): Promise<McpApproved>;
@@ -176,7 +180,8 @@ export function inventoryRoutes(subsystem: McpInventorySubsystem): {
     'GET /v1/mcp': async () => await answer(() => subsystem.machine()),
     'POST /v1/mcp/check': async call => {
       const request = await parseBody(call.request, McpCheckRequestSchema);
-      return await answer(() => subsystem.check(request.id, request.sessionId));
+      const terminal = queryValue(call.request, TERMINAL_QUERY);
+      return await answer(() => subsystem.check(request.id, request.sessionId, ferretOf(call), terminal));
     },
     'GET /v1/ferrets/:ferretId/mcp/servers': async call => {
       const id = ferretId(call);

@@ -33,6 +33,7 @@ import {
   agentControlRefusal,
   ApiError,
   type CallContext,
+  type RouteHandler,
   type FerretId,
   type KernelPorts,
 } from '@ferretry/kernel/contract';
@@ -132,6 +133,7 @@ import {
 import { TerminalMountError } from './lib/runtime/mounts/refusals.ts';
 import { rowsOf } from './lib/runtime/mounts/rows.ts';
 import { decideTerminalOpener } from './lib/terminal/ownership.ts';
+import { personsAct, typedByFerret } from './lib/terminal/typed-by.ts';
 import { ClosedNotices } from './lib/terminal/closed-notice.ts';
 import type { TerminalRuntimePort } from './lib/terminal/contracts.ts';
 import type { TmuxCommandPort } from './lib/tmux/contracts.ts';
@@ -646,11 +648,13 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     },
   });
 
+  const agentCaller = async (ferret: string): Promise<AgentToolCaller> => {
+    const name = (await ferrets.get(ferret as FerretId).catch(() => undefined))?.name;
+    return { kind: 'agent', sessionId: ferret, ...(name === undefined ? {} : { name }) };
+  };
   const callerOf = async (call: CallContext): Promise<AgentToolCaller | undefined> => {
     const ferret = ferretOf(call);
-    if (ferret === undefined) return undefined;
-    const name = (await ferrets.get(ferret).catch(() => undefined))?.name;
-    return { kind: 'agent', sessionId: ferret, ...(name === undefined ? {} : { name }) };
+    return ferret === undefined ? undefined : await agentCaller(ferret);
   };
   /**
    * "What agents may control › Terminals", asked of core's `AgentControlPort` for the calling ferret on every terminal tool
@@ -973,6 +977,25 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       await jobService.sweepOrphans();
     },
   });
+  /** Whose hand the terminal or job of this name is in. */
+  const handOf = async (name: string) =>
+    await handOfTerminal(
+      {
+        terminal: async (owner, id) => await service.known(owner, id),
+        job: async (owner, id) => await jobService.startedBy(owner, id),
+        view: async owner => await control.view(owner, 'terminal'),
+        history: async owner => await surfaceEvents.history(owner),
+      },
+      name,
+    );
+  const typedBy = async (call: CallContext, owner: string, what: 'jobs' | 'terminals') =>
+    await typedByFerret(call, owner, what, { daemonId: kernel.identity.daemonId, handOf });
+  const asPerson =
+    (act: RouteHandler): RouteHandler =>
+    async call => {
+      await personsAct(call, { daemonId: kernel.identity.daemonId, handOf });
+      return await act(call);
+    };
   /** What the moves and the completion backstop ask of the keeper (the `jobs.keeper` hook, docs/jobs.md). */
   const jobKeeper: JobKeeperSource = {
     attachments: async ferret => await jobService.keptAttachments(ferret).catch(() => []),
@@ -1102,8 +1125,10 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   return {
     routes: {
       ...routes,
-      ...jobRouteHandlers(jobSubsystem),
+      [TerminalsEndpoints.closeFinished.key]: asPerson(routes[TerminalsEndpoints.closeFinished.key]),
+      ...jobRouteHandlers(jobSubsystem, async (call, owner) => await typedBy(call, owner, 'jobs')),
       ...processes.routes,
+      [TerminalsEndpoints.attach.key]: asPerson(processes.routes[TerminalsEndpoints.attach.key]),
       // The ferret's pane as text, redacted inside one read of the pane's target (a hold refuses it).
       'GET /v1/ferrets/:ferretId/snapshot': async (call: CallContext) =>
         await snapshotRoute(call, ferrets, {
@@ -1134,19 +1159,31 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         }),
       // No shared restate here: a tmux failure carries tmux's own words (its private socket path too), so it stays a plain 500.
       ...serveEndpoints(rowsOf(TerminalsEndpoints, 'controlView', 'control', 'tools'), {
-        controlView: async ({ params }) => await tools.controlView(params.ferretId as FerretId),
-        control: async ({ call, params, body }) =>
-          await tools.control(params.ferretId as FerretId, body, controllerOf(call)),
+        controlView: async ({ call, params }) => {
+          await typedBy(call, params.ferretId, 'terminals');
+          return await tools.controlView(params.ferretId as FerretId);
+        },
+        control: async ({ call, params, body }) => {
+          await personsAct(call, { daemonId: kernel.identity.daemonId, handOf });
+          return await tools.control(params.ferretId as FerretId, body, controllerOf(call));
+        },
         tools: async ({ call, params, body }) => {
           const { tool: named, ...input } = body;
           const parsed = parseToolCall(named.replace('.', '_'), input);
           if (typeof parsed === 'string') throw new ApiError(400, parsed, 'invalid_request');
-          const decision = decideTerminalOpener(openerCredential(call), undefined);
-          const caller: AgentToolCaller = {
-            kind: 'person',
-            sessionId: params.ferretId as FerretId,
-            ...(decision.outcome === 'attributed' ? { openedBy: decision.openedBy } : {}),
-          };
+          // Typed in a ferret's terminal it is that ferret's call, with what its own tools may do (docs/agent-tools.md).
+          const typed = await typedBy(call, params.ferretId, 'terminals');
+          if (typed !== undefined && !(await terminalsOn(typed as FerretId)))
+            throw new ApiError(403, agentControlRefusal('terminal'), 'forbidden');
+          const decision = decideTerminalOpener(openerCredential(call), typed);
+          const caller: AgentToolCaller =
+            typed !== undefined
+              ? await agentCaller(typed)
+              : {
+                  kind: 'person',
+                  sessionId: params.ferretId as FerretId,
+                  ...(decision.outcome === 'attributed' ? { openedBy: decision.openedBy } : {}),
+                };
           // The same answer a ferret's MCP call gets: the rendered text, and the report as `data` (`matched` included).
           // A refusal (an unknown terminal, a tool only an agent may use) is answered in its own words with a status a
           // client can branch on (v4's status for its code), as the MCP path answers it `isError`; it is never a bare 500.
@@ -1226,16 +1263,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
             roots: async () => await service.roots(),
             withRemoval: async <T>(path: string, remove: () => Promise<T>): Promise<T> =>
               await worktrees.withRemoval(path, remove),
-            handOf: async (name: string) =>
-              await handOfTerminal(
-                {
-                  terminal: async (owner, id) => await service.known(owner, id),
-                  job: async (owner, id) => await jobService.startedBy(owner, id),
-                  view: async owner => await control.view(owner, 'terminal'),
-                  history: async owner => await surfaceEvents.history(owner),
-                },
-                name,
-              ),
+            handOf,
           },
         },
       ],

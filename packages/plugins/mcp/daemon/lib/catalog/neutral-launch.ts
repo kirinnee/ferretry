@@ -70,6 +70,8 @@ export interface NeutralLaunch {
   readonly path: string;
   /** The daemon's own ordinary variables (`hostFacts.neutralLaunch()`: user, locale and certificates, never proxies). */
   readonly passed: Readonly<Record<string, string>>;
+  /** What Ferretry itself tells the server (whose ask it is, for a check); the server's own variables cannot be set over it. */
+  readonly told?: Readonly<Record<string, string>>;
   /** The platform (`kernel.hostFacts.platform`): which loader variables the entry clears. */
   readonly platform: string;
 }
@@ -90,7 +92,7 @@ export function neutralConfig(
     ...Object.entries(launch.passed)
       .filter(([key]) => !/(?:^|_)proxy$/iu.test(key))
       .map(([key, value]) => `${key}=${value}`),
-    ...Object.entries(declaration.env).map(([key, value]) => `${key}=${value}`),
+    ...Object.entries({ ...declaration.env, ...launch.told }).map(([key, value]) => `${key}=${value}`),
     `HOME=${launch.home}`,
     `PATH=${launch.path}`,
     NEUTRAL_SHELL,

@@ -450,7 +450,11 @@ call.
    (`handover`). An agent's `terminal.list` / `browser.list` show only its own surfaces and the ones
    handed to it: a person's page is absent — not its name, its URL or its title — until it is handed
    over.
-4. **A person's route refuses an agent that says it is one** (`peer:` / `warden:` actors).
+4. **A person's route refuses an agent that says it is one** (`peer:` / `warden:` actors). `fy terminal …` and `fy job …` **typed in a ferret's
+   terminal** ([pack-mode.md](pack-mode.md#a-start-typed-in-a-terminal)) are judged as that ferret's call, whoever types: its own terminals and jobs,
+   a person's terminal only when it is handed over, and never a takeover, a hand-over, `fy attach` or closing the terminals of finished ferrets. Typed in
+   a terminal a person opened or took back, and in a person's own shell outside Ferretry, they do all a person may do. Where Ferretry no longer
+   knows the terminal nothing is done, and the answer says so.
 5. **What agents may control.** Every agent call first asks the machine's `AgentControlPolicy` (unit S's
    store, read per call). The same switches also wrap every ordinary terminal, browser and filesystem
    route — HTTP and sockets — for an agent caller, so `files` is enforced on the session filesystem

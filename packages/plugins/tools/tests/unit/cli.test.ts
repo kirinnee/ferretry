@@ -346,6 +346,23 @@ describe('fy tool run', () => {
     expect(err.join('')).toContain('cut this output');
   });
 
+  test('typed in a terminal of Ferretry it says which one, and nowhere else', async () => {
+    const sent: unknown[] = [];
+    const client = {
+      call: async (_route: string, init: unknown) => {
+        sent.push(init);
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    } as unknown as PluginClient;
+    const io = { out: () => undefined, err: () => undefined, isTty: false };
+    const typed = async (terminal?: string) =>
+      await buildToolVerbs(client, io, new FakeFolder(), () => '/work/ferretry', terminal)['tool run'](words('aws'));
+    await typed('its/f1/t1');
+    await typed();
+    expect(sent[0]).toMatchObject({ query: { terminal: 'its/f1/t1' } });
+    expect(sent[1]).not.toHaveProperty('query');
+  });
+
   test('a refusal is the daemon’s sentence on stderr and a failure; a tool ended by a signal exits 124; empty output prints nothing', async () => {
     const { run, out, err } = harness();
     runAnswer.current = { refused: 'aws · work waits for sign-in' };
