@@ -150,7 +150,7 @@ import { LAUNCH_INSTRUCTION_FILES } from './lib/ferrets/launch-record.ts';
 import { lifecycleStatus, withLifecycleStatus } from './lib/ferrets/session-document.ts';
 import { standingRulesSource } from './lib/ferrets/standing-rules.ts';
 import features from './generated/features.ts';
-import { callerFerret, NOT_OWN_FERRET_CODE } from './features/caller.ts';
+import { callerFerret, NOT_OWN_FERRET_CODE, scriptsOf } from './features/caller.ts';
 import { registerFeatures } from './features/compose.ts';
 import { LaunchStepRegistry } from './lib/ferrets/launch-steps.ts';
 import { TURN_WATCH_JOB } from './features/turn-watch.feature.ts';
@@ -1413,6 +1413,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           ),
         ),
         displayModel: displayModelOf,
+        scriptBehind: scriptsOf({ kernel, hooks, registry }),
         launchRecord: async ferret => {
           const read = await kernel.state.read(FerretLaunchRecordFiles, ferret);
           return read.ok ? read.value : undefined;

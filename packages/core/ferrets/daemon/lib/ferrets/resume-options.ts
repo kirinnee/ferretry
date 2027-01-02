@@ -1,4 +1,4 @@
-import type { HarnessKey, ResumeOptions, FerretRecord } from '../../../contract/index.ts';
+import type { HarnessKey, ResumeOptions, FerretRecord, ScriptName } from '../../../contract/index.ts';
 import type { CauseActor } from '../../../contract/causes.ts';
 import type { ResumeActor } from '../session/resume/types.ts';
 
@@ -61,6 +61,8 @@ export interface ServiceResumeOptions extends Omit<ResumeOptions, 'actor' | 'que
    * never authority. Absent: `unknown`, so the turn names no author.
    */
   readonly actor?: ResumeActor;
+  /** Whose script sent the words, where no person typed them (`scriptBehind`): the turn is the script's, and opens with the line that says so. */
+  readonly script?: ScriptName;
   /**
    * The state the ferret must STILL be in, judged under its own queue before anything is decided (today's auto-resume
    * `expectedStatus: 'failed'`): false refuses the resume with nothing written or launched. The auto-resume sets it, so
