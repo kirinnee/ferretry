@@ -15,7 +15,7 @@ import { z } from 'zod';
 import type { CiRunsRead, CiRunsTarget } from './ci-read.ts';
 import type { PokeAnswer, PokeRequest } from './poke.ts';
 import { PULLS_CODES, type PullsCode } from './policy.ts';
-import { CI_STATES, PULL_STATES, RepoRefSchema } from './wire.ts';
+import { CI_STATES, type CiState, PULL_STATES, RepoRefSchema } from './wire.ts';
 
 /** The most branches one call answers (each costs up to three reads, and a read of an unchanged answer costs none). */
 export const MAX_BRANCH_PULLS = 25;
@@ -112,6 +112,15 @@ export type MergeHold =
   | { readonly kind: 'held'; readonly words: string }
   | { readonly kind: 'unknown'; readonly words?: string };
 
+/** An open pull request as the watch last saw it. */
+export interface SeenPull {
+  readonly url: string;
+  readonly ci: CiState;
+  readonly draft: boolean;
+  /** When the watch last looked at its repository. */
+  readonly seenAt: string;
+}
+
 export interface PullsApi {
   /**
    * The latest PR of each branch (see the file's head). Never throws: a project, repository or account it cannot resolve
@@ -177,5 +186,10 @@ export interface PullsApi {
    * read with no question, `ask` and `off` are not, `unknown` when it cannot be read. Never throws; read fresh each time.
    */
   lookSetting?(): Promise<'on' | 'ask' | 'off' | 'unknown'>;
+  /**
+   * The open pull requests the watch holds for this branch, in the project the folder belongs to. GitHub is never asked: what nobody watches is not in it,
+   * and an empty answer is no "there is none". Additive.
+   */
+  seenOfBranch?(folder: string, branch: string): Promise<readonly SeenPull[]>;
 }
 export const PullsPort = definePort<PullsApi>('pulls');

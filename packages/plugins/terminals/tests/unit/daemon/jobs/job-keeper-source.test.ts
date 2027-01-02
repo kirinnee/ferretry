@@ -14,6 +14,25 @@ async function endedJob(over = memoryService(), exit: { code: number; endedAt: s
   return { ...over, job };
 }
 
+describe('the jobs of a ferret that run now', () => {
+  it('should name each of its own, newest first, and ask no file of an ended one', async () => {
+    const { service, clock, runtime, files } = memoryService();
+    const first = await service.start('ferret-a', { command: 'sleep 99', name: 'watch' }, person);
+    clock.now += 60_000;
+    const second = await service.start('ferret-a', { command: 'make secret=1', name: 'build' }, person);
+    await service.start('ferret-b', { command: 'true', name: 'other' }, person);
+    const running = await service.running('ferret-a');
+    should(running.map(job => [job.id, job.name])).eql([
+      [second.id, 'build'],
+      [first.id, 'watch'],
+    ]);
+    should(JSON.stringify(running)).not.containEql('secret');
+    runtime.sessions.splice(0, runtime.sessions.length, ...runtime.sessions.filter(job => job.id === first.id));
+    should((await service.running('ferret-a')).map(job => job.name)).eql(['watch']);
+    void files;
+  });
+});
+
 describe('what the moves read from the job keeper', () => {
   it('should name the job each live attachment holds, and nothing for a pid that is no longer that process', async () => {
     // Arrange

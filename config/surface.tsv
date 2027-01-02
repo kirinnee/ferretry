@@ -968,6 +968,7 @@ flag	machine set --dry-run
 flag	machine set --json
 flag	machine set --yes
 flag	machine set -y
+flag	map --part
 flag	mcp add --arg
 flag	mcp add --command
 flag	mcp add --default
@@ -2365,6 +2366,8 @@ route	GET /v1/loops/:loopId
 route	GET /v1/loops/:loopId/runs
 route	GET /v1/machine/agenda
 route	GET /v1/machine/agenda/:id
+route	GET /v1/map/:ferret
+route	GET /v1/map/:ferret/parts/:part
 route	GET /v1/mcp
 route	GET /v1/mcp/auth
 route	GET /v1/mcp/screens/status
@@ -2814,6 +2817,8 @@ route	POST /v1/loops/:loopId/resume
 route	POST /v1/loops/:loopId/stop
 route	POST /v1/loops/:loopId/tighten
 route	POST /v1/machine/agenda
+route	POST /v1/map/:ferret/done/:id
+route	POST /v1/map/:ferret/notes
 route	POST /v1/mcp/auth/:component
 route	POST /v1/mcp/auth/:component/refresh
 route	POST /v1/mcp/auth/flows/:flowId
@@ -3054,6 +3059,7 @@ route	PUT /v1/kiro/sign-in/use
 route	PUT /v1/layouts/current
 route	PUT /v1/layouts/theme
 route	PUT /v1/lessons/global
+route	PUT /v1/map/:ferret/steps/:id
 route	PUT /v1/projects/:id/accounts
 route	PUT /v1/projects/:id/repo-order
 route	PUT /v1/projects/:id/settings-proposal
@@ -3390,6 +3396,10 @@ verb	machine clone
 verb	machine export
 verb	machine install
 verb	machine set
+verb	map
+verb	map add
+verb	map done
+verb	map next
 verb	mcp add
 verb	mcp check
 verb	mcp edit

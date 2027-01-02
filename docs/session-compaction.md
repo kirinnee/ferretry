@@ -54,6 +54,9 @@ it before trusting a new version.
 
 ## What a ferret reads again after its context is lost
 
+**While the map is on ([map.md](map.md), it is unless somebody switched it off) a ferret reads that one list in place of everything below**, and the summary is asked for
+the work in progress alone. What follows is what a ferret reads with the map off, and what Claude's hook prints when no map can be had.
+
 A ferret that loses its context owes the same things afterwards: its assignment, the messages it still owes a reply to, and
 what the plugins that are on have for it (its task; the owner's rules, its topics and open items, which `fy agenda all` prints on one page). The
 frame is written once, in `packages/core/ferrets/contract/compaction-text.ts`, and names no plugin: each plugin hands in its own lines

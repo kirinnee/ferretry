@@ -35,12 +35,44 @@ export type ConversationRefusal = MailboxRefusal;
 /** Who is calling a write; the Mailbox's, because the send and the queue are its (see {@link MailboxCaller}). */
 export type ConversationCaller = MailboxCaller;
 
+/** One ferret that may still wait for a word of another one. */
+export interface OwedReply {
+  readonly from: string;
+  /** Its callsign, as its newest letter carried it. */
+  readonly name?: string;
+  /** How many of its letters stand open. */
+  readonly letters: number;
+  readonly oldest: {
+    readonly kind: 'blocker' | 'question' | 'action';
+    readonly at: string;
+    /** The first words of it. */
+    readonly words: string;
+  };
+  readonly newestAt: string;
+  /** A blocker or a question came only minutes before the last word to its sender, at this instant: that word may be the answer, or have crossed it. */
+  readonly wroteAt?: string;
+}
+
+/**
+ * Whom a ferret may owe a word. It can name too much and too little: nothing in Ferretry says "this answers that". `since`: what the ferret sent goes
+ * further back than was read, so only letters from this instant on are in it.
+ */
+export interface OwedReplies {
+  readonly owed: readonly OwedReply[];
+  readonly since?: string;
+}
+
 /**
  * What other plugins and the app read and ask of Conversation (§2.3): messages, the queue, turns, questions,
  * attachments, renders, drafts, search and links. Warden, Usage and Lessons need only `currentTurn`. The send, the
  * queue, the send ledger and the composer draft are the Mailbox's ({@link MailboxApi}), carried here unchanged.
  */
 export interface ConversationApi extends MailboxApi {
+  /**
+   * The ferrets whose letters came after a ferret's last word to them, the longest waiting first (the map it reads after a compaction). An `fyi` owes
+   * nothing. `done`: per sender, the instant up to which the ferret said that nothing is owed. Additive.
+   */
+  owedReplies?(ferret: FerretId, done?: Readonly<Record<string, string>>): Promise<OwedReplies>;
   /** The id of the turn a ferret is in the middle of, if any. */
   currentTurn(ferret: FerretId): Promise<string | undefined>;
 

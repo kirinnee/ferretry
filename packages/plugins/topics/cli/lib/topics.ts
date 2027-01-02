@@ -75,6 +75,8 @@ export interface TopicsClient {
 export interface TopicsIo {
   success(message: string): void;
   readFile(path: string): Promise<string>;
+  /** Told of each topic a write leaves open (`nextStepTeller`). */
+  readonly stillOpen?: ((topic: string) => Promise<void>) | undefined;
 }
 
 /**
@@ -98,7 +100,7 @@ export class TopicsController {
     const wrapped: unknown = distinct
       ? { ...(wrap(document, 'topic') as object), newItem: why === '' ? {} : { reason: why } }
       : wrap(document, 'topic');
-    this.#made(await this.#send('POST /v1/topics', this.#parse(TopicCreateSchema, wrapped, file)));
+    await this.#made(await this.#send('POST /v1/topics', this.#parse(TopicCreateSchema, wrapped, file)));
   }
 
   async showTopic(id: string, yaml: boolean, changes = false): Promise<void> {
@@ -138,6 +140,7 @@ export class TopicsController {
   async putTopic(id: string, file: string | undefined): Promise<void> {
     const document = await this.#document(file, `topic put ${typed(id)} --file <path | ->`);
     this.#put(id, await this.#send('PUT /v1/topics/:id', this.#parse(TopicReplaceSchema, document, file), { id }));
+    await this.io.stillOpen?.(id);
   }
 
   /** Owner shortcuts still read and PUT the whole topic with its etag. */
@@ -220,6 +223,7 @@ export class TopicsController {
         ? `${topicReference(id)} is open again`
         : `${topicReference(id)} was not closed by the owner: left as it is`,
     );
+    if (done.opened === true) await this.io.stillOpen?.(id);
   }
 
   async listTopics(): Promise<void> {
@@ -374,15 +378,16 @@ export class TopicsController {
     return (await this.client.call(route, { ...(params === undefined ? {} : { params }), body, headers })) as never;
   }
 
-  #made(result: {
+  async #made(result: {
     readonly id?: string;
     readonly etag?: string;
     readonly hint?: string;
     readonly existing?: boolean;
-  }): void {
+  }): Promise<void> {
     const named = result.id === undefined ? '' : topicReference(result.id);
     if (result.existing !== true) this.io.success(`topic ${named} created (${result.etag ?? ''})`);
     if (result.hint !== undefined) this.io.success(result.hint);
+    if (result.id !== undefined) await this.io.stillOpen?.(result.id);
   }
 
   #put(id: string, result: { readonly etag?: string; readonly changed?: boolean; readonly hint?: string }): void {

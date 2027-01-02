@@ -508,3 +508,77 @@ describe('the page after a /clear (the hook with the matcher clear)', () => {
     should(CLAUDE_COMPACTION_HOOKS.SessionStart.map(group => group.matcher)).not.containEql('startup');
   });
 });
+
+describe('one list of everything, after a compaction and a /clear', () => {
+  const hooks = claudeCompactionHooks(
+    compactionExtrasOf([
+      ...AGENDA_ADDS,
+      {
+        kind: 'compaction',
+        reabsorb: '',
+        list: {
+          keep: 'The list is added for you. Summarise the work in progress.',
+          opening: {
+            compact: 'You were just compacted. This is everything you hold:',
+            clear: 'Your context was cleared. Look at your branch.',
+          },
+          commands: [1, 2, 3, 4, 5].map(part => `fy map --part ${part}`),
+          firstStep: 'First step: run `fy map`.',
+        },
+      },
+    ]),
+  );
+  const [compact, clear] = hooks.SessionStart.map(group => group.hooks.map(each => each.command)) as [
+    string[],
+    string[],
+  ];
+
+  async function runAll(commands: readonly string[], fy: string | undefined) {
+    const dir = await mkdtemp(join(tmpdir(), 'hook-map-'));
+    try {
+      if (fy !== undefined) await writeFile(join(dir, 'fy'), `#!/bin/sh\n${fy}\n`, { mode: 0o755 });
+      return await Promise.all(
+        commands.map(command => run(command, { FY_SESSION_ID: 'sess-42', PATH: `${dir}:/usr/bin:/bin` })),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('each command prints its own part as it is, the first one behind one sentence, and those without a part nothing', async () => {
+    const fy = `case "$*" in "map --part 1") printf '%s\\n' 'RULE R1 "100% \\n it is $HOME"';; "map --part 2") echo second;; esac`;
+    const said = await runAll(compact, fy);
+    should(said.map(({ code }) => code)).eql([0, 0, 0, 0, 0]);
+    should(said.map(({ out }) => out)).eql([
+      'You were just compacted. This is everything you hold:\nRULE R1 "100% \\n it is $HOME"\n',
+      'second\n',
+      '',
+      '',
+      '',
+    ]);
+    const cleared = await runAll(clear, fy);
+    should(cleared[0]?.out).startWith('Your context was cleared. Look at your branch.\nRULE R1');
+  });
+
+  it('with no list to be had, whatever the reason, the first command prints the list of what to read again and the others nothing', async () => {
+    for (const fy of [undefined, 'exit 1', 'exit 0', 'echo half; exit 1']) {
+      const [first, ...rest] = await runAll(compact, fy);
+      should(first?.code).equal(0);
+      should(first?.out).startWith('You were just compacted, so part of your earlier context is gone.');
+      for (const needle of ['1. Your assignment', 'fy agenda rules', 'fy topic ls', 'fy transcript sess-42 --tail'])
+        should(first?.out).containEql(needle);
+      should(rest.map(({ code, out }) => [code, out])).eql(Array.from({ length: 4 }, () => [0, '']));
+    }
+  });
+
+  it('a daemon that hangs is given up on', async () => {
+    const [first, second] = await runAll(compact.slice(0, 2), 'exec sleep 30');
+    should(first?.out).containEql('1. Your assignment');
+    should([second?.code, second?.out]).eql([0, '']);
+  }, 20_000);
+
+  it('the summary is asked for the work in progress, and not for a list of what that list holds', async () => {
+    const { code, out } = await run(hooks.PreCompact[0]?.hooks[0]?.command ?? '', { FY_SESSION_ID: 'sess-42' });
+    should([code, out]).eql([0, 'The list is added for you. Summarise the work in progress.\n']);
+  });
+});
