@@ -140,14 +140,32 @@ export const fullScreenRows = (cells: readonly FullScreenCell[]): void => {
           expect(beside, 'the topic line and the folds are 0 high in full screen').toEqual({ line: 0, below: 0 });
           await run.shot(page, `full-screen-${String(cell.width)}-${cell.mode}`);
           // A connection line hangs below the slim bar, never on Back (the bar is the real one's classes, hung by script in the real strip).
+          /** Where a line in the middle of the text stands: read a little way down, as a reader does. */
+          const lineRead = () =>
+            page.evaluate(async () => {
+              await new Promise(done => requestAnimationFrame(() => setTimeout(done, 0)));
+              const all = document.querySelectorAll('.fy-item__panel h2');
+              return Math.round(all[6]?.getBoundingClientRect().top ?? -1);
+            });
           await page.evaluate(() => {
-            const bar = document.createElement('div');
-            bar.className = 'fy-dead__bar';
-            bar.setAttribute('data-test-bar', '');
-            bar.innerHTML =
-              '<p class="fy-dead__line">Laptop has not answered since 3:42 PM.</p><button type="button" class="fy-dead__x" aria-label="Hide">x</button>';
-            document.querySelector('[data-slot="status-float"]')?.append(bar);
+            const line = document.querySelectorAll('.fy-item__panel h2')[6];
+            // A reader's wheel: until then the item holds the line that was on top when full screen was pressed.
+            line?.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+            line?.scrollIntoView({ block: 'center' });
           });
+          const stood = await lineRead();
+          expect(stood, 'the line is in sight').toBeGreaterThan(44);
+          const hangLine = () =>
+            page.evaluate(() => {
+              const bar = document.createElement('div');
+              bar.className = 'fy-dead__bar';
+              bar.setAttribute('data-test-bar', '');
+              bar.innerHTML =
+                '<p class="fy-dead__line">Laptop has not answered since 3:42 PM.</p><button type="button" class="fy-dead__x" aria-label="Hide">x</button>';
+              document.querySelector('[data-slot="status-float"]')?.append(bar);
+            });
+          await hangLine();
+          expect(await lineRead(), 'the line read stands still when the connection goes').toBe(stood);
           const backReaches = await page.evaluate(() => {
             const button = document.querySelector('[data-item-full]');
             if (button === null) return false;
@@ -157,8 +175,19 @@ export const fullScreenRows = (cells: readonly FullScreenCell[]): void => {
           });
           expect(backReaches, 'the connection line hangs below the slim bar: Back takes the press').toBe(true);
           await page.evaluate(() => document.querySelector('[data-test-bar]')?.remove());
+          expect(await lineRead(), 'and when it is back').toBe(stood);
+          // Left while the line is there: the room under the slim bar goes with full screen.
+          await hangLine();
+          await lineRead();
           await page.keyboard.press('Escape');
           await settled(page, { within: 10_000 });
+          const room = await page.evaluate(() => {
+            const bar = document.querySelector<HTMLElement>('[data-item-full-bar]');
+            return bar === null ? 'no bar' : bar.style.marginBlockEnd;
+          });
+          expect(room, 'no room is left under the bar in the row of tabs').toBe('');
+          await page.evaluate(() => document.querySelector('[data-test-bar]')?.remove());
+          await lineRead();
           const back = await read();
           expect(back.head && back.tabs, 'Escape brings the item back').toBe(true);
           expect(back.list || cell.width < 768, 'and the list of ferrets as it was').toBe(true);

@@ -2,7 +2,8 @@
  * THE BAR HANGS BELOW THE HEAD OF WHAT IS OPEN, in a real browser over the REAL app: with the dead-computer bar (its real classes and markup, hung by
  * script in the real strip: the scene cannot make a computer silent; the live component is held by the unit rows) and a held page's "As of" line over the
  * page, the controls of the head (the chat's Menu and tab, an item's X, dots and row of pages) still take the press (what is at their centre is
- * themselves), the bar is ONE line on a phone, and the message box has not moved. Two files share these rows so each stays under 30 s.
+ * themselves), the bar is ONE line on a phone, and the message box has not moved. What the bar lies on in an item and in the Inbox comes out from under
+ * it with a pull, and stands still while the bar comes and goes. Two files share these rows so each stays under 30 s.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { settled, visualScene } from './index.ts';
@@ -35,7 +36,33 @@ export interface FloatHeadCell {
   readonly path: string;
   readonly controls: readonly string[];
   readonly oneLine: boolean;
+  /** The head of a page that scrolls under the lines: what follows it can be pulled out from under them, and never moves by itself. */
+  readonly pullsOut?: string;
 }
+
+/** Where the first thing drawn after the head stands, where the bar ends, and how far its page is scrolled; `to` scrolls it there first. */
+const underBar = (given: { readonly head: string; readonly to?: number }) => {
+  let first = document.querySelector(given.head)?.nextElementSibling as HTMLElement;
+  while (first.getBoundingClientRect().height === 0) first = first.nextElementSibling as HTMLElement;
+  let box = first.parentElement as HTMLElement;
+  while (!/auto|scroll/u.test(getComputedStyle(box).overflowY)) box = box.parentElement as HTMLElement;
+  if (given.to !== undefined) box.scrollTop = given.to;
+  return {
+    first: Math.round(first.getBoundingClientRect().top),
+    bar: Math.round(document.querySelector('[data-test-bar]')?.getBoundingClientRect().bottom ?? -1),
+    at: Math.round(box.scrollTop),
+  };
+};
+/** The lowest place a thumb can pull the page at: right over what stands at the foot, which on a short page is empty. */
+const thumb = () => ({
+  x: Math.round(innerWidth * (innerWidth >= 768 ? 0.6 : 0.5)),
+  y: Math.round(
+    (document.querySelector('.fy-ask-foot, .fy-ask-reply')?.getBoundingClientRect().top ?? innerHeight * 0.8) - 12,
+  ),
+});
+const unhang = (): void => {
+  for (const line of document.querySelectorAll('[data-slot="status-float"] > *')) line.remove();
+};
 
 export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
   // Started here, not beside the imports: two files share these rows in one process, and a scene stops with the file that started it.
@@ -56,6 +83,8 @@ export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
               Math.round(document.querySelector('[data-composer-send]')?.getBoundingClientRect().top ?? -1),
             );
           const before = await composer();
+          const head = cell.pullsOut;
+          const still = head === undefined ? undefined : await page.evaluate(underBar, { head });
           await page.evaluate(hang);
           await run.shot(page, `status-float-head-${cell.name}`);
           const bar = await page.evaluate(() => {
@@ -90,6 +119,63 @@ export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
           );
           for (const name of cell.controls) expect(reached[name], `${name} takes the press`).toBe(true);
           expect(await composer(), 'the message box has not moved').toBe(before);
+          if (head === undefined || still === undefined) return;
+          const frame = async () =>
+            await page.evaluate(() => new Promise(done => requestAnimationFrame(() => setTimeout(done, 0))));
+          await frame();
+          const under = await page.evaluate(underBar, { head });
+          expect(under.first, 'nothing moved when the bar came').toBe(still.first);
+          expect(under.bar, 'the bar lies on the first thing of the page').toBeGreaterThan(under.first);
+          const at = await page.evaluate(thumb);
+          await page.mouse.move(at.x, at.y);
+          await page.mouse.wheel(0, -4_000);
+          for (let look = 0; look < 40 && (await page.evaluate(underBar, { head })).at > 0; look += 1)
+            await page.waitForTimeout(50);
+          const pulled = await page.evaluate(underBar, { head });
+          await run.shot(page, `status-float-pulled-${cell.name}`);
+          expect(pulled.first, 'a pull brings it out from under the bar').toBeGreaterThanOrEqual(pulled.bar);
+          await page.evaluate(unhang);
+          await frame();
+          expect((await page.evaluate(underBar, { head })).first, 'pulled out, it stays when the bar goes').toBe(
+            pulled.first,
+          );
+          await page.evaluate(underBar, { head, to: under.at });
+          await frame();
+          const after = await page.evaluate(underBar, { head });
+          expect([after.first, after.at], 'scrolled past, the room is gone and nothing moved').toEqual([
+            still.first,
+            still.at,
+          ]);
+          await page.evaluate(hang);
+          await frame();
+          await page.evaluate(unhang);
+          await frame();
+          const gone = await page.evaluate(underBar, { head });
+          expect([gone.first, gone.at], 'the bar came and went and nothing moved').toEqual([still.first, still.at]);
+          if (head !== '.fy-inbox-head') return;
+          // An item opened from the Inbox stands in the same box: the way that box was given for the Inbox goes with the Inbox's head.
+          await page.evaluate(hang);
+          await frame();
+          await page.locator('.fy-inbox-row').first().click();
+          await page.waitForSelector('.fy-ask-head');
+          const lost = () =>
+            page.evaluate(() => {
+              const high = () => document.querySelector('.fy-ask-page')?.getBoundingClientRect().height ?? -1;
+              const now = high();
+              const given = [...document.querySelectorAll<HTMLElement>('.fy-main, .fy-overlay__body')].map(box => {
+                const was = box.style.paddingBlockEnd;
+                box.style.paddingBlockEnd = '';
+                return () => (box.style.paddingBlockEnd = was);
+              });
+              const whole = high();
+              for (const back of given) back();
+              return { high: now > 300, lost: Math.round(whole - now) };
+            });
+          await frame();
+          expect(await lost(), 'the item has its whole height under the bar').toEqual({ high: true, lost: 0 });
+          await page.evaluate(unhang);
+          await frame();
+          expect(await lost(), 'and when the bar has gone').toEqual({ high: true, lost: 0 });
         });
       });
   });
