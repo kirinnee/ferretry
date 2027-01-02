@@ -25,7 +25,10 @@ import { parseNavigationEvidence } from './navigation-evidence.ts';
  */
 
 /** One JSON-line request to the browser worker; rejects on a worker error. */
-export type WorkerRequest = (method: string, params: Readonly<Record<string, unknown>>) => Promise<unknown>;
+export type WorkerRequest = (
+  method: (typeof BROWSER_INPUT_WORKER_METHODS)[keyof typeof BROWSER_INPUT_WORKER_METHODS],
+  params: Readonly<Record<string, unknown>>,
+) => Promise<unknown>;
 
 /** A worker answer the daemon does not believe. Its message is fixed: it quotes nothing the worker said. */
 class InputAnswerRefused extends Error {

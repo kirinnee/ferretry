@@ -3,6 +3,7 @@
 // case with the real listener is tests/integration/worker/host-proxy-relay.test.ts.
 import { describe, expect, spyOn, test } from 'bun:test';
 import { ProxySignInRelay } from '../../../daemon/proxy/adapters/sign-in-relay.ts';
+import { ELSEWHERE_ENVIRONMENT } from '../../../daemon/worker/elsewhere.ts';
 import { type HostPorts, startHost } from '../../../daemon/worker/host.ts';
 import { ENDPOINT, fakeChild, go, world } from '../../support/worker/host-rig.ts';
 
@@ -16,6 +17,8 @@ describe('the browser host on a worker machine', () => {
     expect(w.started[0]?.args).toContain('--remote-debugging-port=9333');
     expect(w.started[0]?.args.join(' ')).toContain('/state/browsers/work');
     expect(w.workers[0]?.args).toEqual([ENDPOINT, '/state/.stage/work']);
+    // The worker is told that it runs on a computer that is not the daemon's, by this program and not by the launch.
+    expect(w.workers[0]?.env[ELSEWHERE_ENVIRONMENT]).toBe('1');
     // Only the allowlist reaches either child.
     expect(Object.keys(w.started[0]?.env ?? {})).not.toContain('FY_SECRET');
     expect(Object.keys(w.workers[0]?.env ?? {})).not.toContain('FY_SECRET');
@@ -134,6 +137,32 @@ describe('the browser host on a worker machine', () => {
     expect(w.released).toEqual(['/state/browsers/work']);
   });
 
+  test('a Chrome that goes on talking after it said where it listens is still found, when its port answers a moment later', async () => {
+    const w = world({ announce: false });
+    let asked = 0;
+    const starting = startHost(
+      {
+        ...w.ports,
+        debuggerUrl: async () => {
+          asked += 1;
+          // Not ready at the first look. By the second one its complaints are longer than what is kept of its words.
+          if (asked === 1) w.chrome.say(`${'ERROR:dbus/object_proxy.cc Failed to call method '.repeat(80)}\n`);
+          // A page can make Chrome write, too: a second such line never takes the first one's place.
+          if (asked === 2) w.chrome.say('DevTools listening on ws://127.0.0.1:9333/devtools/browser/a-later-one\n');
+          return asked < 5 ? undefined : ENDPOINT;
+        },
+      },
+      go(),
+    );
+    w.chrome.say('DevTools listening on ');
+    w.chrome.say(`${ENDPOINT}\n`);
+    const host = await starting;
+    expect(host).toBeDefined();
+    expect(w.workers[0]?.args[0]).toBe(ENDPOINT);
+    w.workers[0]?.child.exit(0);
+    await host?.ended;
+  });
+
   test('an endpoint Chrome announced that the port does not confirm is never trusted', async () => {
     const w = world({ debugger: 'ws://127.0.0.1:9333/devtools/browser/someone-else' });
     expect(await startHost(w.ports, go())).toBeUndefined();
@@ -141,12 +170,17 @@ describe('the browser host on a worker machine', () => {
     expect(w.workers).toEqual([]);
   });
 
-  test('the worker ending reaps Chrome with SIGTERM and frees the profile only after; a Chrome that ignores it is killed', async () => {
+  test('the worker ending reaps Chrome with SIGINT and frees the profile only after; a Chrome that ignores it is killed two seconds later', async () => {
     const w = world({ chromeIgnoresTerm: true });
     const host = await startHost(w.ports, go());
+    const asked = w.ports.now();
     w.workers[0]?.child.exit(3);
     expect(await host?.ended).toBe(3);
-    expect(w.chrome.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(w.chrome.signals).toEqual(['SIGINT', 'SIGKILL']);
+    // The wait for the worker, the wait for Chrome's own end, and the one after the hard signal: the rig's clock moves by whole waits.
+    expect(w.ports.now() - asked).toBeLessThanOrEqual(6_000);
+    // The program that drives Chrome is stopped as before: its own stop is built on SIGTERM.
+    expect(w.workers[0]?.child.signals).toEqual(['SIGTERM']);
     expect(w.released).toEqual(['/state/browsers/work']);
   });
 
@@ -169,7 +203,7 @@ describe('the browser host on a worker machine', () => {
     });
     for (let turn = 0; turn < 20; turn++) await Promise.resolve();
     expect(ended).toBe(false);
-    expect(stubborn.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(stubborn.signals).toEqual(['SIGINT', 'SIGKILL']);
     expect(w.released).toEqual([]);
     stubborn.exit(0);
     await host?.ended;
@@ -203,7 +237,7 @@ describe('the browser host on a worker machine', () => {
     };
     expect(await startHost(w.ports, go(), stop.signal)).toBeUndefined();
     expect(polls).toBeLessThan(10);
-    expect(order).toEqual(['chrome SIGTERM', 'released']);
+    expect(order).toEqual(['chrome SIGINT', 'released']);
     expect(w.workers).toEqual([]);
     expect(w.said[0]).toMatchObject({ type: 'fatal', error: expect.stringContaining('stopped') });
   });
@@ -233,7 +267,7 @@ describe('the browser host on a worker machine', () => {
         }),
     };
     expect(await startHost(w.ports, go(), stop.signal)).toBeUndefined();
-    expect(order).toEqual(['probing', 'chrome SIGTERM', 'released']);
+    expect(order).toEqual(['probing', 'chrome SIGINT', 'released']);
     expect(w.workers).toEqual([]);
     expect(w.said[0]).toMatchObject({ type: 'fatal', error: expect.stringContaining('stopped') });
   });

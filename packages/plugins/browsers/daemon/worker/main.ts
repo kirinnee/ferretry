@@ -107,6 +107,7 @@ import { BrowserCapture, withheldPageStatus } from './capture/index.ts';
 import { castMsParam } from './ack-pacer.ts';
 import { PassingRuns, passesOver } from './passing-input.ts';
 import { PageDocuments } from './page-documents.ts';
+import { ELSEWHERE_ENVIRONMENT, refusedElsewhere, type WorkerMethod } from './elsewhere.ts';
 import { workerFailure } from './refusals.ts';
 import { Screencasts } from './screencasts.ts';
 import { browserPageId } from '../pages/page-id.ts';
@@ -114,6 +115,8 @@ import { browserPageId } from '../pages/page-id.ts';
 const endpoint = process.argv[2];
 /** This worker drives a stealth identity's Chrome (`STEALTH_WORKER_ENVIRONMENT` in `client.ts`): patchright-core, with no `Runtime.enable`. */
 const STEALTH = process.env.FY_BROWSER_WORKER_STEALTH === '1';
+/** This worker runs on a computer that is not the daemon's: what may be asked of it is decided here (elsewhere.ts). */
+const ELSEWHERE = process.env[ELSEWHERE_ENVIRONMENT] !== undefined;
 /** Before every page id this worker mints: empty for the default identity (its ids are what they always were), `<identity>-` for another's. */
 const PAGE_PREFIX = process.env.FY_BROWSER_PAGE_PREFIX ?? '';
 /** Chrome's own icon store, in this identity's profile (the worker serves one Chrome, so one profile): absent without the variable. */
@@ -1179,7 +1182,8 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       return await capture.write(page, serve);
     return await serve();
   }
-  switch (request.method) {
+  // Typed by the table in elsewhere.ts: a request with no row there does not compile here.
+  switch (request.method as WorkerMethod) {
     case 'navigate': {
       const page = targetPage(params.pageId);
       const refused = signOutSiteOf(text(params.url, 'url'));
@@ -1508,7 +1512,17 @@ function parse(line: string): Request {
   };
 }
 
+/** Where the page a request names is now, or nothing when it names none that is open. */
+function addressOf({ params }: Request): string | undefined {
+  return livePages()
+    .find(page => pageIds.get(page) === params.pageId)
+    ?.url();
+}
+
 async function answer(request: Request): Promise<void> {
+  // Before everything else, for the requests part ways early (lifecycle, the page input seam, the rest).
+  const refused = ELSEWHERE ? refusedElsewhere(request.method, request.params, addressOf(request)) : undefined;
+  if (refused !== undefined) return send({ id: request.id, ok: false, error: refused });
   let page: Page | undefined;
   try {
     page = typeof request.params.pageId === 'string' ? targetPage(request.params.pageId) : undefined;
@@ -1599,5 +1613,5 @@ export async function startBrowserWorker(): Promise<void> {
 // `--host`: a worker machine's browser host (host.ts), which starts Chrome and then runs this program as the worker.
 if (import.meta.main)
   await (process.argv[2] === '--host'
-    ? (await import('./adapters/host-main.ts')).runBrowserHost()
+    ? (await import('./adapters/host-main.ts')).runBrowserHost(undefined, process.argv[3])
     : startBrowserWorker());
