@@ -40,6 +40,7 @@ import {
 } from './existing.ts';
 import { endOf, joinFactOf } from './joining.ts';
 import { joinsOfRead } from './joining-items.ts';
+import { planGiven } from './orphans.ts';
 import { planPreviousBody, planPreviousStamp, previousAgenda, previousOf, previousTopic } from './previous.ts';
 import { type ObjectDb, type AgendasBefore, planAgendasOf, planObject, projectionOf } from './statements.ts';
 import {
@@ -180,6 +181,7 @@ export async function readAgenda(
   const closedAs = closedAsOf(row);
   const rounds = roundsWithReply(row, stored);
   const talk = talkCount((await ctx.deps.store.rows<SaidCount>(planSaidCounts(row.id))) ?? [], rounds);
+  const given = await ctx.deps.store.one<{ text: string }>(planGiven(row.id));
   const topic = idText(object.topic_id as number);
   // Never for a Request: what a command, a merge or a sign-in allows is the press alone.
   const wordsWith =
@@ -196,6 +198,7 @@ export async function readAgenda(
     // A reply to the current round is being applied by its raiser: the agenda takes no whole write until it is recorded.
     ...(object.answering === null ? {} : { answering: true as const }),
     ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
+    ...(given === undefined ? {} : { given: given.text }),
     ...(await joinsOfRead(ctx, row)),
     topic,
     agenda: {
