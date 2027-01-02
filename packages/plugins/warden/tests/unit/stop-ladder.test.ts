@@ -1681,6 +1681,34 @@ describe('no login has room: ONE ferret above hears it, once', () => {
       await lookEvery(r, 6, DAY_MIN);
       expect(r.told.map(each => each.lead)).toEqual(['cy']);
     });
+
+    test('a second stop of the same episode that comes after the line went out is not told again, and stays told when the hearer goes away', async () => {
+      const waiting = (cy: 'needs-input' | undefined) =>
+        fleetOf(
+          { id: 'worker', parent: 'cy', status: 'stopped' },
+          { id: 'worker2', parent: 'cy', status: 'stopped' },
+          {
+            id: 'cy',
+            parent: 'dee',
+            teammate: 'Cy',
+            ...(cy === undefined ? { status: 'stopped' as const } : { turnState: cy }),
+          },
+          { id: 'dee', parent: 'eli', teammate: 'Dee', turnState: 'needs-input' },
+          { id: 'eli', teammate: 'Eli' },
+        );
+      const r = rig(waiting('needs-input'));
+      await r.service.report(chainStop());
+      await lookEvery(r, 1, 5);
+      expect(r.told.map(each => each.lead)).toEqual(['cy']);
+      // the same login episode (the same chain key), one more ferret, five minutes after the line went out: cy already has the line
+      await r.service.report(chainStop({ key: 'warden:stuck:worker2', ferrets: [{ id: 'worker2', name: 'worker2' }] }));
+      await lookEvery(r, 6, 10);
+      expect(r.told.map(each => each.lead)).toEqual(['cy']);
+      // it was marked told: when cy goes away, the next lead above is not told for it either
+      r.fleet = waiting(undefined);
+      await lookEvery(r, 11, 60);
+      expect(r.told.map(each => each.lead)).toEqual(['cy']);
+    });
   });
 
   test('no internet: nobody is told, and nothing counts against the line', async () => {
