@@ -606,6 +606,10 @@
 .fy-frame:has(.fy-ask-head .kt-page-tabs, .fy-item .kt-page-tabs) {
   --fy-float-pages: 2.75rem;
 }
+/* Cards between the title and the row of pages: the row is not under the head, and the lines hang right below the title. */
+.fy-frame:has(.fy-ask-parts > .fy-item-cards) {
+  --fy-float-pages: 0px;
+}
 @media (max-width: 767.98px) {
   .fy-frame:has(.fy-ask-head, .fy-overlay__head, .fy-inbox-head, [data-requests-line]) {
     --fy-float-chat: 0px;
