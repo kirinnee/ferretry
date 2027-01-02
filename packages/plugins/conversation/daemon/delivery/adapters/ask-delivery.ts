@@ -7,6 +7,7 @@ import {
   type AskSendOptions,
 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '../../../contract/port.ts';
+import { speakerOf } from '../lib/told-speaker.ts';
 
 /** The refusals that mean "nothing was typed; try again": a draft is in the way, or the ferret is still starting. */
 const NOT_TYPED_CODES: ReadonlySet<string> = new Set(['composer_occupied', 'session_launching']);
@@ -185,7 +186,11 @@ export function askDeliveryOf(
       // what the owner said then name the ferret, and no text in it can pass for the owner's.
       const sent =
         options?.from === undefined
-          ? await api.send(ferret as never, { kind: 'owner', feature: 'Asks' }, { message, sendId: id })
+          ? await api.send(
+              ferret as never,
+              { kind: 'owner', feature: speakerOf(sendId, message) },
+              { message, sendId: id },
+            )
           : await api.send(
               ferret as never,
               { kind: 'ferret', ferret: options.from as never },

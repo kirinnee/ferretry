@@ -6,6 +6,7 @@ import {
   turnFileInstruction,
 } from '@ferretry/core-mailbox/contract';
 import { conversationEntries } from '../../../../app/chat/conversation-rows.ts';
+import { withItsLine } from '@ferretry/core-mailbox/contract';
 import { timedRow } from '../../../support/chat-log-rows.ts';
 import {
   handedOverDraft,
@@ -250,6 +251,31 @@ describe('a send that has landed in the transcript before the daemon confirmed i
         { id: sendRowId('o3'), kind: 'user', send: 'o3' },
       ]);
       expect(rows.map(row => row.text)).toEqual(['one', 'two', 'three']);
+    });
+
+    test('a message nobody typed whose record keeps the line in front is one row without it, on its way and landed', () => {
+      const by = { kind: 'owner', feature: 'Script', name: 'nova' } as const;
+      const typed = (fate: LedgerSendRecord['fate']) =>
+        send({ sendId: 's1', message: withItsLine(by, 'one'), senderKind: 'human', by, fate });
+      const shown = (rows: readonly TranscriptEntry[]) => rows.map(row => [row.id, row.text]);
+
+      expect(shown(placeLedgerRows([], [typed('queued')], T0 + 1_000))).toEqual([[sendRowId('s1'), 'one']]);
+      for (const fate of ['queued', 'delivered'] as const)
+        expect(shown(placeLedgerRows([user('t', 'one', 1_000)], [typed(fate)], T0 + 5_000))).toEqual([
+          [sendRowId('s1'), 'one'],
+        ]);
+    });
+
+    test('two messages of a script sent as one turn are a row each, without the line in front of each of them', () => {
+      const by = { kind: 'owner', feature: 'Script', name: 'nova' } as const;
+      const line = (words: string) => withItsLine(by, words);
+      const sent = burst.slice(0, 2).map(each => ({ ...each, queue: { ...each.queue, by } }) as LedgerSendRecord);
+      sent[0] = { ...(sent[0] as LedgerSendRecord), message: `${line('one')}\n\n${line('two')}` };
+      // The chat has taken the first line off the row already.
+      const rows = placeLedgerRows([user('t', `one\n\n${line('two')}`, 1_000)], sent, T0 + 5_000);
+
+      expect(shape(rows).map(row => row.send)).toEqual(['o1', 'o2']);
+      expect(rows.map(row => row.text)).toEqual(['one', 'two']);
     });
 
     test('a long answer and two messages sent as one queued file: the file is the first one’s, and each has its own row', () => {

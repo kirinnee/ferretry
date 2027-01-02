@@ -2,7 +2,10 @@ import { ferretOf } from '@ferretry/core-gate/contract';
 import { callerIsAgent } from '../lib/ferrets/launch-origin.ts';
 import type { CallContext } from '@ferretry/kernel/contract';
 import type { CauseActor } from '../../contract/causes.ts';
-import type { FerretId } from '../../contract/index.ts';
+import { type FerretId, type ScriptName, TerminalRoots } from '../../contract/index.ts';
+import { scriptBehind } from '../lib/ferrets/script-behind.ts';
+import { typedIn } from '../lib/ferrets/typed-in.ts';
+import type { FerretsContext } from './types.ts';
 import type { ResumeActor } from '../lib/session/resume/types.ts';
 import type { TagSetter } from '../lib/ferret-tags/index.ts';
 
@@ -17,6 +20,26 @@ export const NOT_OWN_FERRET_CODE = 'not_own_session';
 export function callerFerret(call: CallContext): FerretId | undefined {
   return ferretOf(call);
 }
+
+/** The ferret in whose terminal a call was typed ({@link typedIn}), looked up in the terminals as they are at that moment. */
+export const typistOf =
+  ({ kernel, hooks }: Pick<FerretsContext, 'kernel' | 'hooks'>) =>
+  async (call: CallContext): Promise<string | undefined> =>
+    await typedIn(call, {
+      daemonId: kernel.identity.daemonId,
+      handOf: hooks.contributions(TerminalRoots).find(entry => entry.item.handOf !== undefined)?.item.handOf,
+    });
+
+/** Whose script made a call that names no ferret, looked up in the terminals and the records as they are at that moment ({@link scriptBehind}). */
+export const scriptsOf = ({
+  kernel,
+  hooks,
+  registry,
+}: Pick<FerretsContext, 'kernel' | 'hooks' | 'registry'>): ((call: CallContext) => Promise<ScriptName | undefined>) =>
+  scriptBehind({
+    typedIn: typistOf({ kernel, hooks }),
+    nameOf: id => registry.get(id as FerretId)?.name,
+  });
 
 /** Whether the Warden's own token made the call: it acts as no ferret, so it must never be read as a person. */
 export function callerIsWarden(call: CallContext): boolean {

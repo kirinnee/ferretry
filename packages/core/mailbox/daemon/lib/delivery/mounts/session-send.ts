@@ -27,7 +27,12 @@ export { SessionSendError, type SessionSendFailure };
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import { type FerretId, type LaunchOrigin, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import { createHash } from 'node:crypto';
-import type { SentDraftClearer } from '../../../../contract/index.ts';
+import {
+  type QueueAuthor,
+  SCRIPT_FEATURE,
+  type ScriptName,
+  type SentDraftClearer,
+} from '../../../../contract/index.ts';
 import { parseBody } from '../../api.ts';
 import { ApiError } from '../../api.ts';
 import { answerWhenChanged, type ApiResponse, decodeParameter, headerValue } from '../../api.ts';
@@ -129,7 +134,15 @@ interface SendInput {
   readonly senderSessionId?: string | undefined;
   /** Who the send is FOR, from the admitted credential (never the body): a revive it causes launches as this origin. */
   readonly origin: LaunchOrigin;
+  /** Set when a script sent it in a person's name, and nobody typed it. */
+  readonly by?: QueueAuthor | undefined;
 }
+
+/**
+ * Whose script made this call, where no ferret's own credential did: a ferret's (its name), nobody's (`{}`), or `undefined` for a person who typed it.
+ * It only ever takes the owner's name off a message, so it is a label and proves nothing.
+ */
+export type ScriptOf = (context: RouteContext) => Promise<ScriptName | undefined>;
 
 /** The HTTP status and code each refusal answers with. */
 const REFUSALS: Readonly<Record<SessionSendFailure, { readonly status: number; readonly code: string }>> = {
@@ -206,6 +219,7 @@ async function send(
   subsystem: SessionSendSubsystem,
   context: RouteContext,
   clearDraft: SentDraftClearer | undefined,
+  scriptOf: ScriptOf | undefined,
 ): Promise<ApiResponse> {
   const id = pathSessionId(context);
   const request = await parseBody(context.request, SendRequestSchema);
@@ -218,6 +232,7 @@ async function send(
       `the body's sendId and ${FY_REQUEST_ID_HEADER} name two different sends; send one`,
       'invalid_request',
     );
+  const script = sender === undefined ? await scriptOf?.(context) : undefined;
   const result = await subsystem
     .send(id, {
       message: request.message,
@@ -233,6 +248,7 @@ async function send(
       origin: isFerretCall(context)
         ? { kind: 'agent', ...(sender === undefined ? {} : { ferret: sender as FerretId }) }
         : PERSON_ORIGIN,
+      ...(script === undefined ? {} : { by: { kind: 'owner' as const, feature: SCRIPT_FEATURE, ...script } }),
     })
     .catch(refuse);
   // Only once the send is accepted, and never at the send's expense: a draft that moved on, or a clearer
@@ -281,12 +297,13 @@ async function interrupt(subsystem: SessionSendSubsystem, context: RouteContext)
 export function sessionSendRoutes(
   subsystem: SessionSendSubsystem,
   clearDraft?: SentDraftClearer,
+  scriptOf?: ScriptOf,
 ): readonly MountRoute[] {
   return [
     {
       method: 'POST',
       path: '/v1/ferrets/:ferretId/send',
-      handle: async context => await send(subsystem, context, clearDraft),
+      handle: async context => await send(subsystem, context, clearDraft, scriptOf),
     },
     {
       method: 'POST',

@@ -109,7 +109,9 @@ describe('a typed send runs on the ferret mutation queue', () => {
   it('should keep the default composition on the existing send path even when a Tail and process identity are offered', async () => {
     const { send, typed, tailReads } = world('working');
     await send.submit(ID, { sendId: 'ordinary-1', message: 'Invented ordinary message.', origin: AGENT });
-    should(typed).eql(['Invented ordinary message.']);
+    should(typed).eql([
+      '[automatic message · from Ferretry (Delivery) · not typed by the owner] Invented ordinary message.',
+    ]);
     should(tailReads()).equal(0);
   });
 

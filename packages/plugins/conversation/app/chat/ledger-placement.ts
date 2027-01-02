@@ -3,8 +3,11 @@ import {
   parseFerretryNotice,
   parseMessageAttachments,
   parsePeerEnvelope,
+  withItsLine,
+  withoutItsLine,
 } from '@ferretry/core-mailbox/contract';
 import { readVoiceMessage } from '../../contract/voice-markers.ts';
+import { scriptBehind } from './automatic-source.ts';
 import { ferretryFeatureOf } from '../composer/ferretry-sender.ts';
 import { isNotSent } from '../queue/not-sent.ts';
 import { markReplies } from './peer-delivery.ts';
@@ -185,7 +188,7 @@ const travelling = (record: LedgerSendRecord): boolean => record.fate === 'accep
 /** A send a transcript row can stand for: proved there by the daemon, or landing there right now. */
 const wearable = (record: LedgerSendRecord): boolean => record.fate === 'delivered' || travelling(record);
 
-/** The send's own words: what a person typed, or a teammate's message with its banner lifted. */
+/** The send's own words: what a person typed, a teammate's message with its banner lifted, or one nobody typed without its line. */
 const bodyOf = (record: LedgerSendRecord): string => peerFrom(record.message).body;
 
 /**
@@ -251,8 +254,10 @@ const endingOf = (
   rider: LedgerSendRecord,
 ): { readonly rest: string; readonly part: TurnPart } | undefined => {
   const words = rider.message.trim();
-  if (!text.endsWith(words)) return undefined;
-  const above = text.slice(0, text.length - words.length);
+  // A script's message stands in the turn behind its own line.
+  const typed = withItsLine(rider.queue?.by ?? rider.by, words);
+  if (!text.endsWith(typed)) return undefined;
+  const above = text.slice(0, text.length - typed.length);
   if (rider.from === undefined)
     return above.endsWith('\n\n') ? { rest: above.slice(0, -2), part: { record: rider, text: words } } : undefined;
   const start = above.lastIndexOf('\n\n');
@@ -492,7 +497,7 @@ export const nextUnnamedRow = (
 const ownBubble = (record: LedgerSendRecord): TranscriptEntry => ({
   id: sendRowId(record.sendId),
   kind: 'ledger',
-  text: record.message,
+  text: withoutItsLine(record.message),
   ledger: record,
   placement: 'chronological',
 });
@@ -569,7 +574,7 @@ export const placeLedgerRows = (
   const conversation = entries.flatMap((entry, index): TranscriptEntry[] => {
     const parts = turns.get(index);
     if (parts !== undefined) {
-      const { peer: _peer, handoff: _handoff, ...row } = entry;
+      const { peer: _peer, handoff: _handoff, automatic: _automatic, ...row } = entry;
       return parts.map(({ record, text, peer }) => ({
         ...row,
         ...(peer === undefined ? {} : { peer }),
@@ -631,7 +636,7 @@ const withSettledNote = (
   const note: TranscriptEntry = {
     id: sendRowId(record.sendId),
     kind: 'ledger',
-    text: record.message,
+    text: withoutItsLine(record.message),
     ledger: record,
     placement,
     settled,
@@ -648,6 +653,7 @@ export const isOwnSend = (record: LedgerSendRecord): boolean =>
   record.from === undefined &&
   record.fromName === undefined &&
   !isFerretryNoticeSend(record) &&
+  scriptBehind(record) === undefined &&
   ferretryFeatureOf(record) === undefined &&
   peerFrom(record.message).from === null;
 
