@@ -243,6 +243,7 @@ usage:pauses.json	json	1	0	7a28c3b893e4ccbd3c3f914cd1fbee3574ff96bd0e30aa97a70a5
 usage:pricing.json	json	2	0	477db86e40bd1142250ac03fa2ff51b9e3572f2710e5b37273b43bb602f9e4e9	step 1→2
 usage:quotas/*.json	json	1	0	ed74d118ea9c11415ed6debbf050eac004cc0c5d86f70a358bef39898a5f3be8	initial
 usage:reminder-zone.json	json	1	0	0ab5eddf4ba59f2749a73b8a1852a068a8de4e1e761fcffaecb442b2c843e295	initial
+usage:start-size.json	json	1	0	3ff15d29fa181efb6729bd18eec5182469d387037fd05f242fb0ddc114bdc1f3	initial
 vault:every-terminal.json	json	1	0	8338d22dfe775a98d973a3bbd4473977aafe2d20eee741dde099c116b9c2fd21	initial
 vault:input-answers-cursor.json	json	1	0	daaa2d040b1ccdd4064f458a007a8aed5e1453b51b90dda77b5f0a4e81bce561	initial
 vault:input-requests/*.json	json	1	0	f33096476d94a3053e3d56924ec65ea5273553ff1c00cd7c965b71a9b815d418	initial
