@@ -414,7 +414,7 @@ describe('moving a ferret before its login is cut off', () => {
   });
 
   it('should tell each lead once that the login of its ferret has nowhere to go, and ferrets with no lead once together', async () => {
-    const r = rig({ others: { b: 97, c: 96 } });
+    const r = rig({ others: { b: 97, c: 96 }, ferrets: 5 });
     const of = (id: string, parent?: string): WardenSessionView => {
       const one = view(id);
       return parent === undefined ? one : { ...one, config: { ...one.config, parent } };
