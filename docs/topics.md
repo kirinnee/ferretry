@@ -136,6 +136,11 @@ owner (who, what, why, **Undo** for 30 days; `GET /v1/tidy`, drawn under "Closed
   too (an open topic keeps its ferret out of the archive, so the archive alone would never let go of it). Asleep, restarting, moving or unreadable is living.
   Deleting stays for a lead that ended for good. An open question of a ferret that is gone keeps its topic open: the owner answers it, or the topic is joined into another and
   the question goes along. A refusal never says to write to a stopped ferret. One function decides it for every act: `standing` (`daemon/lib/topics/other-questions.ts`).
+- **Who hears of it.** The news that a topic was closed, opened again, joined, taken back or tidied while its ferret was stopped goes to ONE ferret, once, and
+  it is held (it starts nobody): the ferret that made the topic when a person's own ferret runs it; else the first interactive ferret above it; else its nearest
+  lead that is still there; else nobody, and the topic stands as it is (`whoHears`, `@ferretry/core-ferrets/contract/who-hears`, read through `hearerOf` in
+  `daemon/lib/topics/hearer.ts` from the same `ferretFacts` every tidy-up rule reads, which now carry the ferret's mode). The ferret that did it is never told of its own
+  act; a hearer that was stopped reads the one "While you were stopped" line. Nothing climbs to the next ferret after a quiet while.
 - **What the owner did himself, only the owner takes back.** A ferret does not open what the owner closed or deleted, and does not delete what the owner closed.
 - **Close** archives (the word every build reads) and writes the fact `closed` (`by: ferret`); a new item of any ferret opens it again as for any archived topic.
   **Delete** archives and writes `closed` shut like the owner's close (nothing wakes it: not an item, not a task that merely moves), out of every list at once;

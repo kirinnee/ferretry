@@ -58,6 +58,8 @@ export interface TopicsServiceDeps {
         readonly project?: string;
         readonly parent?: string;
         readonly warden?: true;
+        /** A person's own ferret (`interactive`) or one that works on its own; not said: automatic. */
+        readonly mode?: 'auto' | 'interactive';
       }
     | undefined
   >;
