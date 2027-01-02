@@ -38,7 +38,7 @@ import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
 import { decisionOf } from './lib/topics/decision.ts';
-import { orphansToTheirFerrets } from './lib/topics/orphans.ts';
+import { giveOrphan, orphansToTheirFerrets } from './lib/topics/orphans.ts';
 import { itemsToTheirFerrets } from './lib/topics/whose-item.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
@@ -298,6 +298,14 @@ export default implementDaemon(manifest, {
       ferretsOf: context.ferretsOf,
       sessions: context.sessions,
     };
+    const alone = {
+      store,
+      publish: whose.publish,
+      now,
+      facts: async (ferret: string) => await context.facts?.(ferret),
+      nameOf: async (ferret: string) => (await callName(ferret)) ?? 'another ferret',
+      handedOver: v2.handedOver.bind(v2),
+    };
     for (const [id, schedule] of [
       ['asks-whose', { onceAfterStart: true }],
       ['asks-whose-tick', { every: milliseconds(SNOOZE_WAKE_MS) }],
@@ -308,17 +316,7 @@ export default implementDaemon(manifest, {
         run: async () => {
           await itemsToTheirFerrets(whose);
           // What was typed in a ferret's terminal before the daemon knew whose that is stands with no ferret: it gets one. Answered ones once, at the start.
-          await orphansToTheirFerrets(
-            {
-              store,
-              publish: whose.publish,
-              now,
-              ferretsOf: context.ferretsOf,
-              facts: async ferret => await context.facts?.(ferret),
-              nameOf: async ferret => (await callName(ferret)) ?? 'another ferret',
-            },
-            id === 'asks-whose',
-          );
+          await orphansToTheirFerrets({ ...alone, ferretsOf: context.ferretsOf }, id === 'asks-whose');
         },
       });
     // What an older build joined between ferrets that are not one above the other opens again at its own ferret, once (`reopen-pass.ts`); what the owner said
@@ -446,6 +444,7 @@ export default implementDaemon(manifest, {
             agendaOn,
             refuseRaise,
             finishAgenda: (ref, result, meta, ack) => topics.finishAgenda(ref, result, meta, ack),
+            give: async (ref, ferret, meta) => await giveOrphan(alone, ref, ferret, meta.requestId),
             closeItem: async (ref, by, input) => await topics.closeItem(by, ref, input),
             joinedItem: {
               sentence: async ref => await topics.joinedItemSentence(ref),

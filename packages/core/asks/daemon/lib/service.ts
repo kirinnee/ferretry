@@ -781,6 +781,39 @@ export class AsksService {
     );
   }
 
+  /**
+   * The owner's answer on an item that had no ferret, for the one that gets it at `at`: the message it would have got then. Nothing where no answer stands.
+   * `hold`: it waits until that ferret runs, and does not start it.
+   */
+  async handedOver(
+    id: number,
+    ferret: string,
+    at: string,
+    hold: boolean,
+  ): Promise<NonNullable<Decision['outbox']>[number][]> {
+    const row = await this.row(idText(id));
+    if (row === undefined || (row.state !== 'answered' && row.waiting !== 'ferret')) return [];
+    const act = await this.#deps.store.one<{ answer_id: string; answer_json: string; by: string }>({
+      sql: 'SELECT answer_id, answer_json, by FROM ask_acts WHERE ask_id = ? ORDER BY seq DESC LIMIT 1',
+      params: [id],
+    });
+    if (act == null) return [];
+    const answer = JSON.parse(act.answer_json) as AnswerInput;
+    const its: AskDb = { ...row, from_ferret: ferret, raised_by: 'agent' };
+    const [told] = this.#deliver(
+      its,
+      act.by,
+      act.answer_id as AnswerId,
+      answer,
+      await this.#formFields(row, answer),
+      await this.#stepsNote(row, answer),
+      await this.#choiceLabel(row, answer),
+      await this.#itemOf(row),
+    );
+    if (told === undefined) return [];
+    return [{ ...told, payload: JSON.stringify({ ...JSON.parse(told.payload), at, ...(hold ? { hold: true } : {}) }) }];
+  }
+
   /** An agenda's `later` reply: {@link AsksService.snooze} with the same `check` inside the ask's queue as {@link AsksService.answerAgenda}. */
   async snoozeAgenda(
     caller: string,

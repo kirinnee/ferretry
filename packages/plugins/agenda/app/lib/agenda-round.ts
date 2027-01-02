@@ -26,6 +26,7 @@ export type AgendaRound = Pick<
   | 'joinedInto'
   | 'joinedHere'
   | 'beside'
+  | 'given'
 > & {
   readonly answering?: true | undefined;
   readonly agenda: Pick<AgendaRead['agenda'], 'premise' | 'context' | 'whereWeAre' | 'links' | 'rounds'>;

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import type { AskId } from '../../../../contract/v2/index.ts';
-import { type OrphansDeps, orphansToTheirFerrets } from '../../../../daemon/lib/topics/orphans.ts';
+import { giveOrphan, type OrphansDeps, orphansToTheirFerrets } from '../../../../daemon/lib/topics/orphans.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -86,6 +86,7 @@ const look = async (over: Partial<OrphansDeps> = {}, answered = false) => {
       ferretsOf: async () => [],
       facts: async () => ({ ended: false }),
       nameOf: async ferret => ferret.slice(2),
+      handedOver: rig.service().handedOver.bind(rig.service()),
       ...over,
     },
     answered,
@@ -208,4 +209,89 @@ test('one the owner answered with no result gets its ferret at the start of the 
   expect(await rowOf(late)).toMatchObject({ from_ferret: WREN, state: 'answered' });
   expect((await rowOf(old))?.from_ferret).toBeNull();
   expect((await topics.ownAgendas(WREN)).map(each => [each.id, each.state])).toEqual([[late, 'answered']]);
+});
+
+/** By the owner's hand; `told`: the items the page hears of. */
+const give = async (id: AskId, ferret: string, ended?: boolean, told: string[] = []) =>
+  await giveOrphan(
+    {
+      store: rig.store(),
+      publish: { changed: ({ ask }) => void told.push(ask) },
+      now,
+      facts: async () => (ended === undefined ? undefined : { ended }),
+      nameOf: async each => each.slice(2),
+      handedOver: rig.service().handedOver.bind(rig.service()),
+    },
+    id,
+    ferret,
+    crypto.randomUUID(),
+  );
+
+interface Waiting {
+  readonly ferret: string;
+  readonly text: string;
+  readonly at?: string;
+  readonly hold?: true;
+}
+/** What waits in the outbox, as the drainer reads it. */
+const waiting = async () => {
+  const rows = await rig.store().rows<{ effect_id: string; payload: string }>({
+    sql: 'SELECT effect_id, payload FROM outbox ORDER BY rowid LIMIT 10',
+    params: [],
+  });
+  return rows.map(each => ({ id: each.effect_id, ...(JSON.parse(each.payload) as Waiting) }));
+};
+/** A choice nobody asked, and the owner presses the second answer. */
+const woodAnswered = async (on?: AskId): Promise<AskId> => {
+  const wood = {
+    type: 'choice',
+    options: [{ label: 'Oak' }, { label: 'Ash' }],
+    recommended: 'Oak',
+    why: 'It lasts longer.',
+  };
+  const title = 'Which wood for the gate?';
+  const id = await item('host', on, title, itemFile({ title, ...WORDS, ...wood } as never));
+  const read = await topics.readAgenda(id, { existing: false });
+  const ash = (read as { action: { options: { id: string; label: string }[] } }).action.options[1]?.id;
+  expect((await reply(id, { type: 'choice', choice: ash })) as object).not.toHaveProperty('told', WREN);
+  return id;
+};
+
+test('an answer given while nobody read it is kept: it goes to the ferret the owner picks, and starts that one', async () => {
+  const id = await woodAnswered();
+  expect(await waiting()).toEqual([]);
+  clock += 5 * 60_000;
+  await give(id, WREN, false);
+  const [told, ...more] = await waiting();
+  expect(more).toEqual([]);
+  // The time it was given to that ferret, not the time of the answer: a stop in between does not hold it back.
+  expect(told).toMatchObject({ ferret: WREN, at: now() });
+  expect(told?.hold).toBeUndefined();
+  expect(told?.id).toStartWith('deliver:');
+  for (const words of ['Which wood for the gate?', 'Ash']) expect(told?.text).toContain(words);
+  expect(await topics.readAgenda(id, { existing: false })).toMatchObject({
+    reply: { ferret: WREN, state: 'awaiting' },
+  });
+});
+
+test('the same where its ferret is found: that one hears it when it runs, and is not started', async () => {
+  const id = await woodAnswered(await topic(WREN));
+  expect((await look({}, true)).told).toEqual([id]);
+  expect(await waiting()).toMatchObject([{ ferret: WREN, hold: true }]);
+  // Nothing was said on this one: nothing waits for anybody.
+  await give(await item('host', undefined, 'The path is swept'), WREN, false);
+  expect(await waiting()).toHaveLength(1);
+});
+
+test('the owner gives one to a ferret by hand: once, to one that is here, and nothing that has its ferret', async () => {
+  const told: string[] = [];
+  const alone = await item('host');
+  const its = await item(FINCH, undefined, 'The roof is dry');
+  await expect(give(alone, WREN, true)).rejects.toMatchObject({ code: 'invalid' });
+  await expect(give(alone, WREN)).rejects.toMatchObject({ code: 'invalid' });
+  await give(alone, WREN, false, told);
+  expect(await rowOf(alone)).toMatchObject({ from_ferret: WREN, raiser: WREN, raised_by: 'agent' });
+  for (const id of [alone, its]) await expect(give(id, WREN, false)).rejects.toMatchObject({ code: 'closed' });
+  expect((await rowOf(its))?.from_ferret).toBe(FINCH);
+  expect(told).toEqual([alone]);
 });

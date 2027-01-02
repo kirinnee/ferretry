@@ -199,13 +199,8 @@
 }
 .fy-ask-state__chat::after {
   position: absolute;
-  inset: -0.75rem -0.5rem;
+  inset: -0.75rem -0.5rem -0.5rem;
   content: '';
-}
-/* The height every control gets under a finger would push the text below down by two lines: the room for it is around the words. */
-:root .fy-ask-state > .fy-ask-state__chat {
-  min-width: 0;
-  min-height: 0;
 }
 .fy-ask-page__meta + .fy-ask-state__chat {
   margin-inline-start: calc(var(--gap-sm) - var(--gap-md));
@@ -214,6 +209,30 @@
   display: inline-block;
   padding-inline-end: var(--gap-sm);
   content: '·' / '';
+}
+/* The ferret's name is a press to its chat: a whole finger high, in a line that stays as low as its words. */
+.fy-ask-state__ferret {
+  position: relative;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.fy-ask-state__ferret::after {
+  position: absolute;
+  inset: -0.75rem -0.5rem -0.5rem;
+  content: '';
+}
+/* The room for a finger is around the two words (less below them, where the line may go on in a second row): the height every control gets under a finger would push the text below down by two lines. */
+:root .fy-ask-state > :is(.fy-ask-state__ferret, .fy-ask-state__chat) {
+  min-width: 0;
+  min-height: 0;
+}
+/* No ferret: the press that gives it one, in the same line, and what was refused under it. */
+.fy-ask-give {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-width: 0;
 }
 .fy-ask-parts {
   display: flex;
