@@ -14,7 +14,8 @@
     "./manifest": "./manifest.ts",
     "./daemon": "./daemon/index.ts",
     "./app": "./app/index.ts",
-    "./cli": "./cli/index.ts"
+    "./cli": "./cli/index.ts",
+    "./contract/who-hears": "./contract/who-hears.ts"
   },
   "dependencies": {
     "@ferretry/kernel": "workspace:*",
