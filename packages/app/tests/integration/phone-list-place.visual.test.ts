@@ -117,7 +117,8 @@ const toChat = async (tab: Page, ferret: string): Promise<{ top: number; first: 
     link.click();
     return { top: Math.round(list?.scrollTop ?? -1), first: first?.getAttribute('data-sbar-session') ?? null };
   }, ferret);
-  await tab.waitForSelector('[data-composer-send]', { timeout: 30_000 });
+  // The one that is seen: an item of the ferret stands over its chat with a message box of its own, and the chat's lies hidden under it.
+  await tab.locator('[data-composer-send]:visible').first().waitFor({ timeout: 30_000 });
   await settled(tab, { within: 30_000 });
   return left;
 };

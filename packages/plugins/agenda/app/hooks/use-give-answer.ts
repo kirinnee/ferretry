@@ -202,10 +202,11 @@ export function useGiveAnswer({
     /** The page has gone on already, with how to take back what it said. */
     let left: { readonly correct: Correct | undefined } | undefined;
     try {
+      // Until the answer is stored its words are kept under the item (`alongWith`), so a page that is closed in between loses none.
       const sure = answers.outbox.stores;
-      // First: the emptied box is drawn while its page is still there, so its saved draft goes too.
-      if (sure) words?.went(said);
       const posting = post();
+      // The emptied box is drawn while its page is still there, so its saved draft goes too.
+      if (sure) words?.went(said);
       if (sure) left = { correct: leave() };
       // Drawn by a page that stays; one that goes is gone in the same draw.
       setPhase({ kind: 'sending' });

@@ -171,6 +171,23 @@ describe('a typed answer', () => {
     expect(table.runtime.answers.outbox.stores, 'from now on an answer waits for the machine').toBe(false);
   });
 
+  it('words whose page was closed in the very moment before this device had stored them stand with their item again', async () => {
+    const table = itemOf();
+    await table.runtime.answers.start();
+    table.backend.put = () => new Promise(() => undefined);
+    const first = await open(table);
+    await first.line('Green, please.');
+    expect(first.went).toEqual(['Oil the gate']);
+    expect(first.sent()).toEqual([]);
+    await first.mounted.unmount();
+    first.release();
+    // The page is loaded anew: nothing of the one before is there but what this device holds.
+    const { box, sent } = await open(itemOf());
+    await spin(20);
+    expect(box.draft).toBe('Green, please.');
+    expect(sent()).toEqual([]);
+  });
+
   it('a line whose page closed before this device had stored it stands with its own item again, once', async () => {
     const table = itemOf();
     putKept(table.runtime.store, moreWordsKey(table.runtime.connection.daemonId, 'A1'), 'And the frame too.');
