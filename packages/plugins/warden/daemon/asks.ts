@@ -481,17 +481,12 @@ export class AsksWardenAgenda implements WardenAgendaPort {
    * The "Stuck work" item of ONE ferret (a standing raise keyed `warden.stuck-work:<ferret>`, about that ferret), or, with no ferret,
    * the machine's item for the rows no ferret can be named for (keyed `warden.stuck-work`). Kept as `standingOrphans` keeps its list:
    * the same item while the rows change, nothing written when it is the same, closed when `undefined`, raised again after the owner
-   * closed it only for `announce` (a row of that ferret joined), and raised at once when that ferret never had one. Quiet: it never pings. A refusal throws.
+   * closed it only for `announce` (a row of that ferret joined), and raised at once when that place never had one (a row moved there from another item is not news, yet must be seen). Quiet: it never pings. A refusal throws.
    */
   async standingStuck(ferret: string | undefined, item: StuckItem | undefined, announce: boolean): Promise<void> {
     const key = RaiseKeySchema.parse(stuckEntryOf(ferret));
     if (item === undefined) return await this.close(await this.openByKey(key));
-    if (
-      !announce &&
-      (await this.openByKey(key)).length === 0 &&
-      (ferret === undefined || (await this.raisedBefore(key)))
-    )
-      return;
+    if (!announce && (await this.openByKey(key)).length === 0 && (await this.raisedBefore(key))) return;
     const about = ferret === undefined ? { kind: 'machine' as const } : { kind: 'ferret' as const, ref: ferret };
     await this.raiseStanding(key, this.noticeInput(about, { ...item }, false));
   }

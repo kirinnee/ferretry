@@ -77,10 +77,12 @@ describe('the "Stuck work" items', () => {
     should(await agenda.stuckFerrets()).eql(['cy']);
   });
 
-  it('should write nothing for a machine list that is not news and has no item open, and raise it when a row joined', async () => {
+  it('should write nothing for a machine list that is not news once its item was closed, and raise it when a row joined', async () => {
     // Arrange
     const { asks } = wardenAsks();
     const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    await agenda.standingStuck(undefined, item, true);
+    await agenda.standingStuck(undefined, undefined, false);
 
     // Act
     await agenda.standingStuck(undefined, item, false);
