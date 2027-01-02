@@ -27,6 +27,15 @@ export function messageEntries(entry: TranscriptEntry): readonly TranscriptEntry
           },
     ];
   }
+  // Ferretry's own sentence keeps the rows it always had: what it says decides, and the line only says whose it is.
+  if (message.kind === 'automatic' && message.source.kind === 'ferretry') {
+    const event = classifySystemText(message.body);
+    return [
+      event === null
+        ? { ...unlabelled, kind: 'user', text: message.body, automatic: message.source }
+        : { ...unlabelled, kind: 'system', text: event.summary ?? event.label, event },
+    ];
+  }
   if (message.kind === 'automatic')
     return [{ ...unlabelled, kind: 'user', text: message.body, automatic: message.source }];
   if (message.kind === 'handoff') return [{ ...entry, text: message.text, handoff: message.pointer }];

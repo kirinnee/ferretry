@@ -1063,7 +1063,7 @@ describe('a send has no target rule: no caller reaches Ferrets, and a ferret is 
     await host.stop();
   });
 
-  test('D2 #19 the port’s send by the Warden is typed bare, ledgered as the daemon’s own (never the owner’s, never a ferret’s)', async () => {
+  test('D2 #19 the port’s send by the Warden is typed with no banner, ledgered as the daemon’s own (never the owner’s, never a ferret’s)', async () => {
     const { host, ferrets, api } = await conversation();
 
     const sent = await api().send(
@@ -1073,8 +1073,10 @@ describe('a send has no target rule: no caller reaches Ferrets, and a ferret is 
     );
 
     expect(sent.ok).toBe(true);
-    // Bare: no peer banner, so the agent does not read it as a teammate, and no sender id is named.
-    expect(deliveredWithHold(ferrets)).toEqual([{ text: 'are you stuck?' }]);
+    // No peer banner, so the agent does not read it as a teammate, and no sender id is named: the line says that nobody typed it.
+    expect(deliveredWithHold(ferrets)).toEqual([
+      { text: '[automatic message · from Ferretry (Warden) · not typed by the owner] are you stuck?' },
+    ]);
     expect(opened(ferrets)).toEqual([{ ferret: F1, caller: undefined }]);
     expect((await api().sends(F1)).sends.map(row => [row.sendId, row.senderKind, row.from])).toEqual([
       ['s-w', 'daemon', undefined],
@@ -1084,7 +1086,7 @@ describe('a send has no target rule: no caller reaches Ferrets, and a ferret is 
     await host.stop();
   });
 
-  test('Agenda’s send is typed bare, ledgered as the daemon’s own shown as Ferretry’s Agenda (never the owner’s, never a ferret’s)', async () => {
+  test('Agenda’s send is typed with no banner, ledgered as the daemon’s own shown as Ferretry’s Agenda (never the owner’s, never a ferret’s)', async () => {
     const { host, ferrets, api, apiFor } = await conversation(
       new HarnessFerrets(),
       OPEN,
@@ -1101,7 +1103,9 @@ describe('a send has no target rule: no caller reaches Ferrets, and a ferret is 
     );
 
     expect(sent.ok).toBe(true);
-    expect(deliveredWithHold(ferrets)).toEqual([{ text: '[attention check] raise it' }]);
+    expect(deliveredWithHold(ferrets)).toEqual([
+      { text: '[automatic message · from Ferretry (Agenda) · not typed by the owner] [attention check] raise it' },
+    ]);
     expect((await api().sends(F1)).sends.map(row => [row.sendId, row.senderKind, row.from])).toEqual([
       ['s-a', 'daemon', undefined],
     ]);
@@ -1331,7 +1335,9 @@ describe('the Warden’s one go-on message to a ferret the owner drives, through
 
     await passed(clock, 20_000);
 
-    expect(deliveredWithHold(ferrets)).toEqual([{ text: 'the limit has reset, go on' }]);
+    expect(deliveredWithHold(ferrets)).toEqual([
+      { text: '[automatic message · from Ferretry (Warden) · not typed by the owner] the limit has reset, go on' },
+    ]);
     await host.stop();
   });
 
@@ -1343,7 +1349,9 @@ describe('the Warden’s one go-on message to a ferret the owner drives, through
 
     expect(sent.ok).toBe(true);
     expect(sent.ok && sent.value.waitReason).toBeUndefined();
-    expect(deliveredWithHold(ferrets)).toEqual([{ text: 'the limit has reset, go on' }]);
+    expect(deliveredWithHold(ferrets)).toEqual([
+      { text: '[automatic message · from Ferretry (Warden) · not typed by the owner] the limit has reset, go on' },
+    ]);
     await host.stop();
   });
 });
@@ -1518,12 +1526,14 @@ describe('a peer’s message is typed under today’s banner, so it never reads 
     await host.stop();
   });
 
-  test('the ROUTE: a warden’s send is no peer’s — typed bare, ledgered as the daemon’s, its label not honoured', async () => {
+  test('the ROUTE: a warden’s send is no peer’s — typed with no banner, ledgered as the daemon’s, its label not honoured', async () => {
     const { host, ferrets, api } = await conversation(undefined, OPEN, {}, { sendStanding: wardenStanding(CALLER) });
 
     await send(host, 'req-wdn', 'f1', { message: 'hello there', now: false, label: 'action' });
 
-    expect(deliveredWithHold(ferrets)).toEqual([{ text: 'hello there' }]);
+    expect(deliveredWithHold(ferrets)).toEqual([
+      { text: '[automatic message · from Ferretry (Delivery) · not typed by the owner] hello there' },
+    ]);
     // The Warden's token names no ferret: the daemon's words, never the person's (its lane is the daemon's, not the owner's).
     expect((await api().sends(F1)).sends.map(row => [row.sendId, row.senderKind, row.from])).toEqual([
       ['req-wdn', 'daemon', undefined],
@@ -1546,7 +1556,7 @@ describe('a peer’s message is typed under today’s banner, so it never reads 
 
   // Tripwire: the r4 BLOCKER was the route keeping only a `peer:` actor, which Gate never stamps. An agent admin call
   // whose actor is `peer:<id>` must name NO sender: a route that reads that prefix again types a banner here and fails.
-  test('the ROUTE reads no `peer:` actor: Gate never stamps one, so it names no sender and types the bare message', async () => {
+  test('the ROUTE reads no `peer:` actor: Gate never stamps one, so it names no sender and types no banner', async () => {
     const standing: CallStanding = {
       actor: `peer:${CALLER}`,
       credential: { kind: 'authenticated', tokenClass: 'admin' },
@@ -1555,7 +1565,9 @@ describe('a peer’s message is typed under today’s banner, so it never reads 
 
     await send(host, 'req-old', 'f1', { message: 'hello there', now: false, label: 'action' });
 
-    expect(deliveredWithHold(ferrets)).toEqual([{ text: 'hello there' }]);
+    expect(deliveredWithHold(ferrets)).toEqual([
+      { text: '[automatic message · from Ferretry (Delivery) · not typed by the owner] hello there' },
+    ]);
     expect((await api().sends(F1)).sends.map(row => [row.sendId, row.senderKind, row.from])).toEqual([
       ['req-old', 'daemon', undefined],
     ]);
@@ -2231,7 +2243,7 @@ describe('send path: the send-now and reply flags are carried', () => {
     // A question is a blocker, which goes at once; the plain note is an action, held a minute. (The tracker's notice that the
     // question could not be proven, in a test with no transcript, is not what is asked about.)
     expect(
-      ferrets.delivered.map(entry => entry.text).filter(text => !text.startsWith('Ferretry could not confirm')),
+      ferrets.delivered.map(entry => entry.text).filter(text => !text.includes('] Ferretry could not confirm')),
     ).toEqual([
       `[question · blocker from ferret ${LEAD_NAME} (session lead) — not from the owner] ${LEAD_NAME} is waiting for your answer. Reply with: fy send ${LEAD_NAME} "<reply>"\nwhat do you think?`,
       `${banner('message', 'action')}fyi only`,
@@ -3360,7 +3372,13 @@ describe('a ferret’s message to a Claude ferret goes through its channel', () 
 
     expect(deliveredWithHold(ferrets)).toEqual([]);
     expect((await poll(host)).data).toEqual({
-      messages: [{ sendId: 'agenda-1', text: 'finish your turn', from: 'Ferretry' }],
+      messages: [
+        {
+          sendId: 'agenda-1',
+          text: '[automatic message · from Ferretry (Agenda) · not typed by the owner] finish your turn',
+          from: 'Ferretry',
+        },
+      ],
     });
     expect(await row(api, 'agenda-1')).toMatchObject({ path: 'channel', senderKind: 'daemon' });
     await host.stop();
@@ -3383,7 +3401,9 @@ describe('a ferret’s message to a Claude ferret goes through its channel', () 
 
     await api().send(F1, { kind: 'warden' }, { message: 'press on', sendId: 'w-1' });
 
-    expect(ferrets.delivered.map(entry => entry.text)).toEqual(['press on']);
+    expect(ferrets.delivered.map(entry => entry.text)).toEqual([
+      '[automatic message · from Ferretry (Warden) · not typed by the owner] press on',
+    ]);
     await host.stop();
   });
 

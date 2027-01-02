@@ -124,7 +124,9 @@ describe('the typing hold in the draft guard', () => {
 
     quiet();
     await send.deliverer.changed(ID);
-    should(typed).deepEqual(['your wait is over']);
+    should(typed).deepEqual([
+      '[automatic message · from Ferretry (Monitor) · not typed by the owner] your wait is over',
+    ]);
     should(queued()[0]?.state).not.equal('queued');
   });
 
