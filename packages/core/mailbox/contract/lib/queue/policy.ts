@@ -1,4 +1,5 @@
 import type { InteractionMode } from '../../ferret-types.ts';
+import { isScripts } from '../../automatic-message.ts';
 import type { PeerMessageLabel } from '../../peer-messages.ts';
 import type { QueuedMessage } from '../../wire-send.ts';
 import { laneOf } from './lane.ts';
@@ -13,6 +14,10 @@ import type { QueueCoalesceSettings } from './settings.ts';
  * nine Warden notices typed into the same pane; under this order it would have gone first.
  */
 const SENDER_RANK: Readonly<Record<SendSenderKind, number>> = { human: 0, agent: 1, daemon: 2 };
+
+/** A script's message goes as the owner's do, at once and alone, but behind every one the owner typed. */
+const rankOf = (message: Pick<QueuedMessage, 'sender' | 'by'>): number =>
+  SENDER_RANK[message.sender] + (isScripts(message.by) ? 0.5 : 0);
 
 /**
  * A daemon notice to an INTERACTIVE session is never typed into it: that session is the owner's own chat,
@@ -30,7 +35,7 @@ export function deliveryOrder(messages: readonly QueuedMessage[], mode: Interact
     .filter(message => message.state === 'queued' && !boardOnly(message, mode))
     .toSorted(
       (left, right) =>
-        SENDER_RANK[left.sender] - SENDER_RANK[right.sender] ||
+        rankOf(left) - rankOf(right) ||
         Date.parse(left.enqueuedAt) - Date.parse(right.enqueuedAt) ||
         (accepted.get(left.id) ?? 0) - (accepted.get(right.id) ?? 0),
     );

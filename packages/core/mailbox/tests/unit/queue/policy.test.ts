@@ -12,7 +12,7 @@ import {
   promotedToUrgent,
 } from '../../../contract/index.ts';
 import { defaultQueueCoalesceSettings, type QueueCoalesceSettings } from '../../../contract/index.ts';
-import { type SendTarget } from '../../../contract/index.ts';
+import type { SendTarget } from '../../../contract/index.ts';
 import { parseSessionId } from '../../../contract/index.ts';
 
 const at = (seconds: number): Instant =>
@@ -55,6 +55,25 @@ describe('who goes first', () => {
       'warden-1',
       'warden-2',
     ]);
+  });
+
+  it('should deliver what a script sent behind everything the owner typed, and before a ferret’s', () => {
+    const script = {
+      ...message('script', 'human', 0),
+      by: { kind: 'owner' as const, feature: 'Script', name: 'nova' },
+    };
+    const queue = [script, message('peer', 'agent', 1), message('typed', 'human', 5)];
+
+    should(deliveryOrder(queue, 'auto').map(entry => entry.id)).eql(['typed', 'script', 'peer']);
+    // It waits for nothing: with no word of the owner's before it, it goes at once and alone.
+    should(
+      planDelivery(
+        [script, message('peer', 'agent', 1)],
+        { target: { status: 'idle', mode: 'auto' } as SendTarget },
+        at(1),
+        defaultQueueCoalesceSettings,
+      ),
+    ).eql({ kind: 'single', message: script });
   });
 
   it('should keep acceptance order within one sender, even for messages accepted in the same instant', () => {

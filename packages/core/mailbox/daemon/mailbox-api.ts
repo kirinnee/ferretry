@@ -15,9 +15,10 @@ import {
   type QueuedMessage,
   QueueRefused,
 } from '../contract/index.ts';
+import type { QueueAuthor } from '../contract/index.ts';
 import type { MountRoute } from './lib/api.ts';
 import { messageWithAttachments } from './lib/attachments-delivery.ts';
-import { sessionSendRoutes, SessionSendError } from './lib/delivery/mounts/session-send.ts';
+import { type ScriptOf, sessionSendRoutes, SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { SendsPager } from './lib/delivery/sends-pager.ts';
 import { SendsUnderWay } from './send-serial.ts';
 import { lapSince, type SendLaps, SLOW_SEND_MS, timeInto } from './send-timing.ts';
@@ -234,6 +235,7 @@ export function sendApi({
 export function sendRoutes(
   { kernel, send, queue, ledger }: Pick<MailboxParts, 'kernel' | 'send' | 'queue' | 'ledger'>,
   clearer: SentDraftClearer | undefined,
+  scriptOf?: ScriptOf,
 ): readonly MountRoute[] {
   const pager = new SendsPager(ledger);
   const { prepared, sendActs, interruptFerret, mayGo, deliverAttachments, submit, keptSend, records } = send;
@@ -261,6 +263,7 @@ export function sendRoutes(
           readonly message: string;
           readonly sendId: string;
           readonly senderSessionId?: string | undefined;
+          readonly by?: QueueAuthor | undefined;
         },
       ) =>
         await underWay.during(id, request.sendId, async () => {
@@ -315,5 +318,6 @@ export function sendRoutes(
       handoff: handoffOf,
     },
     clearer,
+    scriptOf,
   );
 }

@@ -77,6 +77,8 @@ import {
   heldForTyping,
   TypingHeld,
   typingSenderOf,
+  isScripts,
+  withItsLine,
   withoutCarriedNotes,
 } from '../contract/index.ts';
 import { QueueRefused, type SessionQueue, type SessionQueueStore } from '../contract/index.ts';
@@ -701,7 +703,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // hidden by the chat as if Ferretry had said it.
     const message =
       senderId === undefined ? payloadOf(request.message) : withoutCarriedNotes(payloadOf(request.message));
-    if (senderId === undefined || senderId === ferret) return { text: message };
+    if (senderId === undefined || senderId === ferret) return { text: withItsLine(request.by, message) };
     const parsed = tryParseSessionId(senderId);
     const [from, recipient] = await Promise.all([
       parsed === undefined ? undefined : ferrets.get(parsed).catch(() => undefined),
@@ -1597,6 +1599,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
           ...(label === undefined ? {} : { label }),
           ...(request.senderSessionId === undefined ? {} : { senderReference: request.senderSessionId }),
           ...(daemon ? { origin: 'daemon' as const } : {}),
+          // Whose script it is goes with the message: the part's name alone would not say.
+          ...(isScripts(request.by) ? { by: request.by } : {}),
         })
         .finally(stopQueue);
       if (direct !== undefined) return direct;
