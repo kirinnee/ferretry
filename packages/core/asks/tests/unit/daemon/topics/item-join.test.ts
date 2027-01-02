@@ -42,6 +42,8 @@ const service = (
     isLeadOf: async (lead, ferret) => lead === 'lead-up' && /^(ferret|helper)-/u.test(ferret),
     nameOf: async ferret => `Name-${ferret}`,
     projectOf: async ferret => projects.get(ferret),
+    // Every ferret here is a person's own, so each one hears what is done to its own items.
+    ferretFacts: async () => ({ ended: false, mode: 'interactive' }),
     tell,
   });
 beforeAll(async () => {
@@ -1400,17 +1402,16 @@ describe('the places a join seldom comes to', () => {
     expect(await stateOf(from)).toBe('answered');
   });
 
-  test('two that both wait, of two ferrets: each is told once that they go together, and that nothing of its own changed', async () => {
+  test('two that both wait, of two ferrets: only the ferret that keeps the item is told that they go together; the other one, whose item stays as it is, hears nothing', async () => {
     const mine = await item(await topic());
     const theirs = await item(await topic('ferret-b'), choice(), 'ferret-b');
     const from = told.length;
     expect(await join('host', theirs, mine)).toMatchObject({ open: [mine] });
     const heard = told.slice(from);
-    expect(heard.map(each => each.ferret).sort()).toEqual(['ferret-a', 'ferret-b']);
-    for (const { text } of heard)
-      expect(text).toBe(
-        `^${mine} and ^${theirs} go together now (the owner: the same subject). ^${mine} stays as it is.`,
-      );
+    expect(heard.map(each => each.ferret)).toEqual(['ferret-b']);
+    expect(heard[0]?.text).toBe(
+      `^${mine} and ^${theirs} go together now (the owner: the same subject). ^${mine} stays as it is.`,
+    );
   });
 
   test('an item with no pages goes into another: why it was asked stands in the tab', async () => {
