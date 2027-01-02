@@ -79,6 +79,17 @@ it('stands in front of a script’s message alone, and of no command', () => {
   }
 });
 
+it('what Ferretry words itself opens with the line too, once; the owner’s own words and answers never do', () => {
+  const line = (part: string) => `[automatic message · from Ferretry (${part}) · not typed by the owner] `;
+  expect(withItsLine({ kind: 'ferretry', feature: 'Board' }, 'It is ready')).toBe(`${line('Board')}It is ready`);
+  expect(withItsLine({ kind: 'owner', feature: 'Lessons' }, 'It is on')).toBe(`${line('Lessons')}It is on`);
+  expect(withItsLine({ kind: 'owner', feature: 'Settings' }, '[ferretry] It ended')).toBe(
+    `${line('Settings')}It ended`,
+  );
+  for (const by of [undefined, { kind: 'owner' }, { kind: 'owner', feature: 'Asks' }, { kind: 'ferret', name: 'nova' }])
+    expect(withItsLine(by, 'paint it')).toBe('paint it');
+});
+
 it('reads the line back as Claude Code records a pasted message, and gives what stands below it', () => {
   const typed = automaticMessage({ kind: 'script', ferret: 'nova' }, 'The gate is green.\n\nAll 12 parts.');
   const pasted = `<pasted_content id="1a">\n${typed}\n</pasted_content id="1a">`;
