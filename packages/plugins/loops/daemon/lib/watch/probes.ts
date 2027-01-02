@@ -9,7 +9,7 @@
  * size is read to its END without the child being killed for writing it, and the text kept is clipped (rule 4). A probe that cannot start is an `error` observation (Part D then says
  * "probe failed"), never an exception: a watch must not fall silent because a probe could not run.
  */
-import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { type FerretId, TERMINAL_NAME_ENV } from '@ferretry/core-ferrets/contract';
 import {
   type ChildHandle,
   type Clock,
@@ -59,6 +59,8 @@ export interface GithubReader {
 
 export interface ProbeDeps {
   readonly spawn: SpawnPort;
+  /** What a command run for this ferret is called, so a start in it is that ferret's (docs/pack-mode.md). */
+  readonly commandName: (ferret: FerretId) => string;
   readonly clock: Clock;
   /** Terminals' Placement: the argv to exec so `command` runs inside the ferret's limits. An error means: do not start it. */
   readonly place: (ferret: FerretId, command: readonly string[]) => Promise<Result<readonly string[], string>>;
@@ -268,7 +270,10 @@ export class ProbeRunner {
       // instead of taking itself for the person at the machine.
       // And a closed GitHub configuration, as a ferret's own pane has: no login of the person's `gh` can be reached from a check chosen alone (the home stays as in the
       // pane, so a cache or a tool's own settings work).
-      ...(approved.alone ? { env: { FY_SESSION_ID: lead, GH_CONFIG_DIR: '/dev/null/closed' } } : {}),
+      // One a person said yes to is run as theirs, but for a start: that is the lead's, for the script behind a yes can be another one by now.
+      env: approved.alone
+        ? { FY_SESSION_ID: lead, GH_CONFIG_DIR: '/dev/null/closed' }
+        : { [TERMINAL_NAME_ENV]: this.deps.commandName(lead) },
       forFerret: lead,
       // The child leads its own group: a kill reaches what it started, so a timed-out probe leaves nothing behind.
       ownGroup: true,

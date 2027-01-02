@@ -53,9 +53,9 @@ describe('a probe never sees the daemon environment', () => {
     expect(names).not.toContain(PLANTED);
     expect(names).not.toContain('GH_TOKEN');
     expect(names).not.toContain('HTTPS_PROXY');
-    // `sh` adds its own PWD/SHLVL/_; nothing from the daemon beyond the allowlist
+    // `sh` adds its own PWD/SHLVL/_; nothing from the daemon beyond the allowlist but the name that says whose a start in it is
     const extra = names.filter(name => !SEALED.includes(name) && !['PWD', 'SHLVL', '_', 'OLDPWD'].includes(name));
-    expect(extra).toEqual([]);
+    expect(extra).toEqual(['FY_TERMINAL']);
   });
 
   test('the probe starts in the lead folder', async () => {
