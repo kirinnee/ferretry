@@ -33,11 +33,11 @@ export const UNATTENDED_QUERY = 'unattended';
 export const sentFrom = (
   env: Readonly<Partial<Record<string, string>>> | undefined,
 ): Readonly<Record<string, string>> => {
-  if ((env?.['FY_SESSION_ID']?.trim() ?? '') !== '') return {};
+  if ((env?.FY_SESSION_ID?.trim() ?? '') !== '') return {};
   const terminal = env?.[TERMINAL_NAME_ENV]?.trim() ?? '';
   return {
     ...(terminal === '' ? {} : { [TERMINAL_QUERY]: terminal }),
-    ...(env?.['FY_UNATTENDED'] === '1' ? { [UNATTENDED_QUERY]: '1' } : {}),
+    ...(env?.FY_UNATTENDED === '1' ? { [UNATTENDED_QUERY]: '1' } : {}),
   };
 };
 
@@ -53,22 +53,36 @@ interface KeptAuthor {
   readonly feature?: string | undefined;
 }
 
-/** Whose script sent a message that is kept under a person; `undefined` for one the person typed, and for everybody else's. */
-export const scriptOf = (by: KeptAuthor | undefined): AutomaticSource | undefined => {
-  if (by?.kind !== 'owner' || by.feature !== SCRIPT_FEATURE) return undefined;
+/** The part that types the owner's ANSWERS (a press, or words about an item): what it sends is theirs, and no line stands over it. */
+const ANSWERS_FEATURE = 'Asks';
+
+/**
+ * What sent a message that is kept under the owner and that they did not type: a script, or the part of Ferretry it names. `undefined` for the owner's own
+ * words and answers, and for everybody else's.
+ */
+export const automaticSourceOf = (by: KeptAuthor | undefined): AutomaticSource | undefined => {
+  if (by?.kind !== 'owner' || by.feature === undefined || by.feature === ANSWERS_FEATURE) return undefined;
+  if (by.feature !== SCRIPT_FEATURE) return { kind: 'ferretry', part: by.feature };
   return by.name === undefined ? { kind: 'computer' } : { kind: 'script', ferret: by.name };
 };
 
-/** Whether a message was sent by a script, and not typed by the person it is kept under. */
-export const isScripts = (by: KeptAuthor | undefined): boolean => scriptOf(by) !== undefined;
+/** Whether a message that is kept under the owner was not theirs: a script's, or Ferretry's own sentence. */
+export const isAutomatic = (by: KeptAuthor | undefined): boolean => automaticSourceOf(by) !== undefined;
 
 /** A command for the agent's own program (`/compact`, `!ls`) works only as the first thing in the box. */
 const COMMAND = /^\s*[/!]/u;
 
-/** The message as its ferret reads it: a script's with the line in front, but for a command; any other as it is. */
+/** The tag older sentences of Ferretry's open with. The line says it now, so it is not typed a second time. */
+const OLD_TAG = /^\s*\[ferretry\] /u;
+
+/** The message as its ferret reads it: a script's and Ferretry's own with the line in front, but for a command; any other as it is. */
 export const withItsLine = (by: KeptAuthor | undefined, message: string): string => {
-  const source = scriptOf(by);
-  return source === undefined || COMMAND.test(message) ? message : automaticMessage(source, message);
+  const source =
+    by?.kind === 'ferretry'
+      ? { kind: 'ferretry' as const, ...(by.feature === undefined ? {} : { part: by.feature }) }
+      : automaticSourceOf(by);
+  if (source === undefined || COMMAND.test(message)) return message;
+  return automaticMessage(source, source.kind === 'ferretry' ? message.replace(OLD_TAG, '') : message);
 };
 
 const HEAD = '[automatic message · from ';
@@ -99,14 +113,20 @@ const sourceOf = (words: string): AutomaticSource | undefined => {
   return ferret === '' ? undefined : { kind: 'script', ferret };
 };
 
+/** What Claude Code records a pasted message as, whole: every message of more than one line is pasted. */
+const PASTED = /^\s*<pasted_content(?:\s[^>]*)?>\n?([\s\S]*?)\n?<\/pasted_content(?:\s[^>]*)?>\s*$/u;
+
 /** Where a message says it comes from, and what it says; `undefined` when it does not begin with that line. */
 export function parseAutomaticMessage(
   text: string,
 ): { readonly source: AutomaticSource; readonly message: string } | undefined {
-  const given = text.trimStart();
+  const given = (PASTED.exec(text)?.[1] ?? text).trimStart();
   const end = given.indexOf(TAIL);
   if (!given.startsWith(HEAD) || end < 0) return undefined;
   const words = given.slice(HEAD.length, end);
   const source = words.includes('\n') ? undefined : sourceOf(words);
   return source === undefined ? undefined : { source, message: given.slice(end + TAIL.length) };
 }
+
+/** The message below its line, as its writer worded it; any other message as it is. Who knows a message by its first words asks this. */
+export const withoutItsLine = (text: string): string => parseAutomaticMessage(text)?.message ?? text;

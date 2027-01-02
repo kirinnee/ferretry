@@ -5,10 +5,11 @@
 export {
   type AutomaticSource,
   automaticMessage,
-  isScripts,
+  isAutomatic,
   parseAutomaticMessage,
   SCRIPT_FEATURE,
   type ScriptName,
-  scriptOf,
+  automaticSourceOf,
   withItsLine,
+  withoutItsLine,
 } from '@ferretry/core-ferrets/contract';
