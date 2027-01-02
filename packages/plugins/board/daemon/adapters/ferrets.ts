@@ -1,4 +1,5 @@
 import type { FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
+import { endedAs } from '../lib/work/lead-stop.ts';
 import type { HearerFacts } from '@ferretry/core-ferrets/contract/who-hears';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { TaskRef } from '../../contract/index.ts';
@@ -39,7 +40,8 @@ export class FerretsHelpers implements HelperDirectory {
     return {
       ...(found.parent === undefined ? {} : { parent: found.parent }),
       mode: found.mode === 'interactive' ? 'interactive' : 'auto',
-      ended: found.ended === true,
+      // Done with for good: it said it is done (a stop or a crash is only a pause, and a ferret that is stopped still has its lead above it).
+      ended: found.state === 'stopped' && endedAs(found.cause?.kind) === 'completed',
     };
   }
 

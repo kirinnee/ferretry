@@ -127,7 +127,7 @@ export interface ReconcilerPorts {
     ferret: string,
     message: string,
     key: string,
-    about?: { readonly task: TaskId; readonly start: boolean },
+    about?: { readonly task: TaskId; readonly start: boolean; readonly news?: true },
   ) => Promise<void>;
   /** One line for the task's lead, beside its next message: why nobody was started. It wakes nobody. */
   readonly waits?: (task: Task, why: string) => Promise<void>;
