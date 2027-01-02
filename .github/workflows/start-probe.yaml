@@ -1,7 +1,7 @@
 name: Start probe
 on:
   push:
-    branches: ['wip/victoria-start-probe']
+    branches: ['wip/victoria-start-probe-2']
 permissions:
   contents: read
 jobs:
