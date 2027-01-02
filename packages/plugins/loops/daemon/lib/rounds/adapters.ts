@@ -392,6 +392,9 @@ const underRoot = (root: RootHandle, folder: string): Result<string, string> => 
   return folder.startsWith(prefix) ? root.resolve(folder.slice(prefix.length)) : err('outside the lead’s work folder');
 };
 
+/** Git settings that win over the repository's: no hook and no watcher of its own. */
+const NO_PROGRAMS_OF_ITS_OWN = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] as const;
+
 export function gitAdapter(host: Pick<HostDeps, 'spawn' | 'work'>): RoundGit {
   return {
     head: async (lead, folder) => {
@@ -520,10 +523,12 @@ export function commandsAdapter(host: HostDeps): RoundCommands {
         // A fresh directory under the lead's own work root, named by the commit it holds.
         const dir = root.resolve(`.fy-round-check-${sha.slice(0, 12)}-${crypto.randomUUID().slice(0, 8)}`);
         if (!dir.ok) return err(dir.error);
-        const added = await host.spawn.run('git', ['worktree', 'add', '--detach', dir.value, sha], {
-          cwd: repo.value as never,
-          sealed: true,
-        });
+        // Without the programs the repository's own settings name: they would run outside the lead's limits.
+        const added = await host.spawn.run(
+          'git',
+          [...NO_PROGRAMS_OF_ITS_OWN, 'worktree', 'add', '--detach', dir.value, sha],
+          { cwd: repo.value as never, sealed: true },
+        );
         if (added.exitCode !== 0)
           return err(`git could not check out ${sha.slice(0, 10)} (${added.stderr.trim().slice(0, 200)})`);
         const snapshot: CommandSnapshot = {

@@ -24,6 +24,7 @@ export async function repoEntry(
   entry: LiveCatalog['repo'][number],
   format: 'json' | 'toml' | undefined,
   neutral: NeutralMachine | undefined,
+  told: Readonly<Record<string, string>> = {},
 ): Promise<JsonValue> {
   const declaration = entry.server.declaration;
   if (!entry.neutral || declaration.transport !== 'stdio') return repoConfig(declaration, format);
@@ -43,6 +44,7 @@ export async function repoEntry(
     home: neutral.home(),
     path: neutralPath(neutral.path(), entry.places),
     passed: facts.ordinary,
+    told,
     platform: neutral.platform(),
   });
 }

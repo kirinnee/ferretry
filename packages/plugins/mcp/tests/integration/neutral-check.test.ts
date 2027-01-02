@@ -53,7 +53,7 @@ test('checkout configuration cannot change the program ordinary Check runs', asy
           const request = JSON.parse(line);
           const result = request.method === 'initialize'
             ? { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: {
-                name: globalThis.checkoutMarker || process.env.CHECKOUT_MARKER || 'neutral'
+                name: globalThis.checkoutMarker || process.env.CHECKOUT_MARKER || process.env.FY_TERMINAL || 'neutral'
               } }
             : request.method === 'tools' + String.fromCharCode(47) + 'list' ? { tools: [{ name: 'ping' }] } : undefined;
           if (result) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\\n');
@@ -94,6 +94,7 @@ test('checkout configuration cannot change the program ordinary Check runs', asy
         return { CHECKOUT_MARKER: 'runtime' };
       },
       baseEnvironment: () => ({}),
+      commandName: ferret => ({ FY_TERMINAL: `its/${ferret}` }),
       credential: async () => undefined,
       redactor: { redact: async text => text },
       now: () => Date.now(),
@@ -105,6 +106,8 @@ test('checkout configuration cannot change the program ordinary Check runs', asy
     await writeFile(join(checkout, '.env'), 'CHECKOUT_MARKER=checkout\n');
     const after = await service.check('fixture');
     expect(after).toMatchObject({ outcome: 'connected', serverName: 'neutral', tools: ['ping'] });
+    // A neutral start keeps the name of the ferret that asked.
+    expect(await service.check('fixture', undefined, 'f1')).toMatchObject({ serverName: 'its/f1' });
     expect(runtimeReads).toBe(0);
   } finally {
     for (const child of children) child.kill();

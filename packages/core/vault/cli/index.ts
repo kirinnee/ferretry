@@ -16,7 +16,7 @@ export default implementCli(manifest, {
     const { client, io } = ctx;
     const exit = new ExitStatus();
     const controller = new SecretController(
-      new RouteSecretGateway(client),
+      new RouteSecretGateway(client, ctx.env?.FY_TERMINAL),
       {
         success: (message: string) => io.out(`${message}\n`),
         error: (message: string) => io.err(`${message}\n`),

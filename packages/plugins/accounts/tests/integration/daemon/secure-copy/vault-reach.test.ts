@@ -8,10 +8,17 @@ import { SecureCopyError } from '../../../../daemon/lib/secure-copy/errors.ts';
 
 const SENTINEL = 'FAKE-SC-7f3a91';
 
-const SPEC = { command: ['gh', 'auth', 'token'], cwd: '/work', env: {}, timeoutMs: 30_000, maxOutputBytes: 16_385 };
+const SPEC = {
+  ferret: 'F1',
+  command: ['gh', 'auth', 'token'],
+  cwd: '/work',
+  env: {},
+  timeoutMs: 30_000,
+  maxOutputBytes: 16_385,
+};
 
 describe('the sealed command runner', () => {
-  it('should hand the Vault the command, folder and limits and nothing of the environment, and answer what it printed', async () => {
+  it('should hand the Vault the ferret, the command, folder and limits and nothing of the environment, and answer what it printed', async () => {
     const seen: unknown[] = [];
     const vault = {
       captureCommand: async (spec: unknown) => {
@@ -23,7 +30,9 @@ describe('the sealed command runner', () => {
     const out = await new VaultCopyRunner(() => vault).run({ ...SPEC, env: { ADMIN_TOKEN: 'never-passed' } });
 
     should(out.stdout).equal(SENTINEL);
-    should(seen).eql([{ command: ['gh', 'auth', 'token'], cwd: '/work', timeoutMs: 30_000, maxOutputBytes: 16_385 }]);
+    should(seen).eql([
+      { ferret: 'F1', command: ['gh', 'auth', 'token'], cwd: '/work', timeoutMs: 30_000, maxOutputBytes: 16_385 },
+    ]);
     should(JSON.stringify(seen)).not.containEql('never-passed');
   });
 

@@ -5,6 +5,7 @@
  * documents, so what it proves is what a daemon would send. Every value in this file is an obvious fake.
  */
 import { describe, expect, it } from 'bun:test';
+import { TERMINAL_NAME_ENV, TERMINAL_QUERY } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import type { CliContext, PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import cli from '../../../cli/index.ts';
@@ -35,7 +36,10 @@ interface Rig {
   readonly text: () => string;
 }
 
-function rig(answer: Answer, options: { readonly stdin?: string; readonly pwd?: string } = {}): Rig {
+function rig(
+  answer: Answer,
+  options: { readonly stdin?: string; readonly pwd?: string; readonly terminal?: string } = {},
+): Rig {
   const calls: Call[] = [];
   const out: string[] = [];
   const err: string[] = [];
@@ -52,7 +56,14 @@ function rig(answer: Answer, options: { readonly stdin?: string; readonly pwd?: 
     client,
     io,
     ...(options.stdin === undefined ? {} : { readText: async () => options.stdin as string }),
-    ...(options.pwd === undefined ? {} : { env: { PWD: options.pwd } }),
+    ...(options.pwd === undefined
+      ? {}
+      : {
+          env: {
+            PWD: options.pwd,
+            ...(options.terminal === undefined ? {} : { [TERMINAL_NAME_ENV]: options.terminal }),
+          },
+        }),
   };
   const half = cli.build?.(ctx);
   return {
@@ -372,6 +383,19 @@ describe('fy secret use, the words as typed', () => {
     const swallowed = await run(['--with', 'ALPHA_KEY', 'sh']);
     expect(swallowed.r.err.join('')).toContain("missing required argument 'command'");
     expect(swallowed.r.err.join('')).toContain('end the names with --');
+  });
+});
+
+describe('a use typed in a terminal of Ferretry', () => {
+  it('should say which one, and nothing typed anywhere else does', async () => {
+    const done = { outcome: 'exited', exitCode: 0, stdout: '', stderr: '', truncated: false, secrets: [] };
+    const sent = async (terminal?: string) => {
+      const r = rig(() => done, { pwd: '/work', ...(terminal === undefined ? {} : { terminal }) });
+      await r.run('secret use', ['env']).catch(() => undefined);
+      return r.calls.at(-1)?.init?.query;
+    };
+    expect(await sent('its/f1/t1')).toEqual({ [TERMINAL_QUERY]: 'its/f1/t1' });
+    expect(await sent()).toBeUndefined();
   });
 });
 
