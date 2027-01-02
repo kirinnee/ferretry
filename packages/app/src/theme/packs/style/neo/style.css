@@ -21,6 +21,7 @@
   --ghost-bg: var(--surface);
   --ghost-edge: var(--border);
   --ghost-shadow: var(--shadow-control);
+  --ghost-drawn: 1;
   --weight-normal: 500;
   --weight-medium: 700;
   --weight-strong: 800;

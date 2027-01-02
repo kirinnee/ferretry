@@ -99,6 +99,8 @@
   --pad-panel: max(var(--pad-panel-want), calc(var(--radius-panel-max) * 0.5));
   --pad-row-y: 6px;
   --pad-cell-x: 8px;
+  /* The message box: from the inside of its frame to the first letter, and from the last one to the frame (chat.css, `.fy-composer`). */
+  --pad-message-x: 14px;
   --gap-xs: 4px;
   --gap-sm: 6px;
   --gap-md: 10px;
@@ -209,6 +211,7 @@
   --ghost-bg: transparent;
   --ghost-edge: transparent;
   --ghost-shadow: none;
+  --ghost-drawn: 0; /* 1 where the style's --ghost-edge can be seen: what lines up with words is then the button's edge, not its icon */
   /* The data-visualisation series (`--viz-1` … `--viz-8`) are COLOURS, so they live in `base-palette.css`. */
   --glow-alpha: 0;
   --shadow-glow: 0 0 30px rgb(var(--accent-rgb) / var(--glow-alpha));
