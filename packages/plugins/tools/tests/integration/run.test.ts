@@ -64,7 +64,7 @@ beforeEach(async () => {
   // The fake tool: prints the variable it was given and its arguments, so the test sees what the CHILD had.
   await writeFile(
     join(out, 'bin', 'aws2'),
-    '#!/bin/sh\necho "profile=$AWS_PROFILE args=$*"\necho "problem=$AWS_PROFILE" >&2\nexit 3\n',
+    '#!/bin/sh\necho "profile=$AWS_PROFILE args=$*"\necho "problem=$AWS_PROFILE" >&2\n[ -z "$FY_TERMINAL" ] || echo "typed in $FY_TERMINAL"\nexit 3\n',
   );
   await chmod(join(out, 'bin', 'aws2'), 0o755);
   await writeFile(
@@ -125,10 +125,10 @@ async function boot(): Promise<RunningHost> {
   return outcome.host;
 }
 
-const request = (method: string, path: string, body?: unknown): ApiRequest => ({
+const request = (method: string, path: string, body?: unknown, query: [string, string][] = []): ApiRequest => ({
   method,
   path,
-  query: queryFrom([]),
+  query: queryFrom(query),
   headers: headersFrom({ 'x-fy-request-id': crypto.randomUUID() }),
   arrival: testArrival(owner()),
   text: async () => (body === undefined ? '' : JSON.stringify(body)),
@@ -187,6 +187,15 @@ describe('fy tool run on a real host', () => {
     expect(built[0]).toMatch(/^build --out-link \S+\/agent-homes\/tools\/builds\/\S+\/out --print-out-paths /u);
     expect(built[0]).toContain('github:example/aws-login?narHash=sha256-');
     expect(built[0]).not.toContain('search');
+  }, 60_000);
+
+  test('a run typed in a terminal hands the program that terminal’s name, so a start in it is of whoever holds the terminal', async () => {
+    const host = await boot();
+    await addAws(host);
+    expect((await whenBuilt(host)).json.stdout).not.toContain('typed in');
+    const body = { tool: 'aws', argv: ['sts'], cwd: '/work/ferretry' };
+    const typed = await host.dispatch(request('POST', '/v1/tools/run', body, [['terminal', 'its/f1/t1']]));
+    expect(JSON.parse(typed.body as string).stdout).toContain('typed in its/f1/t1\n');
   }, 60_000);
 
   test('a secret the store no longer holds, a project without the tool, a folder in no project and a shell with secrets are each refused in a sentence and start nothing', async () => {

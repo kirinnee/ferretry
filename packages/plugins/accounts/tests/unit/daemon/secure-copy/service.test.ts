@@ -147,6 +147,7 @@ describe('SecureCopyService capturing what a command prints', () => {
     should(JSON.stringify({ copy, report })).not.containEql(TOKEN);
     should(runner.specs).eql([
       {
+        ferret: 's1',
         command: ['gh', 'auth', 'token'],
         cwd: '/work/s1',
         env: {},

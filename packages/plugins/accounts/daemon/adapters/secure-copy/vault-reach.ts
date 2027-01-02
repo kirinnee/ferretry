@@ -19,6 +19,7 @@ export class VaultCopyRunner implements SecretChildRunner {
     if (capture === undefined) return { outcome: 'spawn_failed', stdout: '', stderr: '', truncated: false };
     try {
       return await capture({
+        ferret: spec.ferret as FerretId,
         command: spec.command,
         cwd: spec.cwd,
         timeoutMs: spec.timeoutMs,
