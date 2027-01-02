@@ -23,6 +23,10 @@ export const LAUNCHD_LABEL = `com.${PRODUCT}.${WORKER_BIN}`;
 
 /** The exit status of a deliberate, final stop (removed, replaced, unusable key): the unit must not restart on it. */
 export const EXIT_FINAL = 78;
+/** How many seconds an older worker may take to end on a Mac: the system ends it by force after twenty. */
+export const OLD_ONE_GONE_S = 25;
+/** What `launchctl bootout` ends with where there was nothing to take out ("No such process"). */
+const NO_OLD_ONE = 3;
 
 export class InstallRefusal extends Error {
   override readonly name = 'InstallRefusal';
@@ -40,6 +44,7 @@ export interface InstallPorts {
     command: string,
     args: readonly string[],
   ) => Promise<{ readonly code: number; readonly stderr: string }>;
+  readonly pause: (ms: number) => Promise<void>;
   readonly read: (path: string) => string | undefined;
   readonly write: (path: string, text: string) => void;
   readonly remove: (path: string) => void;
@@ -176,7 +181,12 @@ function target(ports: InstallPorts): Target {
       path,
       render: plan => renderLaunchAgent(ports, plan),
       start: async () => {
-        await ports.exec('launchctl', ['bootout', `${domain}/${LAUNCHD_LABEL}`]);
+        const before = await ports.exec('launchctl', ['bootout', `${domain}/${LAUNCHD_LABEL}`]);
+        // An older one may still be ending, whatever else the answer was, and a new one is refused until it is gone.
+        for (let tries = before.code === NO_OLD_ONE ? 0 : OLD_ONE_GONE_S; tries > 0; tries -= 1) {
+          if ((await ports.exec('launchctl', ['bootstrap', domain, path])).code === 0) return [];
+          await ports.pause(1_000);
+        }
         await must('launchctl', ['bootstrap', domain, path]);
         return [];
       },
