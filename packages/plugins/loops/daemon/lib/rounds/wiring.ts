@@ -3,7 +3,7 @@
  * adds a few lines and the runner, the service and the pure rules stay free of kernel types. A plugin that is off answers its port
  * with a throw (see `adapters.ts`), so a tick leaves its runs where they are rather than reading the absence as an answer.
  */
-import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import { commandNameOf, type FerretId, type FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
 import type { PlacesApi } from '@ferretry/core-asks/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
@@ -102,6 +102,7 @@ export function buildRounds(input: {
     clock: kernel.clock,
     work: (ferret: FerretId) => kernel.roots.root('work', { ferret }),
     placement: input.placement,
+    commandName: (ferret: FerretId) => commandNameOf(kernel.identity.daemonId, ferret),
   };
   const commands = commandsAdapter(host);
   const ledger = new Ledger(input.store, input.db);

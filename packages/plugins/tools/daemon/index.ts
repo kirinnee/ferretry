@@ -1,3 +1,4 @@
+import { commandNameOf } from '@ferretry/core-ferrets/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { instantFromEpochMs } from '@ferretry/std';
@@ -116,6 +117,7 @@ export default implementDaemon(manifest, {
               ? { ok: true, env: sealed.value }
               : { ok: false, unknown: sealed.error.unknown.map(String) };
           },
+          commandName: ferret => commandNameOf(kernel.identity.daemonId, ferret),
           spawn: kernel.spawn,
           permit: program => reach.permit(program),
           mask: async text =>
