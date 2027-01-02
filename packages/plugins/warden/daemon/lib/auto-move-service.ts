@@ -1305,9 +1305,9 @@ export class WardenAutoMoveService {
    * The ONE ask for fresh numbers, whoever needs them (a look's facts, or a ferret near its limit). It waits at most
    * {@link NUMBERS_READ_BOUND_MS}: a slow login must not hold the one lock every ferret's move runs under, so an ask that has not
    * answered by then is no number and nothing is moved on it. Answers the logins nobody was asked about (Logins had just been
-   * asked for a move): for those this was no try. Never throws.
+   * asked for a move): for those this was no try; or `no-answer` when the bound ran out first. Never throws.
    */
-  private async askNumbers(ids: readonly string[]): Promise<readonly string[]> {
+  private async askNumbers(ids: readonly string[]): Promise<readonly string[] | 'no-answer'> {
     const { refreshNumbers } = this.ports;
     if (refreshNumbers === undefined) return [];
     let stopWaiting: (() => void) | undefined;
@@ -1319,8 +1319,8 @@ export class WardenAutoMoveService {
         ? ask
         : Promise.race([
             ask,
-            new Promise<readonly string[]>(resolve => {
-              stopWaiting = after(NUMBERS_READ_BOUND_MS, () => resolve([]));
+            new Promise<'no-answer'>(resolve => {
+              stopWaiting = after(NUMBERS_READ_BOUND_MS, () => resolve('no-answer'));
             }),
           ]));
     } catch {
@@ -1730,7 +1730,7 @@ export class WardenAutoMoveService {
    * sign-in is NEVER named: the owner allowed that read for a person's add, sign-in and Check now only. At most once a minute
    * for the whole Warden, and when the numbers then said none has room, not again for this login and window for an hour. The ask
    * waits at most {@link NUMBERS_READ_BOUND_MS} (a slow login must not hold the one lock every other ferret's move runs under);
-   * an ask that has not answered by then is no number. Each ask is written in the journal (ids only). The hour after "none has
+   * an ask that has not answered by then is no number, and writes no such hour. Each ask is written in the journal (ids only). The hour after "none has
    * room" ends early when the reset of one of the logins it asked about has passed. Returns the facts read again (when it asked),
    * and `paused` when it did NOT ask only because a pause holds (the minute, or the hour): a number that is too old for that reason
    * must never turn a move between two marked logins into a question for the owner.
@@ -1772,7 +1772,8 @@ export class WardenAutoMoveService {
       return { paused: 'hour' };
     if (nowMs - this.lastNumbersMs < NUMBERS_MIN_GAP_MS) return { paused: 'minute' };
     this.lastNumbersMs = nowMs;
-    const held = await this.askNumbers(ids);
+    const answer = await this.askNumbers(ids);
+    const held = answer === 'no-answer' ? [] : answer;
     const read = ids.filter(id => !held.includes(id));
     // Nobody was asked: no try, so nothing is written of it and nothing is concluded from it. It is asked again a minute later.
     if (read.length === 0) return { paused: 'minute' };
@@ -1798,8 +1799,9 @@ export class WardenAutoMoveService {
       subject.near === undefined
         ? rankedAgain.filter(runtime => noFreshReading(runtime, fresh) === undefined)
         : nearTargets(rankedAgain, fresh, subject, config, new Set());
-    // "None has room" only when every one of them was truly asked.
-    if (placeable.length === 0 && held.length === 0) {
+    // "None has room" only when every one of them was truly asked and answered in time: a slow login is asked again a minute later, and what is
+    // decided and told at THIS look stays the same, so a login that is slow for good never leaves a ferret waiting in silence.
+    if (placeable.length === 0 && held.length === 0 && answer !== 'no-answer') {
       // The hour ends early when one of these logins' windows resets: its number says nothing after that.
       const resets = fresh.credentials
         .filter(row => ids.includes(row.id))
