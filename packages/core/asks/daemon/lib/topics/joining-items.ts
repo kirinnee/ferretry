@@ -53,7 +53,6 @@ import { planOwnerSpoke } from '../store/queries.ts';
 import { insertMessage } from '../store/statements.ts';
 import type { Told } from '../service.ts';
 import type { TopicsContext } from './context.ts';
-import { wakes } from './standing-items.ts';
 import { type Beside, itemKeysOf, planItemKeys, writeItemKey } from './item-keys.ts';
 import {
   joinedBody,
@@ -915,11 +914,6 @@ async function sayAtEnd(
     const sent: Sent = { told: ferret, ...(ferret === null ? {} : { send }) };
     // Its own ferret asked this: when the question stands with another's, it hears the words whole and not only that there were some.
     const asker = join.stands && from.row.from_ferret !== ferret ? from.row.from_ferret : null;
-    const name =
-      asker === null || ferret === null
-        ? ''
-        : ((await ctx.deps.nameOf?.(ferret).catch((): undefined => undefined)) ?? 'another ferret');
-    const wake = join.tells ? {} : wakes(refOf(from.row.id), askReference(end), name, at);
     const done = await ctx.deps.store.commit({
       request: { caller: by, requestId: stamp.key, digest: stamp.digest, result: JSON.stringify(sent) },
       statements: [holds(from), standsAt(into.row), ...linesAfterJoin(from, into, by, said, at)],
@@ -939,7 +933,7 @@ async function sayAtEnd(
                     {
                       effectId: `stands:${idText(id)}:${send}`,
                       kind: 'deliver',
-                      payload: JSON.stringify({ ferret: asker, text, hold: true, ...wake, from: ferret }),
+                      payload: JSON.stringify({ ferret: asker, text, hold: true, from: ferret }),
                     },
                   ]),
             ],
