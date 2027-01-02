@@ -48,7 +48,12 @@ export function topLevelWorld({ claude, ...options }: { readonly preload?: strin
         [`state/ferrets/${OTHER.id}/details.json`]: JSON.stringify({ format: 1, options: { secureBrowser: true } }),
         'config/packs.yaml': 'routing:\n  prompt: "Everyday coding: claude-opus-5-5."\n',
       },
-      { ...options, programs: { claude: claude ?? '#!/bin/sh\nexec sleep 600\n' } },
+      {
+        ...options,
+        // Both programs are stand-ins, whichever a file starts: a real codex further down the path, as GitHub's integration machines have
+        // one, refuses every start of a test.
+        programs: { claude: claude ?? '#!/bin/sh\nexec sleep 600\n', codex: '#!/bin/sh\nexit 0\n' },
+      },
     );
     // A device that opens without its passkey: what a passkey guards is Gate's own test.
     expect((await daemon.call('PATCH', '/v1/security', { unlockOnOpen: false })).status).toBe(200);
