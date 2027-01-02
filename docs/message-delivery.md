@@ -85,6 +85,8 @@ this page, which is still how a message reaches the pane.
   A `typing` message whose ledger row is still `accepted` after `recheckMs` (60 s) is put to the send
   tracker (`QueueTransport.recheck` → `SendTracker.check`), at most once per `recheckMs` per session, so a
   hand-over nothing else is watching cannot hold the queue ([below](#b153-a-send-that-gave-up-before-its-first-key)).
+  One the tracker can neither prove nor rule out holds it a minute at a ferret at rest, no longer
+  ([below](#a-send-nobody-can-prove-at-an-idle-ferret)).
 - **Switch** — `"delivery": { "queue": false }` in `config/daemon.json` turns it off (on by default; read at
   start). On, `POST /v1/ferrets/:ferretId/send` ENQUEUES. The refusals only a person can lift (an open
   structured question, a quarantined harness, an unconfirmed kill) are said first, exactly as the direct
@@ -1247,6 +1249,40 @@ went", so `send()` threw before it told the tracker. The deliverer saw a ledger 
    ferret, and a look asked for while another runs is no longer replaced by that look's own later one: the sooner stays.
 
 The Warden's `inbox_stuck` ([B148](#b148-a-ferret-whose-inbox-is-stuck)) is the detector for whatever still gets past these.
+
+## A send nobody can prove, at an idle ferret
+
+A person sent `/compact` in the moment a turn ended. The pane still looked busy, so it was typed by the busy road; Claude
+Code was done by then and ran it at once. Its own queue never recorded it, and the transcript names a command in tags of its
+own (`<command-name>/compact</command-name>`), never as the words that were typed. So the send was neither delivered nor
+absent: those tags CONTAIN its words, which forbids typing it again and proves nothing. It stayed `accepted`, its look was put
+off a minute every minute, and the messages behind it stood `queued` at an idle ferret, for up to `holdLimitMs` (two hours).
+
+- **A command is proven by its own record** (`commandIn`): a record that is nothing but those tags stands for the command as
+  typed, name and words, and proves exactly that one.
+- **Nothing waits behind a send nobody can prove** (`holdUnlessAtRest`). Where the tracker used to wait on, whatever the cause,
+  it now looks at the pane: a send typed `restLimitMs` (60 s) ago, at a pane at rest (`paneAtRest`: the box is drawn, no work,
+  compaction, dialog or startup, nobody typing), on two looks `firstCheckMs` (2 s) apart, is settled `unaccounted`. The queue
+  marks it `unconfirmed` and goes on. It is never typed again, and a record found later still makes it delivered. The reason is
+  `landing_unconfirmed`, or `typed_not_submitted` when its text still stands in the box; what waits then says `draft`.
+- **A command is never typed a second time** (`isHarnessCommand`). Of `/context`, `/status` or a command it does not know Claude
+  Code writes no record a reader is given, so "not in the transcript" proved nothing, and after a minute it was typed again:
+  `/context` ran twice and was then called not delivered. It is said unconfirmed instead. A message that only begins with a
+  path is a message.
+
+**What can still keep the queue of an idle ferret standing**, and what ends each:
+
+| State                                                                                                           | What ends it                                          |
+| --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `draft`: somebody else's words, or ours too short to claim (`/compact`), in the box                             | a person, in the app or the terminal; the row says so |
+| a panel a command opened (`/status`, `/config`), read as `draft` for the command's words above it               | a person: Esc in the terminal                         |
+| half a command, or another name of one (`/cost`, which Claude Code lists as `/usage`): its Enter is not pressed | a person, as for `draft`                              |
+| `question`, `dialog`                                                                                            | the answer                                            |
+| `unreadable`: a screen that proves nothing                                                                      | the next readable screen; the row says so             |
+| `launching`: Codex holds a submission until its startup ends                                                    | the startup's end                                     |
+| a long transcript still being read (`catchingUp`)                                                               | the end of that read, or `holdLimitMs`                |
+| a typed send whose box holds a draft the retype was refused for                                                 | the draft leaving, or `holdLimitMs`                   |
+| the queue's or the ledger's file cannot be read                                                                 | the file; each look tries again                       |
 
 ## An answer to an agenda item is applied once
 
