@@ -1265,10 +1265,14 @@ off a minute every minute, and the messages behind it stood `queued` at an idle 
   compaction, dialog or startup, nobody typing), on two looks `firstCheckMs` (2 s) apart, is settled `unaccounted`. The queue
   marks it `unconfirmed` and goes on. It is never typed again, and a record found later still makes it delivered. The reason is
   `landing_unconfirmed`, or `typed_not_submitted` when its text still stands in the box; what waits then says `draft`.
+  Another attempt starts its two looks over.
+- **A slow computer is not a doubt** (`slowReadLimitMs`, 5 minutes). A message the terminal swallowed is typed again after one
+  last read of the transcript, which has 5 s. When that read fails or is too slow the send is looked at again a minute later, as
+  before, and is given up only once it is that old: it may still have to be typed.
 - **A command is never typed a second time** (`isHarnessCommand`). Of `/context`, `/status` or a command it does not know Claude
   Code writes no record a reader is given, so "not in the transcript" proved nothing, and after a minute it was typed again:
-  `/context` ran twice and was then called not delivered. It is said unconfirmed instead. A message that only begins with a
-  path is a message.
+  `/context` ran twice and was then called not delivered. It is said unconfirmed instead, but not while the ferret works or
+  compacts: a long `/compact` is recorded only when it is done. A message that only begins with a path is a message.
 
 **What can still keep the queue of an idle ferret standing**, and what ends each:
 
