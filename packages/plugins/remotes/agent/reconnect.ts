@@ -48,12 +48,26 @@ const REPLACED =
   'Another copy of this worker linked in its place, so this one stopped. Run one copy per machine; it will not dial back and fight.';
 
 export async function stayConnected(ports: StayPorts): Promise<StayEnd> {
+  const stopped = new Promise<undefined>(done => {
+    ports.signal.addEventListener('abort', () => done(undefined), { once: true });
+  });
   let attempt = 0;
   while (!ports.signal.aborted) {
     let end: LinkEnd;
     try {
-      const link = await ports.dial();
-      ports.signal.addEventListener('abort', link.leave, { once: true });
+      const dialling = ports.dial();
+      const link = await Promise.race([dialling, stopped]);
+      if (link === undefined) {
+        // Stopped while it dialled: a link that still comes of it is left at once and serves nothing.
+        void dialling.then(
+          late => late.leave(),
+          () => undefined,
+        );
+        break;
+      }
+      // A listener that is added after the stop never hears of it.
+      if (ports.signal.aborted) link.leave();
+      else ports.signal.addEventListener('abort', link.leave, { once: true });
       end = await link.ended;
       ports.signal.removeEventListener('abort', link.leave);
     } catch (reason) {

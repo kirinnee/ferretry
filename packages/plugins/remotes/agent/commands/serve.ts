@@ -26,8 +26,11 @@ import type { TerminalChild, TerminalSpec, TerminalStart } from './terminal.ts';
  * One id runs once for as long as this program lives.
  */
 
-/** Past this much unsent output the worker stops reading its commands, which then wait as they would for a slow pipe. */
-const WAITING_MAX_BYTES = 1_048_576;
+/**
+ * Past this much unsent output the worker stops reading its commands, which then wait as they would for a slow pipe. Every answer stands
+ * behind it: over a slow line a megabyte is half a minute. More does not make a fast line faster.
+ */
+const WAITING_MAX_BYTES = 262_144;
 /** While a live terminal is open on the link everybody sends in turns, so much at a time: one turn is one record of the session below. */
 const TURN_BYTES = 2 * 1024;
 const WAIT_MS = 20;
