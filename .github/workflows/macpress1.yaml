@@ -1,0 +1,53 @@
+{
+ "name": "A walk on other systems",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/macpress1"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "mac": {
+   "strategy": {
+    "fail-fast": false,
+    "matrix": {
+     "os": [
+      "macos-15",
+      "ubuntu-24.04"
+     ]
+    }
+   },
+   "runs-on": "${{ matrix.os }}",
+   "timeout-minutes": 35,
+   "env": {
+    "FY_RELAY_DIRECTORY_ORIGIN": "off"
+   },
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "886ef9090e2737376333690b8c5c59cbaf1de587",
+      "persist-credentials": false
+     }
+    },
+    {
+     "name": "The walk",
+     "run": "set +e\nnpm i -g bun >/dev/null 2>&1; command -v tmux >/dev/null || brew install tmux >/dev/null 2>&1; [ \"$(uname)\" = Darwin ] && sw_vers | tr '\\n' ' '; echo \"WALK bun $(bun --version)\"\ncase \"$(uname)-$(uname -m)\" in Darwin-arm64) A=fy_darwin_arm64;; Linux-x86_64) A=fy_linux_amd64;; *) echo \"WALK no file for $(uname -m)\"; exit 1;; esac\nmkdir -p /tmp/pub; U=https://github.com/kirinnee/ferretry/releases/download/v5-preview; curl -fsSL $U/$A.tar.gz | tar xz -C /tmp/pub; curl -fsSL $U/preview.txt | grep commit= | sed 's/^/WALK public /'\nD=$(find /tmp/pub -name fyd -type f | head -1); F=$(find /tmp/pub -name fy -type f | head -1); echo \"WALK program $D $F\"; \"$F\" --version 2>&1 | head -2\nbun install --frozen-lockfile 2>&1 | tail -1; bash scripts/local/gen.sh 2>&1 | tail -1; git log -1 --format='WALK the rows are of %H'\nR=packages/cli/tests/integration/support/real-daemon.ts\nbun -e 'const f = process.argv[1]; let t = await Bun.file(f).text(); for (const [a, b] of [[\"const fyd = [...launch.cmd];\", \"const fyd = [\\\"/bin/sh\\\", \\\"/tmp/which.sh\\\"];\"]]) { if (t.split(a).length !== 2) throw new Error(\"not found: \" + a); t = t.replace(a, () => b); } await Bun.write(f, t); console.log(\"WALK the public program stands in the rows\");' $R || exit 1\nexport ZZ_FYD=\"$D\" ZZ_FY=\"$F\"; mkdir -p /tmp/shots\nbun -e 'import { Database } from \"bun:sqlite\"; console.log(\"WALK sqlite \" + JSON.stringify(new Database(\":memory:\").query(\"select sqlite_version() v\").get()))'\necho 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 | base64 -d | gunzip > packages/cli/tests/integration/zz-press.test.ts\nbun test --config=bunfig.int.toml --timeout 400000 packages/cli/tests/integration/zz-press.test.ts > /tmp/shots/press.txt 2>&1; echo \"WALK exit $?\"; grep -a 'WALK\\|rror:\\|^(fail)\\|^(pass)' /tmp/shots/press.txt | cut -c1-900\nexit 0\n"
+    },
+    {
+     "if": "always()",
+     "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+     "with": {
+      "name": "mac-${{ matrix.os }}",
+      "path": "/tmp/shots/",
+      "retention-days": 2
+     }
+    }
+   ]
+  }
+ }
+}
