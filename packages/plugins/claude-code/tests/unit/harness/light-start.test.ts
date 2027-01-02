@@ -74,6 +74,24 @@ describe('beside the person`s own rules', () => {
   });
 });
 
+describe('what keeps a ferret nobody watches from being cut short', () => {
+  test('Claude keeps its chats for 90 days and waits long for a command and a server', () => {
+    const { settings } = started({});
+    expect(settings.cleanupPeriodDays).toBe(90);
+    expect(settings.env).toEqual({ BASH_DEFAULT_TIMEOUT_MS: '600000', MCP_TIMEOUT: '60000' });
+  });
+
+  test('the person`s own words win, and the rest of their environment stays', () => {
+    const { settings } = started({ mine: { cleanupPeriodDays: 7, env: { MCP_TIMEOUT: '5000', MINE: 'x' } } });
+    expect(settings.cleanupPeriodDays).toBe(7);
+    expect(settings.env).toEqual({ BASH_DEFAULT_TIMEOUT_MS: '600000', MCP_TIMEOUT: '5000', MINE: 'x' });
+    expect(started({ mine: { env: 'x' } }).settings.env).toEqual({
+      BASH_DEFAULT_TIMEOUT_MS: '600000',
+      MCP_TIMEOUT: '60000',
+    });
+  });
+});
+
 describe('switched back on', () => {
   const without = (...names: string[]) => TOOLS.filter(tool => !names.includes(tool));
 

@@ -65,7 +65,7 @@ async function world() {
     first.set(name, { at: clock.now(), tokens });
     ferrets.add({ id: ferretId(name), harness: 'claude-code', state: 'working', login: 'work', model: 'opus-x' });
   };
-  const notices = async () => (await asks.find({ keyPrefix: 'start-size:', state: ['open'] })).rows;
+  const notices = async () => (await asks.find({ state: ['open'] })).rows;
   return { h, claude, launch, notices, read, clock, ferrets };
 }
 
@@ -98,12 +98,13 @@ test('an update that makes every start larger is told once, quietly, also over a
   await h.runJob('usage-start-size');
   const [notice, ...more] = await w.notices();
   expect(more).toEqual([]);
-  expect(notice).toMatchObject({ kind: 'notice', title: 'Each Claude Code start is larger now' });
+  expect(notice).toMatchObject({ type: 'notice', title: 'Each Claude Code start is larger now' });
   expect(notice?.urgency ?? 0).toBe(0);
   // 26,000 against 21,000: each without the 1,000 tokens of Ferretry's own instructions.
   const file = JSON.parse(h.state('usage').raw(START_SIZE_STATE)!);
   expect(file.now.groups[0].least - file.before.groups[0].least).toBe(5_000);
   expect(JSON.stringify(file)).not.toContain('opus-x');
+  expect(file.told).toBe(true);
 
   w.launch('g', 40_000);
   await h.runJob('usage-start-size');

@@ -79,7 +79,7 @@ started to write there stand under it, from this device, with Copy; files that w
 A page left open does not hold its ferret back. **If the boot cannot read the index, no archive or purge runs and the database is not written** until a background read succeeds and reconciles memory with it once (CORE-79; docs/session-archive.md): the tombstone is only ever read, never guessed. (The state port's atomic write already fsyncs the folder after its rename, so the database file
 and every document survive a power loss together.) A write that revives an archived ferret while a
 purge is under way gets the purge's answer: `not_archived` for the purge, or `410 ferret_purged` for the write — never both. The harness's
-own transcript lives outside every folder named here and is never touched. **The agent's private home stays too** (`state/<harness>/agent-homes/<id>`): some agents
+own transcript lives outside every folder named here and is never touched. Claude Code would delete a chat of its own that is older than 30 days each time it starts; a ferret's settings say 90 days (`cleanupPeriodDays`, `unattended.ts` of its plugin), unless the person's own settings name a number. **The agent's private home stays too** (`state/<harness>/agent-homes/<id>`): some agents
 keep what was said inside it, and every deletion says that this stays.
 
 **What Terminals keeps goes a little later**: the closed lines of the ferret's agent (`state/terminals/held-pipes/<id>`), its control history and its launch scope
