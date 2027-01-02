@@ -154,7 +154,9 @@ export default implementDaemon(manifest, {
       made = {
         ...base,
         api: { ...queueApi, ...sendApi(base) },
-        routes: routeTable(sendRoutes(base, host.clearSentDraft)),
+        routes: routeTable(
+          sendRoutes(base, host.clearSentDraft, async call => await needs.ferrets.scriptBehind?.(call)),
+        ),
       };
       return made;
     };

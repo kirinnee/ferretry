@@ -32,6 +32,8 @@ const FERRETRY_OPENINGS: readonly RegExp[] = [
   /^The owner (?:answered|dismissed|removed|changed|wrote about) /u,
   /^\[answer to [\^!]/u,
   /^\[re [\^!]/u,
+  // A script's message, which nobody typed.
+  /^\[automatic message · /u,
   // A ferret's message, as the mailbox wraps it, and a burst of them.
   /^\[(?:message|reply|question) from ferret\b/u,
   /^\[\d+ messages? from ferrets?\b/u,

@@ -97,7 +97,7 @@ export interface ConversationRowEntry {
    * Conversation. Absent on a row that is no delivered send.
    */
   readonly send?: { readonly sendId: string };
-  /** True on a `user` row another ferret sent (a peer), not the person: it is never the person's own message. */
+  /** True on a `user` row another ferret (a peer) or a script sent, not the person: it is never the person's own message. */
   readonly peer?: true;
   /**
    * The row id of the growing reply draft this row replaced (`draft:<id>`; `docs/reply-streaming.md`). A reader that follows a

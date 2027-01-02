@@ -92,6 +92,8 @@ export interface CliWorld {
   readonly prompt?: IDaemonPrompt;
   /** Whether standard error, where a question is written, is a terminal. Absent: the world cannot say, and `io.isTty` decides. */
   readonly stderrIsTty?: boolean;
+  /** Whether this process has no terminal at all, redirected or not, so nobody can have typed it. Absent: the world cannot say. */
+  unattended?(): boolean;
   /**
    * Reads one line typed at the terminal without echoing it (`fy secret set`): `undefined` when standard input is not a
    * terminal. The value goes to the caller and nowhere else.

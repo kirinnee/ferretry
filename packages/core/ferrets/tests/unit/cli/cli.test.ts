@@ -366,6 +366,20 @@ describe('the ferrets cli half', () => {
     ]);
   });
 
+  test('words sent along with a resume say where fy ran: its terminal, and that it has none; a ferret’s own say neither', async () => {
+    const asked = async (env: Record<string, string>, words: readonly string[] = ['carry', 'on']) => {
+      const { verb, calls } = run({ [FERRET_ROUTES.resume]: { id: 'lead' } }, undefined, undefined, undefined, env);
+      expect(await verb('resume <id> [message...]', ['wren', ...words])).toBe(0);
+      return (calls.find(call => call.route === FERRET_ROUTES.resume)?.init as { query?: unknown } | undefined)?.query;
+    };
+    const terminal = { FY_TERMINAL: 'd1/nova-1/t1', FY_UNATTENDED: '1' };
+    expect(await asked(terminal)).toEqual({ terminal: 'd1/nova-1/t1', unattended: '1' });
+    expect(await asked({})).toBeUndefined();
+    expect(await asked({ ...terminal, FY_SESSION_ID: 'nova-1' })).toBeUndefined();
+    // With no words there is nothing to say whose they are.
+    expect(await asked(terminal, [])).toBeUndefined();
+  });
+
   test('tag add, rm and ls: a change goes to the rename route alone and says what the ferret carries then', async () => {
     const { verb, calls, out, err } = run({
       [FERRET_ROUTES.rename]: { ...ferret, tags: ['garden', 'shop'] },
