@@ -23,6 +23,7 @@ const UNDER_A_YES = 'under-a-yes';
 const OLDER =
   'The browser program on that computer is older than its worker. Update Ferretry there, then start fyw there again.';
 const SLOW = 'The browser there did not open in time. Try again.';
+const NO_FOLDER = 'No folder could be made here for a browser';
 const SENTENCE_MAX = 400;
 /** How long it may take to its first line, which it says before it does anything. */
 const FIRST_LINE_WITHIN_MS = 20_000;
@@ -188,19 +189,26 @@ export class PageServer {
     let child: PageChild | undefined;
     open.set(ch, { write: text => child?.write(text), end });
     let told: PageWorkerFrame = { t: 'refused', ch, sentence: 'The browser there did not start.' };
+    /** Once its end is told the channel is nobody's: what a process that still holds the pipe writes then is read and let go. */
+    let over = false;
+    const send = (text: string): void => {
+      if (!over) for (const part of chunksOf(text)) frames.send({ t: 'data', ch, text: part });
+    };
     try {
-      folder = await ports.folder();
-      if (!asked && under.stands()) child = await ports.start(command, { folder, mark }, hold);
+      folder = await ports.folder().catch(error => void ports.say(`${NO_FOLDER}: ${String(error)}`));
+      if (folder !== undefined && !asked && under.stands()) child = await ports.start(command, { folder, mark }, hold);
       if (child !== undefined) {
         hold(child.group);
-        const over = toldToEnd.then((): Opening => ({ ok: false, sentence: 'The yes for it ended while it opened.' }));
-        const first = await Promise.race([this.#opened(child, launchOf(view, prefix)), over]);
+        const stopped = toldToEnd.then(
+          (): Opening => ({ ok: false, sentence: 'The yes for it ended while it opened.' }),
+        );
+        const first = await Promise.race([this.#opened(child, launchOf(view, prefix)), stopped]);
         if (first.ok) {
           frames.send({ t: 'opened', ch });
-          for (const text of chunksOf(first.rest)) frames.send({ t: 'data', ch, text });
+          send(first.rest);
           const pumped = (async () => {
             for (let next = await first.more.next(); next.done !== true; next = await first.more.next())
-              for (const text of chunksOf(next.value)) frames.send({ t: 'data', ch, text });
+              send(next.value);
           })().catch(() => undefined);
           const code = await Promise.race([child.exited, toldToEnd.then(() => null)]);
           if (!asked) await pumped;
@@ -213,6 +221,7 @@ export class PageServer {
       this.#standing.delete(ferret);
       open.delete(ch);
       if (left !== undefined) ports.say(left);
+      over = true;
       frames.send(told.t === 'ended' && left !== undefined ? { ...told, sentence: left } : told);
     }
   }
@@ -252,9 +261,17 @@ export class PageServer {
 
   /**
    * Opens a browser once for nobody, before anybody is asked for a yes: whether pages open here at all. `undefined`: they do. Otherwise the
-   * word the hello says it with ({@link NO_PAGE}).
+   * word the hello says it with ({@link NO_PAGE}). A try that breaks on something of this computer's is a no as well, with its reason in the log:
+   * without a word nobody could tell it from a worker that is too old.
    */
   async tried(mark: string): Promise<string | undefined> {
+    return await this.#try(mark).catch((error: unknown) => {
+      this.ports.say(`The one try of a browser here broke: ${String(error)}`);
+      return NO_PAGE;
+    });
+  }
+
+  async #try(mark: string): Promise<string | undefined> {
     const { ports } = this;
     const command = ports.command();
     if (typeof command === 'string') return `${NO_PAGE}program`;

@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { BrowserPlace } from '../../../contract/index.ts';
 import { IdentityBrowsers } from '../../../daemon/pages/identities.ts';
-import { placeTag, wordsOf } from '../../../daemon/pages/places.ts';
+import { isBrowserPageId } from '../../../daemon/pages/page-id.ts';
+import { pagePrefix, placeTag, wordsOf } from '../../../daemon/pages/places.ts';
 import { BrowserSessionService } from '../../../daemon/pages/service.ts';
 import type { BrowserWorkerClient, WorkerClientOptions } from '../../../daemon/worker/client.ts';
 import { PlaceLauncher } from '../../../daemon/worker/place-launcher.ts';
@@ -20,7 +21,8 @@ function world() {
         launch: async () => {
           launched();
           const tabs = new Tabs();
-          tabs.idSuffix = `-${identity}-${starts.length}`;
+          // As the program there makes its names: every browser counts from one, so only the beginning tells two apart.
+          tabs.idSuffix = identity.startsWith('on-') ? `-${pagePrefix(identity.split('/')[0] ?? '')}` : `-${identity}`;
           browsers.set(identity, tabs);
           return tabs.automation;
         },
@@ -59,6 +61,19 @@ describe('a browser on another computer, for one yes', () => {
     // It counts as no browser of this machine, so it takes nobody's place and is no state of ours.
     expect(pages.runningIdentities()).toEqual([]);
     expect(pages.overview().state).toBe('stopped');
+  });
+
+  test('two computers that are called alike: what a ferret does by a page’s name lands on its own computer', async () => {
+    const { pages, place, browsers } = world();
+    await pages.openAt(place('w1/f1'), 's1', 'one', WIKI);
+    await pages.openAt(place('w2/f1', { name: 'office-box' }), 's1', 'two', WIKI);
+    const ids = (await pages.status('s1')).pages.map(({ id }) => id);
+    expect(new Set(ids).size).toBe(2);
+    const typed = (key: string) => browsers.get(`on-office-box/${key}`)?.typed.map(({ text }) => text);
+    await pages.actOnPage('s1', 'two', { action: 'type', selector: '#q', text: 'for two' });
+    expect([typed('w1/f1'), typed('w2/f1')]).toEqual([[], ['for two']]);
+    await pages.actOnPage('s1', 'one', { action: 'type', selector: '#q', text: 'for one' });
+    expect([typed('w1/f1'), typed('w2/f1')]).toEqual([['for one'], ['for two']]);
   });
 
   test('a page without a named browser never opens there, and one there never here', async () => {
@@ -149,6 +164,14 @@ test('the label of a computer is short, plain and never empty of its name', () =
   expect(placeTag({ name: 'a'.repeat(60) })).toHaveLength(32);
 });
 
+test('no two browsers give their pages one beginning, and a page id stays one the tools know', () => {
+  for (const name of ['office-box', '東京', `${'a'.repeat(60)} x1y2`]) {
+    const made = Array.from({ length: 50 }, () => pagePrefix(placeTag({ name })));
+    expect(new Set(made).size).toBe(50);
+    for (const prefix of made) expect([prefix, isBrowserPageId(`${prefix}pg-1`)]).toEqual([prefix, true]);
+  }
+});
+
 test('every text of an act is looked at, and a broken writing of an address as it is', () => {
   expect(wordsOf({ a: 'x%40y', list: [1, 'z+1', null], deep: { b: '100%' } })).toEqual([
     'x%40y',
@@ -184,7 +207,7 @@ describe('starting one', () => {
     );
 
   test('a size and the beginning of the page names go there, another beginning each time', async () => {
-    const asked: unknown[] = [];
+    const asked: { readonly prefix: string }[] = [];
     const far = process();
     const launcher = at(
       async ask => {
@@ -195,10 +218,9 @@ describe('starting one', () => {
     );
     const browser = await launcher.launch({ width: 900, height: 700 });
     await launcher.launch({ width: 900, height: 700 });
-    expect(asked).toEqual([
-      { view: { width: 900, height: 700 }, prefix: 'on-office-box-1-' },
-      { view: { width: 900, height: 700 }, prefix: 'on-office-box-2-' },
-    ]);
+    const prefix = expect.stringMatching(/^on-office-box-[a-z0-9]{8}-$/u);
+    expect(asked).toEqual([1, 2].map(() => ({ view: { width: 900, height: 700 }, prefix })));
+    expect(asked[0]?.prefix).not.toBe(asked[1]?.prefix as string);
     expect(await browser.pdf('p1').catch(String)).toContain('office-box');
   });
 

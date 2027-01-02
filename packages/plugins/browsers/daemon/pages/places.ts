@@ -20,6 +20,18 @@ export const placeTag = ({ name }: Pick<BrowserPlace, 'name'>): string =>
     .slice(0, 32)
     .replace(/-$/u, '');
 
+/** As much of the label as leaves room for the piece below: a page id's beginning is an identity key's length at most (`./page-id.ts`). */
+const LABEL_MAX = 23;
+const PIECE = 8;
+/**
+ * How the names of a browser's pages begin: the label, and a piece nobody had before. Labels are not one computer's alone (two are called alike,
+ * and a name without Latin letters has none), and a page is found by its id, so two browsers must never have one id.
+ */
+export const pagePrefix = (tag: string): string => {
+  const piece = [...crypto.getRandomValues(new Uint8Array(PIECE))].map(byte => (byte % 36).toString(36)).join('');
+  return `${tag.slice(0, LABEL_MAX).replace(/-$/u, '')}-${piece}-`;
+};
+
 export const NOT_THERE =
   'No stored secret goes to a worker computer, so nothing of it is typed, pasted or copied on a page there. Use browser_ask_owner: the person types it into the page.';
 /** Secure typing, pasting and copying: all of them carry what the daemon keeps secret. */

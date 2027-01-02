@@ -393,9 +393,10 @@ export function chromeLaunchArguments(
       ? [
           ...(options.sandbox === true ? [] : ['--no-sandbox']),
           ...(headless ? [] : ['--ozone-platform=x11']),
-          '--use-gl=angle',
-          '--use-angle=swiftshader',
-          '--enable-unsafe-swiftshader',
+          // Chrome leaves the process that draws outside its sandbox when that draws 3D in software. Without it that process stands inside.
+          ...(options.sandbox === true
+            ? ['--disable-gpu', '--disable-software-rasterizer']
+            : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']),
         ]
       : []),
     '--force-device-scale-factor=1',

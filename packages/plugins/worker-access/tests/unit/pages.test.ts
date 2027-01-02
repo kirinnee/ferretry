@@ -15,6 +15,7 @@ async function pagesWorld(allows: readonly ('run' | 'terminal' | 'page')[] | nul
   const sent: RemotePageSpec[] = [];
   const over: string[] = [];
   let end = (_end: RemoteEnd): void => undefined;
+  const ends: ((end: RemoteEnd) => void)[] = [];
   const running = new Set<string>();
   const places: BrowsersPlaces = {
     open: async (ferret, place, ask) => {
@@ -41,6 +42,7 @@ async function pagesWorld(allows: readonly ('run' | 'terminal' | 'page')[] | nul
           sent.push(spec);
           const ended = new Promise<RemoteEnd>(done => {
             end = done;
+            ends.push(done);
           });
           return { ok: true, process: { ended } as never };
         },
@@ -70,6 +72,8 @@ async function pagesWorld(allows: readonly ('run' | 'terminal' | 'page')[] | nul
     open,
     rows,
     endsThere: (how: RemoteEnd) => end(how),
+    ends,
+    running,
   };
 }
 
@@ -156,6 +160,20 @@ describe('what is written down of a page', () => {
     it.endsThere({ code: 0, sentence: 'The browser there has ended.' });
     await settle();
     expect((await it.rows()).map(({ end }) => end?.kind)).toEqual(['ended', 'ended']);
+  });
+
+  test('a page that opens while the browser before it still closes has an end of its own', async () => {
+    const it = await pagesWorld();
+    await it.open();
+    // Browsers has let go of the first; its end is not here yet.
+    it.running.clear();
+    await it.open({ name: 'two' }, HELPER);
+    it.ends[0]?.({ code: 0, sentence: 'The first has ended.' });
+    await settle();
+    expect((await it.rows()).map(({ end }) => end?.kind)).toEqual([undefined, 'ended']);
+    it.ends[1]?.({ code: 0, sentence: 'The second has ended.' });
+    await settle();
+    expect((await it.rows())[0]?.end).toMatchObject({ because: 'The second has ended.' });
   });
 
   test('one that did not open is refused there, and its link lost is said as that', async () => {

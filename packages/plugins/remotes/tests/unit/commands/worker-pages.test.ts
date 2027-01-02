@@ -28,7 +28,7 @@ function world(over: Partial<PagePorts> = {}) {
     onGroup: (group: number) => void;
   }[] = [];
   const timers: { ms: number; run: () => void; live: boolean }[] = [];
-  const state = { named: false, removes: true, ends: true, start: true };
+  const state = { named: false, removes: true, ends: true, start: true, breaks: false };
   let folders = 0;
   const ports: PagePorts = {
     command: () => ['/bin/fyd-browser-worker', '--host', 'under-a-yes'],
@@ -89,7 +89,9 @@ function world(over: Partial<PagePorts> = {}) {
     processes: {
       end: async (mark, groups) => {
         order.push(`end ${[...groups].sort().join(',')}`);
-        for (const child of children) if (child.place.mark === mark) child.exit(null);
+        if (state.breaks) throw new Error('no such call');
+        // What can not be ended goes on, and still holds its pipe.
+        for (const child of children) if (state.ends && child.place.mark === mark) child.exit(null);
         return state.ends;
       },
       hold: () => undefined,
@@ -382,7 +384,20 @@ describe('every end: the processes first, then the folder, then it is told', () 
     expect(it.order).toEqual(['end 500', 'remove /state/pages/own/1']);
   });
 
-  test('a fault of ours ends the link and not the worker', async () => {
+  test('what still writes after its end was told is let go, and the link stays', async () => {
+    const it = await opened();
+    it.state.ends = false;
+    it.frames.send({ t: 'close', ch: 1 });
+    await settle();
+    expect(last(it.heard)).toMatchObject({ t: 'ended', sentence: expect.stringContaining('still running') });
+    const heard = it.heard.length;
+    it.children[0]?.say('{"event":2}\n');
+    await settle();
+    expect(it.heard).toHaveLength(heard);
+    expect(it.linkOver()).toBe(false);
+  });
+
+  test('a folder that can not be made refuses this one, and the link stays', async () => {
     const it = world({
       folder: async () => {
         throw new Error('the disk is full');
@@ -390,6 +405,16 @@ describe('every end: the processes first, then the folder, then it is told', () 
     });
     await it.allow();
     await it.open();
+    expect(last(it.heard)).toMatchObject({ t: 'refused', sentence: expect.stringContaining('did not start') });
+    expect(it.said.join()).toContain('the disk is full');
+    expect([it.linkOver(), it.children, it.order]).toEqual([false, [], []]);
+  });
+
+  test('a fault of ours ends the link and not the worker', async () => {
+    const it = await opened();
+    it.state.breaks = true;
+    it.frames.send({ t: 'close', ch: 1 });
+    await settle();
     expect(it.linkOver()).toBe(true);
     expect(it.said.join()).toContain('Something went wrong');
   });
@@ -413,6 +438,13 @@ describe('the one try before anybody is asked', () => {
     expect(odd.word).toBe('nopage');
     const older = await tried(it => it.children[0]?.say('{"type":"ready"}\n'));
     expect(older.word).toBe('nopageupdate');
+    const full = async (): Promise<string> => {
+      throw new Error('EACCES: /tmp');
+    };
+    // One that breaks says why in the log and no in the hello, never nothing.
+    const broke = await tried(() => undefined, { folder: full });
+    expect(broke.word).toBe('nopage');
+    expect(broke.it.said.join()).toContain('EACCES: /tmp');
     expect((await tried(() => undefined, { command: () => 'none' })).word).toBe('nopageprogram');
     expect((await tried(() => undefined, { start: async () => undefined })).word).toBe('nopageprogram');
   });

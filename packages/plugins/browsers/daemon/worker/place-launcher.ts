@@ -1,6 +1,7 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import type { BrowserPlace } from '../../contract/port.ts';
 import type { BrowserAutomation } from '../pages/automation.ts';
+import { pagePrefix } from '../pages/places.ts';
 import { BrowserWorkerClient, type WorkerClientOptions } from './client.ts';
 import { BrowserControlError, RemoteLaunchFailed } from './control/index.ts';
 import { RemoteBrowser } from './launcher.ts';
@@ -14,8 +15,6 @@ const READY_WITHIN_MS = 15_000;
  * neither a profile nor a proxy.
  */
 export class PlaceLauncher {
-  #started = 0;
-
   constructor(
     private readonly place: () => BrowserPlace,
     private readonly tag: string,
@@ -26,10 +25,9 @@ export class PlaceLauncher {
 
   async launch(view: { readonly width: number; readonly height: number }): Promise<BrowserAutomation> {
     const place = this.place();
-    this.#started += 1;
     const opened = await place.start({
       view: { width: view.width, height: view.height },
-      prefix: `${this.tag}-${this.#started}-`,
+      prefix: pagePrefix(this.tag),
     });
     if (!opened.ok) throw new RemoteLaunchFailed(new BrowserControlError('launch_failed', opened.sentence));
     try {

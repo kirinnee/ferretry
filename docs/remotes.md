@@ -353,14 +353,17 @@ person sees it, its picture and "on-office-box" beside it, and can take it over.
 - **The worker decides everything about that browser.** The daemon sends a size and the beginning of the page names on a lane of its own (`pages`,
   4), and no profile, proxy, path, program or mode: a field more ends the link. So nothing said there can open one of the owner's own profiles.
 - **One browser for one yes**, made for it: the ferret and its helpers share it, two yeses never do. Four at most on a worker. Its profile, its
-  home folder and its temporary files stand in folders of their own that only that user can open.
+  home folder and its temporary files stand in folders of their own that only that user can open. So a ferret in secure browser mode gets an ordinary
+  page in it.
 - **It goes with the yes**: when the time is over, at End, with a yes for less, a lost link, a stopped worker, its last page, or after 15 minutes that
   nobody used it. First its processes are ended and looked for until none is found, then the folders are taken away. A process that is known only by
   the folder in its command line is told and not ended. A worker that was killed has a keeper that does the same, and its next start does it again.
 - **Chrome's own sandbox is on.** Where the computer gives it none, no page opens. Chrome 142 at least, never as root, over a pipe and no open port,
-  with no display, clipboard or service of whoever sits at that computer.
+  with no display, clipboard or service of whoever sits at that computer. The process that draws stands behind it too, and the price is that 3D
+  pictures (WebGL, as some maps use them) are not drawn there.
 - **Tried before anybody is asked.** `fyw` opens such a browser once by itself when it starts. Only then it says `page`; where it does not open, the
-  computer's row says why and what helps, and a yes for it covers no pages.
+  computer's row says why and what helps, and a yes for it covers no pages. To say `page` it links a second time, once, and not while a command, a
+  terminal or a page runs there. One of the owner's own browsers or a phone's screen that was opened on it in those first seconds is cut off by that.
 - **http and https alone**, for the ferret and for the page itself (a page may also open `about:blank`, `blob:` and `data:`). No upload, download or
   PDF. The worker's own program refuses them, whatever the daemon asks.
 - **It reaches what that computer reaches**, its own addresses among them. That is what it is for, and the question to the owner says so. This machine's proxy

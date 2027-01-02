@@ -15,6 +15,14 @@ export interface PagePorts {
   readonly warn: (line: string) => void;
 }
 
+/** What was written down of one browser and is not over yet. */
+interface Standing {
+  readonly worker: string;
+  readonly runs: Set<string>;
+}
+
+/** It was over before it was said to be open. */
+const ENDED: RunEnd = { kind: 'ended', code: null, dropped: 0, because: 'The browser there has ended.' };
 const refused = (sentence: string) => ({ kind: 'refused', sentence: sentence.slice(0, 600) }) as const;
 /** One browser for each yes: who it was given to, and where. */
 const keyOf = (grant: { readonly worker: string; readonly ferret: string }): string =>
@@ -31,8 +39,8 @@ const webAddress = (text: string): URL | undefined => {
  * tools as every other. Each opening is written down before anything is sent, by its host alone: an address can carry a key.
  */
 export class WorkerPages {
-  /** What was written down and is not over, by the browser it stands in. */
-  readonly #open = new Map<string, { readonly worker: string; readonly runs: Set<string> }>();
+  /** The browser that stands for a yes now. One that is still closing has its own, so its end is never written for a page of the next. */
+  readonly #open = new Map<string, Standing>();
 
   constructor(
     private readonly ports: PagePorts,
@@ -41,7 +49,7 @@ export class WorkerPages {
   ) {
     access.onEnd((grant, because) => {
       const key = keyOf(grant);
-      this.#over(key, { kind: 'ended', code: null, dropped: 0, because });
+      this.#over(key, this.#open.get(key), { kind: 'ended', code: null, dropped: 0, because });
       void this.ports
         .places()
         ?.end(key, because)
@@ -59,7 +67,6 @@ export class WorkerPages {
     if (url === undefined) return refused('Only a web address opens there: it begins with http:// or https://.');
     const key = keyOf(grant);
     const run = this.ports.once();
-    const standing = this.#open.get(key) ?? { worker: worker.id, runs: new Set<string>() };
     try {
       await this.log.addPage(worker.id, {
         format: 1,
@@ -75,8 +82,6 @@ export class WorkerPages {
       this.ports.warn(`a page on a worker could not be written down: ${String(error)}`);
       return refused('This page could not be written down, so it was not opened.');
     }
-    standing.runs.add(run);
-    this.#open.set(key, standing);
     const place: BrowserPlace = {
       key,
       name: calledOf(worker),
@@ -90,25 +95,30 @@ export class WorkerPages {
         );
         if (!opened.ok) return opened;
         const { process: browser } = opened;
-        void browser.ended.then(end => this.#over(key, endOf(end)));
+        const standing: Standing = { worker: worker.id, runs: new Set() };
+        this.#open.set(key, standing);
+        void browser.ended.then(end => this.#over(key, standing, endOf(end)));
         return opened;
       },
     };
     const opened = await places.open(ferret, place, { name, url: url.href });
     if (!opened.ok) {
-      standing.runs.delete(run);
       this.#write(worker.id, run, refused(opened.sentence));
       return refused(opened.sentence);
     }
+    const standing = this.#open.get(key);
+    if (standing === undefined) this.#write(worker.id, run, ENDED);
+    else standing.runs.add(run);
     this.access.counted(grant, 'page');
     return { kind: 'opened', name, worker: calledOf(worker) };
   }
 
   /** The browser of a yes is over, and every page in it. */
-  #over(key: string, end: RunEnd): void {
-    const standing = this.#open.get(key);
-    this.#open.delete(key);
-    for (const run of standing?.runs ?? []) this.#write(standing?.worker ?? '', run, end);
+  #over(key: string, standing: Standing | undefined, end: RunEnd): void {
+    if (standing === undefined) return;
+    if (this.#open.get(key) === standing) this.#open.delete(key);
+    for (const run of standing.runs) this.#write(standing.worker, run, end);
+    standing.runs.clear();
   }
 
   #write(worker: string, run: string, end: RunEnd): void {

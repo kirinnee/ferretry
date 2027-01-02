@@ -44,6 +44,9 @@ export interface CdpPipeWriter {
  * The two directions end separately, as the pipe's do. {@link close} ends what the worker sends and leaves the
  * read side to drain, because Chrome answers the end-of-file by closing its own end; `onclose` fires exactly
  * once, when the read side ends — Chrome gone, or its stream broken or out of frame.
+ *
+ * Each message is handed on in a task of its own, as a WebSocket does it and Playwright counts on: one chunk carries several, and handed on in
+ * one go the second arrived before Playwright had done what follows from the first. A popup was then never seen, or never answered.
  */
 export class CdpPipeTransport {
   onmessage?: (message: object) => void;
@@ -52,14 +55,21 @@ export class CdpPipeTransport {
   private readonly decoder = new TextDecoder();
   private sending = true;
   private reading = true;
+  private readonly waiting: (() => void)[] = [];
   private readonly writer: CdpPipeWriter;
   private readonly maxMessageChars: number;
+  private readonly nextTask: (run: () => void) => void;
 
   // Fields assigned by hand, not as parameter properties: the source worker runs this file under Node, whose
   // type stripping refuses them.
-  constructor(writer: CdpPipeWriter, maxMessageChars: number = CDP_PIPE_MAX_MESSAGE_CHARS) {
+  constructor(
+    writer: CdpPipeWriter,
+    nextTask: (run: () => void) => void,
+    maxMessageChars: number = CDP_PIPE_MAX_MESSAGE_CHARS,
+  ) {
     this.writer = writer;
     this.maxMessageChars = maxMessageChars;
+    this.nextTask = nextTask;
   }
 
   send(message: object): void {
@@ -87,7 +97,7 @@ export class CdpPipeTransport {
         this.ended('Chrome sent a DevTools message that is not a JSON object');
         return;
       }
-      this.onmessage?.(message);
+      this.inTurn(() => this.onmessage?.(message));
     }
     if (this.buffer.length > this.maxMessageChars) this.ended('Chrome sent an oversized DevTools message');
   }
@@ -98,7 +108,19 @@ export class CdpPipeTransport {
     this.reading = false;
     this.buffer = '';
     this.close();
-    this.onclose?.(reason);
+    // Behind what Chrome still said before its end.
+    this.inTurn(() => this.onclose?.(reason));
+  }
+
+  private inTurn(work: () => void): void {
+    this.waiting.push(work);
+    if (this.waiting.length === 1) this.nextTask(() => this.turn());
+  }
+
+  private turn(): void {
+    // The next one is asked for first: one that throws must not hold up those behind it.
+    if (this.waiting.length > 1) this.nextTask(() => this.turn());
+    this.waiting.shift()?.();
   }
 }
 

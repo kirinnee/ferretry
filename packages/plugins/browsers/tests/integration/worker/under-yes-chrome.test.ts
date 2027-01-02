@@ -20,9 +20,16 @@ type Line = Readonly<Record<string, unknown>> & {
   readonly result?: {
     readonly actedPageId: string;
     readonly text?: string;
-    readonly pages?: readonly { url: string }[];
+    readonly pages?: readonly { id: string; url: string }[];
   };
 };
+
+/** Buttons that open an empty page first: one fills it itself, two send it on afterwards, as a sign-in does. */
+const POPUPS = `<button id="own">own</button><button id="web">web</button><button id="disk">disk</button><script>
+document.getElementById('own').onclick = () => { open('about:blank').document.write('<p>filled in here</p>'); };
+for (const [id, to] of [['web', location.origin + '/opened'], ['disk', 'file:///etc/passwd']])
+  document.getElementById(id).onclick = () => { const made = open('about:blank'); setTimeout(() => { made.location = to; }, 200); };
+</script>`;
 
 let root = '';
 let site: ReturnType<typeof Bun.serve>;
@@ -41,9 +48,11 @@ beforeAll(async () => {
     fetch: request =>
       new URL(request.url).pathname === '/report'
         ? new Response('numbers', { headers: { 'content-disposition': 'attachment; filename=report.csv' } })
-        : new Response('<title>wiki</title><p id="c">the wiki</p><input id="q"><a id="get" href="/report">get</a>', {
-            headers: { 'content-type': 'text/html' },
-          }),
+        : new URL(request.url).pathname === '/popups'
+          ? new Response(POPUPS, { headers: { 'content-type': 'text/html' } })
+          : new Response('<title>wiki</title><p id="c">the wiki</p><input id="q"><a id="get" href="/report">get</a>', {
+              headers: { 'content-type': 'text/html' },
+            }),
   });
   run = spawn(process.execPath, [PROGRAM, '--host', 'under-a-yes'], {
     stdio: ['pipe', 'pipe', 'inherit', 'pipe'],
@@ -148,6 +157,29 @@ test('what is not for a page under a yes is refused there', async () => {
   }
 });
 
+test('a page may open an empty one, fill it or send it to the web; to that disk it does not come', async () => {
+  const pageId = await open('/popups');
+  const pages = async () => (await ask('location', { pageId })).result?.pages ?? [];
+  /** Presses one button and answers the page that came by it, once it stands where it should. */
+  const made = async (button: string, at: string) => {
+    const before = new Set((await pages()).map(each => each.id));
+    await ask('click', { pageId, target: { kind: 'selector', selector: button } });
+    for (let turn = 0; turn < 80; turn += 1) {
+      const came = (await pages()).find(each => !before.has(each.id) && each.url === at);
+      if (came !== undefined) return came.id;
+      await Bun.sleep(250);
+    }
+    throw new Error(`${button} opened nothing at ${at}: ${JSON.stringify(await pages())}`);
+  };
+  const words = async (id: string) => await ask('read', { pageId: id, target: { kind: 'selector', selector: 'body' } });
+  expect((await words(await made('#own', 'about:blank'))).result?.text).toContain('filled in here');
+  expect((await words(await made('#web', new URL('/opened', site.url).href))).result?.text).toContain('the wiki');
+  const sent = await made('#disk', 'about:blank');
+  await Bun.sleep(1_500);
+  expect((await pages()).filter(each => each.url.startsWith('file:'))).toEqual([]);
+  expect(JSON.stringify(await words(sent))).not.toContain('root:');
+});
+
 test('a download a page begins leaves nothing on that disk', async () => {
   const pageId = await open();
   await ask('click', { pageId, target: { kind: 'selector', selector: '#get' } });
@@ -164,8 +196,10 @@ test.skipIf(process.platform !== 'linux')(
     expect(all.length).toBeGreaterThan(3);
     const lines = all.map(pid => readFileSync(`/proc/${pid}/cmdline`, 'latin1').replaceAll('\0', ' '));
     expect(lines.filter(line => /--no-sandbox|--remote-debugging-port/u.test(line))).toEqual([]);
-    const pages = all.filter((_pid, at) => lines[at]?.includes('--type=renderer'));
-    expect(pages.length).toBeGreaterThan(0);
+    // What draws and what fetches stands behind it as well as a page itself.
+    const pages = all.filter((_pid, at) => /--type=(renderer|gpu-process)/u.test(lines[at] ?? ''));
+    expect(lines.filter(line => line.includes('--type=gpu-process')).length).toBeGreaterThan(0);
+    expect(pages.length).toBeGreaterThan(1);
     // 2: system calls are filtered.
     for (const pid of pages) expect(readFileSync(`/proc/${pid}/status`, 'latin1')).toMatch(/^Seccomp:\t2$/mu);
     const listening = new Set(

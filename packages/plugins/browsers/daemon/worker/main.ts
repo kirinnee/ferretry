@@ -252,13 +252,19 @@ function chromePipe(): CdpPipeTransport {
   return typeof globalThis.Bun === 'undefined' ? nodeChromePipe() : bunChromePipe();
 }
 
+/** One message, one task: what Playwright does with its own connections (cdp-pipe.ts). */
+const nextTask = (run: () => void): void => void setImmediate(run);
+
 function nodeChromePipe(): CdpPipeTransport {
   const toChrome = new Socket({ fd: CDP_PIPE_TO_CHROME_FD, readable: false, writable: true });
   const fromChrome = new Socket({ fd: CDP_PIPE_FROM_CHROME_FD, readable: true, writable: false });
-  const transport = new CdpPipeTransport({
-    write: bytes => void toChrome.write(bytes),
-    close: () => void toChrome.end(() => toChrome.destroy()),
-  });
+  const transport = new CdpPipeTransport(
+    {
+      write: bytes => void toChrome.write(bytes),
+      close: () => void toChrome.end(() => toChrome.destroy()),
+    },
+    nextTask,
+  );
   // A write that fails means Chrome is gone, and the read side reports that end.
   toChrome.on('error', () => undefined);
   fromChrome.on('data', (chunk: Buffer) => transport.receive(chunk));
@@ -270,17 +276,20 @@ function nodeChromePipe(): CdpPipeTransport {
 /** Neither `Bun.file` reader nor writer closes a descriptor it did not open, so closing fd 3 is explicit. */
 function bunChromePipe(): CdpPipeTransport {
   const toChrome = Bun.file(CDP_PIPE_TO_CHROME_FD).writer();
-  const transport = new CdpPipeTransport({
-    write: bytes => {
-      toChrome.write(bytes);
-      void toChrome.flush();
+  const transport = new CdpPipeTransport(
+    {
+      write: bytes => {
+        toChrome.write(bytes);
+        void toChrome.flush();
+      },
+      close: () => {
+        void Promise.resolve(toChrome.end())
+          .catch(() => undefined)
+          .finally(() => closeSync(CDP_PIPE_TO_CHROME_FD));
+      },
     },
-    close: () => {
-      void Promise.resolve(toChrome.end())
-        .catch(() => undefined)
-        .finally(() => closeSync(CDP_PIPE_TO_CHROME_FD));
-    },
-  });
+    nextTask,
+  );
   void (async () => {
     try {
       for await (const chunk of Bun.file(CDP_PIPE_FROM_CHROME_FD).stream()) transport.receive(chunk);

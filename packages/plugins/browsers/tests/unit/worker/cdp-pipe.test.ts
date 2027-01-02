@@ -29,7 +29,7 @@ function connected(maxMessageChars?: number): {
   readonly closes: (string | undefined)[];
 } {
   const writer = new RecordingWriter();
-  const transport = new CdpPipeTransport(writer, maxMessageChars);
+  const transport = new CdpPipeTransport(writer, run => run(), maxMessageChars);
   const messages: object[] = [];
   const closes: (string | undefined)[] = [];
   transport.onmessage = message => messages.push(message);
@@ -66,6 +66,40 @@ describe('CdpPipeTransport', () => {
     transport.receive(bytes('2}\0'));
 
     should(messages).deepEqual([{ id: 1, result: {} }, { method: 'Target.attachedToTarget' }, { id: 2 }]);
+  });
+
+  it('should hand on each message in a task of its own, one that throws and the end among them', async () => {
+    const tasks: (() => void)[] = [];
+    const transport = new CdpPipeTransport(new RecordingWriter(), run => void tasks.push(run));
+    const heard: string[] = [];
+    transport.onmessage = message => {
+      heard.push(JSON.stringify(message));
+      if (heard.length === 1) throw new Error('the first one fails');
+      void Promise.resolve().then(() => heard.push('what follows from it'));
+    };
+    transport.onclose = () => heard.push('the end');
+
+    transport.receive(bytes('{"id":1}\0{"id":2}\0{"id":3}\0'));
+    transport.ended();
+    should(heard).deepEqual([]);
+    for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) {
+      try {
+        task();
+      } catch (error) {
+        should((error as Error).message).equal('the first one fails');
+      }
+      should(tasks.length).be.belowOrEqual(1);
+      await Promise.resolve();
+    }
+
+    should(heard).deepEqual([
+      '{"id":1}',
+      '{"id":2}',
+      'what follows from it',
+      '{"id":3}',
+      'what follows from it',
+      'the end',
+    ]);
   });
 
   it('should keep a multi-byte character whole when a chunk boundary cuts through it', () => {
@@ -131,7 +165,7 @@ describe('CdpPipeTransport', () => {
 
   it('should report why the read side broke, and work with no listeners at all', () => {
     const { transport, closes } = connected();
-    const silent = new CdpPipeTransport(new RecordingWriter());
+    const silent = new CdpPipeTransport(new RecordingWriter(), run => run());
 
     transport.ended('EIO');
     silent.receive(bytes('{"id":1}\0'));

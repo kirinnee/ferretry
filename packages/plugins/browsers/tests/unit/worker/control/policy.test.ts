@@ -214,6 +214,27 @@ describe('browser control policy', () => {
     should(headless).containEql('--no-sandbox');
   });
 
+  it('should draw nothing in software where Chrome keeps its sandbox, and go on as before where it has none', () => {
+    // Act
+    const launched = (options: { sandbox?: true }) =>
+      chromeLaunchArguments(
+        '/chrome',
+        '/profile',
+        { kind: 'port', port: 1 },
+        { width: 320, height: 240 },
+        'linux',
+        options,
+      );
+    const software = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+    const none = ['--disable-gpu', '--disable-software-rasterizer'];
+
+    // Assert
+    should(launched({ sandbox: true })).containDeep(none);
+    for (const flag of ['--no-sandbox', ...software]) should(launched({ sandbox: true })).not.containEql(flag);
+    should(launched({})).containDeep(software);
+    for (const flag of none) should(launched({})).not.containEql(flag);
+  });
+
   it('should put the real Google Chrome ahead of any Chromium, wherever each was found', () => {
     // Act
     const linux = chromeExecutableCandidates('linux', undefined, { path: '/nix/bin' });

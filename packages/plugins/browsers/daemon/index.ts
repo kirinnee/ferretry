@@ -422,6 +422,8 @@ export function buildBrowsers(
     identity: string,
     quota: BrowserPageQuota,
     idleMs: number,
+    /** Whether a ferret in secure browser mode gets pages of its own in it. In a browser that is thrown away with its yes it does not. */
+    ownPages = true,
   ): BrowserSessionService =>
     new BrowserSessionService(
       {
@@ -429,7 +431,7 @@ export function buildBrowsers(
           const ferret = await ctx.uses.ferrets.current()?.get(sessionId as FerretId);
           return ferret === undefined
             ? undefined
-            : { name: ferret.name, ...(ferret.secureBrowser === true ? { secureBrowser: true } : {}) };
+            : { name: ferret.name, ...(ownPages && ferret.secureBrowser === true ? { secureBrowser: true } : {}) };
         },
       },
       from,
@@ -454,7 +456,7 @@ export function buildBrowsers(
     make: (identity, quota) => serviceOf(launcher, identity, quota, BROWSER_IDLE_TIMEOUT_MS),
     // The browser of a yes, on another computer: nobody's profile, so it is told none of what belongs to one.
     makeAt: (place, tag, quota) =>
-      serviceOf(new PlaceLauncher(place, tag, kernel.clock), tag, quota, BROWSER_IDLE_TIMEOUT_MS),
+      serviceOf(new PlaceLauncher(place, tag, kernel.clock), tag, quota, BROWSER_IDLE_TIMEOUT_MS, false),
     maxRunning: () => config()?.maxRunning ?? DEFAULT_MAX_RUNNING_IDENTITIES,
     configured: identity => isConfiguredIdentity(config(), identity),
   });
