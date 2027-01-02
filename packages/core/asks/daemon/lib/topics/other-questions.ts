@@ -120,7 +120,7 @@ export async function refuseIfOthersQuestion(
       const theirs = (await ctx.deps.store.ask(other.item))?.waiting === 'ferret';
       throw new AskRefusedError(
         theirs
-          ? `${topicReference(idText(topic))} holds ${item}, where the owner asked something back and ${name}, who ${how}, has not replied: join the topic into another, the item goes along: ${join}`
+          ? `on ${item}, linked to ${topicReference(idText(topic))}, the owner asked something back and ${name}, who ${how}, has not replied: join the topic into another, the item goes along: ${join}`
           : `${where}, who ${how} (${item}): the owner answers it first, or join the topic into another, the question goes along: ${join}`,
         'invalid',
       );

@@ -22,40 +22,59 @@ describe('attention fixtures', () => {
 
 describe('attention listing', () => {
   it('should say so when nothing is waiting', () => {
-    // Act
-    const actual = renderAgendaList(snapshot([]));
-
-    // Assert
-    should(actual).equal('Nothing on the agenda.\nItems you raised yourself are listed by fy agenda all.');
+    should(renderAgendaList(snapshot([]))).equal('Nothing on the agenda.');
+    should(renderAgendaList(snapshot([]), undefined, { items: [], open: 0, putOff: 0 })).equal('Nothing on the agenda.');
   });
 
-  it('should head the listing with a singular count for one item', () => {
+  it('should head the listing with the number of the same rows', () => {
     // Act
     const board = snapshot([humanItem('A1', 'approve the deploy')]);
-    const one = renderAgendaList(board, undefined, { open: 1, putOff: 0 });
-    // The number is the Agenda's: the items written there stand in no board.
-    const more = renderAgendaList(board, undefined, { open: 3, putOff: 1 });
-    const unread = renderAgendaList(board);
+    const one = renderAgendaList(board, undefined, { items: [], open: 1, putOff: 0 });
+    const more = renderAgendaList(board, undefined, { items: [], open: 3, putOff: 1 });
+    const unasked = renderAgendaList(board);
+    const unread = renderAgendaList(board, undefined, 'unread');
 
     // Assert
     should(row(one, 0)).equal(`1 open item in ${SESSION} — oldest first`);
     should(row(more, 0)).equal(`3 open items in ${SESSION}, 1 put off — oldest first`);
-    should(row(unread, 0)).equal(`Open items in ${SESSION} — oldest first`);
-    for (const list of [one, more, unread])
-      should(list.split('\n').at(-1)).equal('Items you raised yourself are listed by fy agenda all.');
+    should(row(unasked, 0)).equal(`Open items in ${SESSION} — oldest first`);
+    should(row(unread, 0)).startWith('The items written on the agenda could not be read now');
+    should(row(unread, 1)).equal(`Open items in ${SESSION} — oldest first`);
+    should(unread).containEql('approve the deploy');
   });
 
-  it('should not say "nothing" over an empty board while the Agenda has items', () => {
-    // Act
-    const open = renderAgendaList(snapshot([]), undefined, { open: 1, putOff: 0 });
-    const putOff = renderAgendaList(snapshot([]), undefined, { open: 0, putOff: 1 });
-    const none = renderAgendaList(snapshot([]), undefined, { open: 0, putOff: 0 });
+  it('should list every open item of the ferret once, oldest first, and say whose move each is', () => {
+    const written = (id: string, at: string, over: object = {}) =>
+      ({ id, type: 'agenda', title: `Item ${id}`, waiting: 'owner', raisedBy: 'agent', from: SESSION, at, ...over }) as never;
+    const board = snapshot([humanItem('A1', 'approve the deploy', { waitingSince: '2026-07-31T09:00:00.000Z' })]);
+    const list = renderAgendaList(board, undefined, {
+      items: [
+        written('A4', '2026-07-31T10:00:00.000Z', { waiting: 'snoozed', snoozedUntil: '2026-08-01T09:00:00.000Z' }),
+        written('A1', '2026-07-31T09:00:00.000Z', { type: 'question', raisedBy: 'human' }),
+        written('A3', '2026-07-31T08:30:00.000Z', { raisedBy: 'daemon', from: undefined }),
+        written('A2', '2026-07-31T08:00:00.000Z', { waiting: 'ferret' }),
+      ],
+      open: 3,
+      putOff: 1,
+    });
 
-    // Assert
-    const pointer = 'Items you raised yourself are listed by fy agenda all.';
-    should(open).equal(`1 open item in ${SESSION}\n${pointer}`);
-    should(putOff).equal(`0 open items in ${SESSION}, 1 put off\n${pointer}`);
-    should(none).equal(`Nothing on the agenda.\n${pointer}`);
+    const lines = list.split('\n');
+    should(lines.slice(0, 7)).deepEqual([
+      `3 open items in ${SESSION}, 1 put off — oldest first`,
+      '  ^A2  [item]  Item A2',
+      "      ferret's turn",
+      '      whole: fy agenda show A2',
+      '  ^A3  [Ferretry]  Item A3',
+      "      owner's turn. Ferretry asks it about this ferret: the owner alone answers it, the ferret cannot close it",
+      '      whole: fy agenda show A3',
+    ]);
+    // What the board knows more of is drawn as before, and once.
+    should(list.split('approve the deploy').length).equal(2);
+    should(lines.slice(-3)).deepEqual([
+      '  ^A4  [item]  Item A4',
+      '      put off by the owner until 2026-08-01T09:00:00.000Z',
+      '      whole: fy agenda show A4',
+    ]);
   });
 
   it('should render an item as its reference, source and subject', () => {
@@ -304,7 +323,6 @@ describe('attention listing', () => {
     // Assert
     should(row(actual, 0)).containEql('Warning: 1 entry on this agenda');
     should(row(actual, 1)).equal('Nothing on the agenda.');
-    should(row(actual, 2)).equal('Items you raised yourself are listed by fy agenda all.');
   });
 
   it('should elide a subject longer than the row budget', () => {

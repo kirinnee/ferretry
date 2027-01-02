@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Instant } from '@ferretry/std';
 import type { ChangeMark, Statement } from '@ferretry/kernel/worker-db';
 import {
+  isOwner,
   type AgendaCreate,
   AgendaCreateSchema,
   type AskId,
@@ -244,7 +245,15 @@ export class RequestsService {
     if (unfit !== undefined) throw new AskRefusedError(unfit, 'invalid');
     const found = await this.#joinable(request.problemKey, who.raisedBy === 'agent' ? 'any' : 'part', who);
     if (found === undefined) {
-      const made = await this.deps.topics.createAgenda(caller, parsed, meta, raiseKey, waiter);
+      const made = await this.deps.topics.createAgenda(
+        caller,
+        parsed,
+        meta,
+        raiseKey,
+        waiter,
+        // What a part of the program asks for a ferret is about that ferret: its list and its chat have it. It stays the owner's alone to answer.
+        who.raisedBy !== 'daemon' || waiter === undefined || isOwner(waiter) ? {} : { about: waiter },
+      );
       return { ...made, joined: false, covered: false };
     }
     return await this.#join(by, requestId, digest, found, waiter ?? by);

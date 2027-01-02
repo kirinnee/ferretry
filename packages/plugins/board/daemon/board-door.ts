@@ -10,7 +10,7 @@
  * at all until it has its row here.
  */
 import { createHash } from 'node:crypto';
-import type { AgendaRaise, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { type AgendaRaise, type AsksApiV2, NOBODY_LEADS } from '@ferretry/core-asks/contract/v2';
 import { boardKeyOf, type LeadsAbove, seenOnItemOf } from './adapters/asks.ts';
 import type { Road, RoadEnd, RoadWord } from './lib/work/one-road.ts';
 
@@ -54,8 +54,6 @@ interface RaisedItem {
 type RaisedAs<Kind extends RaisedKind> = Kinds[Kind] extends 'yes'
   ? RaisedItem & { readonly ferret: string | undefined }
   : RaisedItem;
-/** Whose item shows the question about a task nobody leads: no ferret has this name, so it stays on the task's page. */
-const NOBODY = 'nobody';
 
 export interface BoardDoor {
   /** Rejects when it could not be raised: the caller must not say that the owner is asked. */
@@ -88,7 +86,7 @@ export const boardDoor = (needs: {
     raise: async (kind, { entry, item, ferret }: RaisedItem) => {
       if (needs.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
       const raiseKey = boardKeyOf(checked(kind, entry));
-      const leads = BOARD_KINDS[kind] === 'yes' ? (ferret ?? NOBODY) : undefined;
+      const leads = BOARD_KINDS[kind] === 'yes' ? (ferret ?? NOBODY_LEADS) : undefined;
       const digest = createHash('sha256').update(raiseKey).digest('hex').slice(0, 40);
       await needs.asks.raiseAgenda(
         item,

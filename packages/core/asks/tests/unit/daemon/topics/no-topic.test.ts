@@ -250,7 +250,7 @@ describe('rewriting', () => {
     const named = good(await put(made.id, { etag: made.etag, item: item({ topic: shed.id, where: 'Damp.' }) }));
     expect(named).toMatchObject({
       changed: true,
-      hint: expect.stringContaining(`^${made.id} stays on no topic, not #T${shed.id.slice(1)}`),
+      hint: expect.stringContaining(`^${made.id} stays with no topic, not #T${shed.id.slice(1)}`),
     });
     on = true;
     const before = await topicCount();
@@ -281,7 +281,7 @@ describe('rewriting', () => {
     const named = good(await put(made.id, { etag, item: item({ topic: agenda.id, where: 'Wet again.' }) }));
     expect(named).toMatchObject({
       changed: true,
-      hint: expect.stringContaining(`stays on #T${shed.id.slice(1)}: ${agenda.id} is no topic.`),
+      hint: expect.stringContaining(`stays linked to #T${shed.id.slice(1)}: ${agenda.id} is no topic.`),
     });
     expect((await read(made.id)).topic).toBe(shed.id);
   });
