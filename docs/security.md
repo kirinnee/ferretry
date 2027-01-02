@@ -297,6 +297,8 @@ Said plainly, because "zero trust" sounds like more than it is:
 - **What an agent does on a worker computer after your yes.** It can do there all that the user it runs as may do, until the time is over, and
   what it changed stays. Commands and the worker run as the same user today, so one that means harm can read the worker's key or start
   something the end does not find. Give the worker a user of its own, and put your passkey's line there with `sudo`.
+  **What is started in a live terminal there with `sudo` can go on after the yes is over.** You see such a terminal under Terminals, but what is typed
+  in it is written down nowhere.
 - **The rolling 5.0 preview is unsigned.** Its update, by `fy update` or one press in the app, trusts GitHub over TLS and the checksums there; a release
   demands a signature and never takes a preview ([updating](updating.md#one-press-on-the-preview)).
 - **A test build asks no passkey (try instances and the owner's 5.0 preview).** Compiled in, never switched on: a release build can

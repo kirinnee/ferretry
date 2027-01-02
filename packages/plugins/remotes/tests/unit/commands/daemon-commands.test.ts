@@ -6,6 +6,8 @@ import {
   CommandHostFrameSchema,
   type CommandWorkerFrame,
   MAX_COMMANDS,
+  MAX_TERMINALS,
+  TERMINAL_INPUT_MAX_BYTES,
 } from '../../../contract/command-wire.ts';
 import { RemoteCommands } from '../../../daemon/lib/commands.ts';
 import { type LinkClose, type LiveWorker, WorkerRegistry } from '../../../daemon/lib/registry.ts';
@@ -249,6 +251,16 @@ describe('this side of the commands', () => {
     expect(commands.workers()[0]?.reaches).toBe('office');
   });
 
+  test('what a yes allows goes to the worker as it was signed, and an older worker is sent no such field', () => {
+    const { commands, link } = world();
+    const far = link();
+    const yes = { press: 'press00000000001', ferret: 'f1', minutes: 60, why: 'look', proof };
+    void commands.yes('w1', yes);
+    expect(far.heard.at(-1)).toEqual({ t: 'yes', ...yes });
+    void commands.yes('w1', { ...yes, press: 'press00000000002', allows: ['run', 'terminal'] });
+    expect(far.heard.at(-1)).toEqual({ t: 'yes', ...yes, press: 'press00000000002', allows: ['run', 'terminal'] });
+  });
+
   test('a press nobody answers is not known, and an answer of another kind is no yes', async () => {
     const { commands, link, clock } = world();
     const far = link();
@@ -274,6 +286,84 @@ describe('this side of the commands', () => {
     const { ended, link } = world({ commands: undefined as never });
     link().raw.write(new Uint8Array([1]));
     expect(ended).toEqual([LINK_CLOSES.badChannel]);
+  });
+
+  describe('a live terminal', () => {
+    const offers = { commands: { ...OFFER, can: ['run', 'terminal'] } as never };
+    const open = (commands: RemoteCommands, over: object = {}, allowed = () => true) => {
+      const out: string[] = [];
+      const terminal = commands.terminal(
+        'w1',
+        { id: 'term000000000001', ferret: 'f1', cols: 100, rows: 30, ...over },
+        { output: (_fd, bytes) => out.push(Buffer.from(bytes).toString()) },
+        allowed,
+      );
+      return { ...terminal, out };
+    };
+
+    test('opens it with its size and no program, and what is typed early waits until it has started', async () => {
+      const { commands, link } = world(offers);
+      const far = link();
+      const one = open(commands, { dir: '/srv' });
+      one.write(new TextEncoder().encode('ls\r'));
+      one.resize(5_000, 0);
+      expect(far.heard).toEqual([
+        { t: 'open', ch: 1, id: 'term000000000001', ferret: 'f1', cols: 100, rows: 30, dir: '/srv' },
+      ]);
+      far.say({ t: 'started', ch: 1 });
+      one.write(new Uint8Array(TERMINAL_INPUT_MAX_BYTES + 1));
+      expect(
+        far.heard.slice(1).map(frame => (frame.t === 'in' ? Buffer.from(frame.b64, 'base64').length : frame)),
+      ).toEqual([3, { t: 'size', ch: 1, cols: 1_000, rows: 1 }, TERMINAL_INPUT_MAX_BYTES, 1]);
+      far.say({ t: 'out', ch: 1, fd: 1, b64: Buffer.from('red').toString('base64') });
+      expect(one.out).toEqual(['red']);
+      one.stop();
+      far.say({ t: 'ended', ch: 1, code: 0, dropped: 0 });
+      expect(await one.ended).toEqual({ kind: 'ended', code: 0, dropped: 0 });
+      const before = far.heard.length;
+      one.write(new Uint8Array([1]));
+      one.resize(1, 1);
+      expect(far.heard).toHaveLength(before);
+    });
+
+    test('an older worker is sent nothing of it, and the link stands', async () => {
+      const { commands, ended, link } = world();
+      const far = link();
+      const one = open(commands);
+      one.write(new Uint8Array([1]));
+      one.resize(1, 1);
+      one.stop();
+      expect(await one.ended).toMatchObject({ kind: 'refused', sentence: expect.stringContaining('no terminals yet') });
+      expect([far.heard, ended]).toEqual([[], []]);
+    });
+
+    test('not when the last look says no, with a folder no frame holds, to a worker that is away, or past the bound', async () => {
+      const { commands, link } = world(offers);
+      expect(await open(commands).ended).toMatchObject({ kind: 'refused' });
+      const far = link();
+      expect(await open(commands, {}, () => false).ended).toMatchObject({ kind: 'refused' });
+      expect(await open(commands, { dir: 'x'.repeat(2_000) }).ended).toMatchObject({ kind: 'refused' });
+      expect(far.heard).toEqual([]);
+      for (let each = 0; each < MAX_TERMINALS; each += 1) open(commands);
+      expect(await open(commands).ended).toMatchObject({
+        kind: 'refused',
+        sentence: expect.stringContaining('terminals run there already'),
+      });
+      // Commands are counted apart.
+      start(commands);
+      expect(far.heard.at(-1)).toMatchObject({ t: 'run' });
+    });
+
+    test('has no end to all it prints, as a command has', () => {
+      const { commands, ended, link } = world(offers);
+      const far = link();
+      const one = open(commands);
+      far.say({ t: 'started', ch: 1 });
+      const b64 = Buffer.alloc(32 * 1024, 'x').toString('base64');
+      for (let sent = 0; sent <= COMMAND_OUTPUT_MAX_BYTES; sent += 32 * 1024) far.say({ t: 'out', ch: 1, fd: 1, b64 });
+      expect(one.out.join('').length).toBeGreaterThan(COMMAND_OUTPUT_MAX_BYTES);
+      expect(ended).toEqual([]);
+    });
   });
 
   test('the lane has its own number beside the two that stand', () => {

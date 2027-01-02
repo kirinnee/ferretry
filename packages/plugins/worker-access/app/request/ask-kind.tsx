@@ -4,7 +4,7 @@
  */
 import { type BackgroundViewProps, type RequestCard, type RequestKind, useRegisterRequestKind } from '@ferretry/app';
 import { useMemo } from 'react';
-import { calledOf, WorkerAccessChanged } from '../../contract/index.ts';
+import { calledOf, type GrantRow, type OpenAsk, wantsTo, WorkerAccessChanged } from '../../contract/index.ts';
 import { browserPasskeys, type YesPasskeyPorts } from '../lib/kept-passkey.ts';
 import { sayYes, sentenceOf, type WorkerAccessClient, workerAccessApi } from '../lib/yes.ts';
 import { AskCard } from './ask-card.tsx';
@@ -14,6 +14,12 @@ const ANSWERED_STAYS_MS = 4_000;
 const NOT_USED =
   'The passkey was not used, so nothing is allowed. Try again, or answer on the device that has the passkey named “Ferretry, worker computers”.';
 
+/** What the same ferret may do there now and a yes to this card takes away at once, for the yes allows what the card says and no more. */
+const endsWith = ({ ferret, worker }: OpenAsk, grants: readonly GrantRow[]): GrantRow['allows'] =>
+  (grants.find(grant => grant.ferret === ferret && grant.worker === worker.id)?.allows ?? []).filter(
+    each => !worker.can.includes(each),
+  );
+
 export function workerAskKind(
   client: WorkerAccessClient,
   passkeys: () => YesPasskeyPorts = browserPasskeys,
@@ -21,9 +27,10 @@ export function workerAskKind(
   const api = workerAccessApi(client);
   return {
     list: async () => {
-      const { asks } = await api.view({ quiet: true });
-      return asks.map(
-        (ask): RequestCard => ({
+      const { asks, grants } = await api.view({ quiet: true });
+      return asks.map((ask): RequestCard => {
+        const ends = endsWith(ask, grants);
+        return {
           key: ask.ask,
           ask: ask.ask,
           from: ask.ferret,
@@ -31,13 +38,14 @@ export function workerAskKind(
           pending: true,
           raisedAt: new Date(ask.askedAt).toISOString(),
           // Other words on the card are another thing to say yes to: its buttons wait again.
-          version: JSON.stringify([ask.worker, ask.connected]),
-          title: `${ask.ferretName} wants to run commands on ${calledOf(ask.worker)}`,
+          version: JSON.stringify([ask.worker, ask.connected, ends]),
+          title: `${ask.ferretName} ${wantsTo(ask.worker.can)} ${calledOf(ask.worker)}`,
           leaveAfterMs: ANSWERED_STAYS_MS,
           staysForAnswer: true,
           render: hooks => (
             <AskCard
               ask={ask}
+              ends={ends}
               hooks={hooks}
               onNo={async () => await api.answer({ params: { ask: ask.ask }, body: { say: 'no' } })}
               onYes={async minutes => {
@@ -50,8 +58,8 @@ export function workerAskKind(
               }}
             />
           ),
-        }),
-      );
+        };
+      });
     },
     subscribe: changed => client.subscribe?.(WorkerAccessChanged, changed) ?? (() => undefined),
   };

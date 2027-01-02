@@ -6555,6 +6555,8 @@ int	3.4	packages/cli/tests/integration/update/standalone-transaction.test.ts
 int	0.2	packages/cli/tests/integration/update/v4-home-refusal.test.ts
 int	5.0	packages/cli/tests/integration/vault-key-birth-real-daemon.test.ts
 int	17.0	packages/cli/tests/integration/worker-commands-real-daemon.test.ts
+int	17.0	packages/cli/tests/integration/worker-terminals-end-real-daemon.test.ts
+int	17.0	packages/cli/tests/integration/worker-terminals-real-daemon.test.ts
 int	1.1	packages/cli/tests/integration/world-wiring.test.ts
 int	1.4	packages/cli/tests/integration/world.test.ts
 int	0.0	packages/core/asks/tests/integration/daemon/agenda-context.test.ts
