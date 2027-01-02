@@ -113,10 +113,10 @@ const answer = async (id: string, words: string, choice = 'first') => {
 
 const reads = async (label: string, topic: string) => {
   say(`---- what the ferrets read, ${label}`);
-  for (const who of ['lead', 'peer', 'gone']) {
-    for (const args of [['agenda', 'all'], ['topic', 'items', topic, '--state', 'all']]) {
+  for (const who of ['lead', 'peer']) {
+    for (const args of [['agenda', 'all'], ['topic', 'items', topic]]) {
       const r = await daemon.fy(who, args);
-      say(`READ ${who}$ fy ${args.join(' ')} -> ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 700)}`);
+      say(`READ ${who}$ fy ${args.join(' ')} -> ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 1500)}`);
     }
   }
 };
@@ -128,7 +128,7 @@ describe('an item with no ferret on a topic two ferrets use', () => {
     for (const who of ['lead', 'peer'] as const) await fy(who, 'agenda', 'add', '--file', await file(`${who}.yaml`, item(`Rent for ${who}`, topic, `What rent does ${who} ask about ${who}-rent?`)));
     expect((await daemon.call('POST', '/v1/ferrets/gone/stop', {})).status).toBe(200);
     await table('before the orphan');
-    const o = await fy('owner', 'agenda', 'add', '--file', await file('o.yaml', item('Owner own: the lamp', topic, 'Which lamp does the owner want, ORPHAN-LAMP?')));
+    const o = await fy('owner', 'agenda', 'add', '--file', await file('o.yaml', item('The owners own lamp', topic, 'Which lamp does the owner want, ORPHAN-LAMP?')));
     const id = idOf(o.out);
     say('orphan item', id);
     await table('after the owner made the orphan');
