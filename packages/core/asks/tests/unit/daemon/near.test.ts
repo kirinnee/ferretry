@@ -5,6 +5,7 @@ import {
   askedSentence,
   likeOpen,
   type NearCandidate,
+  nearlySame,
   openTwin,
   sameTitled,
 } from '../../../daemon/lib/near.ts';
@@ -16,6 +17,53 @@ const open = (id: string, title: string, over: Partial<NearCandidate> = {}): Nea
   ...over,
 });
 const made = (title: string, ask = '') => ({ title, ask });
+
+describe('the same question in nearly the same words', () => {
+  const gate = made('Which colour for the garden gate?', 'The green tin and the white tin are both here.');
+  it('is the same with its words turned round, or one light word more', () => {
+    should(nearlySame(gate, made('The garden gate: which colour?', gate.ask))).be.true();
+    should(
+      nearlySame(gate, made('Which colour should the garden gate have?', 'The green and the white tin are here.')),
+    ).be.true();
+  });
+  const others: readonly [string, ReturnType<typeof made>, ReturnType<typeof made>][] = [
+    ['another thing', gate, made('Which colour for the kitchen door?', gate.ask)],
+    [
+      'another thing that both asks name',
+      made('Paint the door?', 'The door and the window.'),
+      made('Paint the window?', 'The door and the window.'),
+    ],
+    ['another act', made('Merge the login fix?', 'The login fix.'), made('Release the login fix?', 'The login fix.')],
+    [
+      'another number in the ask',
+      made('Pay the hosting bill?', 'It is 5 dollars.'),
+      made('Pay the hosting bill?', 'It is 9 dollars.'),
+    ],
+    [
+      'another pull request in the ask',
+      made('Merge the gate work?', 'pull/12 is green.'),
+      made('Merge the gate work?', 'pull/13 is green.'),
+    ],
+    [
+      'another ask under the same title',
+      made('Go on with the gate?', 'The hinges are rusty.'),
+      made('Go on with the gate?', 'A neighbour complained about noise.'),
+    ],
+    ['one word only', made('Merge?', ''), made('Merge it?', '')],
+  ];
+  for (const [name, one, other] of others)
+    it(`another question is another one: ${name}`, () => {
+      should(nearlySame(one, other)).be.false();
+      should(nearlySame(other, one)).be.false();
+    });
+  it('the ferret reads what was said, when, and the one way on', () => {
+    const item = open('A7', gate.title, { answered: true, answeredAt: '2026-12-28T20:01:00.000Z' });
+    const line = askedSentence(item, 'fy', 'You chose White.');
+    for (const part of ['on 2026-12-28 20:01 UTC', '^A7', '«You chose White.»', '--new --reason'])
+      should(line).containEql(part);
+    should(askedSentence(item)).not.containEql('They said');
+  });
+});
 
 describe('the very same question that is open', () => {
   const plan = open('A1', 'Pick the relay plan', { ask: 'Which one is right for the phone?' });

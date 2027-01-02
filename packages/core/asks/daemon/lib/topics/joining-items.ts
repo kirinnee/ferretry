@@ -50,6 +50,7 @@ import { openActsSql, planOpenActs } from '../hung/statements.ts';
 import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import { planOwnerSpoke } from '../store/queries.ts';
+import { keptWords } from '../replies.ts';
 import { insertMessage } from '../store/statements.ts';
 import type { Told } from '../service.ts';
 import type { TopicsContext } from './context.ts';
@@ -884,7 +885,7 @@ function linesAfterJoin(from: Side, into: Side, by: string, said: Said, at: stri
   );
   return [
     insertMessage(into.row.id, 'daemon', head, at),
-    ...(typed === undefined || typed === '' ? [] : [insertMessage(into.row.id, by, typed, at)]),
+    ...(typed === undefined || typed === '' ? [] : [insertMessage(into.row.id, by, keptWords(typed), at)]),
   ];
 }
 

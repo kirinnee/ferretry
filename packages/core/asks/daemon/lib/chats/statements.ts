@@ -27,6 +27,9 @@ export const IN_CHAT_SQL = `SELECT c.ask_id FROM raise_keys c WHERE ${under(CHAT
 export const chatOfSql = (ask: string): string =>
   `(SELECT substr(c.raise_key, 14) FROM raise_keys c WHERE ${under(CHAT_OF, digits(ask))} LIMIT 1)`;
 
+/** The ferret in whose chat one ask stands. */
+export const planChatOf = (ask: number): Plan => ({ sql: `SELECT ${chatOfSql('?1')} AS ferret`, params: [ask] });
+
 /**
  * The open asks the program raised about a task, those in no chat first, then the newest, with the ferret whose chat has each. A notice only tells: it would
  * stand in the chat, and keep its ferret from the archive, for good.

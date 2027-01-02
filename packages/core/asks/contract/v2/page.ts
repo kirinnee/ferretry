@@ -134,6 +134,7 @@ export function findRows(
         (types === undefined || types.has(row.type)) &&
         inScope(row, query.in) &&
         (query.requests === undefined || (query.requests === 'only') === (row.request !== undefined)) &&
+        (query.reply === undefined || row.reply !== undefined) &&
         matches(row, query.search),
     )
     .sort((a, b) => compare(a, b, query.sort));

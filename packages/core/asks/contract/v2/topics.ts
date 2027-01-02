@@ -5,6 +5,7 @@ import { sha256Hex } from '../snapshot/sha256.ts';
 import { AskIdSchema, RaiseKeySchema, type AskId } from './ids.ts';
 import { type RequestRead, RequestInputSchema } from './requests.ts';
 import { requireOwner } from './authority.ts';
+import type { AskRow } from './find.ts';
 import type { ItemPage } from './item-page.ts';
 import type { HungAct } from './hung.ts';
 import type { ShownRequest } from './request-end.ts';
@@ -322,11 +323,17 @@ export const AgendaReplyInputSchema = z.strictObject({
 });
 export type AgendaReplyInput = z.infer<typeof AgendaReplyInputSchema>;
 
+/** The most letters one such line holds: a long reply that was spoken goes by it. Its ferret reads all of it; the item keeps the beginning. */
+export const MORE_LIMIT = 16_000;
 /**
- * ONE MORE LINE of the owner on an item they answered a moment ago, at the same door as the answer. It is no answer (the item is closed by then, and
- * no round is named): it follows the answer to the item's ferret, on the same road, so the two arrive in the order they were written.
+ * ONE MORE LINE of the owner on an item, at the same door as the answer; it is no answer. With no `etag` it follows an answer given a moment ago (the item is
+ * closed by then) to the item's ferret, on the same road, so the two arrive in the order they were written. With one it is written on an item that still WAITS
+ * for a press: the words go to its ferret, whose turn it is then, and the question stays open with every button.
  */
-export const AgendaMoreSchema = z.strictObject({ more: beside });
+export const AgendaMoreSchema = z.strictObject({
+  more: z.string().trim().min(1).max(MORE_LIMIT).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+  etag: WriteEtagSchema.optional(),
+});
 export type AgendaMore = z.infer<typeof AgendaMoreSchema>;
 
 /** What the answer door takes: a reply, or one more line. Told apart by the line's own key, so a wrong reply is refused with the reply's own words. */
@@ -539,6 +546,8 @@ export interface AgendaRead {
   readonly previous?: PreviousVersion;
   readonly state: string;
   readonly waiting: string;
+  /** It is with its ferret after a reply of the owner: the list row's own field. */
+  readonly reply?: AskRow['reply'];
   /** Set while the raiser is applying the owner's reply to the current round: no whole write of the agenda is taken until it is recorded. */
   readonly answering?: true;
   readonly lead?: string;

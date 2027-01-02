@@ -1,4 +1,5 @@
 import type { AskAbout, AskFull, AskId, AskRow } from '../../../contract/v2/index.ts';
+import { type ReplyFacts, replyOf } from '../replies.ts';
 import {
   clipAtWord,
   fitRow,
@@ -112,7 +113,7 @@ export function toRow(
     readonly said_at?: string | null;
     readonly open_acts?: number;
     readonly chat?: string | null;
-  },
+  } & ReplyFacts,
   now: string,
 ): AskRow {
   const waiting = waitingOf(row, now);
@@ -151,11 +152,12 @@ export function toRow(
       ? {}
       : { gotIt: row.got_it_rounds > 1 ? ('again' as const) : ('first' as const) }),
     ...(row.state === 'open' || row.answered_by === null ? {} : { answeredBy: row.answered_by }),
+    ...replyOf(row),
   });
 }
 
 /** What a list says of an item beside its columns: how many rounds a Got it has had, and how many yeses wait on it. */
-export interface ItemFacts {
+export interface ItemFacts extends ReplyFacts {
   readonly got_it_rounds: number | null;
   readonly open_acts: number;
 }

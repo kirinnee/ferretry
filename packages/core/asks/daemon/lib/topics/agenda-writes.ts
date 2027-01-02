@@ -65,7 +65,7 @@ import {
 import { endOf, followedTopic } from './joining.ts';
 import { createTopic, replaceTopic } from './topic-writes.ts';
 import { ontoItsTwin, refusedAsAsked } from './twin.ts';
-import { asksTheOwner, lastAnswered, turnAfter, waitsForThem } from './new-need.ts';
+import { asksTheOwner, turnAfter } from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
 import { NO_TOPIC, type NewObjectWrite, requireSameTopic } from './no-topic.ts';
 
@@ -460,14 +460,7 @@ export async function replaceAgenda(
       // A ferret's own round follows the one rule of whose turn it is; a part of the machine and a Request keep their way: the owner's.
       const turn =
         row.raised_by === 'agent' && asked === undefined && lastAction !== undefined
-          ? turnAfter(
-              row,
-              waitsForThem(
-                asksTheOwner(lastAction),
-                reply?.answer ?? stored.rounds[lastAnswered(stored.rounds) - 1]?.reply?.answer,
-                undefined,
-              ),
-            )
+          ? turnAfter(row, asksTheOwner(lastAction))
           : undefined;
       return { write, reopen: movesOn, turn, wake: parent?.kind === 'topic' ? parent.id : undefined };
     },
