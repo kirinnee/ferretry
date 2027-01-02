@@ -15,6 +15,9 @@ const event = (used: number, timestamp?: string) =>
     payload: { type: 'token_count', rate_limits: { primary: { used_percent: used } } },
   }) + '\n';
 
+/** When the ferret of every row was made. */
+const MADE = '2026-11-01T00:00:00.000Z';
+
 async function rig(text: string, login: string, stateAt: string, mtimeMs: number) {
   const ferrets = new FakeFerrets();
   const id = ferretId('review-only');
@@ -25,6 +28,7 @@ async function rig(text: string, login: string, stateAt: string, mtimeMs: number
       runtime: 'work',
       login,
       state: 'idle',
+      createdAt: MADE,
       stateAt,
     } as never);
   record(login, stateAt);
@@ -104,7 +108,6 @@ test('review: short completed turns must eventually publish the final quota on t
 });
 
 test('a first turn that is over before the first look still tells its login’s number, and a move’s old number tells the new login nothing', async () => {
-  // The stand-in's ferret is made at 00:00 on November 1.
   const r = await rig(event(96, '2026-11-01T00:00:05Z'), 'a', '2026-11-01T00:00:05.002Z', 1);
   try {
     r.ferrets.setLoginTimeline(r.id, { first: 'a', changes: [], transcripts: 1, launches: 1 });
