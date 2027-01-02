@@ -1,11 +1,11 @@
 import { byRecordedHarness, isRecordedHarness, recordedHarnessOf } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import { parseHandoffPointer } from '../../turn-handoff.ts';
-import { type SendEvidence, type SendUnaccountedReason } from '../../wire-send.ts';
+import type { SendEvidence, SendUnaccountedReason } from '../../wire-send.ts';
 import { PASTE_PLACEHOLDER_PATTERN } from './composer.ts';
 import type { ObservedHumanInput } from '../../transcript.ts';
-import { type SendRecord } from '../../stores.ts';
-import { type SendSenderKind } from './types.ts';
+import type { SendRecord } from '../../stores.ts';
+import type { SendSenderKind } from './types.ts';
 
 /**
  * The pure half of knowing where a send went: matching ledger records against what the harness
@@ -37,6 +37,16 @@ export interface SendTrackerSettings {
   readonly reviveLaunchMs: number;
   /** How long a re-check is pushed out when the harness is still visibly holding the message. */
   readonly busyExtensionMs: number;
+  /**
+   * How long a typed send may stay open at a ferret whose pane is AT REST before it is said unconfirmed. The queue types one
+   * message at a time, so a send nothing can prove held every message behind it until `holdLimitMs`, two hours.
+   */
+  readonly restLimitMs: number;
+  /**
+   * The same limit while the only thing missing is the last read of the transcript before a send is typed again: that read failed
+   * or took too long. It is a busy computer, not a send nobody can prove, and the next look may well type a swallowed message again.
+   */
+  readonly slowReadLimitMs: number;
   /**
    * How often a person's send that nothing has been typed for yet (`untyped`) is tried again. Short,
    * because it is the owner's message waiting, and a try that finds the pane still unreadable costs
@@ -128,6 +138,8 @@ export const defaultSendTrackerSettings: SendTrackerSettings = {
   },
   reviveLaunchMs: 90_000,
   busyExtensionMs: 60_000,
+  restLimitMs: 60_000,
+  slowReadLimitMs: 5 * 60_000,
   untypedLookMs: 1_000,
   stuckAlarmMs: 2 * 60_000,
   holdLimitMs: 2 * 60 * 60_000,
@@ -248,8 +260,24 @@ function normalized(text: string): string {
 /** Text shorter than this is matched exactly only: "ok" inside a longer record proves nothing. */
 const CONTAINED_MATCH_MIN = 12;
 
+/** The whole of a record Claude Code writes for a command of its own: its name, its message and its words, each in a tag. */
+const COMMAND_RECORD = /^(?:<(command-name|command-message|command-args)>(?:(?!<\/\1>).)*<\/\1> ?)+$/u;
+
+/**
+ * The command a record stands for, as it was typed (`/compact`, `/model opus`), or `undefined` for any other record.
+ *
+ * Claude Code never writes a typed command down as its own words, so a command typed just as a turn ended, which its queue
+ * then never recorded either, was proven by nothing: its send stayed open and the queue behind it stood still.
+ */
+function commandIn(observed: string): string | undefined {
+  if (!COMMAND_RECORD.test(observed)) return undefined;
+  const inside = (tag: string): string => new RegExp(`<${tag}>(.*?)</${tag}>`, 'u').exec(observed)?.[1]?.trim() ?? '';
+  const name = inside('command-name');
+  return name.startsWith('/') ? `${name} ${inside('command-args')}`.trim() : undefined;
+}
+
 function carries(observed: string, needle: string): boolean {
-  if (observed === needle) return true;
+  if (observed === needle || commandIn(observed) === needle) return true;
   if (needle.length >= CONTAINED_MATCH_MIN && observed.includes(needle)) return true;
   return carriesThroughPlaceholders(observed, needle) || carriesThroughPaste(observed, needle);
 }
