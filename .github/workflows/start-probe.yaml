@@ -1,0 +1,48 @@
+name: Start probe
+on:
+  push:
+    branches: ['wip/victoria-start-probe-3']
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: Start probe
+    timeout-minutes: 40
+    runs-on:
+      [
+        nscloud-ubuntu-24.04-amd64-8x16-with-cache,
+        nscloud-cache-tag-ferretry-nix,
+        nscloud-cache-size-10gb,
+        nscloud-cache-allow-commit-from-main,
+      ]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      # Where the test homes live: a tmpfs when /tmp is an overlay whose folder inodes are not persistent (scripts/ci/test-tmp-base.sh).
+      - name: Choose where the test homes live
+        run: ./scripts/ci/test-tmp-base.sh
+      # The real-Codex tests (packages/plugins/mcp/tests/integration/codex-real-merge.test.ts) skip where `codex` is not on PATH, so
+      # without this step they would prove nothing in CI. The exact version they were measured with, from npm (the platform binary is an
+      # optional dependency, so no install script is needed), put on PATH for the groups below. Nothing here reads a login.
+      - name: Install the pinned Codex the real-Codex tests launch
+        run: |
+          set -euo pipefail
+          ./scripts/ci/in-devshell.sh npm install --prefix "${RUNNER_TEMP}/codex" --ignore-scripts --no-audit --no-fund --save-exact "@openai/codex@0.170.0"
+          echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
+      # SIX groups at once in every part. The packages/core/ferrets integration package (~170 files in ONE process, ~5.4 GB peak RSS)
+      # OOM-killed (exit 137) beside four groups on train 14 and beside three on train 15, which is why part b once ran three streams
+      # and became the 47-minute critical path. It is now split over three groups (shard-7, shard-15 and shard-21),
+      # one in each of three parts, so no part holds more than ~2.1 GB a stream (the memory-<part>.log of each part says so).
+      - name: The five files of one world, through the leak check
+        env:
+          FY_MODEL_CATALOG: 'off'
+          FY_LOCAL_MODELS: 'off'
+          FY_RELAY_DIRECTORY_ORIGIN: 'off'
+          FY_UPDATE_CHECK: 'off'
+        run: ./scripts/ci/in-devshell.sh bash ./scripts/ci/start-probe.sh
+      - name: Run this part's integration groups
+        env:
+          FY_INT_MAX_STREAMS: '6'
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh shards b
