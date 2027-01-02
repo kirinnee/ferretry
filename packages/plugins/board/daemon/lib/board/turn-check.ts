@@ -1,5 +1,6 @@
 import { workLaneCategory, type BoardSkip, type TaskResponse, type TaskRef } from '../../../contract/index.ts';
 import type { TranscriptEvent } from './transcript-events.ts';
+import { withoutItsLine } from '@ferretry/plugin-conversation/contract';
 import { BoardError } from './errors.ts';
 
 /**
@@ -30,10 +31,7 @@ import { BoardError } from './errors.ts';
  * Pure except {@link BoardTurnCheck}, which reads and sends through its ports.
  */
 
-/**
- * The first words of every nudge: how a later turn knows the nudge started it. A plain sentence, never a tag:
- * who sent it is the queue item's metadata, not text the owner reads.
- */
+/** The first words of every nudge, below the line that says who sent it: how a later turn knows the nudge started it. */
 const BOARD_CHECK_OPENING = 'You changed code this turn without a task.';
 
 /** How many transcript events back the turn is looked for. A longer turn is read in part. */
@@ -89,7 +87,7 @@ export const lastTurn = (events: readonly TranscriptEvent[]): Turn => {
  */
 export function mutatingWork(events: readonly TranscriptEvent[], binary: string): readonly string[] {
   const { opener, events: turn } = lastTurn(events);
-  const opened = opener.trimStart();
+  const opened = withoutItsLine(opener).trimStart();
   // A nudge typed before it lost its `[board] ` tag still started the turn it opened.
   if (opened.startsWith(BOARD_CHECK_OPENING) || opened.startsWith(`[board] ${BOARD_CHECK_OPENING}`)) return [];
   const commands = mutatingCommands(binary);

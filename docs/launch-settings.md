@@ -436,7 +436,7 @@ A harness reads its instruction file (`CLAUDE.md`, `AGENTS.md`) once, at launch,
 middle of a conversation. So a rule Ferretry rewords in an update would reach a long-running ferret only when it restarts. Instead the ferret is
 told, once for each change, with the next message it gets anyway:
 
-> From Ferretry, not from the owner: Ferretry changed some of its own rules since you read them. Before you go on, read the new words once: `fy instructions --text changed`. They replace the old ones.
+> [automatic message · from Ferretry · not typed by the owner] Ferretry changed some of its own rules since you read them. Before you go on, read the new words once: `fy instructions --text changed`. They replace the old ones.
 
 - **What is compared.** Ferretry's own rules: the sections of Runtimes (tools, settings, browser, Hypermedia, Pack mode, a helper's reporting:
   `rulesNow` of `own-rules.ts`) and every plugin's instruction file (Notify, the Board rules, the agenda, …), as a launch would say them now to this ferret

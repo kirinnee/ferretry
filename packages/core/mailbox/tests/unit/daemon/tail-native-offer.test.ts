@@ -21,6 +21,8 @@ import { createTailDelivery } from '../../../daemon/tail-delivery.ts';
 import { rig, flush } from '../attempts/support.ts';
 
 const id = parseSessionId('invented-recipient');
+/** The line in front of every notice of Ferretry's own. */
+const LINE = '[automatic message · from Ferretry (Delivery) · not typed by the owner]';
 function world(mode: 'take' | 'defer' | 'pass' | 'absent' | 'live', typedMode = false) {
   const clock = fixedClock();
   const rows: LedgerRecord[] = [];
@@ -244,7 +246,7 @@ test('the production composition hands once through M7 and publishes only its ex
     await w.send.submit(id, request);
     await flush();
     await w.send.submit(id, request);
-    expect(w.physical).toEqual(['Invented native words.']);
+    expect(w.physical).toEqual([`${LINE} Invented native words.`]);
     expect(w.typed).toEqual([]);
     expect(w.rows[0]).toMatchObject({ owner: 'tail', fate: 'accepted' });
     expect((await (await w.attempts.open(id)).get('invented-send'))?.attempts[0]).toMatchObject({
@@ -312,9 +314,10 @@ test('the live person Retry enters the normal door once with a new id and leaves
     expect(w.rows.find(row => row.sendId === child?.sendId)).toMatchObject({
       retryOf: 'invented-parent',
       senderKind: 'daemon',
-      message: 'Invented original words.',
+      message: `${LINE} Invented original words.`,
     });
-    expect(w.physical).toEqual(['Invented original words.', 'Invented original words.']);
+    // The line stands there once, in the second try too.
+    expect(w.physical).toEqual([`${LINE} Invented original words.`, `${LINE} Invented original words.`]);
     expect(w.typed).toEqual([]);
   } finally {
     await w.stop();
@@ -334,8 +337,8 @@ test('a native offer receives the complete prose and immutable metadata before a
     });
     expect(w.offered).toHaveLength(1);
     expect(w.offered[0]).toMatchObject({
-      message,
-      matchText: message,
+      message: `${LINE}\n${message}`,
+      matchText: `${LINE}\n${message}`,
       path: 'native-inline',
       senderKind: 'daemon',
       attachmentIds: ['invented-file'],
@@ -354,7 +357,7 @@ test('a declined native offer keeps the ordinary turn document, pointer and phys
     const message = 'Invented long normal words.\n'.repeat(1000).trim();
     try {
       await w.send.submit(id, { sendId: 'invented-send', message, origin: AGENT_ORIGIN, notice: true });
-      expect(w.documents).toEqual([`${message}\n`]);
+      expect(w.documents).toEqual([`${LINE}\n${message}\n`]);
       expect(w.typed).toHaveLength(1);
       expect(w.typed[0]).toContain('/invented/turn-001.md');
       expect(w.rows[0]?.owner).toBeUndefined();
@@ -379,7 +382,7 @@ test('a serialized Mailbox acceptance can defer before bytes and retains its exa
       owner: 'mailbox',
       untyped: true,
       sendId: 'invented-send',
-      message: 'Invented words.',
+      message: `${LINE} Invented words.`,
     });
   } finally {
     await w.send.stop();
@@ -495,7 +498,7 @@ test('ready at acceptance then busy at the physical hand returns the same row to
     await flush();
     expect(w.upstream.port.requests).toHaveLength(1);
     expect(w.typed).toEqual([]);
-    expect(w.queuedWords).toEqual(['Invented steering words.']);
+    expect(w.queuedWords).toEqual([`${LINE} Invented steering words.`]);
     expect(w.rows).toHaveLength(1);
     expect(w.rows[0]).toMatchObject({ sendId: 'invented-flip', owner: 'mailbox' });
     expect((await (await w.attempts.open(id)).get('invented-flip'))?.attempts[0]?.execution).toBeUndefined();
@@ -513,7 +516,8 @@ test('twenty ready-to-busy flips preserve one physical order across Tail and Mai
       w.busyAtHand(index % 2 === 1);
       const text = `Invented flip ${index}.`;
       const sendId = `invented-flip-${index}`;
-      expected.push(text);
+      const landed = `${LINE} ${text}`;
+      expected.push(landed);
       await w.send.submit(id, { sendId, message: text, origin: AGENT_ORIGIN, notice: true });
       await flush();
       await w.clock.advance(0);
@@ -523,7 +527,7 @@ test('twenty ready-to-busy flips preserve one physical order across Tail and Mai
         recordId: sendId + '-record',
         kind: 'user',
         version: { epoch: 1, seq: index + 1 },
-        text,
+        text: landed,
         at: w.clock.now(),
         source: { via: 'transcript', identity: '0123456789abcdef', offset: (index + 1) * 100, length: 100 },
       };

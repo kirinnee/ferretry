@@ -3,6 +3,7 @@ import {
   queuedMessageInstruction,
   turnFileInstruction,
   type TranscriptEvent,
+  withItsLine,
 } from '@ferretry/plugin-conversation/contract';
 import { aboutItemText, aboutWaitingText, type AgendaFormField, deliveryText } from '@ferretry/core-asks/contract/v2';
 import { assignedTaskDocument } from '@ferretry/core-ferrets/contract';
@@ -471,7 +472,12 @@ describe('whether a finished turn gets a nudge', () => {
 
   test('a helper, and a turn the nudge itself started, do not', () => {
     expect(attentionNudge(turn(), { ...subject, parent: true }, 'fy')).toBeUndefined();
-    expect(attentionNudge(turn({ opener: `  ${AGENDA_NUDGE_MARK} Your last reply…` }), subject, 'fy')).toBeUndefined();
+    const nudge = `${AGENDA_NUDGE_MARK} Your last reply…`;
+    expect(attentionNudge(turn({ opener: `  ${nudge}` }), subject, 'fy')).toBeUndefined();
+    // As it is typed, below the line that says who sent it, and as Claude Code records what was pasted.
+    const typed = withItsLine({ kind: 'ferretry', feature: 'Agenda' }, nudge);
+    for (const opener of [typed, `<pasted_content id="1">\n${typed}\n</pasted_content id="1">`])
+      expect(attentionNudge(turn({ opener }), subject, 'fy')).toBeUndefined();
   });
 
   test('a turn whose opener says the words of Agenda’s newest send is not checked, bare or pasted', () => {
