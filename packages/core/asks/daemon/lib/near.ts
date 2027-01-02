@@ -8,7 +8,8 @@
  *   which ones it may be; whoever refuses compares the rest (`refusedAsAsked`), for two questions may share a title.
  * - What only looks alike is made, and the ferret is told of its own other one ({@link likeOpen}, {@link likeNotice}, {@link answeredLike}), judged by `alikeTo` of `@ferretry/std`.
  */
-import { ALIKE_SCORE, aboutOf, alikeTo, namesOf, wordsOf } from '@ferretry/std';
+import { clipAtWord } from '../../contract/snapshot/agenda-task.ts';
+import { ALIKE_SCORE, aboutOf, alikeTo, namesOf, stemOf, wordsOf } from '@ferretry/std';
 
 /** How the first message of an item starts that was raised beside a near one: what its ferret said with `--new` follows. */
 export const NEW_ITEM_REASON = 'Why this is a new item: ';
@@ -60,6 +61,32 @@ function sameQuestion(left: NearText, right: NearText): boolean {
   const mine = pointsAt(left.ask);
   const theirs = pointsAt(right.ask);
   return mine.length === 0 || theirs.length === 0 || mine.some(id => theirs.includes(id));
+}
+
+const stemsOf = (text: string): readonly string[] => [...new Set(wordsOf(text).map(stemOf))];
+
+/** Two asks are nearly the same words from this share of the words of the shorter one. */
+const SAME_ASK = 0.6;
+/** Two titles are, above this share of the words of the longer one: of four words none may be another, for it may be the thing itself. */
+const SAME_TITLE = 0.75;
+
+/**
+ * The same question in nearly the same words: every meaningful word of each title (what is done with the thing too, "merge" is not "release") stands in the
+ * other's title or ask, both name the same numbers, files, tasks and pull requests, and most of what they ask is the same. One other subject, number or name
+ * and it is another question: in doubt it is asked, for a question that never reaches the owner is worse than one they see twice.
+ */
+export function nearlySame(left: NearText, right: NearText): boolean {
+  const whole = ({ title, ask }: NearText): string => `${title} ${ask}`;
+  const [mine, theirs] = [stemsOf(left.title), stemsOf(right.title)];
+  if (mine.length < 2 || theirs.length < 2) return false;
+  if (mine.filter(word => theirs.includes(word)).length / Math.max(mine.length, theirs.length) <= SAME_TITLE) return false;
+  if (!sameSet(namesOf(whole(left)), namesOf(whole(right)))) return false;
+  if (!sameSet([...new Set(pointsAt(whole(left)))], [...new Set(pointsAt(whole(right)))])) return false;
+  const [inMine, inTheirs] = [stemsOf(whole(left)), stemsOf(whole(right))];
+  if (!mine.every(word => inTheirs.includes(word)) || !theirs.every(word => inMine.includes(word))) return false;
+  const [one, other] = [stemsOf(left.ask), stemsOf(right.ask)];
+  const shorter = Math.min(one.length, other.length);
+  return shorter === 0 || one.filter(word => other.includes(word)).length / shorter >= SAME_ASK;
 }
 
 /** Every word of a title in its order: only spaces, signs and capitals are left out. */
@@ -167,6 +194,10 @@ export function likeSentence(made: string, item: NearCandidate, binary = 'fy'): 
 /** Words of a title or an ask on one line: no line break or control sign of theirs stands in the sentence. */
 export const oneLine = (words: string): string =>
   words.replaceAll(/[\p{Cc}\s\u2028-\u202E\u2066-\u2069]+/gu, ' ').trim();
+
+/** What a ferret reads when it asks again in other words: what they said and when. Nothing is made; the same call with what is new in it goes through. */
+export const nearlyAskedSentence = (item: NearCandidate, said: string | undefined, binary = 'fy'): string =>
+  `The owner replied to this on ${(item.answeredAt ?? '').slice(0, 16).replace('T', ' ')} UTC, on ^${item.id} «${oneLine(item.title)}»${said === undefined ? '' : `: «${clipAtWord(oneLine(said), 300)}»`}. Nothing was made. Go on with their answer; what came of it goes on it: ${binary} agenda done ${item.id} --result "<what came out>". If you ask something else, or something changed: the same call with --new --reason "<one line: what is new>".`;
 
 /** What a ferret reads when it asks again what the owner answered: where their answer is, and where what came of it goes. */
 export function askedSentence(item: NearCandidate, binary = 'fy'): string {

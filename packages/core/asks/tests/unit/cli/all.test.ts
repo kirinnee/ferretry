@@ -223,7 +223,7 @@ describe('fy agenda all', () => {
     const { client } = world(SIX);
     const page = await agendaAll(client, options());
     expect(page).toContain('6 open topics, 8 open items on them, 1 answered by him and waiting on YOU');
-    expect(page).toMatch(/A107 {2}\[choice\] {2}ANSWERED by him, your turn/u);
+    expect(page).toMatch(/A107 {2}\[choice\] {2}the owner replied, your turn/u);
     expect(page).toContain('his answer: choose "keep" "but only for a week"');
     expect(page).toContain('A110');
     expect(page).toContain('first page: On track.');
@@ -637,7 +637,7 @@ describe('what the daemon really gives, and what is left out', () => {
       options(),
     );
     expect(page).toContain('A699');
-    expect((page.match(/ANSWERED by him, your turn/gu) ?? []).length).toBe(4);
+    expect((page.match(/the owner replied, your turn/gu) ?? []).length).toBe(4);
     expect(page).toContain('…and 4 more answered by him, not listed: fy topic items T400 --state answered');
     expect(page).toContain('Done with an answered item? `fy agenda done <id> --result "<what came out>"`.');
     expect(page).not.toContain('fy topic agenda put');
@@ -702,7 +702,7 @@ describe('what the daemon really gives, and what is left out', () => {
     const page = await agendaAll(slow, options({ signal }));
     expect(page).toContain('6 open topics');
     expect(page).not.toContain('open topics read');
-    expect(page).toMatch(/A107 {2}\[choice\] {2}ANSWERED by him, your turn/u);
+    expect(page).toMatch(/A107 {2}\[choice\] {2}the owner replied, your turn/u);
     expect(page).toContain('his answer: choose "keep" "but only for a week"');
     expect(page).toContain('A111');
     expect(page).toContain('1 item shown by title only');
@@ -712,7 +712,7 @@ describe('what the daemon really gives, and what is left out', () => {
     const { slow, signal } = hanging(route => route === 'GET /v1/agendas/:id');
     const page = await agendaAll(slow, options({ signal }));
     expect(page).toContain('6 open topics');
-    expect(page).toMatch(/A107 {2}\[choice\] {2}ANSWERED by him, your turn/u);
+    expect(page).toMatch(/A107 {2}\[choice\] {2}the owner replied, your turn/u);
     const listed = (page.match(/^ {4}A\d+ {2}\[/gmu) ?? []).length;
     expect(listed).toBe(9);
     expect(page).toContain('9 items shown by title only');
@@ -1407,7 +1407,7 @@ describe('the verb', () => {
     } as PluginClient);
     expect(await go()).toBe(0);
     expect(err).toEqual([]);
-    expect(out.join('')).toContain('ANSWERED by him, your turn');
+    expect(out.join('')).toContain('the owner replied, your turn');
   });
 
   test('a daemon that never answers is given up on at the deadline: exit 1, and the reads are aborted', async () => {

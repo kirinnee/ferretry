@@ -5,8 +5,10 @@
  * already shows apart from what needs the owner.
  *
  * A Got it waits for a PRESS, and what waits for a press counts (the owner, the same evening: "anything that requires user action (including
- * ack), should be (1)"). So one comes back too when it answers the owner's typed words, once: after the press it sleeps like any other. The
- * result of what they decided by a press waits for none. The ferret may say otherwise (`ack`): "I am on it", or "it could not be done".
+ * ack), should be (1)"). After a reply of theirs, pressed or typed, it waits for none: what came of it is read, never pressed away. Only when its
+ * ferret says that they must see it (`ack`: "it could not be done") does it come back.
+ *
+ * A LIST OF STEPS comes back with a step that is new or reworded. Those they left open when they sent it are no news, whatever else was written.
  */
 import type { AgendaAction, AgendaRound, AnswerInput, ItemPage } from '../../../contract/v2/index.ts';
 import type { AskDb } from '../store/rows.ts';
@@ -27,12 +29,20 @@ export const asksTheOwner = (
 /** Whether the owner answered with their own words (typed, not pressed): an answer that filled no field and picked no option. */
 export const inOwnWords = (answer: Pick<AnswerInput, 'effect'> | undefined): boolean => answer?.effect === 'clarify';
 
-/** Whether what is written now waits for the owner: it asks something, or it is a Got it they have to press. `theirs`: their last answer on the item. */
-export const waitsForThem = (
-  asks: boolean,
-  theirs: Pick<AnswerInput, 'effect'> | undefined,
-  ack: boolean | undefined,
-): boolean => asks || (ack ?? inOwnWords(theirs));
+/** Whether what is written after a reply of theirs waits for the owner again: it asks something, or its ferret says that they must see it. */
+export const waitsForThem = (asks: boolean, ack: boolean | undefined): boolean => asks || ack === true;
+
+type Steps = Pick<ItemPage, 'type' | 'steps' | 'ticks'>;
+const oneSpace = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim();
+
+/** Whether what is written now asks something they have not replied to: {@link asksTheOwner}, and of a list only a step that was not there as it reads now. */
+export const asksAnew = (action: Pick<AgendaAction, 'type'>, page: Steps, before: Steps | undefined): boolean => {
+  if (page.type !== 'todo' || before?.type !== 'todo') return asksTheOwner(action, page);
+  const read = new Map((before.steps ?? []).map(step => [step.id as string, oneSpace(step.text)]));
+  return (page.steps ?? []).some(
+    step => !Object.hasOwn(page.ticks.done, step.id) && read.get(step.id) !== oneSpace(step.text),
+  );
+};
 
 /** Whether the owner answered it and its ferret wrote since, asking nothing: it sleeps with new words on it. */
 export const sleepsWithWords = (row: Pick<AskDb, 'state' | 'waiting'>): boolean =>

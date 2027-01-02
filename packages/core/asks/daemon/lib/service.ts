@@ -102,6 +102,8 @@ import {
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
 import { planItemFacts } from '../find/plans.ts';
+import { planChatOf } from './chats/statements.ts';
+import { GONE_FIXED, LOST_FIXED, readerOf, readsWords } from './replies.ts';
 import { patchedWords, readDocument } from './document.ts';
 import { decidedLine, finishedOf, finishedWords } from './finished.ts';
 import {
@@ -526,7 +528,7 @@ export class AsksService {
         const statements = same
           ? []
           : [
-              replaceWording(known.id, known.version, parsed),
+              replaceWording(known.id, known.version, parsed, parsed.kind !== 'notice'),
               deleteTabs(known.id),
               ...insertTabs(known.id, parsed),
               ...insertVersion(known.id, known.version + 1, at, parsed),
@@ -628,8 +630,9 @@ export class AsksService {
   }
 
   /**
-   * One more line of the owner on a ferret's own item ({@link AgendaMoreSchema}): kept with the item and told to the ferret by the answer's own
-   * outbox, never by a message of the chat, which would arrive before an answer that still waits there. It moves nothing on the item.
+   * One more line of the owner on an item ({@link AgendaMoreSchema}): kept with the item and told to the ferret by the answer's own outbox, never by a
+   * message of the chat, which would arrive before an answer that still waits there. On an item they answered it moves nothing. With `etag` the item still
+   * waits for a press: it goes to the ferret that reads the words, and its version stays, so a press sent at the same moment still counts.
    */
   async addWords(
     caller: string,
@@ -638,9 +641,11 @@ export class AsksService {
     meta: RequestMeta,
     /** Asked in the item's own queue, on the row as it stands: an item that was joined refuses here, and the caller takes the words to where it went. */
     check?: (row: AskDb) => Promise<void>,
+    etag?: string,
   ): Promise<Told> {
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
+    if (etag !== undefined) return await this.#wordsBeside(by, requestId, ref, words, etag, check);
     return (await this.#act(
       by,
       requestId,
@@ -672,6 +677,59 @@ export class AsksService {
                 kind: 'deliver',
                 // `at`: a stop that came after these words is not undone by them (the drainer compares it), as for a `tell`.
                 payload: JSON.stringify({ ferret: row.from_ferret, text: moreText(idText(row.id), words), at }),
+              },
+            ],
+          });
+        },
+      },
+    )) as Told;
+  }
+
+  async #wordsBeside(
+    by: string,
+    requestId: string,
+    ref: AskRef,
+    words: string,
+    etag: string,
+    check: ((row: AskDb) => Promise<void>) | undefined,
+  ): Promise<Told> {
+    let reader: string | undefined;
+    return (await this.#act(
+      by,
+      requestId,
+      'more',
+      ref,
+      { words, etag },
+      {
+        authorize: async row => {
+          requireOwner(by, 'Words on an item');
+          await check?.(row);
+          if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
+          if (etag !== etagOf(idText(row.id), row.version))
+            throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
+          const chat = await this.#deps.store.one<{ ferret: string | null }>(planChatOf(row.id));
+          reader = readsWords(row) ? readerOf({ ...row, chat: chat?.ferret ?? null }) : undefined;
+          if (reader === undefined)
+            throw new AskRefusedError('no ferret reads words on this item: they stay yours', 'invalid');
+        },
+        decide: async row => {
+          const at = this.#deps.clock.now();
+          const item = (await this.#itemOf(row)) ?? { id: idText(row.id), title: row.title, questions: [] };
+          return sayingWhom({
+            statements: [
+              {
+                sql: "UPDATE asks SET waiting = 'ferret', snoozed_until = NULL WHERE id = ? AND state = 'open' AND version = ?",
+                params: [row.id, row.version],
+                expectChanges: 1,
+              },
+              insertMessage(row.id, by, words, at),
+            ],
+            changes: [mark(row.id)],
+            outbox: [
+              {
+                effectId: moreSendId(idText(row.id), requestId),
+                kind: 'deliver',
+                payload: JSON.stringify({ ferret: reader, text: aboutItemText(item, words, { needsPress: true }), at }),
               },
             ],
           });
@@ -1013,7 +1071,13 @@ export class AsksService {
         const at = this.#deps.clock.now();
         return {
           statements: [
-            replaceWording(row.id, row.version, words, document.answer !== undefined),
+            // New words on a question are a question the owner has not read yet, so it is theirs again; a notice only tells.
+            replaceWording(
+              row.id,
+              row.version,
+              words,
+              document.answer !== undefined || (row.kind !== 'notice' && projection === undefined),
+            ),
             deleteTabs(row.id),
             ...insertTabs(row.id, words),
             ...insertVersion(row.id, row.version + 1, at, words),
@@ -1236,7 +1300,7 @@ export class AsksService {
 
   /**
    * Brings back the asks whose snooze has run out: the column is cleared and the version moves, so a view refreshes and a
-   * `since=` read hears of it (a past `snoozed_until` already READS as the owner's turn; this is the write that says so).
+   * `since=` read hears of it. Each comes back as what it was when it was put off: one that is with its ferret stays with it.
    * One chunk (500) per call, in one transaction; the number woken.
    */
   async wake(): Promise<number> {
@@ -1261,7 +1325,7 @@ export class AsksService {
             },
             statements: [
               {
-                sql: "UPDATE asks SET snoozed_until = NULL, waiting = 'owner', version = version + 1 WHERE id = ? AND state = 'open' AND snoozed_until IS NOT NULL AND snoozed_until <= ?",
+                sql: "UPDATE asks SET snoozed_until = NULL, version = version + 1 WHERE id = ? AND state = 'open' AND snoozed_until IS NOT NULL AND snoozed_until <= ?",
                 params: [row.id, now],
               },
             ],
@@ -1292,9 +1356,9 @@ export class AsksService {
   static arrivedLine = (name: string | undefined): string => `${name ?? 'The ferret'} has your answer now.`;
   /** The FIXED part of each line: whether a line stands compares only this, so a rename between two looks (or a name that appears later) never doubles a line. */
   static readonly WAITS_FIXED = ' is stopped, so your answer waits.';
-  static readonly GONE_FIXED = ' is gone, so your answer did not arrive.';
+  static readonly GONE_FIXED = GONE_FIXED;
   static readonly ARRIVED_FIXED = ' has your answer now.';
-  static readonly LOST_FIXED = ' may not have your answer:';
+  static readonly LOST_FIXED = LOST_FIXED;
 
   /** The ask and the messages of the item that came AFTER this answer (`deliver:<answerId>`), or after the answer a further line followed (`more:<ask>/…`); `undefined` for an effect with no act (a `tell`, a notice). */
   async #afterAnswer(effectId: string): Promise<{ askId: number; texts: readonly string[] } | undefined> {
@@ -1305,7 +1369,9 @@ export class AsksService {
       kind === 'deliver'
         ? { sql: 'SELECT ask_id, at FROM ask_acts WHERE answer_id = ? LIMIT 1', params: [of] }
         : {
-            sql: 'SELECT ask_id, at FROM ask_acts WHERE ask_id = ? ORDER BY at DESC LIMIT 1',
+            // Words on an item that still waits for a press follow no answer: what is said after their newest words is about these.
+            sql: `SELECT id AS ask_id, coalesce((SELECT max(at) FROM ask_acts WHERE ask_id = ?1 AND state <> 'open'),
+                    (SELECT max(at) FROM ask_messages WHERE ask_id = ?1 AND (who = 'host' OR who LIKE 'device:%')), raised_at) AS at FROM asks WHERE id = ?1 LIMIT 1`,
             params: [askNumber(of as AskRef)],
           },
     );
@@ -1343,6 +1409,21 @@ export class AsksService {
     if (after === undefined) return;
     if (after.texts.some(text => text.includes(AsksService.GONE_FIXED))) return;
     await this.#sayOnItem(after.askId, `never-arrived:${effectId}`, AsksService.goneLine(name));
+  }
+
+  /** The reply stands in a turn of its ferret now (its row in the outbox is gone): whoever shows the item reads it again and sees that the ferret works on it. */
+  async replyBegan(effectId: string): Promise<void> {
+    const after = await this.#afterAnswer(effectId);
+    if (after === undefined) return;
+    const { store, publish } = this.#deps;
+    const done = unwrap(
+      await store.commit({
+        request: { caller: 'self', requestId: `began:${effectId}`, digest: digestOf('began', effectId), result: '{}' },
+        statements: [],
+        changes: [mark(after.askId)],
+      }),
+    );
+    if (!done.replayed) publish.changed({ ask: idText(after.askId) });
   }
 
   /**
@@ -2186,7 +2267,9 @@ export class AsksService {
         moveAsk(
           row.id,
           row.version,
-          until === null ? { snoozedUntil: null, waiting: 'owner' } : { snoozedUntil: until },
+          until === null
+            ? { snoozedUntil: null, ...(row.snoozed_until === null ? { waiting: 'owner' } : {}) }
+            : { snoozedUntil: until },
         ),
       ],
       changes: [mark(row.id)],
@@ -2267,7 +2350,7 @@ export class AsksService {
     if (!parsed.success) return undefined;
     const row = await this.#deps.store.ask(idNumber(parsed.data));
     if (row === undefined) return undefined;
-    const item = row.kind === 'agenda' ? await this.#deps.store.one<ItemFacts>(planItemFacts(row.id)) : undefined;
+    const item = await this.#deps.store.one<ItemFacts>(planItemFacts(row.id));
     const head = toFull({ ...row, ...item }, this.#deps.clock.now());
     // The words its closer wrote with the reason: a page says them beside "Closed". Warden's own asks keep theirs to themselves.
     const note =

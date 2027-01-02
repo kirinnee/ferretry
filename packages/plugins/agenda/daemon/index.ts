@@ -230,6 +230,10 @@ export default implementDaemon(manifest, {
             ? text
             : undefined;
         },
+        replied: async ferret => {
+          const rows = (await readRows(asks, { in: `ferret:${ferret}`, state: ['open', 'answered'], reply: 'only' }, 1)).rows;
+          return rows.flatMap(row => (row.reply?.ferret === ferret && row.reply.state === 'working' ? [row.id] : []));
+        },
         enabled: () => config().agendaNudge,
         topicsLive: () => kernel.plugins.inventory().some(plugin => plugin.id === 'topics' && plugin.on),
         subject: async ferret => {
