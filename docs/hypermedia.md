@@ -497,7 +497,9 @@ fails while it starts, and when it opens another address. Its place then shows `
   open WebRTC; each was measured leaving a frame of this shape. What such a request can carry is the page's own content, **what the reader types into the part** (it can look like a
   form), the theme's paint and the reader's IP address: nothing else of the app is in there. The frame is ended at its second `load`, which bounds what the other page can do and not the request.
 - **Work is not bounded, time is.** No browser offers a quota of processor or memory for one frame.
-- **Chromium's evidence is not Safari's.** The frame's rules are tested in Chromium; Safari has its own job (`packages/plugins/conversation/tests/safari`).
+- **Chromium's evidence is not Safari's.** The frame's rules are tested in Chromium; Safari has its own job (`packages/plugins/conversation/tests/safari`),
+  which blocks nothing. What a release waits for is one Durian page in a real Safari (`safaridriver` on a `macos-15` runner, `.github/actions/safari-durian`, a step of
+  the macOS smoke in `cd.yaml`), unless the macOS smoke is switched off for it.
 - Fonts the app downloads are not in the frame: its text falls back to the reader's installed ones.
 
 An MCP App's frame (`mcp-app.html`, [mcp-apps-frame.md](mcp-apps-frame.md)) and a plugin's frame are of the same kind and leave the same open.
@@ -589,8 +591,11 @@ Pack's call, a skill. No page asks for it and none is without it; a new place, o
   (`packages/app/scripts/vite-durian-diff.ts`), so what the chat's build leaves out or holds as code is not left out here.
   What stays shut, for a stranger's text and a ferret's alike (`md-diff-options.ts`): **no address is fetched**, so a picture, a video, a sound, a PDF and a
   Lottie file say that they are not shown, and a map has no tiles; **no code of an author runs** (an `interactive` part is its still); **a link has its
-  address beside its words**, and every one that leads out, a file's Download too, opens the app's own way and never in place of the app. The work is counted and capped by the package's limits for untrusted text, and over 300,000 characters (both sides
-  together) the viewer is not called: the two versions stand beside each other with the reason.
+  address beside its words**, and every one that leads out, a file's Download too, opens the app's own way and never in place of the app. The work is counted and capped by the package's limits for untrusted text.
+  **The viewer is handed the whole file, never a piece of it**, so its line numbers, headings and links are the file's own and the unchanged parts
+  are its own folds. Over 300,000 characters (both sides together) the page says "Comparing a long file" first, because the drawing can hold it for
+  seconds: the package draws the blocks of a closed fold too. Over 800,000 characters, or with a line of more than 100,000 in a file over 300,000, the
+  viewer is not called: the two versions stand beside each other with the reason.
 - **The text is read in the chat's worker, and its box does not move on a revisit.** No Durian parser is on the page, for Work
   text as for the chat (r12 H11; `durian-worker-bundle.test.ts` holds it for every built chunk, first-load or lazy). A Work text is
   read by the same worker as a chat message, so a document arrives after the first paint, and the plain text drawn meanwhile is

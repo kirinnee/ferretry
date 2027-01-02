@@ -285,7 +285,7 @@ describe('a sideways row that has more tabs than room', () => {
 
     test('a tab that stood whole in sight does so in a smaller row too, and when its row was hidden for a while', async () => {
       const { root, strip, state, sized } = await lastOnShow();
-      // An arrow or a button took 36 of it; the browser tells of a slide first, which no person made.
+      // The window took 36 of it; the browser tells of a slide first, which no person made.
       state.width = 164;
       await scrolled(strip);
       await sized(164);
@@ -304,6 +304,16 @@ describe('a sideways row that has more tabs than room', () => {
       expect(state.left).toBe(336);
     });
 
+    test('a tab in the middle of the row is brought whole between the two arrows, which lie over the strip', async () => {
+      const { root, strip, state, sized } = await lastOnShow();
+      await sized(300);
+      await interact(() => (root.querySelector('[data-item-tab="costs"]') as HTMLElement).click());
+      await scrolled(strip);
+      // 200 to 300 of the row, in a strip of 300 whose ends the arrows and their soft edges cover by 64 each.
+      expect(state.left).toBe(136);
+      expect(arrows(root)).toEqual(['start', 'end']);
+    });
+
     test('a row that a person slid away from the tab on show stays where they put it', async () => {
       const { strip, state, sized } = await lastOnShow();
       state.left = 50;
@@ -311,6 +321,15 @@ describe('a sideways row that has more tabs than room', () => {
       await sized(164);
       expect(state.left).toBe(50);
     });
+  });
+
+  test('an arrow takes no room in the row, so one that comes or goes moves no tab under a finger', async () => {
+    const css = await Bun.file(new URL('../../../src/ui/page-tabs.css', import.meta.url)).text();
+    expect(css).toMatch(/\.kt-page-tabs__arrow \{[^}]*position: absolute;/u);
+    expect(css).toMatch(/\.kt-page-tabs \{[^}]*position: relative;/u);
+    expect(css, 'a tab focused by key stands beside an arrow').toMatch(
+      /\[data-sideways\] \.kt-page-tabs__list \{[^}]*scroll-padding-inline: 64px;/u,
+    );
   });
 
   test('no name is cut with dots in a row that scrolls', async () => {

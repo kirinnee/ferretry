@@ -102,7 +102,11 @@ export default implementDaemon(manifest, {
     };
     ahead();
     kernel.lifecycle.onStop(installs.onChange(ahead));
-    const runCommand = async (command: Parameters<ToolsApi['runCommand']>[0], expectedPackage?: ToolPackage) => {
+    const runCommand = async (
+      command: Parameters<ToolsApi['runCommand']>[0],
+      expectedPackage?: ToolPackage,
+      terminal?: string,
+    ) => {
       await ready;
       return await runToolCommand(
         {
@@ -128,6 +132,7 @@ export default implementDaemon(manifest, {
         },
         command,
         expectedPackage,
+        terminal,
       );
     };
     const search = new PackageSearch({
@@ -138,7 +143,7 @@ export default implementDaemon(manifest, {
     });
     const api: ToolsApi = {
       list: async project => await service.list(project),
-      runCommand,
+      runCommand: async command => await runCommand(command),
       // read-scoped: none — public Nix package names and descriptions; no secret value is ever read or shown
       search: async query => await search.search(query),
     };

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 import { FerretRecordSchema } from '../../../../core/ferrets/contract/ids.ts';
 import { FerretTokensSchema } from '../../../../core/ferrets/contract/state.ts';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
@@ -25,6 +25,20 @@ const FY = join(ROOT, 'packages/cli/bin/fy.ts');
 export const FY_COMMAND: readonly string[] = [process.execPath, FY];
 const STAMP = '2026-11-13T00:00:00.000Z';
 const READY_MS = 90_000;
+/**
+ * This process's search path for the daemon: whole folders, each once, plainly spelled. The guard that keeps a test from starting a real
+ * claude or codex refuses every start whose path has an entry it does not search: an empty or relative one, or a folder spelled with a
+ * doubled slash or a dot in it, and the path on GitHub's machines has one of those. Read at each start: a file may put its stand-ins on it first.
+ */
+const searchPath = (): string =>
+  [
+    ...new Set(
+      (process.env.PATH ?? '/usr/bin:/bin')
+        .split(':')
+        .filter(folder => folder.startsWith('/'))
+        .map(normalize),
+    ),
+  ].join(':');
 
 export interface SeededFerret {
   readonly id: string;
@@ -53,6 +67,8 @@ export interface RealDaemon {
   readonly home: string;
   /** The last lines of the daemon's log that warn, for the message of a row that fails. */
   warnings(): Promise<string>;
+  /** Stops the daemon, does what is to happen while none runs, and starts it on the same home. */
+  again(between?: () => Promise<void>): Promise<void>;
   /** Stops the daemon and removes its home. */
   dispose(): Promise<void>;
   /** One owner request to the daemon's HTTP API (the admin bearer from the home's own token file), for what the CLI does not say. */
@@ -170,7 +186,7 @@ export async function bootRealDaemon(
       { mode: 0o600 },
     );
   const base = {
-    PATH: `${programs.length > 0 ? `${bin}:` : ''}${process.env.PATH ?? '/usr/bin:/bin'}`,
+    PATH: `${programs.length > 0 ? `${bin}:` : ''}${searchPath()}`,
     HOME: userHome,
     TMPDIR: process.env.TMPDIR ?? '/tmp',
     LANG: 'C.UTF-8',
@@ -297,6 +313,11 @@ export async function bootRealDaemon(
   const daemon: RealDaemon = {
     home,
     dispose,
+    again: async (between = async () => undefined) => {
+      await stop(child);
+      await between();
+      ({ child, url, admin } = await start());
+    },
     warnings: async () =>
       (await readFile(join(home, 'logs/fyd.log'), 'utf8').catch(() => ''))
         .split('\n')

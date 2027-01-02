@@ -96,6 +96,8 @@ const CLAUDE_ALIASES: ReadonlySet<string> = new Set(['opus', 'sonnet', 'haiku', 
  *  - `limitsCompactAt`: it compacts near its own window whatever larger size it is given, plugin on or off.
  *  - `documents`: where its profile's settings and instructions land (`kit.settingsFile`, `kit.importSetup.instructionsName`), for a kit that
  *    does not say, so the plan of its runtime is what it always was.
+ *  - `addsUp`: the lists in its settings that add up over the files of a profile instead of the later one replacing the earlier, as the
+ *    harness adds them up over its own files: what one file denies, another that denies something too must not allow again.
  *  - `signInCatalog`: the model catalog a SIGN-IN login of its CLI reads (its maker's; `kit.signInCatalog` says the same). Its starter model,
  *    and so the built-in model set `ferretry-<harness>` a saved profile layers, comes from it, so the catalog stays known with the plugin off.
  *  - `ownsModel`: which model ids are its own, given an id in lower case without its context suffix. A harness whose plugin is off
@@ -107,6 +109,7 @@ const KIT_FACTS = {
     keepsSharedState: false,
     comfort: true,
     limitsCompactAt: false,
+    addsUp: [['permissions', 'deny']],
     signInCatalog: 'anthropic',
     documents: { settings: { file: 'settings.json', format: 'json' }, memory: 'CLAUDE.md' },
     needs: { planned: [], launched: [] },
@@ -116,6 +119,7 @@ const KIT_FACTS = {
     keepsSharedState: true,
     comfort: false,
     limitsCompactAt: true,
+    addsUp: [],
     signInCatalog: 'openai',
     documents: { settings: { file: 'config.toml', format: 'toml' }, memory: 'AGENTS.md' },
     ownsModel: (id: string) => id.startsWith('gpt-') || id.startsWith('codex-') || /^o\d/.test(id),
@@ -128,6 +132,7 @@ const KIT_FACTS = {
       readonly keepsSharedState: boolean;
       readonly comfort: boolean;
       readonly limitsCompactAt: boolean;
+      readonly addsUp: readonly (readonly string[])[];
       readonly signInCatalog: string;
       readonly documents: {
         readonly settings: { readonly file: string; readonly format: 'json' | 'toml' };
@@ -150,6 +155,9 @@ export const hasComfortOf = (kind: HarnessKind): boolean => KIT_FACTS[kind].comf
  * check against its model (docs/compact-at.md).
  */
 export const limitsCompactAtOf = (kind: HarnessKind): boolean => KIT_FACTS[kind].limitsCompactAt;
+
+/** The settings lists of `kind` that add up over the files of a profile, each as its path. */
+export const addedUpSettingsOf = (kind: HarnessKind): readonly (readonly string[])[] => KIT_FACTS[kind].addsUp;
 
 /** The catalog a SIGN-IN login of `kind` reads: its CLI's maker's, whether or not its plugin is on (`kit.signInCatalog` says the same). */
 export const signInCatalogOf = (kind: HarnessKind): string => KIT_FACTS[kind].signInCatalog;

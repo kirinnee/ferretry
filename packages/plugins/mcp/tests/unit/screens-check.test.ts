@@ -33,6 +33,7 @@ function world() {
     },
     launchEnvironment: async () => ({}),
     baseEnvironment: () => ({}),
+    commandName: ferret => ({ FY_TERMINAL: `its/${ferret}` }),
     screenRepository: async () => 'local:/fixture/repository.git',
     credential: async () => undefined,
     redactor: { redact: async text => scrub(text) },
@@ -152,6 +153,7 @@ test('review checks and probes one resolved definition without a second lookup',
     },
     launchEnvironment: async () => ({}),
     baseEnvironment: () => ({}),
+    commandName: ferret => ({ FY_TERMINAL: `its/${ferret}` }),
     credential: async () => undefined,
     redactor: { redact: async text => text },
     now: () => 1000,
@@ -195,6 +197,7 @@ test('review and ordinary Check share the neutral launch without reading the run
       return { NODE_OPTIONS: '--require /checkout/inject.js' };
     },
     baseEnvironment: () => ({ HOME: '/home/person' }),
+    commandName: ferret => ({ FY_TERMINAL: `its/${ferret}` }),
     credential: async () => undefined,
     probe: {
       probe: async spec => {

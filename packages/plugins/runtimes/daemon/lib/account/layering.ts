@@ -18,7 +18,8 @@
  *    | Instructions | all apply, oldest → newest                                             |
  *    | MCP servers  | union by server name, the later replacing the earlier                  |
  *    | Skills       | union by item name, the later replacing the earlier                    |
- *    | Settings     | `file` deep-merged (later key wins), `flags` appended oldest first,    |
+ *    | Settings     | `file` deep-merged (later key wins; `addedUpSettingsOf` lists add up), |
+ *    |              | `flags` appended oldest first,                                         |
  *    |              | `env` merged by variable (later wins)                                  |
  *    | Hooks        | all apply, in layer order                                              |
  *    | Model set    | the newest APPLICABLE set is the runtime's set; earlier ones never mix |
@@ -43,9 +44,9 @@
  *
  * Pure and total throughout: no filesystem, no environment, no clock, and every failure is a value.
  */
-import { displayNameOf, modelOwnerOf } from '../harness-kind.ts';
+import { addedUpSettingsOf, displayNameOf, modelOwnerOf } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
-import { deepMergeSettings, type SettingsObject } from '../settings.ts';
+import { deepMergeSettings, type SettingsObject, withAddedUp } from '../settings.ts';
 import { expandStack, type StackFailure } from '../../../contract/profile-stack.ts';
 import {
   type AccountModel,
@@ -511,6 +512,7 @@ function mergeSettings(
   harness: HarnessKind,
   conflicts: Conflict[],
 ) {
+  const addsUp = addedUpSettingsOf(harness);
   let value: SettingsObject = {};
   let leaves: SettingLeaf[] = [];
   const unread: string[] = [];
@@ -521,9 +523,10 @@ function mergeSettings(
   for (const layer of layers) {
     const component = componentOf(catalogue, 'settings', layer.name);
     if (component.file !== undefined || component.document !== undefined) {
-      const body = bodies[layer.name];
-      if (body === undefined) unread.push(layer.name);
+      const own = bodies[layer.name];
+      if (own === undefined) unread.push(layer.name);
       else {
+        const body = withAddedUp(value, own, addsUp);
         for (const [path, leafValue] of settingsLeaves(body)) {
           const replaced = leaves.filter(leaf => pathsOverlap(leaf.path, path));
           // An empty table merges into a table already there and changes nothing.
@@ -531,6 +534,13 @@ function mergeSettings(
           const differing = replaced.filter(
             leaf =>
               !(samePath(leaf.path, path) && sameSettingsValue(leaf.value, leafValue)) &&
+              // A list that adds up holds the earlier one: nothing of it was overridden.
+              !(
+                Array.isArray(leaf.value) &&
+                Array.isArray(leafValue) &&
+                samePath(leaf.path, path) &&
+                addsUp.some(list => samePath(list, path))
+              ) &&
               // A key landing inside an empty table fills it rather than overriding it.
               !(isEmptyObject(leaf.value) && leaf.path.length < path.length),
           );
