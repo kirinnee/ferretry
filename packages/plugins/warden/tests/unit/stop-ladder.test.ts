@@ -683,8 +683,8 @@ interface Rig {
   readonly listed: { number: number; line: string }[][];
   readonly plain: { key: string; line: string }[];
   readonly journal: string[];
-  /** The passive chain lines (`tellLeads`) sent to the leads above. */
-  readonly told: { lead: string; message: string; sendId: string }[];
+  /** The chain lines (`tellLeads`) sent: the ONE hearer, and whether it is a ferret a person drives (no passive road for it). */
+  readonly told: { lead: string; message: string; sendId: string; person: boolean }[];
   readonly store: { memory: unknown; writes: number };
   clock: { now: number };
   fleet: ReadonlyMap<string, WardenSessionView> | 'broken';
@@ -737,9 +737,9 @@ function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE, stored?: Stop
     },
     wardenOn: async () => state.fail.wardenOff !== true,
     offline: () => state.fail.offline === true,
-    tell: async (lead, message, sendId) => {
+    tell: async (lead, message, sendId, person) => {
       if (state.fail.tell === true) throw new Error('lead surface held');
-      told.push({ lead, message, sendId });
+      told.push({ lead, message, sendId, person });
     },
     ownerList: async stops => {
       if (state.fail.list === true) throw new Error('agenda down');
@@ -1464,9 +1464,10 @@ describe('the service', () => {
   });
 });
 
-describe('no login has room: everybody in the chain hears it once', () => {
+describe('no login has room: ONE ferret above hears it, once', () => {
   const chainStop = (extra: Partial<StopInput> = {}): StopInput => stopOf({ tellLeads: 'limit|claude-a|r1', ...extra });
-  const children = (count: number, autonomousTop = true) =>
+  // Three levels above the stopped ferrets; the top one is a ferret a person drives unless said otherwise.
+  const children = (count: number, autonomousTop = false) =>
     fleetOf(
       ...Array.from({ length: count }, (_, index) => ({
         id: `w${String(index)}`,
@@ -1477,27 +1478,108 @@ describe('no login has room: everybody in the chain hears it once', () => {
       { id: 'boss', parent: 'top', teammate: 'Boss' },
       { id: 'top', teammate: 'Top', ...(autonomousTop ? {} : { mode: 'interactive' as const }) },
     );
+  /** The line of the stopped `worker`: a person's ferret at the top, so there is one hearer. */
+  const PERSON_ABOVE = fleetOf(
+    { id: 'worker', parent: 'lead', status: 'stopped' },
+    { id: 'lead', parent: 'boss', teammate: 'Lead' },
+    { id: 'boss', parent: 'top', teammate: 'Boss' },
+    { id: 'top', teammate: 'Top', mode: 'interactive' },
+  );
   const look = async (r: Rig, minutes: number) => {
     r.clock.now = T0 + minutes * MIN;
     await r.service.tick();
   };
 
-  test('three levels: the parent is asked, every lead above hears ONE passive line, and the next ten looks add nothing', async () => {
-    const r = rig();
+  test('three levels: the parent is asked, the ferret a person drives above hears ONE line alone, and the next ten looks add nothing', async () => {
+    const ada = fleetOf(
+      { id: 'worker', parent: 'cy', status: 'stopped' },
+      { id: 'cy', parent: 'ada', teammate: 'Cy' },
+      { id: 'ada', teammate: 'Ada', mode: 'interactive' },
+    );
+    const r = rig(ada);
     await r.service.report(chainStop());
     for (const minute of [1, 2, 3, 4, 5, 6, 7, 8, 9]) await look(r, minute);
-    expect(r.asked.map(each => each.parent)).toEqual(['lead']);
-    expect(r.told.map(each => each.lead).sort()).toEqual(['boss', 'top']);
+    expect(r.asked.map(each => each.parent)).toEqual(['cy']);
+    expect(r.told.map(each => each.lead)).toEqual(['ada']);
+    // a ferret a person drives has no passive road: it is told by the ordinary Warden message
+    expect(r.told[0]?.person).toBe(true);
     expect(r.told[0]?.message).toContain('no answer is needed');
-    expect(r.told[0]?.message).toContain('Lead is asked first');
-    // a restart: a new service tells the same leads with the SAME send ids, so the mailbox's receipt keeps it once
-    const again = rig();
+    expect(r.told[0]?.message).toContain('Cy is asked first');
+    // a restart: a new service tells the same hearer with the SAME send id, so the mailbox's receipt keeps it once
+    const again = rig(ada);
     await again.service.report(chainStop());
     await look(again, 1);
-    expect(again.told.map(each => each.sendId).sort()).toEqual(r.told.map(each => each.sendId).sort());
+    expect(again.told.map(each => each.sendId)).toEqual(r.told.map(each => each.sendId));
   });
 
-  test('ten ferrets of one login are ONE line for each lead, with the count named', async () => {
+  test('with no person above: the nearest lead that is still there hears it alone, by the passive road', async () => {
+    // cy waits for an answer, so the ladder asks dee; cy is still there, and is the nearest lead
+    const line = fleetOf(
+      { id: 'worker', parent: 'cy', status: 'stopped' },
+      { id: 'cy', parent: 'dee', teammate: 'Cy', turnState: 'needs-input' },
+      { id: 'dee', parent: 'eli', teammate: 'Dee' },
+      { id: 'eli', teammate: 'Eli' },
+    );
+    const r = rig(line);
+    await r.service.report(chainStop());
+    await look(r, 1);
+    expect(r.asked.map(each => each.parent)).toEqual(['dee']);
+    expect(r.told.map(each => [each.lead, each.person])).toEqual([['cy', false]]);
+  });
+
+  test('with no person above and the nearest lead the one that is asked, nobody more is told: it has the question', async () => {
+    const r = rig(children(1, true));
+    await r.service.report(chainStop({ key: 'a', ferrets: [{ id: 'w0', name: 'w0' }] }));
+    await look(r, 1);
+    await look(r, 2);
+    expect(r.asked.map(each => each.parent)).toEqual(['lead']);
+    expect(r.told).toEqual([]);
+  });
+
+  test('a second ferret of the same project that a person drives is never told', async () => {
+    const line = fleetOf(
+      { id: 'worker', parent: 'cy', status: 'stopped' },
+      { id: 'cy', parent: 'ada', teammate: 'Cy' },
+      { id: 'ada', teammate: 'Ada', mode: 'interactive' },
+      // beside the line, not on it: one under ada and one with nobody above
+      { id: 'bo', parent: 'ada', teammate: 'Bo', mode: 'interactive' },
+      { id: 'flo', teammate: 'Flo', mode: 'interactive' },
+    );
+    const r = rig(line);
+    await r.service.report(chainStop());
+    await look(r, 1);
+    await look(r, 2);
+    expect(r.told.map(each => each.lead)).toEqual(['ada']);
+  });
+
+  test('the ferret that is asked the real question is not told the line too, even when a person drives it', async () => {
+    const line = fleetOf(
+      { id: 'worker', parent: 'ada', status: 'stopped' },
+      { id: 'ada', parent: 'cy', teammate: 'Ada', mode: 'interactive' },
+      { id: 'cy', teammate: 'Cy' },
+    );
+    const r = rig(line);
+    await r.service.report(chainStop());
+    await look(r, 1);
+    await look(r, 2);
+    expect(r.asked.map(each => each.parent)).toEqual(['ada']);
+    expect(r.told).toEqual([]);
+  });
+
+  test('a person above that has ended is not told: the nearest lead that is still there is', async () => {
+    const line = fleetOf(
+      { id: 'worker', parent: 'cy', status: 'stopped' },
+      { id: 'cy', parent: 'dee', teammate: 'Cy', turnState: 'needs-input' },
+      { id: 'dee', parent: 'ada', teammate: 'Dee' },
+      { id: 'ada', teammate: 'Ada', mode: 'interactive', status: 'stopped' },
+    );
+    const r = rig(line);
+    await r.service.report(chainStop());
+    await look(r, 1);
+    expect(r.told.map(each => each.lead)).toEqual(['cy']);
+  });
+
+  test('ten ferrets of one login are ONE line for the hearer, with the count named', async () => {
     const r = rig(children(10));
     for (let index = 0; index < 10; index += 1)
       await r.service.report(
@@ -1508,13 +1590,13 @@ describe('no login has room: everybody in the chain hears it once', () => {
       );
     await look(r, 1);
     await look(r, 2);
-    expect(r.told).toHaveLength(2);
+    expect(r.told.map(each => each.lead)).toEqual(['top']);
     expect(r.told[0]?.message).toContain('10 ferrets under you cannot go on');
     // the question to the lead is one message too
     expect(r.asked).toHaveLength(1);
   });
 
-  test('the same lead and episode is the same send id, however many stops there are', async () => {
+  test('the same hearer and episode is the same send id, however many stops there are', async () => {
     const one = rig(children(3));
     await one.service.report(chainStop({ key: 'a', ferrets: [{ id: 'w0', name: 'w0' }] }));
     await look(one, 1);
@@ -1522,18 +1604,12 @@ describe('no login has room: everybody in the chain hears it once', () => {
     for (const id of ['w0', 'w1', 'w2'])
       await many.service.report(chainStop({ key: `k${id}`, ferrets: [{ id, name: id }] }));
     await look(many, 1);
-    expect(many.told.map(each => each.sendId).sort()).toEqual(one.told.map(each => each.sendId).sort());
-  });
-
-  test('the ferret a person drives is never typed into, and the owner is the end of the chain', async () => {
-    const r = rig(children(1, false));
-    await r.service.report(chainStop({ key: 'a', ferrets: [{ id: 'w0', name: 'w0' }] }));
-    await look(r, 1);
-    expect(r.told.map(each => each.lead)).toEqual(['boss']);
+    expect(one.told).toHaveLength(1);
+    expect(many.told.map(each => each.sendId)).toEqual(one.told.map(each => each.sendId));
   });
 
   test('no internet: nobody is told, and nothing counts against the line', async () => {
-    const r = rig();
+    const r = rig(PERSON_ABOVE);
     await r.service.report(chainStop());
     r.fail.offline = true;
     await look(r, 1);
@@ -1542,11 +1618,11 @@ describe('no login has room: everybody in the chain hears it once', () => {
     expect(r.journal).not.toContain('fleet.warden_stop_chain_unsent');
     r.fail.offline = false;
     await look(r, 3);
-    expect(r.told).toHaveLength(2);
+    expect(r.told).toHaveLength(1);
   });
 
   test('a closed point tells nobody: the ferret moved before the first look', async () => {
-    const r = rig();
+    const r = rig(PERSON_ABOVE);
     await r.service.report(chainStop());
     await r.service.settle('warden:stuck:worker', 'its limit is over');
     await look(r, 1);
@@ -1555,28 +1631,28 @@ describe('no login has room: everybody in the chain hears it once', () => {
   });
 
   test('a stop that is not about room tells nobody above', async () => {
-    const r = rig();
+    const r = rig(PERSON_ABOVE);
     await r.service.report(stopOf());
     await look(r, 1);
     expect(r.told).toEqual([]);
   });
 
   test('a line a lead cannot take is tried once a minute while the point is open, and sent once it can', async () => {
-    const r = rig();
+    const r = rig(PERSON_ABOVE);
     await r.service.report(chainStop());
     r.fail.tell = true;
     await look(r, 1);
     await look(r, 1.5);
     await look(r, 2);
-    // one try per minute (two leads each), not one per look
-    expect(r.journal.filter(type => type === 'fleet.warden_stop_chain_unsent')).toHaveLength(4);
+    // one try per minute, not one per look
+    expect(r.journal.filter(type => type === 'fleet.warden_stop_chain_unsent')).toHaveLength(2);
     r.fail.tell = false;
     await look(r, 2.5);
     expect(r.told).toEqual([]);
     await look(r, 3.5);
-    expect(r.told.map(each => each.lead).sort()).toEqual(['boss', 'top']);
+    expect(r.told.map(each => each.lead)).toEqual(['top']);
     await look(r, 5);
-    expect(r.told).toHaveLength(2);
+    expect(r.told).toHaveLength(1);
   });
 
   test('a stop the owner already has an item for climbs but raises no second item', async () => {

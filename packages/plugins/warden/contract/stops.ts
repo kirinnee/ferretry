@@ -208,9 +208,10 @@ const StopShape = z.strictObject({
    */
   ownerCard: exactLine(200).optional(),
   /**
-   * No login has room for this ferret: every live autonomous lead above the one that is asked first hears ONE passive line, "for your
-   * information, no answer needed". The value names the EPISODE (the login and its reset or sign-in): stops of one episode share it, so
-   * ten ferrets of one login are one line for each lead, and it is never sent again for the same lead and episode.
+   * No login has room for this ferret: ONE ferret above hears ONE line, "for your information, no answer needed": the first ferret above that
+   * a person drives, else the nearest lead still there, else nobody, and never the one that is asked first (it has the question). The value names
+   * the EPISODE (the login and its reset or sign-in): stops of one episode share it, so ten ferrets of one login are one line for the
+   * hearer, and it is never sent again for the same hearer and episode.
    */
   tellLeads: exactLine(200).optional(),
   /** The owner already has an item of their own for this (Logins' "needs signing in again"): the ladder climbs but raises no second item. */
