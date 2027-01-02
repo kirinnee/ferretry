@@ -27,7 +27,7 @@ const MADE_UP = 'abcdef0123456789';
 
 describe('a ferret asks', () => {
   test('one question for the owner, with what the worker says of itself and the ferret’s own sentence', async () => {
-    const { access, raised } = await started();
+    const { access, raised, again } = await started();
     expect(await access.ask(WILLOW, ask)).toMatchObject({
       kind: 'asked',
       ask: 'A1',
@@ -36,8 +36,10 @@ describe('a ferret asks', () => {
     expect(raised).toMatchObject([{ ferret: WILLOW, title: 'Willow wants to run commands on office-box' }]);
     expect(raised[0]?.context).toContain('office network');
     expect(raised[0]?.howToResolve).toContain('reload the page to answer this');
-    // Asked again, also in other words, it is the question that stands.
+    expect(again).toEqual([]);
+    // Asked again, also in other words, it is the question that stands, and the owner's again if they wrote on it.
     expect(await access.ask(WILLOW, { ...ask, minutes: 60 })).toMatchObject({ kind: 'asked', ask: 'A1' });
+    expect(again).toEqual(['A1']);
     expect(raised).toHaveLength(1);
     expect(access.mine(WILLOW).workers.map(({ name, stands }) => [name, stands])).toEqual([
       ['office-box', 'asked'],

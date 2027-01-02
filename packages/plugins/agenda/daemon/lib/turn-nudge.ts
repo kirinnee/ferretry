@@ -613,6 +613,15 @@ export function discussionNudgeMessage(ids: readonly string[], binary: string): 
   return `${AGENDA_NUDGE_MARK} Owner replied about ${named}; ${off}. Rewrite it and answer in it: \`${binary} agenda show ${first} --yaml\`, then \`${binary} agenda put ${first} --file f\` ${ANSWER_ON_ITEM} (back on their list), or \`${binary} agenda done ${first}\` when nothing more is expected.`;
 }
 
+/**
+ * THE SAME FOR A QUESTION OF THE PROGRAM'S (a yes that a command of the ferret waits for): the ferret can write nothing on it, so it is told what does help.
+ * Its chat answers, and the same command run again puts the question back before the owner.
+ */
+export function questionNudgeMessage(ids: readonly string[]): string {
+  const one = ids.length === 1;
+  return `${AGENDA_NUDGE_MARK} Owner replied about ${ids.map(id => `${ASK_REFERENCE_SIGIL}${id}`).join(', ')}; ${one ? 'it rests' : 'they rest'}, waiting on you. ${one ? 'It is a question' : 'They are questions'} of Ferretry’s own, so nothing can be written on ${one ? 'it' : 'them'}: answer them in the chat, if you have not. If a command of yours waits for this yes, run the same command again: that puts the question back before them.`;
+}
+
 /** How long after a turn ends the transcript is read: the pane shows the end before the last words reach the file (as v4). */
 export const AGENDA_NUDGE_SETTLE_MS = 2000;
 
@@ -757,6 +766,10 @@ export interface AgendaNudgePorts extends NudgeStore {
   readonly typedOn?: (ferret: string, item: string) => Promise<string | undefined>;
   /** The ferret's items that are with it after a reply of the owner (`AskRow.reply`, arrived): read only for a turn an answer opened. Absent: none. */
   readonly replied?: (ferret: string) => Promise<readonly string[]>;
+  /** Which of these items are questions of the program's own, which no ferret writes on, and whether each still waits on its ferret. Absent: none is. */
+  readonly questions?: (
+    items: readonly string[],
+  ) => Promise<readonly { readonly id: string; readonly rests: boolean }[]>;
   /** The ferret's turn documents, read only for a turn opened by a "Read the file" pointer. Absent: such a turn is unknown, so unchecked. */
   readonly turnDocuments?: (ferret: string) => Promise<readonly NudgeTurnDocument[]>;
   /**
@@ -808,13 +821,18 @@ export class AgendaTurnNudge {
     const typedOn = this.ports.typedOn;
     const words = turnWords(finished.opener, sends, documents);
     const answered = subject.agenda ? answeredIn(words) : [];
-    const still = answered.length === 0 ? [] : ((await this.ports.replied?.(ferret)) ?? []);
-    const silentOn = answered.filter(id => still.includes(id));
+    const replied =
+      answered.length > 0 || (subject.parent && finished.discussed.length > 0)
+        ? ((await this.ports.replied?.(ferret)) ?? [])
+        : [];
+    const silentOn = answered.filter(id => replied.includes(id));
     const byOwner =
       openedByOwner(finished.opener, sends, subject.mode, documents) ||
       (typedOn !== undefined && (await answeredWithTypedWords(words, item => typedOn(ferret, item))));
+    const questions =
+      subject.agenda && finished.discussed.length > 0 ? ((await this.ports.questions?.(finished.discussed)) ?? []) : [];
     const general = attentionNudge(
-      finished,
+      { ...finished, discussed: finished.discussed.filter(id => !questions.some(each => each.id === id)) },
       subject,
       this.binary,
       own.newest,
@@ -822,11 +840,27 @@ export class AgendaTurnNudge {
       this.ports.topicsLive?.() ?? true,
       askedSomething(words) && !onlyReceives(words, finished),
     );
-    const reminder = silentOn.length === 0 ? undefined : repliedNudgeMessage(silentOn, this.binary);
-    // What it asked in its reply stands beside the reminder; that its answer stands only in the chat is what the reminder says already.
+    const resting = questions.filter(each => each.rests).map(each => each.id);
+    // A helper hears nothing else of this check, so words on an item of its own are named here; any other ferret hears of them above.
+    const written =
+      subject.parent && subject.agenda
+        ? finished.discussed.filter(id => !questions.some(each => each.id === id) && replied.includes(id))
+        : [];
+    const reminder =
+      silentOn.length > 0
+        ? repliedNudgeMessage(silentOn, this.binary)
+        : resting.length > 0
+          ? questionNudgeMessage(resting)
+          : written.length > 0
+            ? discussionNudgeMessage(written, this.binary)
+            : undefined;
+    // What it asked in its reply stands beside the reminder; that its answer stands only in the chat is what the reminder says already, and is right for
+    // a question of the program's.
     const message =
       reminder === undefined
-        ? general?.message
+        ? questions.length > 0 && (general?.asks.length ?? 0) === 0
+          ? undefined
+          : general?.message
         : (general?.asks.length ?? 0) === 0
           ? reminder
           : `${reminder}\n${general?.message.slice(AGENDA_NUDGE_MARK.length).trim()}`;
