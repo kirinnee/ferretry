@@ -14,7 +14,14 @@ let scratch: string;
 let daemon: RealDaemon;
 beforeAll(async () => {
   scratch = await mkdtemp(join(tmpdir(), 'fy-no-ferret-'));
-  daemon = await bootRealDaemon([{ id: 'nf-birch', mode: 'interactive' }], {}, { workOn: true, background: true });
+  daemon = await bootRealDaemon(
+    [
+      { id: 'nf-birch', mode: 'interactive' },
+      { id: 'nf-cedar', mode: 'interactive' },
+    ],
+    {},
+    { workOn: true, background: true },
+  );
 });
 afterAll(async () => {
   await daemon?.dispose();
@@ -107,4 +114,17 @@ it('each goes to its ferret at the start, once, and the one nobody is sure of st
   expect((await itemOf(alone)).lead).toBeUndefined();
   const refused = await daemon.fy('nf-birch', ['agenda', 'done', alone, '--result', 'Swept.']);
   expect(refused.code).not.toBe(0);
+
+  const give = async (ferret: string) =>
+    await daemon.call(
+      'POST',
+      `/v1/ferrets/${ferret}/agenda`,
+      { action: 'give', id: alone },
+      { 'x-fy-request-id': `give-${ferret}` },
+    );
+  const given = await give('nf-cedar');
+  expect([given.status, given.status === 200 ? '' : given.text]).toEqual([200, '']);
+  expect(await itemOf(alone)).toMatchObject({ lead: 'nf-cedar', given: 'Given to nf-cedar: it had no ferret.' });
+  expect((await give('nf-birch')).text).toContain('that item has its ferret');
+  expect((await daemon.fy('nf-cedar', ['agenda', 'done', alone, '--result', 'Swept.'])).code).toBe(0);
 });
