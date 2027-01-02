@@ -1317,7 +1317,9 @@ under the next message to that ferret in the same delivery, whoever sends it.
 - Git accounts leaves one for every running ferret whose folder has no account any more, or has Git again (`{ kind: 'git-accounts', delivery:
 'with-next' }`, `GIT_ACCOUNT_NOTES`), whatever it is doing: a working ferret gets no turn for it either. A ferret that rests gets none at all (it reads how
   things stand when it runs again). The Mailbox makes its id, so the same sentence a second time is told a second time.
-- **Only the known sentences** (`AGENDA_NOTES`, `WORK_NOTES`, `TOPICS_NOTES`, `DRAWING_NOTES`, `RULES_NOTES`, `GIT_ACCOUNT_NOTES`) may be left, and only they come off again, word for word. A ferret or a pasted text may write the
+- Writing leaves one for every running ferret when the writing prompt in effect changes (`{ kind: 'agenda', delivery: 'with-next' }`, part Writing; its
+  id names the ferret and the instant, [writing-prompt.md](writing-prompt.md)). No turn, and none for a ferret that rests.
+- **Only the known sentences** (`AGENDA_NOTES`, `WORK_NOTES`, `TOPICS_NOTES`, `DRAWING_NOTES`, `RULES_NOTES`, `GIT_ACCOUNT_NOTES`, and Writing's one sentence) may be left, and only they come off again, word for word. A ferret or a pasted text may write the
   same opening with other words: that line stays in the chat, because the owner must see everything the agent was told.
 - It is no message of its own in the chat (`isCarriedNoteSend`); `fy queue` lists it.
 - Of several waiting notes of one part only the newest goes, and all count as told: a switch pressed three times says how it stands. It is left for a stopped

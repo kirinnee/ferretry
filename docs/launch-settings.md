@@ -7,15 +7,15 @@ when a ferret is created).
 
 ## Live
 
-| Setting                                                           | Why it is live                                                                                   |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Model and effort switched from Info › Change, `/model`, `/effort` | sent to the running CLI; a pick in Ferretry is written for its next restart at once              |
-| Fast mode, from the ⚡ switch or `/fast`                          | sent to the running CLI and confirmed by what it reports ([fast-mode.md](fast-mode.md))          |
-| What other devices may do (grants, operator password)             | the daemon decides every request with the document as it is now ([grants.md](grants.md))         |
-| What agents may control (terminals, browsers, files, …)           | the daemon asks the policy on every agent call ([agent-tools.md](agent-tools.md))                |
-| The writing prompt, whenever the file's version in effect changes | re-instructs every running ferret with a queued message ([writing-prompt.md](writing-prompt.md)) |
-| Passive learning, per ferret (Actions)                            | re-instructs the running ferret with a queued message ([lessons.md](lessons.md))                 |
-| Warden, speed-up keys, secrets in the secret store                | the daemon reads them when it uses them, never the CLI                                           |
+| Setting                                                           | Why it is live                                                                                          |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Model and effort switched from Info › Change, `/model`, `/effort` | sent to the running CLI; a pick in Ferretry is written for its next restart at once                     |
+| Fast mode, from the ⚡ switch or `/fast`                          | sent to the running CLI and confirmed by what it reports ([fast-mode.md](fast-mode.md))                 |
+| What other devices may do (grants, operator password)             | the daemon decides every request with the document as it is now ([grants.md](grants.md))                |
+| What agents may control (terminals, browsers, files, …)           | the daemon asks the policy on every agent call ([agent-tools.md](agent-tools.md))                       |
+| The writing prompt, whenever the file's version in effect changes | a note under the next message of every running ferret, no turn ([writing-prompt.md](writing-prompt.md)) |
+| Passive learning, per ferret (Actions)                            | re-instructs the running ferret with a queued message ([lessons.md](lessons.md))                        |
+| Warden, speed-up keys, secrets in the secret store                | the daemon reads them when it uses them, never the CLI                                                  |
 
 **One secret is not live: the key of a ferret's own login.** The CLI is handed it at launch and keeps it, so a ferret that was running
 when the key changed is refused until it is restarted. It gets the **restart-needed** mark, and the login's page names it.

@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { Clock, ConfigFileDef, Log } from '@ferretry/kernel/contract';
-import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import { fakeConversation, fakeConversationFor } from '@ferretry/plugin-conversation/contract/testing';
 import { createConfigFiles } from '../../../../core/kernel/host/config/service.ts';
 import { createMemoryHostFs } from '../../../../core/kernel/host/state/memory-fs.ts';
 import { WRITING_CONFIG, writingChangedMessage } from '../../contract/index.ts';
@@ -50,8 +50,14 @@ async function world(initial: string) {
   ferrets.add({ id: ferretId('helper'), state: 'idle' });
   ferrets.add({ id: ferretId('gone'), state: 'stopped' });
   const conversation = fakeConversation();
+  let instants = 0;
+  const instant = (): string => {
+    instants += 1;
+    return `t${String(instants)}`;
+  };
   const announcer = new PromptAnnouncer(
-    new RunningFerrets(ferrets, conversation),
+    // The view Conversation gives the Writing plugin itself, so the note is sent through the gate it really meets.
+    new RunningFerrets(ferrets, fakeConversationFor('writing', conversation), instant),
     () => store.text(),
     writingChangedMessage('fy'),
   );
@@ -155,5 +161,19 @@ describe('what a ferret is sent', () => {
     // text), and the prompt's paragraphs would not have been dropped: none of them is in the message.
     expect(sent[0]).not.toContain('\n');
     expect(sent[0]).not.toContain('Favor short');
+  });
+
+  test('reaches no ferret as a turn of its own: nobody is told in the owner’s name, every send is Ferretry’s note, a stopped ferret gets none', async () => {
+    const { fs, files, conversation, settled } = await world('prompt: Two words.\n');
+    fs.seed(FILE, 'prompt: Six words, please, for every title.\n');
+    await files.reload();
+    await settled();
+    for (const id of ['lead', 'helper', 'gone']) expect((await conversation.ownerWords(ferretId(id))).ok).toBe(true);
+    for (const id of ['lead', 'helper']) {
+      const words = await conversation.ownerWords(ferretId(id));
+      expect(words.ok && words.value.words).toEqual([]);
+      expect((await conversation.sends(ferretId(id))).sends.map(entry => entry.senderKind)).toEqual(['daemon']);
+    }
+    expect((await conversation.sends(ferretId('gone'))).sends).toEqual([]);
   });
 });

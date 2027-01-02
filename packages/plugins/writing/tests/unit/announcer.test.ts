@@ -176,21 +176,69 @@ describe('the prompt announcer', () => {
 });
 
 describe('the running ferrets, over Ferrets and Conversation', () => {
-  test('lists the live ferrets only and sends a queued message', async () => {
+  /** Conversation as Writing sees it, and every send it was given. */
+  const spy = () => {
+    const sent: { ferret: string; caller: unknown; message: string; sendId: string | undefined }[] = [];
+    const conversation = {
+      send: async (ferret: string, caller: unknown, request: { message: string; sendId?: string }) => {
+        sent.push({ ferret, caller, message: request.message, sendId: request.sendId });
+        return { ok: true };
+      },
+    };
+    return { conversation: conversation as never, sent };
+  };
+
+  test('lists the live ferrets only', async () => {
     const ferrets = new FakeFerrets();
     ferrets.add({ id: ferretId('up'), state: 'working' });
+    ferrets.add({ id: ferretId('idle'), state: 'idle' });
     ferrets.add({ id: ferretId('down'), state: 'stopped' });
-    const conversation = fakeConversation();
-    const reach = new RunningFerrets(ferrets, conversation);
-    expect(await reach.running()).toEqual(['up']);
+    const reach = new RunningFerrets(ferrets, fakeConversation(), () => 't1');
+    expect(await reach.running()).toEqual(['up', 'idle']);
+  });
+
+  test('the notice is a note under the next message, never a turn and never the owner’s own words', async () => {
+    const { conversation, sent } = spy();
+    const reach = new RunningFerrets(new FakeFerrets(), conversation, () => 'T1');
     await reach.tell('up', 'hello');
-    expect((await conversation.sends(ferretId('up'))).sends.map(entry => entry.message)).toEqual(['hello']);
+    await reach.tell('idle', 'hello');
+    expect(sent.map(entry => [entry.ferret, entry.caller, entry.message])).toEqual([
+      ['up', { kind: 'agenda', delivery: 'with-next' }, 'hello'],
+      ['idle', { kind: 'agenda', delivery: 'with-next' }, 'hello'],
+    ]);
+    // Each ferret has its own note, and a later change is another one.
+    expect(new Set(sent.map(entry => entry.sendId)).size).toBe(2);
+    const later = new RunningFerrets(new FakeFerrets(), conversation, () => 'T2');
+    await later.tell('up', 'hello');
+    expect(sent[2]?.sendId).not.toBe(sent[0]?.sendId);
+  });
+
+  test('a working ferret and a stopped one: the working one gets the note with its next message, the stopped one is sent nothing', async () => {
+    const ferrets = new FakeFerrets();
+    ferrets.add({ id: ferretId('busy'), state: 'working' });
+    ferrets.add({ id: ferretId('down'), state: 'stopped' });
+    const { conversation, sent } = spy();
+    let prompt = 'One.';
+    const announcer = new PromptAnnouncer(
+      new RunningFerrets(ferrets, conversation, () => 'T1'),
+      () => prompt,
+      'NOTICE',
+    );
+    prompt = 'Two.';
+    expect(await announcer.announce()).toEqual({ told: 1, failed: [] });
+    expect(sent.map(entry => [entry.ferret, entry.caller])).toEqual([
+      ['busy', { kind: 'agenda', delivery: 'with-next' }],
+    ]);
   });
 
   test('a refused send is an error the announcer can report', async () => {
-    const reach = new RunningFerrets(new FakeFerrets(), {
-      send: async () => ({ ok: false, error: { code: 'not_found', message: 'no such ferret', status: 404 } }),
-    } as never);
+    const reach = new RunningFerrets(
+      new FakeFerrets(),
+      {
+        send: async () => ({ ok: false, error: { code: 'not_found', message: 'no such ferret', status: 404 } }),
+      } as never,
+      () => 'T1',
+    );
     await expect(reach.tell('x', 'hello')).rejects.toThrow('no such ferret');
   });
 });

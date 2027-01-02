@@ -10,6 +10,7 @@ import {
   writingInstruction,
   writingPromptFromFile,
 } from '../../contract/index.ts';
+import { isCarriedNote, partOfNote } from '@ferretry/plugin-conversation/contract';
 import { fakeWritingDocument } from '../../contract/testing/index.ts';
 
 describe('the writing prompt contract', () => {
@@ -59,6 +60,8 @@ describe('the writing prompt contract', () => {
     expect(text).not.toContain('\n');
     // The very words Conversation's owner-words test pins as Ferretry's notice (a plugin cannot import its consumer):
     // change one and change the other.
+    // The Mailbox leaves it only as one of its known sentences, word for word (part Writing); a reworded notice here must be reworded there.
+    expect([isCarriedNote(text), partOfNote(text)]).toEqual([true, 'Writing']);
     expect(text).toBe(
       'Ferretry changed the writing prompt the owner set. Before your next task title or spec, agenda ask, topic page or title, run `fy writing` and follow what it prints in place of the prompt you were given. No reply is needed; carry on with your work.',
     );
