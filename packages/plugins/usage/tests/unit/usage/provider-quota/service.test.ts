@@ -464,6 +464,47 @@ describe('ProviderQuotaService — in which order', () => {
     should(service.peek('glm')?.via).equal('endpoint');
   });
 
+  it('should take a change of one login for that login alone, also while it is asked', async () => {
+    for (const [changed, times] of [
+      ['glm', 2],
+      ['ds', 1],
+    ] as const) {
+      // Arrange: the key of `glm` is refused, and the answer is out.
+      let refuse = (): void => undefined;
+      const refusal = new Promise<AuthorizedOutcome>(resolve => {
+        refuse = () => resolve({ kind: 'status', status: 401 });
+      });
+      let first = true;
+      const { service, authorizer } = harness(
+        [GLM],
+        new ScriptedAuthorizer(() => {
+          if (!first) return { kind: 'status', status: 401 };
+          first = false;
+          return refusal;
+        }),
+      );
+      const watching = service.watch();
+      for (let step = 0; step < 50 && authorizer.calls.length === 0; step++) await Promise.resolve();
+
+      // Act 1: the change comes while it is asked.
+      service.keysChanged(changed);
+      refuse();
+      await watching;
+
+      // Assert
+      should(authorizer.calls).have.length(times);
+      should(service.peek('glm')?.note).equal(PROVIDER_QUOTA_NOTES.rejected);
+
+      // Act 2: a change of the other login, and a look.
+      authorizer.calls.length = 0;
+      service.keysChanged('ds');
+      await service.watch();
+
+      // Assert
+      should(authorizer.calls).be.empty();
+    }
+  });
+
   it('should ask at most twice, then once in ten seconds, however often secrets change', async () => {
     // Arrange — every request meets another change, and the key stays bad.
     let asked = 0;
