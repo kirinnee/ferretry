@@ -834,12 +834,27 @@ describe('what is typed in the chat’s box', () => {
     expect(told.at(-1), 'gone at the send: the box is the chat’s again').toBeUndefined();
   });
 
-  it('begun before the item came it goes with the item and presses nothing: the question leaves the box, and no line stands over it', async () => {
+  it('known to be older than the item it is no reply to it: a plain message, and the question stays where it is', async () => {
+    const begun = performance.now(); // not-a-budget: the moment the first letter was typed
+    clock.advance(1);
+    const { world, root, told, type } = await over({ draft: 'and fix the typo', begun }, [agenda(2)]);
+    await type('and fix the typo in the footer');
+    expect(told.at(-1)?.older?.()).toBe(true);
+    expect(world.sent).toEqual([]);
+    expect(labels(root)).toEqual(['Tonight', 'Monday']);
+    // What he writes once the box was empty is a reply to it.
+    await type('');
+    await type('Monday');
+    expect(told.at(-1)?.older?.()).toBe(false);
+  });
+
+  it('that stood in the box before anybody knows when goes with the item and presses nothing: the question leaves the box, and no line stands over it', async () => {
     const state = { draft: 'yes, do it' };
     const { world, root, told, type, send } = await over(state, [agenda(2)]);
     expect(told.at(-1)?.about).toMatchObject([{ item: { id: 'A2', questions: [{ choices: CHOICES }] } }]);
     // Its first word was mended: they are still the words from before.
     await type('Do it, yes');
+    expect(told.at(-1)?.older?.()).toBe(false);
     expect(root.textContent).not.toMatch(/arrow|goes with|to the chat/iu);
     await send();
     expect(world.sent).toEqual(withItem('Do it, yes'));
@@ -874,9 +889,9 @@ describe('what is typed in the chat’s box', () => {
     }
   });
 
-  it('presses nothing when its question changed under the words; words begun under the new one answer that', async () => {
+  it('is a plain message when its question changed under the words; words begun under the new one answer that', async () => {
     for (const anew of [false, true]) {
-      const { world, type, send } = await over({ draft: '' }, [agenda(3)]);
+      const { world, told, type, send } = await over({ draft: '' }, [agenda(3)]);
       await type('Monday');
       clock.advance(1);
       world.table.world.daemon.agendas.A3 = roundOf({ id: 'A3', etag: 'etag-2' }, { recommended: 'tonight' });
@@ -885,9 +900,10 @@ describe('what is typed in the chat’s box', () => {
       if (anew) {
         await type('');
         await type('Both');
+        await send();
       }
-      await send();
-      expect(world.sent).toEqual(anew ? asAnswer('Both', 'etag-2') : withItem('Monday', 'etag-2'));
+      expect(told.at(-1)?.older?.()).toBe(anew ? undefined : true);
+      expect(world.sent).toEqual(anew ? asAnswer('Both', 'etag-2') : []);
       await mounted?.unmount();
       release?.();
       release = undefined;

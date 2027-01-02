@@ -405,13 +405,13 @@ export function SessionChatPage({
     [plainApi, askId],
   );
   /**
-   * What goes as a message although an item waits: a command, to the agent itself (from the chat's own box); what is not taken for an
+   * What goes as a message although an item waits: a command, to the agent itself (from the chat's own box); words older than what is asked, plain; what is not taken for an
    * answer (see `ConversationItemAtBox.answer`) or goes with an interrupt, with the items it may be for.
    */
   const formLeaves = (words: string, interrupt = false): ComposerApi | undefined => {
     const typed = words.trim();
     if (besideBox === undefined) return ask?.most !== undefined && typed.length > ask.most ? askApi : undefined;
-    if (isCommandWords(typed)) return plainApi;
+    if (isCommandWords(typed) || besideBox.older?.() === true) return plainApi;
     const { answer, about } = besideBox;
     if (answer !== undefined && !interrupt && answer.takes(typed)) return undefined;
     const [first, ...others] = about;

@@ -82,11 +82,12 @@ const open = async (under: string, over: object = {}) => {
   const table = tableOf(world, DAEMON);
   const Panel = createAgendaLinePanel(table.runtime);
   const Item = createAgendaAskScreen(table.runtime);
-  const state = { draft: '', box: undefined as AtBox | undefined };
+  const state = { draft: '', begun: undefined as number | undefined, box: undefined as AtBox | undefined };
   release = registerComposerQuoteTarget({
     daemonId: DAEMON as never,
     ferretId: 'ferret-1',
     draft: () => state.draft,
+    begunAt: () => state.begun,
     replaceDraft: next => {
       state.draft = next;
     },
@@ -135,8 +136,14 @@ const open = async (under: string, over: object = {}) => {
     root,
     state,
     subject: () => root.querySelector('[data-chat-subject]')?.getAttribute('data-chat-subject') ?? null,
-    send: async (words: string) => {
+    world,
+    /** He writes it now and sends it; `begun`: when he began, where that was earlier. */
+    send: async (
+      words: string,
+      begun = performance.now(), // not-a-budget: the moment the first letter was typed
+    ) => {
       state.draft = words;
+      state.begun = begun;
       await interact(() => state.box?.answer?.send());
       await spin();
     },
@@ -176,6 +183,61 @@ describe('Open in chat', () => {
     expect(subject()).toBeNull();
     expect(state.box).toBeUndefined();
     expect(state.draft).toBe('');
+  });
+
+  it('words begun under another question, or before the item was the subject, answer nothing: they go to the ferret with the item as it is now', async () => {
+    const { root, subject, send, sent, state, world } = await open(chatOf('ferret-1'));
+    await click(root, '[data-ask-in-chat]');
+    await spin();
+    const begun = performance.now(); // not-a-budget: the moment the first letter was typed
+    await Bun.sleep(2);
+    const title = 'Shall the door be taken off?';
+    world.daemon.asks.A1 = full(1, { from: 'ferret-1', type: 'agenda', title, version: 2 });
+    const asks = { type: 'choice', options: [{ id: 'off', label: 'Take it off' }] };
+    const now = ROUND({ etag: 'etag-2', action: asks });
+    world.daemon.agendas.A1 = { ...now, agenda: { ...now.agenda, title, rounds: [{ action: asks }] } };
+    await interact(world.changed);
+    await spin();
+    expect(state.box?.title).toBe(title);
+    await send('Yes, go ahead.', begun);
+    expect(sent()).toEqual([{ more: 'Yes, go ahead.', etag: 'etag-2' }]);
+    expect(subject()).toBeNull();
+
+    await mounted?.unmount();
+    release?.();
+    chatSubject.drop();
+    const before = performance.now(); // not-a-budget: the moment the first letter was typed
+    await Bun.sleep(2);
+    const draft = await open(chatOf('ferret-1'));
+    await click(draft.root, '[data-ask-in-chat]');
+    await spin();
+    await draft.send('This stood in the box already.', before);
+    expect(draft.sent()).toEqual([{ more: 'This stood in the box already.', etag: 'etag-1' }]);
+  });
+
+  it('a question of deleting, of money or of going public is never answered by words here', async () => {
+    const asks = { type: 'choice', options: [{ id: 'del', label: 'Delete them' }] };
+    const agenda = { ...ROUND().agenda, rounds: [{ action: asks }] };
+    const { root, send, sent } = await open(chatOf('ferret-1'), { action: asks, agenda });
+    await click(root, '[data-ask-in-chat]');
+    await spin();
+    await send('Yes, go ahead.');
+    expect(sent()).toEqual([{ more: 'Yes, go ahead.', etag: 'etag-1' }]);
+  });
+
+  it('nothing is sent while the item is still being read, neither with it nor without it', async () => {
+    const { root, subject, state, sent, world } = await open(chatOf('ferret-1'));
+    await click(root, '[data-ask-in-chat]');
+    await spin();
+    world.daemon.routes = { 'GET /v1/agendas/:id': () => new Promise(() => undefined) };
+    world.daemon.asks.A9 = full(9, { from: 'ferret-1', type: 'agenda', title: 'The bench' });
+    await interact(() =>
+      chatSubject.take({ daemon: DAEMON, ferret: 'ferret-1', row: row(9, { type: 'agenda', title: 'The bench' }) }),
+    );
+    await spin();
+    state.draft = 'Why there?';
+    expect(() => state.box?.answer?.send()).toThrow('Still reading what is asked.');
+    expect([sent(), subject(), state.draft]).toEqual([[], 'A9', 'Why there?']);
   });
 
   it('while a yes waits on the item the words go with it and press nothing', async () => {

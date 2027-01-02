@@ -2,6 +2,9 @@
  * THE ITEM THIS CHAT'S MESSAGE BOX IS ABOUT ("Open in chat", `lib/chat-subject.ts`), in one line over the box: its name, which opens the item, and an X, which
  * takes it off. What is sent while it stands there goes to the ferret with the item, by the same doors as on the item's own page; then the line goes, for the ferret
  * has it. An item that is over is told as a message about it.
+ *
+ * It ANSWERS the item only where the words are surely its answer: begun under the question that stands there now (`lib/words-answer.ts`). The question is not to be seen
+ * here, so words begun before it changed, or before this item was the subject, press nothing: the ferret reads them with the item, whose buttons stay.
  */
 import { MORE_LIMIT } from '@ferretry/core-asks/contract/v2';
 import { plainWords } from '@ferretry/std';
@@ -9,11 +12,11 @@ import { MessageSquareQuote, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
+import { useBegunUnder } from '../../hooks/use-begun-under.ts';
 import { useGiveAnswer } from '../../hooks/use-give-answer.ts';
 import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
 import { useMayAnswer } from '../../hooks/use-may-answer.ts';
 import { onwardTo } from '../../hooks/use-next-item.ts';
-import { takesWords } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { answerWordsKey, inLines } from '../../lib/ask-answers.ts';
 import { plainTitle } from '../../lib/ask-view.ts';
@@ -23,6 +26,7 @@ import { itemActsOf } from '../../lib/item-acts.ts';
 import { itemRequestsOf, yesWaits } from '../../lib/item-requests.ts';
 import { asReadHere, itemOnScreen } from '../../lib/reply-item.ts';
 import { ferretReads } from '../../lib/with-ferret.ts';
+import { askedNow, wordsMayAnswer } from '../../lib/words-answer.ts';
 import { composerQuoteTarget, daemonFerretScope, usePageCovered } from '../../shell.ts';
 import { useAgendaRound } from './agenda-round.tsx';
 import type { ItemAtBox } from './chat-answers.tsx';
@@ -76,25 +80,30 @@ export function ChatSubject({
   });
   const title = plainTitle(shown?.title ?? row.title);
   const acts = itemActsOf(ready);
+  const begunUnder = useBegunUnder(askedNow(title, shown, ready));
+  const reading = read.kind === 'reading' || (agenda && round.kind === 'reading');
   /** Words typed here reach the ferret by the item's own door: as its answer where they are one, else with the item, whose buttons stay. */
   const byItem =
-    shown !== undefined &&
-    shown.state === 'open' &&
-    mayAnswer &&
-    (!agenda || ready !== undefined) &&
-    ferretReads(shown);
+    reading ||
+    (shown !== undefined &&
+      shown.state === 'open' &&
+      mayAnswer &&
+      (!agenda || ready !== undefined) &&
+      ferretReads(shown));
   const send = useRef((): void => undefined);
   send.current = () => {
-    if (shown === undefined || giving.current) throw new Error('Your answer is on its way.');
+    if (giving.current) throw new Error('Your answer is on its way.');
+    // Never as a plain message meanwhile: it would go without the item, and the line over the box would stay.
+    if (shown === undefined || reading) throw new Error('Still reading what is asked. Try again in a moment.');
     const box = chatBox();
     const said = boxWords(box, true);
     const held = boxHolds(box) ?? tooLong(said, MORE_LIMIT) ?? (said === '' ? 'Write something first.' : undefined);
     if (held !== undefined) throw new Error(held);
     if (
-      ready !== undefined &&
+      wordsMayAnswer(title, shown, ready) &&
+      begunUnder(box?.begunAt?.()) &&
       tooLong(said) === undefined &&
-      !yesWaits(acts, itemRequestsOf(ready, acts)) &&
-      takesWords(shown.raisedBy, ready)
+      !yesWaits(acts, itemRequestsOf(ready, acts))
     )
       void reply(ready, { type: 'words', text: said }, { said });
     else void write(asReadHere(ferret, shown, ready), { said });
