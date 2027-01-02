@@ -1,0 +1,54 @@
+{
+ "name": "The stores on other systems",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/osqmac1"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "mac": {
+   "strategy": {
+    "fail-fast": false,
+    "matrix": {
+     "os": [
+      "macos-14",
+      "macos-15",
+      "macos-26"
+     ]
+    }
+   },
+   "runs-on": "${{ matrix.os }}",
+   "timeout-minutes": 50,
+   "env": {
+    "FY_RELAY_DIRECTORY_ORIGIN": "off"
+   },
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "2085da716ecdaf447b684c791612914ffd8c4e94",
+      "persist-credentials": false
+     }
+    },
+    {
+     "name": "The walk",
+     "run": "set +e\nnpm i -g bun >/dev/null 2>&1; command -v tmux >/dev/null || brew install tmux >/dev/null 2>&1; sw_vers | tr '\\n' ' '; echo \"WALK bun $(bun --version)\"\necho 'import { Database } from \"bun:sqlite\"; console.log(\"WALK sqlite \" + (new Database(\":memory:\").query(\"select sqlite_version() v\").get() as any).v);' > /tmp/v.ts; bun /tmp/v.ts\nbun install --frozen-lockfile 2>&1 | tail -1; bash scripts/local/gen.sh 2>&1 | tail -1; git log -1 --format='WALK Ferretry is %H'\nmkdir -p /tmp/shots; F=packages/core/asks/daemon/lib/hung/statements.ts; git fetch -q --depth 1 origin 1177de4f065ad0dd6812c83962d43246263b077e\nCLI=\"agenda-real-daemon agenda-real-daemon-items agenda-real-daemon-answers item-door-real-daemon ask-buzz-real-daemon one-question-for-a-plan plan-seen-on-an-item request-on-its-item-real-daemon worker-commands-real-daemon watch-look-asks-real-daemon merge-yes-real-daemon small-questions-real-daemon\"\nlook() { echo \"WALK $1 $2: exit $3 $(grep -aE '^ +[0-9]+ (pass|fail)' $4 | tr '\\n' ' ') $(grep -aoE 'no such column: [a-z._]*|SQLiteError: [^\\n]{0,80}|near \"[^\"]*\": syntax error' $4 | sort | uniq -c | tr '\\n' ';')\"; grep -aE '^\\(fail\\)' $4 | sort -u | cut -c1-170 | head -${5:-8} | sed 's/^/WALK    /'; }\nall() { for f in $CLI; do bun test --config=bunfig.int.toml --timeout 200000 packages/cli/tests/integration/$f.test.ts > /tmp/shots/$1-$f.txt 2>&1; look $1 $f $? /tmp/shots/$1-$f.txt; done\nbun test --config=bunfig.unit.toml --timeout 60000 packages/core/asks/tests/unit/daemon > /tmp/shots/$1-asks.txt 2>&1; look $1 \"the units of the asks store\" $? /tmp/shots/$1-asks.txt 4; }\ngit checkout -q 1177de4f065ad0dd6812c83962d43246263b077e -- $F; all BEFORE; git checkout -q HEAD -- $F; git status --short | head -3; all AFTER\nfor p in core/ferrets core/kernel plugins/board plugins/conversation plugins/logins plugins/loops plugins/registry plugins/terminals plugins/usage plugins/agenda; do bun test --config=bunfig.unit.toml --timeout 60000 packages/$p/tests/unit/daemon packages/$p/tests/unit/host packages/$p/tests/unit > /tmp/shots/u.txt 2>&1; rc=$?; cp /tmp/shots/u.txt /tmp/shots/units-$(basename $p).txt; look \"other stores\" $p $rc /tmp/shots/u.txt 4; done\nexit 0\n"
+    },
+    {
+     "if": "always()",
+     "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+     "with": {
+      "name": "mac-${{ matrix.os }}",
+      "path": "/tmp/shots/",
+      "retention-days": 2
+     }
+    }
+   ]
+  }
+ }
+}
