@@ -4,8 +4,8 @@
  * nothing asks (`skip`): there a command runs without a question anyway. Every other launch gets no line of this.
  *
  * TWO HOOKS. {@link claudeToolsModeCommand} (`PreToolUse` on Bash) writes the mode of THIS call and the time into the ferret's own
- * session folder, by rename. {@link claudeProjectToolsCommand} (`SessionStart`) appends the shell functions below to the environment
- * file Claude names (`CLAUDE_ENV_FILE`), after Ferretry's own `pkill` part, so its folder stays first on `PATH`.
+ * session folder, by rename. {@link claudeProjectToolsCommand} (`SessionStart`) puts the shell functions below into the environment
+ * file Claude names (`CLAUDE_ENV_FILE`; always one copy, `start-file.ts`), after Ferretry's own `pkill` part, so its folder stays first on `PATH`.
  *
  * WHAT A COMMAND DOES. No `.envrc` upwards: nothing starts, nothing is said. Else one `bash` program ({@link PROGRAM}) asks
  * `direnv status` for the yes (allowed AND the file of that yes exists: a list of trusted folders alone is no yes), lets direnv
@@ -17,6 +17,7 @@
  * It is asked for again at every command, goes when the yes or the mode goes, and at every new start of the ferret.
  */
 import { KEPT_TOOLS_PREFIX } from '@ferretry/core-ferrets/contract';
+import { ownPartScript } from './start-file.ts';
 
 /** The longest a folder may take to load inside a command. */
 const LOAD_SECONDS = 5;
@@ -343,7 +344,7 @@ const TEXT_END = 'FY_OWN_TOOLS_END';
 const word = (text: string): string => `'${text.replaceAll("'", String.raw`'\''`)}'`;
 
 /**
- * The `SessionStart` hook: appends the program and the functions to the environment file, and throws away what an earlier life of this
+ * The `SessionStart` hook: puts the program and the functions into the environment file, and throws away what an earlier life of this
  * ferret kept. Prints nothing, never fails a start, and does nothing without `CLAUDE_ENV_FILE` or the ferret's own folder.
  */
 export const claudeProjectToolsCommand = (): string =>
@@ -355,12 +356,18 @@ export const claudeProjectToolsCommand = (): string =>
     // A new start, a resume or a compaction: what was kept goes, and every folder's line is said again.
     '[ -z "$r" ] || rm -f "${r:?}"/*.kept*; rm -f "${h:?}"/*.said "${h:?}"/*.not',
     `q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\\\\\''/g")"; }`,
-    '{ printf "_fy_own_tools_home="; q "$h"; printf "\\n_fy_own_tools_kept="; q "$r"; printf "\\n"',
-    `cat <<'${TEXT_END}'`,
-    `_fy_own_tools_program=${word(PROGRAM)}`,
-    FUNCTIONS,
-    TEXT_END,
-    '} >> "$CLAUDE_ENV_FILE"',
+    ...ownPartScript(
+      'project-tools',
+      [
+        'printf "_fy_own_tools_home="; q "$h"; printf "\\n_fy_own_tools_kept="; q "$r"; printf "\\n"',
+        `cat <<'${TEXT_END}'`,
+        `_fy_own_tools_program=${word(PROGRAM)}`,
+        FUNCTIONS,
+        TEXT_END,
+      ],
+      // What this hook wrote before its part had a first and a last line of ours: known by its own two.
+      '/^_fy_own_tools_home=/,/^_fy_own_tools_in$/d',
+    ),
     '); exit 0',
   ].join('\n');
 

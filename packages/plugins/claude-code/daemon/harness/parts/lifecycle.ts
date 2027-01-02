@@ -20,6 +20,7 @@ import { resumableAs, resumeRefusalOf } from './account.ts';
 import { forgetTranscriptBinding } from './transcript.ts';
 import { prepareHomeFrom } from './home.ts';
 import { launchInputs, recordLaunchSettings } from './launch-settings.ts';
+import { clearStartFiles } from './start-files.ts';
 
 /**
  * How the row BEGINS with which Claude Code (seen at 2.1.353) says that Ctrl-C is wanted once more: at its prompt it then exits, over a dialog of its own it
@@ -65,6 +66,7 @@ export const lifecyclePart = (
       conversation.kind === 'resume'
         ? { kind: 'resume' as const, ...(await resumableAs(core, spec, conversation.id)) }
         : conversation;
+    if (resumed.kind === 'resume') await clearStartFiles(core, spec.ferret, resumed.id);
     const run = claudeRun({ spec, env, binary: found.binary, inputs, tokenLogin, conversation: resumed });
     await recordLaunchSettings(core, spec.ferret, inputs);
     const started = await startClaudeRun(

@@ -378,6 +378,45 @@ describe('Claude Code and the shared history pool', () => {
     expect(await exists(marker)).toBe(false);
   });
 
+  describe('the files Claude reads at a start (`session-env`)', () => {
+    const ours = `function pkill { '/some/own/pkill' "$@"; }\nfunction killall { '/some/own/killall' "$@"; }\n`;
+    const grown = `export LANTERN=1\n${ours.repeat(4000)}export KETTLE=1\n`;
+    const resume = async (harness: ClaudeHarness, seen: RunSpec[] = []) =>
+      await harness.resume(spec('f1'), runner(seen), { names: [] } as never, CONVERSATION);
+
+    test('what our start hooks left there again and again is out before Claude starts on that conversation; every other line, name and conversation stays', async () => {
+      const mine = pool('session-env', CONVERSATION);
+      const other = pool('session-env', '1c8f5d2b-2e3a-4d4c-8b9f-8a7e6d5c4b32');
+      for (const folder of [mine, other]) {
+        await mkdir(folder, { recursive: true });
+        await writeFile(join(folder, 'sessionstart-hook-1.sh'), grown, { mode: 0o640 });
+      }
+      await writeFile(join(mine, 'notes.sh'), grown);
+      await writeFile(join(fixture, 'elsewhere.sh'), grown);
+      await symlink(join(fixture, 'elsewhere.sh'), join(mine, 'sessionstart-hook-2.sh'));
+      const seen: RunSpec[] = [];
+      expect((await resume(build().harness, seen)).ok).toBe(true);
+      expect(seen).toHaveLength(1);
+      expect(await readFile(join(mine, 'sessionstart-hook-1.sh'), 'utf8')).toBe('export LANTERN=1\nexport KETTLE=1\n');
+      for (const file of [join(other, 'sessionstart-hook-1.sh'), join(mine, 'notes.sh'), join(fixture, 'elsewhere.sh')])
+        expect(await readFile(file, 'utf8')).toBe(grown);
+      expect(messages).toEqual([]);
+    });
+
+    test('a home whose history was never pooled has them in its own folder, and a file that cannot be tidied is one sentence, never a start that fails', async () => {
+      const own = join(homeOf('f1'), 'session-env', CONVERSATION);
+      await mkdir(own, { recursive: true });
+      await writeFile(join(own, 'sessionstart-hook-0.sh'), grown);
+      const { harness } = build({ pooled: false });
+      expect((await resume(harness)).ok).toBe(true);
+      expect(await readFile(join(own, 'sessionstart-hook-0.sh'), 'utf8')).toBe('export LANTERN=1\nexport KETTLE=1\n');
+      messages.length = 0;
+      await writeFile(join(own, 'sessionstart-hook-0.sh'), 'x'.repeat(9 * 1024 * 1024));
+      expect((await resume(harness)).ok).toBe(true);
+      expect(messages.filter(message => message.includes('could not be tidied'))).toHaveLength(1);
+    });
+  });
+
   test('historySources exposes pooled transcripts once through read-only entries, stat and read', async () => {
     const { harness } = build();
     await harness.prepareHome(spec('f1'));

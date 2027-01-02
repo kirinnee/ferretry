@@ -57,7 +57,9 @@ describe('the hook', () => {
       const envFile = join(root, `env-${shell}.sh`);
       writeFileSync(envFile, '# a line from another hook\n');
       expect(run({ CLAUDE_ENV_FILE: envFile, [OWN_KILL_ENV]: folder })).toEqual({ code: 0, out: '', err: '' });
-      expect(readFileSync(envFile, 'utf8')).toStartWith('# a line from another hook\nfunction pkill {');
+      expect(readFileSync(envFile, 'utf8')).toStartWith(
+        '# a line from another hook\n: ferretry own-kill begin\nfunction pkill {',
+      );
       // the person's own alias comes first in their file; our two lines after it must still be read
       const probe = `alias pkill='pkill -f'\nalias killall='killall -q'\nsetopt aliases 2>/dev/null; shopt -s expand_aliases 2>/dev/null\n. ${JSON.stringify(envFile)}\npkill one\nkillall two\ntype pkill | head -1 | cut -c1-12\n`;
       const result = Bun.spawnSync([Bun.which(shell) ?? shell, '-c', probe], {
