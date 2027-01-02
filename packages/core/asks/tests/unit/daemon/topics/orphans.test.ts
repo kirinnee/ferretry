@@ -144,6 +144,26 @@ test('nobody is guessed: two ferrets on a topic, no topic and no task, two tasks
   expect((await look({ ferretsOf: async () => [WREN] })).count).toBe(0);
 });
 
+test('a hundred newer ones nobody can be found for do not hide an older one that has a lead', async () => {
+  const id = await item('host', await topic(WREN));
+  const others = new Set<AskId>();
+  for (let n = 0; n < 100; n += 1)
+    others.add(
+      (
+        await topics.createItem(
+          'asks',
+          {
+            item: itemFile({ type: 'got-it', title: `Path number ${String(n)} is swept`, ...WORDS }),
+            newItem: { reason: 'another path' },
+          } as never,
+          meta('host'),
+        )
+      ).id,
+    );
+  expect(others.size).toBe(100);
+  expect(await look()).toEqual({ count: 1, told: [id] });
+});
+
 test('an item with no lead goes to the ferret of its one task; to one that ended, or that cannot be read, nothing goes', async () => {
   const on = await topic(FINCH);
   const id = await item('host', on, 'The pond is clean', { links: { tasks: ['F1'], artifacts: [] } });
