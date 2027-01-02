@@ -85,6 +85,14 @@ export type PaneWatchers =
   | { readonly kind: 'read'; readonly watchers: number }
   | { readonly kind: 'unreadable'; readonly reason: string };
 
+/** A background job of a ferret that runs now, by its name: its command is never in it. */
+export interface NamedJob {
+  readonly id: string;
+  readonly name: string;
+  /** When it started, as an instant. */
+  readonly startedAt: string;
+}
+
 export interface TerminalsApi {
   /** The terminals one ferret holds. */
   of(ferret: FerretId): Promise<readonly TerminalView[]>;
@@ -113,6 +121,8 @@ export interface TerminalsApi {
    * serves it must (a ferret may not read other ferrets' names). Absent on a host with no limits at all.
    */
   ferretMemory?(): Promise<FerretMemoryView>;
+  /** The jobs (`fy job`) a ferret has running now, the newest first. Rejects when the keeper cannot be asked: no answer is never "none". Additive. */
+  runningJobs?(ferret: FerretId): Promise<readonly NamedJob[]>;
 }
 
 export const TerminalsPort = definePort<TerminalsApi>('terminals');

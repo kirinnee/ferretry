@@ -92,6 +92,7 @@ export const PLUGIN_ASKS: Readonly<Record<string, PluginAskRule>> = {
   feed: { on: true, off: true },
   layouts: { on: true, off: true },
   lessons: { on: true, off: true },
+  map: { on: true, off: true },
   projects: { on: true, off: true },
   pulls: { on: true, off: true },
   registry: {

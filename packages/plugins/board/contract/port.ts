@@ -185,6 +185,8 @@ export interface BoardApi {
   act(by: FerretId | 'owner', id: TaskId, request: TaskActionRequest): Promise<Result<Task, BoardRefusal>>;
   /** `fy task progress`: replaces the parts named, keeps the rest. */
   progress(by: FerretId, id: TaskId, parts: Partial<Progress>): Promise<Result<Task, BoardRefusal>>;
+  /** The pull requests a ferret follows (`fy notice follow`), by address, as the board keeps them: GitHub is not asked. Additive. */
+  followed?(ferret: FerretId): Promise<readonly string[]>;
   /** The tasks a ferret holds, for its sitrep line (one line per task, from its progress). */
   heldBy(ferret: FerretId): Promise<readonly TaskView[]>;
   switchOf(project: string): Promise<BoardSwitch>;
