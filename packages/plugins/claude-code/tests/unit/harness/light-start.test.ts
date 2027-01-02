@@ -146,18 +146,19 @@ describe('a change that only takes away', () => {
     expect(lighter('permissions', { deny: 'x' }, { deny: ['A'] })).toBe(false);
   });
 
-  test('is a skill shown less than it was, counted from what the light start shows of it', () => {
-    expect(lighter('skillOverrides', undefined, { mine: 'off', other: 'name-only' })).toBe(true);
+  test('is a skill that is off now, or shown less than this file said before', () => {
+    expect(lighter('skillOverrides', undefined, { mine: 'off' })).toBe(true);
+    expect(lighter('skillOverrides', { mine: 'odd' }, { mine: 'off' })).toBe(true);
     expect(lighter('skillOverrides', { mine: 'name-only' }, { mine: 'user-invocable-only' })).toBe(true);
     expect(lighter('skillOverrides', { mine: 'off', same: 'odd' }, { mine: 'off', same: 'odd' })).toBe(true);
     for (const [was, now] of [
       [{ mine: 'off' }, { mine: 'on' }],
       [{ mine: 'off' }, {}],
-      // `loop` is off already: its name alone is more, though no file named it before.
-      [undefined, { loop: 'name-only' }],
+      // Named for the first time: another file of the profile may hide it already.
+      [undefined, { mine: 'name-only' }],
       [{}, { loop: 'on' }],
       [{}, { mine: 'odd' }],
-      [{ mine: 'odd' }, { mine: 'off' }],
+      [{ mine: 'odd' }, { mine: 'name-only' }],
       ['x', { mine: 'off' }],
       [{}, 'x'],
     ])
