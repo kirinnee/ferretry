@@ -15,7 +15,7 @@ export type PeerFrom = PeerEnvelope;
 export interface PeerMessage {
   /** Null when a human sent this. */
   readonly from: PeerFrom | null;
-  /** The message without its banner, and without any paste wrapping the harness added. */
+  /** The message without its banner or the line of one nobody typed, and without any paste wrapping the harness added. */
   readonly body: string;
 }
 
@@ -29,6 +29,7 @@ export interface PeerMessage {
 export const peerFrom = (text: string): PeerMessage => {
   const message = readUserMessage(text);
   if (message.kind === 'peer') return { from: message.from, body: message.body };
+  if (message.kind === 'automatic') return { from: null, body: message.body };
   const first = message.kind === 'combined' ? message.parts[0] : undefined;
   if (first !== undefined) return first;
   return { from: null, body: unwrapPastedContent(text) };

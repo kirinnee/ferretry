@@ -77,6 +77,8 @@ import {
   heldForTyping,
   TypingHeld,
   typingSenderOf,
+  isAutomatic,
+  withItsLine,
   withoutCarriedNotes,
 } from '../contract/index.ts';
 import { QueueRefused, type SessionQueue, type SessionQueueStore } from '../contract/index.ts';
@@ -701,7 +703,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // hidden by the chat as if Ferretry had said it.
     const message =
       senderId === undefined ? payloadOf(request.message) : withoutCarriedNotes(payloadOf(request.message));
-    if (senderId === undefined || senderId === ferret) return { text: message };
+    if (senderId === undefined || senderId === ferret) return { text: withItsLine(request.by, message) };
     const parsed = tryParseSessionId(senderId);
     const [from, recipient] = await Promise.all([
       parsed === undefined ? undefined : ferrets.get(parsed).catch(() => undefined),
@@ -770,6 +772,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
   /** What the ferret is told under the words after its step was cut: who did it (a ferret, the owner or Ferretry itself), as a carried note. */
   const cutWords = (request: TypedSend): string => {
     if (request.senderSessionId !== undefined) return carriedNote(CUT_NOTES.ferret);
+    if (isAutomatic(request.by)) return carriedNote(CUT_NOTES.script);
     const daemon = request.warden ?? request.agenda ?? request.loops ?? request.board ?? request.notice;
     return carriedNote(daemon === undefined ? CUT_NOTES.owner : CUT_NOTES.ferretry);
   };
@@ -1202,7 +1205,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
       text,
       ferretryAuthor(request) ??
         (request.by?.kind === 'owner' && request.by.feature !== undefined
-          ? { kind: 'owner', feature: request.by.feature }
+          ? {
+              kind: 'owner',
+              feature: request.by.feature,
+              ...(request.by.name === undefined ? {} : { name: request.by.name }),
+            }
           : undefined) ??
         (request.senderSessionId === undefined
           ? undefined
@@ -1597,6 +1604,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
           ...(label === undefined ? {} : { label }),
           ...(request.senderSessionId === undefined ? {} : { senderReference: request.senderSessionId }),
           ...(daemon ? { origin: 'daemon' as const } : {}),
+          // Whose script it is goes with the message: the part's name alone would not say.
+          ...(isAutomatic(request.by) ? { by: request.by } : {}),
         })
         .finally(stopQueue);
       if (direct !== undefined) return direct;

@@ -475,7 +475,7 @@ async function runPluginVerb(
       ? {}
       : { prompt: question => prompt.ask(question), confirm: question => saidYes(prompt, question) }),
     ...(world.promptHidden === undefined ? {} : { promptHidden: world.promptHidden }),
-    env: pluginEnvironment(world.environment, world.host.cwd()),
+    env: pluginEnvironment(world.environment, world.host.cwd(), world.unattended?.() === true),
     readEnvironment: names => declaredEnvironment(world.environment, plugin.facts.cliEnvReads, names),
     ownState: world.host.ownState(manifest),
   });
