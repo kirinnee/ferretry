@@ -5,7 +5,7 @@ import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/
 import cli from '../../../cli/index.ts';
 import manifest from '../../../manifest.ts';
 
-const TOPIC_READ = { id: 'A1', etag: 'A1.v1', topic: { title: 'T', premise: 'P', context: '', tabs: [] } };
+const TOPIC_READ = { id: 'A1', etag: 'A1.v1', agendas: [], topic: { title: 'T', premise: 'P', context: '', tabs: [] } };
 
 function run(files: Record<string, string> = {}, answers: Record<string, unknown> = {}, owner = false) {
   const calls: {
@@ -24,7 +24,7 @@ function run(files: Record<string, string> = {}, answers: Record<string, unknown
     'GET /v1/topics': { rows: [{ id: 'A1', title: 'Release 5', state: 'open' }] },
     'GET /v1/topics/:id': TOPIC_READ,
     'PUT /v1/topics/:id': { etag: 'A1.v2', changed: true },
-    'GET /v1/agendas': { agendas: [{ id: 'A2', title: 'Spec', state: 'open', action: 'got-it' }] },
+    'GET /v1/agendas': { agendas: [{ id: 'A2', title: 'Spec', state: 'open', action: 'got-it', whose: 'f1' }] },
     ...answers,
   };
   const client: PluginClient = {
@@ -246,8 +246,8 @@ describe('fy topic ls inside a ferret', () => {
   const ITEMS: Record<string, unknown> = {
     A1: {
       agendas: [
-        { id: 'A2', title: 'Pick a date', state: 'open', action: 'choice' },
-        { id: 'A3', title: 'FYI: shipped', state: 'open', action: 'got-it' },
+        { id: 'A2', title: 'Pick a date', state: 'open', action: 'choice', whose: 'f1' },
+        { id: 'A3', title: 'FYI: shipped', state: 'open', action: 'got-it', whose: 'f1' },
       ],
     },
     A5: { agendas: [] },
@@ -275,8 +275,8 @@ describe('fy topic ls inside a ferret', () => {
       [
         'Yours:',
         '#T1  Release 5',
-        '  A2  [choice]  Pick a date',
-        '  A3  [got-it]  FYI: shipped',
+        '  A2  [choice]  Pick a date  · yours',
+        '  A3  [got-it]  FYI: shipped  · yours',
         '#T5  Raised as',
         '  no open items',
         'Not yours (newest first):',
@@ -398,7 +398,7 @@ describe('fy topic ls inside a ferret', () => {
       {
         'GET /v1/topics': { rows: [row('A1', 'Release 5', { from: 'f1' })], next: null },
         'GET /v1/agendas': {
-          agendas: [{ id: 'A2', title: 'Pick a date', state: 'open', action: 'choice' }],
+          agendas: [{ id: 'A2', title: 'Pick a date', state: 'open', action: 'choice', whose: 'f1' }],
           next: 'A2',
         },
       },
@@ -419,7 +419,7 @@ describe('fy topic items', () => {
   test('lists what is on a topic, only in the state asked for', async () => {
     const r = run();
     expect(await r.verb('topic items <id>', ['T1'], { state: 'open' })).toBe(0);
-    expect(r.out[0]).toBe('A2  [open, got-it]  Spec');
+    expect(r.out[0]).toBe('A2  [open, got-it]  Spec  · yours');
     expect(r.calls[0]?.init?.query).toEqual({ topic: 'A1', state: 'open' });
     const empty = run({}, { 'GET /v1/agendas': { agendas: [] } });
     await empty.verb('topic items <id>', ['T1'], {});
@@ -483,18 +483,30 @@ describe('fy topic items', () => {
   test('says where the closed ones go on, and takes the id to go on from', async () => {
     const paged = run(
       {},
-      { 'GET /v1/agendas': { agendas: [{ id: 'A9', title: 'Old', state: 'answered', action: 'got-it' }], next: 'A9' } },
+      {
+        'GET /v1/agendas': {
+          agendas: [{ id: 'A9', title: 'Old', state: 'answered', action: 'got-it', whose: 'f1' }],
+          next: 'A9',
+        },
+      },
     );
     expect(await paged.verb('topic items <id>', ['T1'], { state: 'closed', before: 'A20' })).toBe(0);
     expect(paged.calls[0]?.init?.query).toEqual({ topic: 'A1', state: 'closed', before: 'A20' });
-    expect(paged.out[0]).toBe('A9  [answered, got-it]  Old\nmore: fy topic items T1 --state closed --before A9');
+    expect(paged.out[0]).toBe(
+      'A9  [answered, got-it]  Old  · yours\nmore: fy topic items T1 --state closed --before A9',
+    );
     const open = run(
       {},
-      { 'GET /v1/agendas': { agendas: [{ id: 'A9', title: 'Old', state: 'open', action: 'got-it' }], next: 'A9' } },
+      {
+        'GET /v1/agendas': {
+          agendas: [{ id: 'A9', title: 'Old', state: 'open', action: 'got-it', whose: 'f1' }],
+          next: 'A9',
+        },
+      },
     );
     await open.verb('topic items <id>', ['T1'], {});
     // a walk with no state goes on with no state: a state added here would skip every item that is not in it
-    expect(open.out[0]).toBe('A9  [open, got-it]  Old\nmore: fy topic items T1 --before A9');
+    expect(open.out[0]).toBe('A9  [open, got-it]  Old  · yours\nmore: fy topic items T1 --before A9');
   });
 });
 
