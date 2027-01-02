@@ -194,3 +194,19 @@ test('a pending decision that lost its raise receipt is bound to the ask its key
   expect((await approvalFor(w.asks, details, w.ledger)).kind).toBe('waiting');
   expect(await w.open()).toHaveLength(1);
 });
+
+test('the same call again while its question is open is that ferret asking anew, and a failure there stops nothing', async () => {
+  const { w, view } = await stuck();
+  const again: string[] = [];
+  const asks = Object.assign(Object.create(view), {
+    askedAgain: async (ask: string) => {
+      again.push(ask);
+      throw new Error('the store is busy');
+    },
+  }) as typeof view;
+  const other = { ...details, request: `${details.request}-other` };
+  const first = await approvalFor(asks, other, w.ledger);
+  expect(first).toMatchObject({ kind: 'waiting' });
+  expect(await approvalFor(asks, other, w.ledger)).toEqual(first);
+  expect(again).toEqual([(first as { ask: string }).ask, (first as { ask: string }).ask]);
+});

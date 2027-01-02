@@ -44,6 +44,8 @@ export interface WorkerAccessPorts {
   readonly asks: {
     raise(words: AskWords): Promise<string>;
     close(ask: string, how: 'approved' | 'refused' | 'withdrawn', note: string): Promise<void>;
+    /** The ferret asks for it again: after words of the owner on it, it is theirs to answer again. */
+    again(ask: string): Promise<void>;
     /** `false`: it is over there. Not known counts as open. */
     open(ask: string): Promise<boolean>;
     tell(ferret: FerretId, text: string, once: string): Promise<void>;

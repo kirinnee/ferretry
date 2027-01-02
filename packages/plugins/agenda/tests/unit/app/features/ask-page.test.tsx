@@ -270,6 +270,16 @@ describe('reading an ask', () => {
     expect(root.querySelector('[data-ask-answer]')).toBeNull();
   });
 
+  it('shows what the owner wrote on a question its ferret asks anew, and nothing on any other', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { wrote: 'Did you look at it on a phone?' });
+    const root = await open(tableOf(world));
+    expect(root.querySelector('[data-ask-wrote]')?.textContent).toBe(
+      'You wrote: “Did you look at it on a phone?” It is asked again.',
+    );
+    expect((await open(tableOf(askWorld()))).querySelector('[data-ask-wrote]')).toBeNull();
+  });
+
   it('draws the line about the answer’s delivery under "Answered", and nothing when the ask has none', async () => {
     const line = 'wren is stopped, so your answer waits. Start it and your answer arrives.';
     const world = askWorld();
@@ -282,11 +292,11 @@ describe('reading an ask', () => {
     expect((await open(tableOf(plain))).querySelector('[data-ask-delivery]')).toBeNull();
   });
 
-  it('draws no delivery line on an open ask', async () => {
+  it('says on an open ask that what the owner wrote never arrived', async () => {
     const world = askWorld();
-    world.daemon.asks.A1 = full(1, { delivery: 'wren has your answer now.' });
+    world.daemon.asks.A1 = full(1, { delivery: 'wren is gone, so your answer did not arrive.' });
     const root = await open(tableOf(world));
-    expect(root.querySelector('[data-ask-delivery]')).toBeNull();
+    expect(root.querySelector('[data-ask-delivery]')?.textContent).toBe('wren is gone, so your answer did not arrive.');
   });
 
   it('says Approved for an ask its writer closed with the owner’s yes, never Dismissed', async () => {

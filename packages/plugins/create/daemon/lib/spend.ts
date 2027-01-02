@@ -156,7 +156,7 @@ export type Approval =
 export type ClosedWhy = CloseReason | 'answered' | 'gone' | 'unknown';
 
 /** What this plugin asks of Asks. No `apply` source is registered: Create reads the answers back, each once by `answerId`. */
-export type SpendAsks = Pick<AsksApiV2, 'raise' | 'answers' | 'show' | 'find' | 'close' | 'ownerAnswerBarrier'>;
+export type SpendAsks = Pick<AsksApiV2, 'raise' | 'answers' | 'show' | 'find' | 'close' | 'ownerAnswerBarrier' | 'askedAgain'>;
 
 /** One ask's raise key: `create-spend:<entry>`. The same entry is the same ask, however often it is raised. */
 export const askKey = (entry: string): string => `${CREATE_SPEND_SOURCE}:${entry}`;
@@ -488,10 +488,13 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         remember,
       );
     if (now === 'unavailable') return await recover();
-    if (now?.state === 'open')
+    if (now?.state === 'open') {
+      // The same call again after the owner wrote on it: it is theirs to answer again.
+      await asks.askedAgain?.(raised).catch(() => false);
       return current?.why === undefined
         ? { kind: 'waiting', ask: raised, ...(held ? { held: true as const } : {}) }
         : { kind: 'renewed', ask: raised, why: current.why };
+    }
     // The answer list and item read can race. An answered item without its receipt cannot authorize spending
     // and must not be remembered as a terminal refusal.
     if (now?.state === 'answered') return await recover();

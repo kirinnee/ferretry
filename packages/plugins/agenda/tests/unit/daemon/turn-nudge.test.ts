@@ -18,6 +18,7 @@ import {
   answerNudgeMessage,
   attentionNudge,
   discussionNudgeMessage,
+  questionNudgeMessage,
   finishedTurn,
   nudgeSpent,
   openedByOwner,
@@ -787,6 +788,7 @@ describe('an answer that stands only in the chat', () => {
       topicsLive?: () => boolean;
       working?: boolean;
       replied?: (ferret: string) => Promise<readonly string[]>;
+      questions?: (items: readonly string[]) => Promise<readonly { id: string; rests: boolean }[]>;
     } = {},
   ): Promise<{ sent: string[]; mark: NudgeMark | undefined }> => {
     const sent: string[] = [];
@@ -797,6 +799,7 @@ describe('an answer that stands only in the chat', () => {
         working: async () => over.working === true,
         ...(over.topicsLive === undefined ? {} : { topicsLive: over.topicsLive }),
         ...(over.replied === undefined ? {} : { replied: over.replied }),
+        ...(over.questions === undefined ? {} : { questions: over.questions }),
         subject: async () => over.subject ?? subject,
         tail: async () => over.events ?? [said('user', QUESTION), said('assistant', ANSWER)],
         sends: async () => over.sends ?? [ownerSend(QUESTION)],
@@ -1205,6 +1208,44 @@ describe('an answer that stands only in the chat', () => {
       expect(sent).toHaveLength(1);
       expect(sent[0]).toContain('^A5');
       expect(sent[0]).toContain('open the gate at noon');
+    });
+  });
+
+  describe('the owner wrote on a question of the program’s, which the ferret cannot write on', () => {
+    const WROTE = agendaReMessage([{ id: 'A5', quote: 'Wren wants to merge' }], 'did you look at it on a phone?');
+    const turn = (reply: string) => ({
+      events: [said('user', WROTE), said('assistant', reply)],
+      sends: [ownerSend(WROTE)],
+    });
+    const question = (rests: boolean) => ({ questions: async () => [{ id: 'A5', rests }] });
+
+    test('it is told to answer in the chat or to run the command again, never to write on the item', async () => {
+      const { sent } = await run({ ...turn('Yes, it looks right on a phone.'), ...question(true) });
+      expect(sent).toEqual([questionNudgeMessage(['A5'])]);
+      expect(sent[0]).toContain('run the same command again');
+      expect(sent[0]).toContain('answer them in the chat');
+      expect(sent[0]).not.toContain('agenda put');
+    });
+    test('once it ran the command again nothing is said, and what its reply asks still is', async () => {
+      expect((await run({ ...turn('Yes, it looks right on a phone.'), ...question(false) })).sent).toEqual([]);
+      const { sent } = await run({ ...turn(ASKING), ...question(false) });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toContain('Approve the deploy');
+      expect(sent[0]).not.toContain('^A5');
+    });
+    test('a helper that answered words on its own item in the chat alone is told once, and not when it wrote there', async () => {
+      const helper = { ...subject, parent: true };
+      const still = { replied: async () => ['A5'] };
+      const first = await run({ ...turn('Yes, it is washable.'), ...still, subject: helper });
+      expect(first.sent).toEqual([discussionNudgeMessage(['A5'], 'fy')]);
+      expect((await run({ ...turn('Yes.'), ...still, subject: helper, mark: first.mark })).sent).toEqual([]);
+      const other = { replied: async () => ['A9'] };
+      expect((await run({ ...turn('Yes, it is washable.'), ...other, subject: helper })).sent).toEqual([]);
+      const question5 = await run({ ...turn('Yes.'), ...still, ...question(true), subject: helper });
+      expect(question5.sent).toEqual([questionNudgeMessage(['A5'])]);
+    });
+    test('several are named together', () => {
+      expect(questionNudgeMessage(['A5', 'A7'])).toContain('Owner replied about ^A5, ^A7; they rest, waiting on you.');
     });
   });
 
