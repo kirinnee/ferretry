@@ -285,8 +285,21 @@ function keepLimitLogin(
     ...(approval.limitLogin === undefined && was.limitLogin !== undefined ? { limitLogin: was.limitLogin } : {}),
     ...(was.atLimit === true ? { atLimit: true as const } : {}),
     ...(approval.workedSince === undefined && was.workedSince !== undefined ? { workedSince: was.workedSince } : {}),
+    ...(approval.fullUntil === undefined && was.fullUntil !== undefined ? { fullUntil: was.fullUntil } : {}),
   };
 }
+
+/** What the card drawn last for a ferret was drawn from. */
+interface LastCard {
+  readonly subject: AutoMoveSubject;
+  readonly target: string;
+  readonly because: string;
+  readonly reading?: string;
+  readonly why?: AskedWhy;
+}
+
+/** A ferret that works: the only statuses that count as proof that its limit is over. */
+const WORKING_STATUSES: ReadonlySet<string> = new Set(['running', 'thinking', 'tool_running']);
 
 /** How long the next question says that an earlier Yes ran out. */
 const RAN_OUT_SAID_MS = 24 * 60 * 60_000;
@@ -519,6 +532,7 @@ export class WardenAutoMoveService {
         for (const [id] of pending) await this.drawLanded(id, config, nowMs);
         memory = await this.load();
       }
+      memory = await this.redrawWhenFilled(memory, fleet, config, nowMs);
       const waits = await this.continueWaits(await this.waitsNow(), subjects, fleet, config, nowMs, memory);
       memory = waits.memory;
       actions.push(...waits.actions);
@@ -732,8 +746,9 @@ export class WardenAutoMoveService {
         continue;
       const view = fleet.find(each => each.config.id === id);
       if (view === undefined) continue;
-      // It reads "at its limit" again (a job ended and the limit answered): the proof of work starts over, and the question stays.
-      if (view.state.status === 'rate_limited') {
+      // It reads "at its limit" again (a job ended and the limit answered), or it does not work at all (stopped, asleep, waiting for a person):
+      // the proof of work starts over, and the question stays.
+      if (view.state.status === 'rate_limited' || !WORKING_STATUSES.has(view.state.status)) {
         if (asked.workedSince !== undefined)
           next = withSession(next, id, current =>
             current.proposed === undefined ? current : { ...current, proposed: omitWorked(current.proposed) },
@@ -2023,16 +2038,7 @@ export class WardenAutoMoveService {
    */
   /** The pick that just failed, by ferret: that login is marked in the list when the card comes back, and the reason stands in a line. In memory only: a restart forgets it. */
   /** The ferret a card was last drawn for, and what it was drawn from: a pick that fails draws the card again from it, for that ferret alone, at once. */
-  private readonly lastCard = new Map<
-    string,
-    {
-      readonly subject: AutoMoveSubject;
-      readonly target: string;
-      readonly because: string;
-      readonly reading?: string;
-      readonly why?: AskedWhy;
-    }
-  >();
+  private readonly lastCard = new Map<string, LastCard>();
 
   private readonly justFailed = new Map<
     string,
@@ -2152,7 +2158,17 @@ export class WardenAutoMoveService {
     };
     const pending = withSession(memory, subject.id, entry => ({
       ...entry,
-      proposed: this.proposalIntent(proposal, nowMs, because, reading, cameFrom?.login),
+      proposed: this.proposalIntent(
+        proposal,
+        nowMs,
+        because,
+        reading,
+        cameFrom?.login,
+        // The card says the login it left is full until its reset: after it, the card is drawn once more (see redrawWhenFilled).
+        cameFrom !== undefined && subject.resetAt !== undefined && subject.resetAt > nowMs
+          ? subject.resetAt
+          : undefined,
+      ),
     }));
     await this.ports.ledger.write(pending);
     const outcome = await this.ports
@@ -2348,6 +2364,7 @@ export class WardenAutoMoveService {
     because: string,
     reading?: string,
     limitLogin?: string,
+    fullUntilMs?: number,
   ): NonNullable<AutoMoveSessionMemory['proposed']> {
     const raiseKey = proposalKey(proposal);
     if (raiseKey === undefined) throw new Error('its login names cannot be written into an approval');
@@ -2355,6 +2372,7 @@ export class WardenAutoMoveService {
       at: isoFromMs(nowMs),
       from: proposal.from,
       ...(limitLogin === undefined ? {} : { limitLogin }),
+      ...(fullUntilMs === undefined ? {} : { fullUntil: isoFromMs(fullUntilMs) }),
       // Asked AT a limit (its words do not say it is only near one, and no card after a failed move): written with the question.
       ...(proposal.trigger === 'rate_limited' && limitLogin === undefined && !nearBecause(because)
         ? { atLimit: true as const }
@@ -2680,6 +2698,105 @@ export class WardenAutoMoveService {
    * The card of a pick that failed is taken back and drawn again at the next look: the reason in one line, the login marked. A moment later, so the
    * answer being applied has ended (its own question stays open meanwhile and shows the refusal where it was pressed).
    */
+  /** The note a card is drawn again from: where the ferret stands, what failed and the login the limit is on. */
+  private landedAgain(
+    lastOf: Pick<LastCard, 'subject' | 'because'>,
+    on: string,
+    limitLogin: string,
+    reason: string,
+    words: string | undefined,
+    struck: boolean,
+    oldAskId: string,
+    nowMs: number,
+  ): NonNullable<AutoMoveSessionMemory['landed']> {
+    // The card was drawn for the ferret where it stands; the login the limit is on is where it came from.
+    const sub = { ...lastOf.subject, agent: limitLogin };
+    return {
+      on,
+      reason,
+      because: lastOf.because,
+      at: isoFromMs(nowMs),
+      tries: 0,
+      others: Math.max(0, (this.lastAtLimit.get(sub.agent) ?? 1) - 1),
+      oldAskId,
+      ...(words === undefined ? {} : { words }),
+      ...(struck ? { struck: true as const } : {}),
+      subject: {
+        id: sub.id,
+        agent: sub.agent,
+        harness: sub.harness,
+        ...(sub.model === undefined ? {} : { model: sub.model }),
+        ...(sub.effort === undefined ? {} : { effort: sub.effort }),
+        mode: sub.mode,
+        ...(sub.name === undefined ? {} : { name: sub.name }),
+        trigger: sub.trigger,
+        ...(sub.resetAt === undefined ? {} : { resetAt: sub.resetAt }),
+      },
+    };
+  }
+
+  /**
+   * The card after a failed move says that the login the ferret left is full until its reset, and gives no way back to it. At a look after that
+   * reset the card is drawn once more, now with "put it back" as a pick, once: it would otherwise say something untrue from then on.
+   */
+  private async redrawWhenFilled(
+    memory: AutoMoveMemory,
+    fleet: readonly WardenSessionView[],
+    config: WardenConfig,
+    nowMs: number,
+  ): Promise<AutoMoveMemory> {
+    let next = memory;
+    for (const [id, session] of Object.entries(memory.sessions)) {
+      const asked = session.proposed;
+      if (asked?.fullUntil === undefined || asked.limitLogin === undefined || asked.rejected === true) continue;
+      const until = instantMs(asked.fullUntil);
+      if (until === undefined || until > nowMs) continue;
+      // Once: whatever happens below, the mark is taken off the question.
+      const unmarked = (from: AutoMoveMemory): AutoMoveMemory =>
+        withSession(from, id, current => {
+          if (current.proposed === undefined) return current;
+          const { fullUntil: _filled, ...rest } = current.proposed;
+          return { ...current, proposed: rest };
+        });
+      const gaveUp = async (why: string): Promise<void> => {
+        this.ports.journal.record('fleet.warden_card_back_gave_up', { sessionId: id, why });
+        next = unmarked(next);
+        await this.ports.ledger.write(next);
+      };
+      if ((await this.ports.agentOf(id).catch(() => undefined)) !== asked.from) {
+        await gaveUp('the ferret is on another login now');
+        continue;
+      }
+      // After Ferretry started again the card drawn last is not kept in memory: it is made anew from the ferret and from what the question says.
+      const view = fleet.find(each => each.config.id === id);
+      const kept = this.lastCard.get(id);
+      const made = view === undefined ? undefined : subjectOf(view, 'rate_limited');
+      const lastOf =
+        kept ??
+        (made === undefined ? undefined : { subject: made, because: asked.because ?? 'the ferret is at its limit' });
+      if (lastOf === undefined) {
+        await gaveUp('the ferret could not be read, so the card is not drawn once more');
+        continue;
+      }
+      const failed = this.justFailed.get(id);
+      const landed = this.landedAgain(
+        lastOf,
+        asked.from,
+        asked.limitLogin,
+        failed?.reason ?? 'it did not start',
+        failed?.words ?? `It stands on ${asked.from} now.`,
+        failed?.struck === true,
+        asked.askId ?? '',
+        nowMs,
+      );
+      next = withSession(next, id, current => ({ ...current, landed }));
+      await this.ports.ledger.write(next);
+      await this.drawLanded(id, config, nowMs);
+      next = await this.load();
+    }
+    return next;
+  }
+
   private cardBack(
     proposal: MoveProposal,
     askId: string,
@@ -2710,30 +2827,16 @@ export class WardenAutoMoveService {
         // The card drawn after a move failed comes back the way it was drawn (with where the ferret stands, "put it back" and the others of the limit).
         const lastOf = this.lastCard.get(proposal.sessionId);
         if (asked.limitLogin !== undefined && lastOf !== undefined) {
-          // The card was drawn for the ferret where it stands (B); the login the limit is on (A) is where it came from.
-          const sub = { ...lastOf.subject, agent: asked.limitLogin };
-          const landedAgain = {
-            on: proposal.from,
-            reason: clipAtWord(reason, 160),
-            because: lastOf.because,
-            at: isoFromMs(nowMs),
-            tries: 0,
-            others: Math.max(0, (this.lastAtLimit.get(sub.agent) ?? 1) - 1),
-            oldAskId: askId,
-            words: `The move to ${clipAtWord(login, 60)} did not work: ${clipAtWord(reason, 110)}`,
-            ...(struckBefore ? { struck: true as const } : {}),
-            subject: {
-              id: sub.id,
-              agent: sub.agent,
-              harness: sub.harness,
-              ...(sub.model === undefined ? {} : { model: sub.model }),
-              ...(sub.effort === undefined ? {} : { effort: sub.effort }),
-              mode: sub.mode,
-              ...(sub.name === undefined ? {} : { name: sub.name }),
-              trigger: sub.trigger,
-              ...(sub.resetAt === undefined ? {} : { resetAt: sub.resetAt }),
-            },
-          };
+          const landedAgain = this.landedAgain(
+            lastOf,
+            proposal.from,
+            asked.limitLogin,
+            clipAtWord(reason, 160),
+            `The move to ${clipAtWord(login, 60)} did not work: ${clipAtWord(reason, 110)}`,
+            struckBefore,
+            askId,
+            nowMs,
+          );
           await this.ports.ledger.write(
             withSession(memory, proposal.sessionId, cur => ({ ...cur, landed: landedAgain })),
           );
