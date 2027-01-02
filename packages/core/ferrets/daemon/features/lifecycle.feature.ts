@@ -40,7 +40,7 @@ import { asksTopLevel, parseRenameBody, parseResumeBody, parseStartBody, parseSt
 import { FerretTagError, type FerretTagErrorCode } from '../lib/ferret-tags/index.ts';
 import { AUDIT_KINDS, type AuditActor } from '@ferretry/core-gate/contract';
 import { FLEET_START } from '../../manifest/kit.ts';
-import { callerFerret, causeActorOf, resumeActorOf, tagSetterOf } from './caller.ts';
+import { callerFerret, causeActorOf, resumeActorOf, scriptsOf, tagSetterOf } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 /** Who asked, as Gate stamped it (device, ferret or admin): a request id is a namespace per principal. */
@@ -214,6 +214,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     throw new ApiError(403, "a ferret starts a top-level ferret only with the owner's yes, each time", TOP_LEVEL_CODE);
   };
 
+  const scripts = scriptsOf({ kernel, hooks, registry });
   return {
     routes: {
       'POST /v1/ferrets': async call => {
@@ -350,9 +351,12 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         mayAct(call, id);
         const { message, firstMessage } = parseResumeBody(await body(call));
         const actor = resumeActorOf(call);
+        // Words a script sent along are its own, and the ferret reads them under the line that says so.
+        const script = message === undefined ? undefined : await scripts(call);
         const resumed = await service.resume(id, message, {
           confirmRestore: confirmRestore(call, callerIsAgent(call)),
           actor,
+          ...(script === undefined ? {} : { script }),
           ...(firstMessage === true
             ? { sendFirst: true as const }
             : actor === 'device' || actor === 'admin-ui'

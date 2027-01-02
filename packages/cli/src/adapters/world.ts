@@ -27,6 +27,7 @@ import { assertOwnLoopbackListener } from './daemon/listener-guard.ts';
 import { probeHealth } from './daemon/probe.ts';
 import { readAdminToken } from './daemon/token-file.ts';
 import { createPluginHost } from './plugin-host.ts';
+import { hasNoTerminal } from './terminal/controlling-terminal.ts';
 import { createStatuslinePorts } from './statusline/index.ts';
 import { terminalHiddenPrompt } from './terminal/hidden-prompt.ts';
 import { terminalPrompt } from './terminal/prompt.ts';
@@ -106,6 +107,7 @@ export function createWorld(inputs: WorldInputs): CliWorld {
     launch,
     prompt: terminalPrompt,
     stderrIsTty: Boolean(process.stderr.isTTY),
+    unattended: hasNoTerminal,
     statusline: createStatuslinePorts(home),
     promptHidden: terminalHiddenPrompt,
     runningUnit: createRunningUnitReader({

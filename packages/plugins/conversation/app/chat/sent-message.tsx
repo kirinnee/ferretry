@@ -11,14 +11,14 @@
  * command entirely would leave the reader nothing to check it against (`peer-delivery.ts` reads it).
  */
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { clockOfInstant } from '@ferretry/app';
 import type { SentMessage, SentState } from './peer-delivery.ts';
 import type { SendReceiptKind } from './send-receipt-model.ts';
 import type { TranscriptEntry } from './transcript-entries.ts';
 import { PeerName } from '../transcript/agent-message-rows.tsx';
-import { pressIsElsewhere } from './press-elsewhere.ts';
+import { FoldedWords } from '../transcript/folded-words.tsx';
 import { LetterWords } from '../hypermedia/letter-words.tsx';
 import { ReceiptMark } from '@ferretry/app';
 import { useReferenceSurface } from '@ferretry/app';
@@ -96,8 +96,6 @@ export function SentMessageRow({
   const heldWhy = sent.state !== 'held' ? undefined : over ? `it was due at ${due}` : heldDetail(sent, due);
   const state = heldWhy === undefined ? known : { ...known, detail: heldWhy };
   const reason = sent.state === 'failed' && sent.reason !== undefined && sent.reason !== '' ? sent.reason : undefined;
-  const [open, setOpen] = useState(false);
-  const bodyId = useId();
   return (
     <article
       className="fy-message fy-message-sent"
@@ -133,49 +131,35 @@ export function SentMessageRow({
           {reason}
         </p>
       )}
-      {/* TWO LINES at rest, cut by the stylesheet alone; a press on the words opens the rest (not on a link, not over a selection). */}
-      {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the keyboard and a screen reader have the toggle button */}
-      <div
+      {/* "Show command" lives only in the opened state: the call it came from, for checking, one press further. */}
+      <FoldedWords
         className="fy-sent-text"
-        data-open={open ? '' : undefined}
-        id={bodyId}
-        onClick={event => {
-          if (!pressIsElsewhere(event, open)) setOpen(current => !current);
-        }}
+        opened={
+          <>
+            <div className="fy-sent-foot">
+              <span className="fy-sent-command">
+                <button
+                  aria-expanded={showCommand}
+                  className="fy-sent-command-toggle"
+                  onClick={() => setShowCommand(current => !current)}
+                  type="button"
+                >
+                  {showCommand ? 'Hide command' : 'Show command'}
+                </button>
+              </span>
+            </div>
+            {showCommand && entry.tools !== undefined ? (
+              <ToolGroup calls={entry.tools} isLast={isLast} live={live} />
+            ) : null}
+          </>
+        }
       >
         {sent.body === null ? (
           <p className="fy-sent-unseen">{unseenBody(sent)}</p>
         ) : (
           <LetterWords by="ferret" className="fy-sent-body" text={sent.body} />
         )}
-      </div>
-      <button
-        aria-controls={bodyId}
-        aria-expanded={open}
-        className="fy-peer-more"
-        onClick={() => setOpen(current => !current)}
-        type="button"
-      >
-        {open ? 'Show less' : 'Show more'}
-      </button>
-      {/* "Show command" lives only in the opened state: the call it came from, for checking, one press further. */}
-      {open ? (
-        <div className="fy-sent-foot">
-          <span className="fy-sent-command">
-            <button
-              aria-expanded={showCommand}
-              className="fy-sent-command-toggle"
-              onClick={() => setShowCommand(current => !current)}
-              type="button"
-            >
-              {showCommand ? 'Hide command' : 'Show command'}
-            </button>
-          </span>
-        </div>
-      ) : null}
-      {open && showCommand && entry.tools !== undefined ? (
-        <ToolGroup calls={entry.tools} isLast={isLast} live={live} />
-      ) : null}
+      </FoldedWords>
     </article>
   );
 }

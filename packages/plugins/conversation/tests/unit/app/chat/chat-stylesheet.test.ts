@@ -88,6 +88,15 @@ describe("the chat's own stylesheet", () => {
     expect(rule(css, '.fy-message-peer header')).toContain('flex-wrap: wrap;');
   });
 
+  it('gives a script’s message eight lines, and cuts no message with dots', () => {
+    expect(rule(css, ".fy-peer-text[data-lines='8']:not([data-open]) :is(.fy-peer-body, .fy-handoff-text)")).toContain(
+      'max-height: 8lh;',
+    );
+    expect(css).not.toContain('line-clamp');
+    // The key under a cut message is in the open.
+    expect(rule(css, ".fy-peer-more[data-peer-more='shown']")).not.toContain('clip-path');
+  });
+
   it('keeps the foot of an answer card in the second column of the first row: the time stands on the card’s first line at every width, never under it', () => {
     const bubble = rule(css, '.fy-message-user:has(> .fy-agenda-msg)');
     expect(bubble).toContain('display: grid;');
