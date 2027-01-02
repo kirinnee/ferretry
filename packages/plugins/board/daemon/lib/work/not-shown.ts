@@ -4,9 +4,9 @@
  * (the owner's rule: the Board tells a ferret and the ferret decides). It goes along the one road (`one-road.ts`):
  *
  *   1. when the ferret that leads the task has had a moment to show it (a minute after its turn ended, ten minutes while it works on), or at once when it
- *      has stopped or ended, the ferret hears it ONCE, and one that ended by itself is started for it;
- *   2. it did nothing in ten minutes, or it cannot hear: the nearest ferret above it that can, once;
- *   3. nobody is left, or that one did nothing either: it stands on the TASK, where the owner reads it and finds the whole plan and Approve.
+ *      has stopped or ended, the ONE ferret that hears for it is told, once (an interactive ferret itself, else the first interactive one above it, else the
+ *      nearest lead; one that ended by itself hears nothing and is not started);
+ *   2. it did nothing in ten minutes, or nobody hears: no other ferret is told, and it stands on the TASK, where the owner reads it and finds the whole plan and Approve.
  *
  * A question on an item that the owner answered RESTS: the item sleeps, off the agenda, until the ferret writes it again. Nobody sees it then either, so the
  * same holds. Every time a question goes out of sight counts anew; only the owner's own Got it keeps it away.
