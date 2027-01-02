@@ -8,12 +8,12 @@
 import { canAskAnew, isHarnessPromptKey } from '@ferretry/core-asks/contract/v2';
 import type { AskRow } from '../../contract/index.ts';
 
-/** "Awaiting Mira", then "Mira is working on it"; on one that is open still, "Mira was stopped before it finished". */
-export const repliedWords = (reply: Pick<NonNullable<AskRow['reply']>, 'state'>, name: string | undefined): string =>
+/** "Awaiting Mira", then "Mira is working on it"; on one that is open still, "Mira was stopped before it finished", or that she never had the answer. */
+export const repliedWords = (reply: Pick<NonNullable<AskRow['reply']>, 'state' | 'waits'>, name: string | undefined): string =>
   reply.state === 'working'
     ? `${name ?? 'Your ferret'} is working on it`
     : reply.state === 'stopped'
-      ? `${name ?? 'Your ferret'} was stopped before it finished`
+      ? `${name ?? 'Your ferret'} ${reply.waits === true ? 'is stopped, so your answer waits' : 'was stopped before it finished'}`
       : `Awaiting ${name ?? 'your ferret'}`;
 
 /** What a person reads of an item to know whether its ferret can read words. */

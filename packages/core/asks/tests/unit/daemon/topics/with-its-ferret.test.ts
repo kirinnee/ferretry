@@ -8,12 +8,14 @@ import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import {
   AgendaMoreSchema,
   AskFerretGoneError,
+  AskFerretStoppedError,
   AskNotTypedError,
   type AskId,
   type AskRow,
   MORE_LIMIT,
 } from '../../../../contract/v2/index.ts';
 import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
+import { AsksService } from '../../../../daemon/lib/service.ts';
 import { FOR_GOOD } from '../../../../daemon/lib/stopped.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -105,10 +107,26 @@ const deliver = async (takes = true): Promise<void> => {
     nowMs: () => clock,
     warn: () => undefined,
     began: async ({ effectId }) => await rig.service().replyBegan(effectId),
+    arrived: async ({ effectId }) => await rig.service().answerArrived(effectId, 'Wren'),
     delivery: () => ({
       send: async (ferret, text, id) => {
         if (!takes) throw new AskNotTypedError('busy');
         sent.push({ ferret, text, id });
+      },
+    }),
+  }).drain();
+};
+/** One look at the outbox while its ferret is stopped and cannot be started. */
+const refuseStart = async (): Promise<void> => {
+  clock += 10 * MINUTE;
+  await new OutboxDrainer({
+    store: rig.store(),
+    nowMs: () => clock,
+    warn: () => undefined,
+    waits: async ({ effectId }) => await rig.service().answerWaits(effectId, 'Wren'),
+    delivery: () => ({
+      send: async () => {
+        throw new AskFerretStoppedError('no login has room');
       },
     }),
   }).drain();
@@ -663,6 +681,42 @@ describe('a ferret that stands stopped works on nothing', () => {
     await rig.service().ferretStands(WREN, async () => undefined);
     expect((await rowOf(program))?.reply?.state).toBe('working');
   });
+
+  for (const how of ['press', 'words'] as const)
+    for (const when of ['before', 'after'] as const)
+      test(`${how} ${when} the stop, and the ferret cannot be started: it says so, in one list, and is with the ferret once that runs`, async () => {
+        const id = await make(COLOUR);
+        const reply = async () => (how === 'press' ? await press(id, 'white') : await write(id, 'Is it washable?'));
+        later();
+        if (when === 'before') await reply();
+        later();
+        const stopped = now();
+        await rig.service().ferretStands(WREN, async () => stopped);
+        later();
+        if (when === 'after') await reply();
+        for (let look = 0; look < 12; look += 1) await refuseStart();
+        later(7 * DAY);
+        expect(await rig.service().show(id)).toMatchObject({ delivery: AsksService.waitsLine('Wren') });
+        expect(await needsThem()).toEqual([]);
+        // A press is over then, an open item under Done by this state.
+        const standing = how === 'press' ? undefined : { ferret: WREN, state: 'stopped', waits: true };
+        for (const shown of [await rowOf(id), await read(id)])
+          if (standing === undefined) expect(shown?.reply).toBeUndefined();
+          else expect(shown?.reply).toMatchObject(standing);
+        if (how === 'words') {
+          // More words try it once more, and say the same when it cannot start again.
+          later();
+          await write(id, 'And how long does it last?');
+          expect((await rowOf(id))?.reply).toMatchObject({ state: 'awaiting' });
+          await refuseStart();
+          expect((await rowOf(id))?.reply).toMatchObject({ state: 'stopped', waits: true });
+        }
+        later();
+        await rig.service().ferretStands(WREN, async () => undefined);
+        await deliver();
+        expect((await rowOf(id))?.reply?.state).toBe('working');
+        if (how === 'words') expect((await rig.service().show(id))?.delivery).toBeUndefined();
+      });
 
   test('a stop and a start told at once end as the last one says, and a look that fails stops no later one', async () => {
     const id = await make(COLOUR);

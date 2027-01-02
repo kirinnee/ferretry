@@ -2459,6 +2459,10 @@ export class AsksService {
         ...(line === undefined ? {} : { delivery: line }),
       };
     }
+    if (full.reply?.waits === true) {
+      const line = await this.#ownLine(row.id, full.reply.at, [AsksService.WAITS_FIXED]);
+      return line === undefined ? full : { ...full, delivery: line };
+    }
     // Archived by its age, the answer may still wait: the item goes on saying what it said.
     if (row.state !== 'answered' && row.state !== 'archived') return full;
     const delivery = await this.#deliveryLine(row.id);

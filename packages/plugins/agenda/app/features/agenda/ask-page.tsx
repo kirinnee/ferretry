@@ -2087,7 +2087,8 @@ export function AskPage({
             </p>
           ) : null}
           {toChat === undefined ? null : <OpenInChat onOpen={toChat} />}
-          {replyOn === undefined ? null : (
+          {/* An answer that waits for a stopped ferret has its own line below, which says how it arrives. */}
+          {replyOn === undefined || (replyOn.waits === true && shown?.delivery !== undefined) ? null : (
             <p className="fy-ask-page__meta" data-ask-replied={replyOn.state} role="status">
               {repliedWords(replyOn, ferretLabel(names, replyOn.ferret))}
             </p>

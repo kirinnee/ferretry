@@ -1497,7 +1497,7 @@ time that went by, no restart, no Later that ends (it wakes as what it was when 
 **A reply that reaches nobody is no reply.** Given up (the ferret is gone, or what was typed was never confirmed): an answered item is over, in Done, and an open one is the owner's again; the item says what happened (`delivery`). An
 answered item is with its ferret only while that is not stopped or archived, and again once it runs (`daemon/lib/stopped.ts` keeps which ferrets stand stopped; Agenda tells Asks of each change with `ferretMoved`, and a start looks once). An
 answer given after the stop is `awaiting`: it starts the ferret, and when it cannot, the item is over and says that the answer waits. An OPEN item they wrote on keeps its `reply` while its ferret stands stopped, with the state `stopped`: it is under Done and says that the ferret
-was stopped before it finished, and with the ferret again once that runs.
+was stopped before it finished, and with the ferret again once that runs. So does one they wrote on after the stop, once its ferret could not be started (`waits`): it says that the answer waits until the ferret is started.
 
 **A question of the program's that a command waits for** (a git or GitHub command, a paid call, a tool, access to another computer, `fy bypass`) is one its ferret cannot write on. The same command run again after words of the owner is the ferret asking
 anew (`askedAgain`): the same question is the owner's again and shows what they wrote (`wrote`). A command that was waiting already when the words came asks nothing anew.

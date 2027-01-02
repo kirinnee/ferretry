@@ -47,6 +47,7 @@ describe('an item he replied to', () => {
     for (const filter of ['needs', 'updates', 'later'] as const) expect(inboxRows([stopped], filter)).toEqual([]);
     expect(inboxCounts([stopped])).toEqual({ needs: 0, updates: 0, later: 0 });
     expect(repliedWords({ state: 'stopped' }, 'Mira')).toBe('Mira was stopped before it finished');
+    expect(repliedWords({ state: 'stopped', waits: true }, 'Mira')).toBe('Mira is stopped, so your answer waits');
     expect(repliedWords({ state: 'stopped' }, undefined)).toBe('Your ferret was stopped before it finished');
   });
 

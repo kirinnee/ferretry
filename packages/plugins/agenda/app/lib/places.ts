@@ -102,14 +102,15 @@ const openFilterOf = (row: AskRow): Exclude<InboxFilter, 'done'> =>
 
 /**
  * Never a Request: the query leaves them out, and a row that still carries the machine's mark (a stale page) is not drawn here either. Nor what is with its
- * ferret since the owner replied (`with-ferret.ts`): in no list and in no number here, until that ferret puts something new on it.
+ * ferret since the owner replied (`with-ferret.ts`): in no list and in no number here, until that ferret puts something new on it. One they put off after
+ * that stands under Later, as they said, and nowhere else.
  */
 const isInboxRow = (row: AskRow): boolean =>
   row.state === 'open' &&
   row.type !== 'topic' &&
   row.request === undefined &&
   row.noticeAs !== 'seen' &&
-  row.reply === undefined;
+  (row.reply === undefined || row.waiting === 'snoozed');
 
 /** The rows under one open filter, in the order the page gave them; under Needs you the Got its stand after the questions. `done` reads the closed list instead: see {@link doneOf}. */
 export const inboxRows = (rows: readonly AskRow[], filter: Exclude<InboxFilter, 'done'>): readonly AskRow[] => {
@@ -128,7 +129,10 @@ export const doneOf = (closed: readonly AskRow[], open: readonly AskRow[] = []):
   // Answered and not done: it is with its ferret, whose own list names it.
   const over = closed.filter(row => row.state !== 'open' && row.type !== 'topic' && row.reply === undefined);
   const known = new Set(over.map(row => row.id));
-  const seen = open.filter(row => (row.noticeAs === 'seen' || row.reply?.state === 'stopped') && !known.has(row.id));
+  const seen = open.filter(
+    row =>
+      (row.noticeAs === 'seen' || (row.reply?.state === 'stopped' && row.waiting !== 'snoozed')) && !known.has(row.id),
+  );
   return [...over, ...seen].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 };
 
