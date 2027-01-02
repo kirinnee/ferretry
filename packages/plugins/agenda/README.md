@@ -13,7 +13,7 @@ or a page shape. The daemon serves three pass-through reads of Asks v2 (`daemon/
 | `GET /v1/agenda/asks/:ask`        | `show`  | one ask's page                  |
 | `GET /v1/agenda/asks/:ask/:child` | `child` | the ferret's tabs on that page  |
 
-- **Three groups** (`app/lib/group-asks.ts`): _Needs you_ (waiting on the owner), _Waiting on a ferret_ (resting on its
+- **Three groups** (`app/lib/group-asks.ts`): _Needs you_ (waiting on the owner), _With the ferret_ (resting on its
   ferret, or snoozed) and _For your information_ (notices). The first screen is **one request** (`AGENDA_QUERY`: open asks,
   urgent first, one page of 25); later pages are read on demand or by a bounded idle walk.
 - **Held first** (`app/lib/ask-store.ts`). The list route is `keep: true`: each page is held in the device's sealed store,

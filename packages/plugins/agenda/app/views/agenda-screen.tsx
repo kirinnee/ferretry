@@ -16,7 +16,7 @@ import { AskStepsContext } from '../features/agenda/ask-steps.tsx';
 import { PlacesPage } from '../features/places/places-page.tsx';
 import { useItemOpened } from '../hooks/use-item-opened.tsx';
 import { useItemSteps } from '../hooks/use-item-steps.ts';
-import { onwardTo, useNextItem } from '../hooks/use-next-item.ts';
+import { EVERY_FERRET, onwardTo, useNextItem } from '../hooks/use-next-item.ts';
 import { useRequestWay } from '../hooks/use-request-way.ts';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
 import type { AgendaFleet } from '../lib/agenda-fleet.ts';
@@ -49,7 +49,7 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
       },
       [navigate, links, itemOpened],
     );
-    const next = useNextItem(runtime, asked ?? '');
+    const next = useNextItem(runtime, asked ?? '', EVERY_FERRET);
     /** Another item in place of this one. */
     const goTo = useCallback(
       (row: AskRow): void =>

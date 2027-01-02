@@ -11,7 +11,7 @@
  * daemon answers a repeat from its first result.
  */
 
-import { type ItemAct, MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
+import { type ItemAct, MACHINE_AGENDA_ID, type ReplyItem } from '@ferretry/core-asks/contract/v2';
 import {
   AgendaOutbox,
   type AgendaOutboxBackend,
@@ -34,11 +34,12 @@ import { type AgendaCall, agendaCall, DaemonResponseError, requestIdHeaders } fr
 import { type AgendaRoundReply, lastRoundOf, readAgendaRound, withMatch } from './agenda-round.ts';
 import { closedSentence, notCountedFacts } from './change-words.ts';
 import { dismissNotCounted, type NotCounted, tellNotCounted } from '../shell.ts';
-import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
+import { type AnswerBody, boardOf, carriesWords, ferretOf } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
 import { closedItems } from './closed-items.ts';
 import type { DaemonId } from './machine.ts';
-import { type RoundAsRead, toldOfAnswer, toldOfItemAct, toldOfMore } from './told-reply.ts';
+import type { GivenReply } from './with-ferret.ts';
+import { type RoundAsRead, toldOfAnswer, toldOfItemAct, toldOfMore, toldOfWords } from './told-reply.ts';
 import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
 
 /** How an answer ended for the screen that gave it; `undone`: the owner took it back before it was sent. */
@@ -90,10 +91,27 @@ export const inLines = (...parts: readonly string[]): string => parts.filter(par
 /** Whether an answer takes its item out of the lists: every one but the Undo of a Later, and a further line, which is no answer. */
 const hides = (request: AgendaOutboxRequest): boolean =>
   request.route === 'round' ||
+  request.route === 'words' ||
   (request.route === 'act' && (request.body as { readonly action?: unknown }).action !== 'unsnooze');
+
+/** Whether its ferret has something to do with it from then on: words and picks. A Got it asks nothing of it, and a Later is the owner's own. */
+const handsOver = (ask: Answered, request: AgendaOutboxRequest): boolean => {
+  if (request.route === 'words') return true;
+  // Any other answer to a part of the program is that part's to take on: only the machine knows whether a ferret hears of it.
+  if (request.route !== 'round' || ask.raisedBy !== 'agent') return false;
+  const { reply } = request.body as { readonly reply?: { readonly type?: string; readonly text?: string } };
+  return reply?.type !== 'later' && (reply?.type !== 'got-it' || (reply.text ?? '') !== '');
+};
+/** How many replies this device goes on naming itself after the machine has them, until the machine's own list does. */
+const MOST_GIVEN = 50;
+const NO_GIVEN: readonly GivenReply[] = Object.freeze([]);
 
 export class AgendaAnswers {
   readonly outbox: AgendaOutbox;
+  /** By machine and item: what is with its ferret since a press on this device. */
+  readonly #given = new Map<string, GivenReply & { readonly daemon: DaemonId }>();
+  #givenNow = new Map<DaemonId, readonly GivenReply[]>();
+  readonly #givenListeners = new Set<() => void>();
   /** The same answers as their ferrets' chats draw them, from the press on. */
   readonly replies: DeviceReplies;
   /** The rows hidden by a posted answer: what goes back into the lists when the machine says no. */
@@ -164,6 +182,32 @@ export class AgendaAnswers {
     return this.outbox.snapshot().some(each => each.daemonId === daemon && each.itemId === item && hides(each.request));
   }
 
+  /** What this device has replied to on one machine, the last first: the same array until that changes. */
+  readonly given = {
+    subscribe: (listener: () => void): (() => void) => {
+      this.#givenListeners.add(listener);
+      return () => this.#givenListeners.delete(listener);
+    },
+    of: (daemon: DaemonId): readonly GivenReply[] => {
+      const held = this.#givenNow.get(daemon);
+      if (held !== undefined) return held;
+      const mine = [...this.#given.values()].filter(each => each.daemon === daemon).reverse();
+      const now = mine.length === 0 ? NO_GIVEN : mine;
+      this.#givenNow.set(daemon, now);
+      return now;
+    },
+  };
+
+  #give(daemon: DaemonId, item: string, given: GivenReply | undefined): void {
+    const key = `${daemon}/${item}`;
+    if (given === undefined && !this.#given.has(key)) return;
+    this.#given.delete(key);
+    if (given !== undefined) this.#given.set(key, { ...given, daemon });
+    for (const old of [...this.#given.keys()].slice(0, -MOST_GIVEN)) this.#given.delete(old);
+    this.#givenNow = new Map();
+    for (const listener of [...this.#givenListeners]) listener();
+  }
+
   /** Whether the last answer to this item was taken back by the owner. */
   wasUndone(daemon: DaemonId, item: string): boolean {
     return this.#undone.has(`${daemon}/${item}`);
@@ -207,6 +251,9 @@ export class AgendaAnswers {
   /** The machine has it: the item stays hidden until the next read says so, and the words kept for it leave this device. */
   #taken(daemon: DaemonId, item: string | undefined, drafts: AgendaOutboxEntry['drafts']): void {
     if (item !== undefined) {
+      const given = this.#given.get(`${daemon}/${item}`);
+      if (given !== undefined && given.landed === undefined)
+        this.#give(daemon, item, { row: given.row, landed: this.store.time() });
       this.#rows.delete(`${daemon}/${item}`);
       this.store.confirm(daemon, item);
     }
@@ -237,6 +284,7 @@ export class AgendaAnswers {
       // Its answer did not count, so it was not closed either: its question stands again, whatever this device noted meanwhile.
       closedItems.forget(daemon, entry.itemId);
       const key = `${daemon}/${entry.itemId}`;
+      this.#give(daemon, entry.itemId, undefined);
       const row = this.#rows.get(key);
       this.#rows.delete(key);
       this.store.confirm(daemon, entry.itemId);
@@ -257,7 +305,7 @@ export class AgendaAnswers {
         ? await agendaCall(client, MACHINE_AGENDA_ACT, { body, headers, signal })
         : await agendaCall(client, SESSION_AGENDA_ACT, { params: { ferretId }, body, headers, signal });
     } catch (failure) {
-      if (request.route === 'more' && refusedShape(failure))
+      if ((request.route === 'more' || request.route === 'words') && refusedShape(failure))
         throw new DaemonResponseError(400, TOO_OLD_FOR_MORE, 'invalid_request');
       if (tooOld(body, failure)) throw new DaemonResponseError(400, TOO_OLD, 'invalid_request');
       if (tooOldForLater(body, failure)) throw new DaemonResponseError(failure.status, TOO_OLD_FOR_LATER, failure.code);
@@ -326,6 +374,27 @@ export class AgendaAnswers {
     );
   }
 
+  /**
+   * Words on an item that is open and that they do not answer (only a press on it counts): kept under the version he read, told to the ferret with the
+   * item, and from now on the item is with that ferret. Its buttons stay on its page.
+   */
+  words(
+    daemon: DaemonId,
+    ask: Answered,
+    asks: { readonly ferret: string; readonly item: ReplyItem; readonly etag: string },
+    words: string,
+    drafts?: AgendaOutboxEntry['drafts'],
+  ): Promise<PostedAnswer> {
+    return this.post(
+      daemon,
+      ask,
+      { route: 'words', body: { more: words, etag: asks.etag } },
+      drafts,
+      undefined,
+      toldOfWords(asks.ferret, asks.item, words),
+    );
+  }
+
   /** The lines a page closed over before this device had stored them: they stand with the item's words again. Asked as the item opens. */
   async leftOver(daemon: DaemonId, item: string): Promise<boolean> {
     await this.outbox.load();
@@ -364,18 +433,40 @@ export class AgendaAnswers {
     // A line after the answer hides nothing, so nothing comes back into the lists when it is refused.
     if (request.route !== 'more' && isRow(ask)) this.#rows.set(`${daemon}/${ask.id}`, ask);
     if (hides(request)) this.store.settle(daemon, ask.id);
-    const sent = await this.outbox.submit({
-      daemonId: daemon,
-      // An item of no ferret goes to the machine's own agenda, and is ordered with its other answers.
-      ferretId: boardOf(ask),
-      itemId: ask.id,
-      ...(ask.title === undefined ? {} : { title: ask.title }),
-      ...(drafts === undefined ? {} : { drafts }),
-      request,
-      ...this.#told(daemon, ask, request, told),
-      leaves: true,
-      ...(holdMs === undefined ? {} : { holdMs }),
-    });
+    const ferret = ferretOf(ask);
+    if (request.route !== 'more' && isRow(ask))
+      this.#give(
+        daemon,
+        ask.id,
+        ferret !== undefined && handsOver(ask, request)
+          ? {
+              row: { ...ask, reply: { ferret, state: 'awaiting', at: new Date(this.store.time()).toISOString() } },
+              landed: undefined,
+            }
+          : undefined,
+      );
+    const sent = await this.outbox
+      .submit({
+        daemonId: daemon,
+        // An item of no ferret goes to the machine's own agenda, and is ordered with its other answers.
+        ferretId: boardOf(ask),
+        itemId: ask.id,
+        ...(ask.title === undefined ? {} : { title: ask.title }),
+        ...(drafts === undefined ? {} : { drafts }),
+        request,
+        ...this.#told(daemon, ask, request, told),
+        leaves: true,
+        ...(holdMs === undefined ? {} : { holdMs }),
+      })
+      .catch((failure: unknown): never => {
+        // It was never on its way: the item stands where it stood.
+        this.#rows.delete(`${daemon}/${ask.id}`);
+        if (request.route !== 'more' && isRow(ask)) {
+          this.#give(daemon, ask.id, undefined);
+          this.store.restore(daemon, ask.id, ask);
+        }
+        throw failure;
+      });
     const outcome = sent.settled.then((answer): AnswerOutcome => {
       // Nobody knows whether it landed: the outbox has put the item and the words back already, with a sentence that says so.
       if (answer === MAY_HAVE_APPLIED) return 'maybe';

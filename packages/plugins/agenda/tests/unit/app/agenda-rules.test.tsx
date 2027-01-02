@@ -74,11 +74,11 @@ const withSpec = (over: object = {}) =>
     },
   );
 
-const open = async (read: unknown) => {
+const open = async (read: unknown, over: Parameters<typeof full>[1] = {}) => {
   answeredNotice.clear();
   const table = tableOf(askWorld());
   const { daemon } = table.world;
-  daemon.asks.A1 = full(1, { from: FERRET, type: 'agenda', title: 'The new bed' });
+  daemon.asks.A1 = full(1, { from: FERRET, type: 'agenda', title: 'The new bed', ...over });
   daemon.agendas.A1 = read;
   daemon.agendas.A10 = { ...itemWith(YES_NO), id: 'A10', etag: 'A10.v3' };
   const opened = await openWithBox(table);
@@ -127,30 +127,31 @@ describe('the rules of the Agenda, on an item', () => {
     expect(spec.button('act:yes')?.disabled).toBe(false);
   });
 
-  it('a yes stays after words: they are a message about the item, and the button is still there', async () => {
+  it('words are never a yes: they go to the ferret with the item, which is with that ferret then, and the yes can still be pressed', async () => {
     for (const state of ['open', 'resting']) {
       const spec = await open(withSpec({ state }));
-      expect(spec.box.props.answerForm, 'the words answer nothing by themselves').toBeUndefined();
       expect(spec.button('act:yes')?.disabled, state).toBe(false);
       expect(spec.root.textContent).not.toMatch(/reads it first|Show the button/u);
-      // His message went out: the page stays on this item, with the same button.
-      await interact(() => (spec.box.props.onReplied as () => void)());
+      await spec.type('Is the bed in the sun?');
+      await interact(spec.send);
       await spin();
-      expect(spec.root.textContent).toContain('This stays open until you answer it.');
-      expect(spec.button('act:yes')?.disabled, state).toBe(false);
+      expect(spec.posts().map(each => each.body)).toEqual([{ more: 'Is the bed in the sun?', etag: 'A1.v1' }]);
       await spec.mounted.unmount();
       spec.release();
+      // Opened again, as the machine says it now.
+      const asks = { from: FERRET, type: 'agenda', title: 'The new bed' } as const;
+      const again = await open(withSpec({ state }), {
+        ...asks,
+        waiting: 'ferret',
+        reply: { ferret: FERRET, state: 'working', at: '2026-12-09T10:00:00.000Z' },
+      });
+      expect(again.root.querySelector('[data-ask-replied]')?.textContent).toMatch(/is working on it$/u);
+      await again.press('act:yes');
+      expect(again.sent(), state).toEqual([{ type: 'choice', choice: 'approve' }]);
+      await again.mounted.unmount();
+      again.release();
       page = undefined;
     }
-  });
-
-  it('what was said of an item that waits is gone once he answered it', async () => {
-    const spec = await open(withSpec());
-    await interact(() => (spec.box.props.onReplied as () => void)());
-    await spin();
-    await spec.press('act:yes');
-    expect(spec.sent()).toEqual([{ type: 'choice', choice: 'approve' }]);
-    expect(spec.root.textContent).not.toContain('This stays open until you answer it.');
   });
 
   it('words that went with his yes are no draft any more: they leave the box as the item is opened again', async () => {

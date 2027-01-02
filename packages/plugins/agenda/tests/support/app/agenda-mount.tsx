@@ -96,6 +96,11 @@ export const tableOf = (
   return Object.assign(table, { world, runtime, store, answers, backend }) as unknown as AgendaTable;
 };
 
+/** A device that is known to keep nothing (no store in this browser): every answer waits for the machine. */
+export const keepsNothing = (table: AgendaTable): void => {
+  Object.defineProperty(table.runtime.answers.outbox, 'stores', { get: () => false });
+};
+
 /** The shell's real router under a view. */
 export const Shell = ({
   children,

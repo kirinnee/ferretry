@@ -25,7 +25,7 @@ describe('the groups', () => {
     ]);
     expect(groups.map(group => [group.id, group.title, group.rows.map(each => String(each.id))])).toEqual([
       ['needs-you', 'Needs you', ['A3']],
-      ['waiting', 'Waiting on a ferret', ['A2']],
+      ['waiting', 'With the ferret', ['A2']],
       ['later', 'Later', ['A5']],
       ['info', 'For your information', ['A1']],
     ]);

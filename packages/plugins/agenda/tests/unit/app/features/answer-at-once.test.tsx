@@ -143,6 +143,50 @@ describe('a press while the machine has not answered', () => {
     }
   });
 
+  it('goes on before this device has stored the answer, and the page that is left never says that it sends; the machine hears it once it is stored', async () => {
+    const slow = slowWorld([choice(1), choice(2)]);
+    const root = await open(slow, item(1));
+    await interact(() => slow.table.runtime.answers.start());
+    const { backend } = slow.table;
+    const store = backend.put.bind(backend);
+    let stored = (): void => undefined;
+    backend.put = async entry => {
+      await new Promise<void>(resolve => {
+        stored = resolve;
+      });
+      await store(entry);
+    };
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => seen.push(`${shown(root) ?? ''} ${root.textContent ?? ''}`));
+    watch.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
+    await interact(() => root.querySelector<HTMLElement>('[data-answer="choice-0"]')?.click());
+    await spin(3);
+    watch.disconnect();
+    expect(shown(root)).toBe('A2');
+    expect(slow.sent, 'nothing leaves before it is stored').toHaveLength(0);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.filter(each => each.includes('Sending') || each.startsWith('A1'))).toEqual([]);
+    stored();
+    await spin();
+    expect(slow.sent).toHaveLength(1);
+  });
+
+  it('an answer that could not even be put on its way says so on the page he is on, and its item can be answered again', async () => {
+    const slow = slowWorld([choice(1), choice(2)]);
+    const root = await open(slow, item(1));
+    await interact(() => slow.table.runtime.answers.start());
+    slow.table.runtime.answers.outbox.submit = () => Promise.reject(new Error('This device is full.'));
+    await click(root, '[data-answer="choice-0"]');
+    await spin();
+    expect(shown(root)).toBe('A2');
+    expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe(
+      'Your answer to “Ask 1” was not taken. This device is full.',
+    );
+    await interact(() => router.navigate(`/d/${DAEMON}/agenda`));
+    await spin();
+    expect(root.querySelector('[data-ask="A1"]'), 'it stands in the Inbox as before').not.toBeNull();
+  });
+
   it('an item that opened by itself takes no touch for half a second; one that a person opened takes it at once', async () => {
     const clock = installManualClock();
     const inert = (root: ParentNode) => root.querySelector('[data-ask-page]')?.hasAttribute('inert');
@@ -201,19 +245,23 @@ describe('a press while the machine has not answered', () => {
     expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3?from=chat&chat=ferret-1`);
   });
 
-  it('stays with the ferret of the item when it was not opened from a chat: its next item, else back to the Inbox, never another ferret', async () => {
-    // A1 and A3 are ferret-1's, A2 is ferret-2's: Enter on A1 goes on to A3 (the owner, 2026-12-26: "clicking enter should NOT go to another agenda of another ferret").
-    const slow = slowWorld([choice(1), choice(2, { from: 'ferret-2' }), choice(3)]);
-    const root = await open(slow, item(1));
-    await click(root, '[data-answer="choice-0"]');
-    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3`);
-    await mounted?.unmount();
-    mounted = null;
-    // None left of this ferret: back to the Inbox, though another ferret has an item.
-    const alone = slowWorld([choice(1), choice(2, { from: 'ferret-2' })]);
-    const again = await open(alone, item(1));
-    await click(again, '[data-answer="choice-0"]');
-    expect(here()).toBe(`/d/${DAEMON}/agenda`);
+  it('opened from the Inbox it goes on in the Inbox’s order, over every ferret, three times at once, and after the last one the Inbox stands there', async () => {
+    const slow = slowWorld([choice(1), choice(2, { from: 'ferret-2' }), choice(3, { from: 'ferret-3' })]);
+    const clock = installManualClock();
+    const root = await open(slow, `/d/${DAEMON}/agenda`);
+    try {
+      await click(root, '[data-ask="A1"] button');
+      expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A1`);
+      for (const next of ['/agenda/ferret-2/A2', '/agenda/ferret-3/A3', '/agenda']) {
+        await interact(() => clock.advance(600));
+        await click(root, '[data-answer="choice-0"]');
+        expect(here(), 'in the frame of the press').toBe(`/d/${DAEMON}${next}`);
+      }
+    } finally {
+      clock.restore();
+    }
+    expect(slow.sent, 'the machine has answered none of them').toHaveLength(3);
+    expect(root.querySelectorAll('[data-ask]')).toHaveLength(0);
   });
 
   it('goes to the Inbox after a Request, never on to an item of the Agenda', async () => {

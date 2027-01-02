@@ -59,9 +59,19 @@ describe('the next item from a ferret’s chat', () => {
     ).toBeUndefined();
   });
 
-  it('goes on across every ferret when opened from the Inbox, the search or Answer quickly', () => {
+  it('goes on across every ferret when opened from the Inbox or by Answer quickly', () => {
     expect(nextItem(both, 'A1', [], { all: true })?.id as string).toBe('A2');
-    expect(nextItem(both, 'A1', [], { all: true })?.id as string).toBe('A2');
+    expect(nextItem(both, 'A6', [], { all: true })?.id as string).toBe('A1');
+  });
+
+  it('is never one that is with its ferret since a reply, although its buttons are still there', () => {
+    const replied = both.map(each =>
+      ['A2', 'A3'].includes(each.id)
+        ? { ...each, reply: { ferret: each.from ?? '', state: 'awaiting' as const, at: '2026-12-25T10:00:00.000Z' } }
+        : each,
+    );
+    expect(nextItem(replied, 'A1', [], { all: true })?.id as string).toBe('A4');
+    expect(nextItem(replied, 'A1', [], 'ferret-1')?.id as string).toBe('A5');
   });
 
   it('keeps what was refused first, but only of this ferret', () => {

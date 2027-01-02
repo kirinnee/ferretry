@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
+import { useState } from 'react';
 import { FerretRow } from '../../../../app/features/list/ferret-row.tsx';
 import { RowMenuContext } from '../../../../app/features/list/row-menu-context.ts';
 import type { FerretNeedsYou } from '../../../../contract/index.ts';
@@ -151,15 +152,85 @@ describe('the number on a ferret row', () => {
     });
     expect(asked).toEqual(['p']);
   });
+});
 
-  it('leaves the row’s own press alone: it still opens the chat', async () => {
-    const { root, went } = await draw(entry(() => target));
-    await interact(() => {
+describe('a press anywhere on the row', () => {
+  const pressRow = (root: Element, init: MouseEventInit = {}) =>
+    interact(() => {
       must(root.querySelector('[data-sbar-session]'), 'the row').dispatchEvent(
-        new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }),
+        new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init }),
       );
     });
-    expect(went).toHaveLength(1);
+
+  it('opens the chat with the first waiting item over it, as its number does', async () => {
+    const { root, went } = await draw(entry(() => target));
+    await pressRow(root);
+    expect(went).toHaveLength(2);
     expect(went[0]).toMatch(/chat/u);
+    expect(went[1]).toBe('/d/alpha/agenda/agenda-ask/p/A7');
+  });
+
+  it('draws the chat before the item comes, so the item stands over the chat and closing it leaves you there', async () => {
+    const drawn: string[] = [];
+    const Page = () => {
+      const [at, go] = useState('/the-list');
+      drawn.push(at);
+      return (
+        <ScreenHrefProvider href={href as never}>
+          <ul>
+            <FerretRow
+              active={false}
+              daemon="alpha"
+              ferret={ferretSummary('p', { title: 'Parked' })}
+              needsYou={entry(() => target)}
+              onNavigate={go}
+            />
+          </ul>
+        </ScreenHrefProvider>
+      );
+    };
+    for (const where of ['[data-sbar-session]', '[data-sbar-number-link]']) {
+      drawn.length = 0;
+      mounted = await mount(<Page />);
+      const pressed = must(mounted.container.querySelector(where), where);
+      await interact(() => {
+        pressed.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+      });
+      const stops = drawn.filter((each, at) => each !== drawn[at - 1]);
+      expect(stops).toEqual([
+        '/the-list',
+        expect.stringMatching(/chat/u),
+        '/d/alpha/agenda/agenda-ask/p/A7',
+      ] as string[]);
+      await mounted.unmount();
+      mounted = undefined;
+    }
+  });
+
+  it('on the open chat of the ferret opens the item alone', async () => {
+    const { root, went } = await draw(
+      entry(() => target),
+      { active: true },
+    );
+    await pressRow(root);
+    expect(went).toEqual(['/d/alpha/agenda/agenda-ask/p/A7']);
+  });
+
+  it('with nothing that waits opens the chat', async () => {
+    for (const needs of [entry(undefined), entry(() => undefined)]) {
+      const { root, went } = await draw(needs);
+      await pressRow(root);
+      expect(went).toHaveLength(1);
+      expect(went[0]).toMatch(/chat/u);
+      await mounted?.unmount();
+      mounted = undefined;
+    }
+  });
+
+  it('with Ctrl, Cmd, Shift or Alt is the browser’s: a new tab, the chat', async () => {
+    const { root, went } = await draw(entry(() => target));
+    for (const init of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }])
+      await pressRow(root, init);
+    expect(went).toEqual([]);
   });
 });
