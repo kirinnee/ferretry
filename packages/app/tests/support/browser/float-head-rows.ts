@@ -159,8 +159,34 @@ export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
           const gone = await page.evaluate(underBar, { head });
           expect([gone.first, gone.at], 'the bar came and went and nothing moved').toEqual([still.first, still.at]);
           if (head === '.fy-ask-head') {
-            // Last, for it takes the cards out of the page: with them the tabs are not under the title, without them they are.
+            // The same item with few words: they end far above the foot, and a pull in the empty space brings out what lies under the bar too.
+            const way = await page.evaluate(() => {
+              for (const part of document.querySelectorAll<HTMLElement>('.fy-item__panel > *'))
+                part.style.display = 'none';
+              const box = document.querySelector('.fy-ask-sheet');
+              return (box?.scrollHeight ?? -1) - (box?.clientHeight ?? 0);
+            });
+            expect(way, 'the short page does not scroll').toBe(0);
             await page.evaluate(hang);
+            await frame();
+            const held = (await page.evaluate(underBar, { head })).at;
+            expect(held, 'the short page is scrolled by the room').toBeGreaterThan(0);
+            // A line of the page's own comes while the bar is there.
+            await page.evaluate(() => {
+              const line = document.createElement('p');
+              line.style.height = '40px';
+              document.querySelector('.fy-item__panel')?.append(line);
+            });
+            await frame();
+            expect((await page.evaluate(underBar, { head })).at, 'the page stands still when it grows').toBe(held);
+            const low = await page.evaluate(thumb);
+            await page.mouse.move(low.x, low.y);
+            await page.mouse.wheel(0, -4_000);
+            for (let look = 0; look < 40 && (await page.evaluate(underBar, { head })).at > 0; look += 1)
+              await page.waitForTimeout(50);
+            const short = await page.evaluate(underBar, { head });
+            expect(short.first, 'a pull brings it out on a short page too').toBeGreaterThanOrEqual(short.bar);
+            // Last, for it takes the cards out of the page: with them the tabs are not under the title, without them they are.
             const gap = () =>
               page.evaluate(() => {
                 const top = document.querySelector('[data-test-bar]')?.getBoundingClientRect().top ?? -1;
@@ -173,9 +199,9 @@ export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
             return;
           }
           if (head !== '.fy-inbox-head') return;
-          // An item opened from the Inbox stands in the same box: the way that box was given for the Inbox goes with the Inbox's head.
           await page.evaluate(hang);
           await frame();
+          // An item opened from the Inbox stands in the same box: the way that box was given for the Inbox goes with the Inbox's head.
           await page.locator('.fy-inbox-row').first().click();
           await page.waitForSelector('.fy-ask-head');
           const lost = () =>
