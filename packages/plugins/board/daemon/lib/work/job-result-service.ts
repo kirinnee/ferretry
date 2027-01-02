@@ -1,7 +1,7 @@
 /**
  * WHO TELLS THE OWNER THE RESULT OF A JOB, AND WHEN (`job-result.ts` is the rule). A move of a task to its end puts it on a short list; once
  * its ferret is through (it is not in a turn, half a minute has passed since its last turn ended, or it has had long enough) the Board looks whether
- * an item tells the owner. If none does, the ferret is told, then a ferret above it, and with nobody left the result stands on the task until he read it
+ * an item tells the owner. If none does, the one ferret that hears for it is told once, and when it does nothing in ten minutes or nobody hears, the result stands on the task until he read it
  * (`one-road.ts`): the Board raises NO item of its own. A turn end only NOTES that quiet: the agenda reminder that follows a turn without an
  * item makes the ferret raise its own, and the Board must not start it for the same thing beside that.
  *
@@ -113,7 +113,7 @@ const LEAD_WORDS = 600;
 
 /** What the ferret is told: where the result goes is its own choice. */
 const noItemWords = (task: Task, notCommitted: boolean): string =>
-  `${formatTaskRef(task)} is finished, and no item of yours tells the owner. Put the result on an item that names ${formatTaskRef(task)} (its links, or its words) ${ONTO_AN_ITEM}.${notCommitted ? ` ${COMMIT_TOO}` : ''} If none does in 10 minutes, it goes to the ferret above you, and with none left it stands on the task.`;
+  `${formatTaskRef(task)} is finished, and no item of yours tells the owner. Put the result on an item that names ${formatTaskRef(task)} (its links, or its words) ${ONTO_AN_ITEM}.${notCommitted ? ` ${COMMIT_TOO}` : ''} If none does in 10 minutes, the result stands on the task, where the owner reads it.`;
 
 const leadWords = (task: Task, name: string, words: string, notCommitted: boolean): string => {
   const ref = formatTaskRef(task);
