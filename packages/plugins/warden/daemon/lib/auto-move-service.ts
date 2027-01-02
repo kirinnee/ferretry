@@ -1814,7 +1814,7 @@ export class WardenAutoMoveService {
   }
 
   /**
-   * Near its limit and no login has room: one Activity line, one message to the lead per login and window. Nothing is cut yet,
+   * Near its limit and no login has room: one Activity line, one message to EACH lead per login and window (ferrets with no lead share one). Nothing is cut yet,
    * so the owner is not asked, nothing is stopped, and no stop is reported (that begins at the limit).
    */
   private async nearNoRoom(
@@ -1826,8 +1826,10 @@ export class WardenAutoMoveService {
     notMarked?: string,
     begins?: string,
   ): Promise<Considered> {
-    const { detail, key } = nearNoRoomWords(subject, terminal, notMarked, begins);
-    // Said once per login and window, not again after every new turn of the ferret.
+    const words = nearNoRoomWords(subject, terminal, notMarked, begins);
+    const { detail } = words;
+    // Said once per login, window and lead, not again after every new turn of the ferret: another lead's ferret is news to that lead.
+    const key = subject.lead === undefined ? words.key : `${words.key}|lead:${subject.lead}`;
     if (this.nearTold.has(key)) return { memory, moved: false };
     this.nearTold.add(key);
     const held = this.hold(subject, memory, nowMs, 'near_no_room', detail);
@@ -1864,7 +1866,11 @@ export class WardenAutoMoveService {
             ...resetPart,
           };
     // The ferret still RUNS and nothing is cut yet: the owner is not asked. Without a lead the line stays unsent and never reaches their list.
-    await this.toLead(subject.id, key, cause, false, undefined, undefined, true).catch(() => undefined);
+    const heard = await this.toLead(subject.id, key, cause, false, undefined, undefined, true).catch(
+      () => 'unsent' as const,
+    );
+    // A lead nobody could reach has not been told: the next look tells it again. (The ferret's own line stands once either way.)
+    if (heard === 'unsent' && subject.lead !== undefined) this.nearTold.delete(key);
     return held;
   }
 

@@ -84,6 +84,8 @@ interface Parts {
   readonly hostTargets?: boolean;
   /** How old each named target's reading is, in seconds (names as in `others`); the rest follow `targetAge`. */
   readonly ages?: Record<string, number>;
+  /** Whether the nth message for a lead gets through (default: each does). */
+  readonly leadHears?: (nth: number) => boolean;
 }
 
 function rig(parts: Parts = {}) {
@@ -167,7 +169,7 @@ function rig(parts: Parts = {}) {
   const service = new WardenAutoMoveService({
     lead: async request => {
       leads.push(request);
-      return 'pending';
+      return parts.leadHears?.(leads.length) === false ? 'unsent' : 'pending';
     },
     facts: async () => {
       factsReads += 1;
@@ -409,6 +411,33 @@ describe('moving a ferret before its login is cut off', () => {
     expect(r.leads.length).toBeGreaterThan(0);
     expect(r.leads.every(lead => lead.leadOnly === true)).toBe(true);
     expect(r.notices).toEqual([]);
+  });
+
+  it('should tell each lead once that the login of its ferret has nowhere to go, and ferrets with no lead once together', async () => {
+    const r = rig({ others: { b: 97, c: 96 } });
+    const of = (id: string, parent?: string): WardenSessionView => {
+      const one = view(id);
+      return parent === undefined ? one : { ...one, config: { ...one.config, parent } };
+    };
+    const fleet = [of('s1'), of('s2', 'lead-1'), of('s3', 'lead-1'), of('s4', 'lead-2'), of('s5')];
+    const first = await r.sweep(fleet);
+    expect(r.moves).toEqual([]);
+    expect(r.leads.map(lead => lead.sessionId)).toEqual(['s1', 's2', 's4']);
+    expect(new Set(r.leads.map(lead => lead.causeKey)).size).toBe(3);
+    expect(first.actions).toHaveLength(3);
+    const second = await r.sweep(fleet, config(), NOW + 60_000);
+    expect(second.actions).toEqual([]);
+    expect(r.leads).toHaveLength(3);
+  });
+
+  it('should tell a lead again at the next look when nobody could reach it, and write the ferret’s own line once', async () => {
+    const r = rig({ others: { b: 97, c: 96 }, leadHears: nth => nth > 1 });
+    const one = view('s2');
+    const fleet = [{ ...one, config: { ...one.config, parent: 'lead-1' } }];
+    const actions = [];
+    for (const minute of [0, 1, 2]) actions.push(...(await r.sweep(fleet, config(), NOW + minute * 60_000)).actions);
+    expect(r.leads).toHaveLength(2);
+    expect(actions).toHaveLength(1);
   });
 
   it('should still say "no room" when the logins are marked and really none has room', async () => {
