@@ -368,4 +368,31 @@ describe('the words of a card drawn from where a ferret stands', () => {
     should(pickOf('claude-b-wrapper and the other ferret')).deepEqual({ login: 'claude-b-wrapper', all: true });
     should(pickOf('claude-b-wrapper and the other 3 ferrets')).deepEqual({ login: 'claude-b-wrapper', all: true });
   });
+
+  it('should not give, on the card after a failure, the reason of the question before it (a number that was too old)', () => {
+    const failed = proposalWords(
+      proposal,
+      'Willow',
+      'claude-a-wrapper hit its usage limit',
+      'no fresh usage reading',
+      1,
+      'claude-b-wrapper did not start.',
+      undefined,
+      logins,
+    );
+    const first = proposalWords(
+      proposal,
+      'Willow',
+      'claude-a-wrapper hit its usage limit',
+      'no fresh usage reading',
+      1,
+      undefined,
+      undefined,
+      logins,
+    );
+
+    should(failed.details?.join('\n')).not.containEql('no fresh usage reading');
+    should(first.details?.join('\n')).containEql('The new login has no fresh usage reading, so the Warden needs your approval.');
+    should(failed.details?.join('\n')).containEql('taken out of automatic moves');
+  });
 });

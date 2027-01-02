@@ -51,7 +51,7 @@ import { AtWorkSchema, FailedMovesSchema, LaunchReadHoldSchema, MoveRetrySchema 
 import { moveEffortRefusal } from './move-effort.ts';
 import { QUOTA_RANK, quotaOf } from './foreign.ts';
 import { type PackFleetFacts, runtimeRefusal } from './foreign.ts';
-import { instantMs, resetInstantMs } from './time.ts';
+import { instantMs, pacificOf, resetInstantMs } from './time.ts';
 import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.ts';
 import type { FleetCredentialView } from './foreign-pack.ts';
 
@@ -479,9 +479,25 @@ function headroomOrder(
 export const NO_OTHER_LOGINS = 'No other login of the same kind is set up on this machine.';
 
 /** Every login tried and why, in one line: what the owner is told when there was nowhere to go. */
-export function triedLine(tried: readonly MoveTargetTried[]): string {
+export function triedLine(tried: readonly MoveTargetTried[], nowMs?: number): string {
   if (tried.length === 0) return NO_OTHER_LOGINS;
-  return `Tried ${tried.map(entry => `${entry.runtime} (${entry.why})`).join('; ')}.`;
+  const line = `Tried ${tried.map(entry => `${entry.runtime} (${entry.why})`).join('; ')}.`;
+  return nowMs === undefined ? line : readableTried(line, nowMs);
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** What a person reads of a refusal: "has hit" (not "is hit") and a time in the computer's own zone (the pack writes UTC, for ferrets). */
+export function readableTried(text: string, nowMs: number): string {
+  const year = new Date(nowMs).getUTCFullYear();
+  return text
+    .replaceAll(' is hit ', ' has hit ')
+    .replace(/until (?:([A-Z][a-z]{2}) (\d{1,2}) )?(\d{2}):(\d{2})Z/gu, (whole, month?: string, day?: string, h?: string, m?: string) => {
+      const at = new Date(nowMs);
+      const index = month === undefined ? at.getUTCMonth() : MONTHS.indexOf(month);
+      if (index < 0 || h === undefined || m === undefined) return whole;
+      const instant = Date.UTC(year, index, day === undefined ? at.getUTCDate() : Number(day), Number(h), Number(m));
+      return `until ${pacificOf(instant)}`;
+    });
 }
 
 // ── The ledger ───────────────────────────────────────────────────────────────────────────────────
@@ -545,6 +561,10 @@ export interface AutoMoveSessionMemory {
     readonly because?: string;
     readonly reading?: string;
     readonly rejectedAt?: string;
+    /** Since when its ferret has worked without reading "at its limit" again (an ISO instant); five minutes of it are the proof that the limit is over. */
+    readonly workedSince?: string;
+    /** Written down WITH the question when it was asked: its ferret stood AT its limit (not only near it). Only such a question is taken back when the limit is over. */
+    readonly atLimit?: true;
     /** What asked: a trigger, or `verdict` (an investigation's MOVE, which is not tied to a limit). */
     readonly trigger: WardenAutoMoveTrigger | 'verdict';
     readonly from: string;
@@ -568,6 +588,8 @@ export interface AutoMoveSessionMemory {
     readonly tries: number;
     readonly others: number;
     readonly oldAskId?: string;
+    /** The sentence the first line of the card says, when it is not "<login> did not start" (a pick that was refused: the owner read it where they pressed). */
+    readonly words?: string;
     /** The program of the login PROVED ended at its start: only then the login is struck off and the words say it did not start. */
     readonly struck?: true;
     readonly subject: {
@@ -838,6 +860,7 @@ const AutoMoveMemorySchema = z.object({
           tries: z.number().int().nonnegative(),
           others: z.number().int().nonnegative(),
           oldAskId: z.string().min(1).optional(),
+          words: z.string().min(1).optional(),
           struck: z.literal(true).optional(),
           subject: z.object({
             id: z.string().min(1),
@@ -879,6 +902,8 @@ const AutoMoveMemorySchema = z.object({
           because: z.string().min(1).optional(),
           reading: z.string().min(1).optional(),
           rejectedAt: Instant.optional(),
+          workedSince: Instant.optional(),
+          atLimit: z.literal(true).optional(),
         })
         .optional(),
       resumed: z.string().min(1).optional(),

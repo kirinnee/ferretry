@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import should from 'should';
 import {
+  readableTried,
   autoMoveHoldKey,
   chooseFailoverTarget,
   chooseMoveTarget,
@@ -1081,5 +1082,19 @@ describe('approval ledger identity', () => {
     should(
       parseAutoMoveMemory({ sessions: { s1: { proposed: { ...ledger.sessions.s1.proposed, rejected: false } } } }),
     ).be.undefined();
+  });
+});
+
+describe('what a person reads of a refusal', () => {
+  it('should say "has hit" and give the time of the computer\'s own zone, not UTC', () => {
+    const said = readableTried(
+      "Tried claude-a (claude-a's login (claude-a-login) is hit its usage limit until Jan 2 03:00Z.)",
+      Date.parse('2027-01-01T20:00:00.000Z'),
+    );
+
+    should(said).containEql('has hit its usage limit');
+    should(said).not.containEql('is hit');
+    should(said).containEql('until Jan 1, 7:00 PM PST');
+    should(said).not.containEql('03:00Z');
   });
 });
