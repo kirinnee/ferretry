@@ -717,6 +717,22 @@ describe('tabs', () => {
     expect(root.querySelector('[data-item-full]')).toBe(button);
   });
 
+  it('the room of "Full screen" stays free beside the tabs on every page, but only where a page of the item brings that button there', async () => {
+    const room = (root: Element) => root.querySelectorAll('.fy-item__top > [data-item-full-room]').length;
+    const { root } = await draw(withTabs(TABS));
+    expect(room(root), 'a page of its own: the button itself stands there').toBe(0);
+    await click(root, '[data-item-tab="plants"]');
+    expect(room(root), 'a page of a topic, which has no such button').toBe(1);
+    await click(root, '[data-item-tab="spec"]');
+    expect(room(root), 'a document of a task, whose button stands over the text').toBe(1);
+    await mounted?.unmount();
+    // No page of its own: the button never comes into this row, and the tabs have it whole.
+    const { root: other } = await draw(withTabs(TABS.slice(1)));
+    expect(room(other), 'a page of a topic').toBe(0);
+    await click(other, '[data-item-tab="spec"]');
+    expect(room(other), 'a document').toBe(0);
+  });
+
   it('one page alone has its name and "Full screen" in one row', async () => {
     const { root } = await draw(withTabs([{ id: 'own', title: 'Own notes', body: 'Fern notes.' }]), { children: null });
     expect(root.querySelector('[role="tablist"]')).toBeNull();
