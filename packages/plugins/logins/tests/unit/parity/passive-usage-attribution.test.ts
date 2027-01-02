@@ -124,6 +124,26 @@ test('a first turn that is over before the first look still tells its login’s 
   }
 });
 
+test('moved away and back: neither what the other login wrote nor what this one wrote before counts for it now', async () => {
+  const before = event(96, '2026-11-01T00:00:05Z') + event(7, '2026-11-01T00:01:04Z');
+  const r = await rig(before, 'a', '2026-11-01T00:02:00.500Z', 1);
+  try {
+    const at = (minute: number) => `2026-11-01T00:0${String(minute)}:00.000Z` as Instant;
+    const changes = [
+      { at: at(1), login: 'b' },
+      { at: at(2), login: 'a' },
+    ];
+    r.ferrets.setLoginTimeline(r.id, { first: 'a', changes, transcripts: 1, launches: 3 });
+    await r.pass();
+    expect([await r.usage('a'), await r.usage('b')]).toEqual([undefined, undefined]);
+    r.rollout.text += event(97, '2026-11-01T00:02:05Z');
+    await r.pass();
+    expect([await r.usage('a'), await r.usage('b')]).toEqual([97, undefined]);
+  } finally {
+    await r.host.stop();
+  }
+});
+
 test('a ferret that records no launch, or whose launches name another login, is held to the first look', async () => {
   for (const timeline of [
     { first: 'a', changes: [], transcripts: 1, launches: 0 },

@@ -454,19 +454,29 @@ describe('CodexPassiveReading — the first look comes after the turn: the ferre
     ...(onLoginSince === undefined ? {} : { onLoginSince }),
   });
 
-  test('the number of its very first turn counts, and is asked for once', async () => {
-    let asked = 0;
-    const one = ferret(new Rollout(first), 'a', async () => {
-      asked += 1;
-      return made;
-    });
+  test('the number of its very first turn counts, and is written once', async () => {
+    const one = ferret(new Rollout(first), 'a', async () => made);
     const { reading, written, assignments } = rig([login('a', [])], () => [one]);
     await reading.pass();
     await reading.pass();
 
     expect(written.map(entry => entry.record.fiveHour?.usedPercent)).toEqual([96]);
     expect(assignments.held).toEqual({ f: { login: 'a', since: made } });
-    expect(asked).toBe(1);
+    expect(assignments.writes).toBe(1);
+  });
+
+  test('a ferret Logins saw too late before is put right, and its number counts without another turn', async () => {
+    const shared = new Assignments();
+    shared.held = { f: { login: 'a', since: ended } };
+    const { reading, written } = rig(
+      [login('a', [])],
+      () => [ferret(new Rollout(first), 'a', async () => made)],
+      shared,
+    );
+    await reading.pass();
+
+    expect(written.map(entry => entry.record.fiveHour?.usedPercent)).toEqual([96]);
+    expect(shared.held).toEqual({ f: { login: 'a', since: made } });
   });
 
   test('the number of the login it came from does not count for the one it moved to', async () => {

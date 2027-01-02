@@ -40,10 +40,17 @@ export function beforeTheLimitRows(tool: Tool, run: { readonly skip?: boolean; r
       await world.uses('first', 96);
       const id = await world.ferret('first', 'begin');
       others.add(id);
-      await world.settles(id, 'first', 96);
+      // One turn and it rests: the number of that very turn is known, with no other turn to bring it.
+      await world.state(id, 'idle');
+      await knows('first', 96);
       await world.freshens(lead, 'second');
       await world.look();
       await met('it is on the other login', async () => (await world.loginOf(id)) === 'second');
+      if (tool === 'codex') {
+        // Its log came with it and ends with the first login's number, which says nothing about the second (read every 30 s).
+        await Bun.sleep(35_000);
+        expect(await world.known('second')).toBe(10);
+      }
       await world.send(id, 'Say hello again.');
       await met('it works there', () => heard(id).some(each => each.login === 'second'));
       await world.state(id, 'idle');
@@ -57,15 +64,9 @@ export function beforeTheLimitRows(tool: Tool, run: { readonly skip?: boolean; r
       const think = Promise.withResolvers<void>();
       const never = Promise.withResolvers<void>();
       let begun = 0;
-      // Codex's log is read every 30 s: small steps keep it at work until its number is known.
-      let warming = true;
       let heardAtTheEnd = -1;
       world.model.script = async ({ ferret, login }) => {
         if (others.has(ferret)) return undefined;
-        if (warming) {
-          await Bun.sleep(1_000);
-          return { run: 'true' };
-        }
         const done = (await steps()).length;
         // It thinks after step 1 until the test lets it go on; its thought after step 2 has no end on the first login.
         if (done === 1) await think.promise;
@@ -81,7 +82,6 @@ export function beforeTheLimitRows(tool: Tool, run: { readonly skip?: boolean; r
       await world.uses('first', 97);
       const id = await world.ferret('first', 'begin', { parent: lead });
       await knows('first', 97);
-      warming = false;
       await letGo(1);
       await met('step 1 is done', async () => (await steps()).length === 1);
       // At a break, at 97.

@@ -48,8 +48,8 @@ export interface PassiveSession {
    */
   readonly stateAt: number;
   /**
-   * Since when it has been on the login it names now (epoch ms), by its own launches; `undefined` where they do not say. Asked only when Logins
-   * sees it on that login for the first time: `stateAt` is then already the end of the turn whose number would be lost.
+   * Since when it has been on the login it names now (epoch ms), by its own launches; `undefined` where they do not say. It goes before what Logins
+   * saw itself: at the first look `stateAt` can already be the end of the turn whose number would be lost.
    */
   onLoginSince?(): Promise<number | undefined>;
   /**
@@ -76,7 +76,7 @@ export interface PassiveAssignmentsPort {
 export interface PassiveAssignment {
   /** The login Logins saw the ferret on (a login id, or `runtime:<name>` for a ferret naming none). */
   readonly login: string;
-  /** Since when it was on that login when Logins first saw it there: by its launches, else its `stateAt` then, else now. */
+  /** Since when it is on that login: by its launches; where they do not say, its `stateAt` when Logins first saw it there, else now. */
   readonly since: number;
 }
 
@@ -149,8 +149,8 @@ export class CodexPassiveReading {
   }
 
   /**
-   * What each live ferret's assignment is now. A ferret keeps its recorded `since` for as long as the login seen for it
-   * is the recorded one; a different login starts a new one where its launches say it began (`#sinceOf`). A
+   * What each live ferret's assignment is now: since when its launches say it is on its login. Where they do not say, it keeps
+   * its recorded `since` for as long as the login seen for it is the recorded one, and a different login starts a new one. A
    * ferret gone from the list is forgotten. The record is written only when it changed, and a write that failed is
    * tried again next pass.
    */
@@ -165,7 +165,11 @@ export class CodexPassiveReading {
       const login = seenOn(session);
       if (login === undefined) continue;
       const before = held[session.id];
-      next[session.id] = before?.login === login ? before : { login, since: await this.#sinceOf(session) };
+      const launched = await session.onLoginSince?.().catch(() => undefined);
+      const since = [launched, before?.login === login ? before.since : undefined, session.stateAt].find(
+        at => at !== undefined && Number.isFinite(at),
+      );
+      next[session.id] = { login, since: Math.trunc(since ?? this.ports.now()) };
     }
     this.#assignments = next;
     const text = JSON.stringify(next);
@@ -178,13 +182,6 @@ export class CodexPassiveReading {
       }
     }
     return next;
-  }
-
-  /** Since when a ferret seen on a login for the first time has been on it. */
-  async #sinceOf(session: PassiveSession): Promise<number> {
-    const launched = await session.onLoginSince?.().catch(() => undefined);
-    const since = [launched, session.stateAt].find(at => at !== undefined && Number.isFinite(at));
-    return since === undefined ? this.ports.now() : Math.trunc(since);
   }
 
   async #login(

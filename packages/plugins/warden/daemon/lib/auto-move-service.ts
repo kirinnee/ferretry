@@ -1858,7 +1858,11 @@ export class WardenAutoMoveService {
             ...resetPart,
           };
     // The ferret still RUNS and nothing is cut yet: the owner is not asked. Without a lead the line stays unsent and never reaches their list.
-    await this.toLead(subject.id, key, cause, false, undefined, undefined, true).catch(() => undefined);
+    const heard = await this.toLead(subject.id, key, cause, false, undefined, undefined, true).catch(
+      () => 'unsent' as const,
+    );
+    // A lead nobody could reach has not been told: the next look tells it again. (The ferret's own line stands once either way.)
+    if (heard === 'unsent' && subject.lead !== undefined) this.nearTold.delete(key);
     return held;
   }
 
