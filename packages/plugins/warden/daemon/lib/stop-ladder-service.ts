@@ -27,7 +27,7 @@ import {
 } from '../../contract/stops.ts';
 import type { StopPoint } from '../../contract/stops-state.ts';
 import { instantMs, isoFromMs } from './time.ts';
-import { chainAsked, chainHearer, chainMessage, chainSendId } from './stop-chain.ts';
+import { chainAsked, chainMessage, chainRecipients, chainSendId } from './stop-chain.ts';
 import { ferretNameOf, ferretsNow, isAncestorOf, parentLine } from './stop-line.ts';
 import {
   ackStops,
@@ -70,11 +70,10 @@ export interface StopLadderPorts {
   /** Whether the raise key of a plugin's own card is open: `undefined` when it cannot be read. */
   cardOpen(key: string): Promise<boolean | undefined>;
   /**
-   * ONE line to the ferret that hears a `tellLeads` stop, never a start of a stopped one. An automatic ferret gets a passive line (no turn
-   * started, no revive, a confirmed inbox receipt); `person` says it is a ferret a person drives, which Mailbox's passive road refuses, so
-   * its line is an ordinary Warden message. Throws unless Mailbox confirms it. Absent: no chain line is sent.
+   * ONE passive line to a live autonomous lead (no turn started, no revive, a confirmed inbox receipt), for `tellLeads` stops. Throws
+   * unless Mailbox confirms it. Absent: no chain line is sent.
    */
-  tell?(lead: string, message: string, sendId: string, person: boolean): Promise<void>;
+  tell?(lead: string, message: string, sendId: string): Promise<void>;
   /** Whether the internet is known to be down now (a failed send then is nobody's fault). Absent: not. */
   offline?(): boolean;
   /** Where the owner's ONE item stands (raised, and still open?). THROWS when it cannot be read. */
@@ -121,8 +120,6 @@ export class StopLadderService {
 
   /** The chain lines this process sent or gave up (lead + chain key): the mailbox's receipt for the send id answers after a restart. */
   private readonly chainDone = new Set<string>();
-  /** The stops (by key) whose line went out: a stop is told ONCE, to whoever heard it first, even if the ferrets above change later. */
-  private readonly chainPointsTold = new Set<string>();
   /** When a line a lead could not take was last tried: it is tried again once a minute for as long as the point is open. */
   private readonly chainTried = new Map<string, number>();
 
@@ -348,9 +345,8 @@ export class StopLadderService {
   }
 
   /**
-   * The chain: ONE ferret above hears ONE passive line for each episode (`tellLeads`), the same line for all the ferrets of it: the first
-   * ferret above that a person drives, else the nearest lead that is still there (`chainHearer`), never the one that is asked first.
-   * A closed point tells nobody. A send that fails (a draft in the lead's box, a held surface) is tried again once a minute for as long as the point is open,
+   * The chain: every live autonomous lead above the one that is asked first hears ONE passive line for each episode (`tellLeads`), the
+   * same line for all the ferrets of it. A closed point tells nobody. A send that fails (a draft in the lead's box, a held surface) is tried again once a minute for as long as the point is open,
    * and nothing is tried while the internet is down. The mailbox's receipt for the send id keeps it once after a restart.
    */
   private async tellChain(
@@ -361,54 +357,36 @@ export class StopLadderService {
     if (tell === undefined || fleet === undefined || this.ports.offline?.() === true) return;
     const groups = new Map<
       string,
-      { lead: string; key: string; sentences: string[]; names: string[]; stops: string[]; asked?: string }
+      { lead: string; key: string; sentences: string[]; names: string[]; asked?: string }
     >();
     for (const point of Object.values(memory.points)) {
       const key = point.stop.tellLeads;
       if (key === undefined || !isLive(point) || point.stop.finished === true) continue;
-      if (this.chainPointsTold.has(point.stop.key)) continue;
       const line = parentLine(point, fleet);
       if (line === undefined) continue;
-      const first = point.stop.ferrets[0];
-      if (first === undefined) continue;
-      const hearer = await chainHearer(
-        { id: first.id, ...(point.stop.lead === undefined ? {} : { lead: point.stop.lead }) },
-        line,
-        fleet,
-      );
-      if (hearer === undefined) continue;
       const askedName = chainAsked(line)?.name;
-      const id = JSON.stringify([hearer, key]);
-      if (this.chainDone.has(id)) {
-        this.chainPointsTold.add(point.stop.key);
-        continue;
+      for (const lead of chainRecipients(line)) {
+        const id = JSON.stringify([lead.id, key]);
+        if (this.chainDone.has(id)) continue;
+        const tried = this.chainTried.get(id);
+        if (tried !== undefined && this.ports.nowMs() - tried < CHAIN_RETRY_MS) continue;
+        const group = groups.get(id) ?? {
+          lead: lead.id,
+          key,
+          sentences: [],
+          names: [],
+          ...(askedName === undefined ? {} : { asked: askedName }),
+        };
+        group.sentences.push(point.stop.sentence);
+        group.names.push(point.stop.ferrets[0]?.name ?? point.stop.subject ?? 'a ferret');
+        groups.set(id, group);
       }
-      const tried = this.chainTried.get(id);
-      if (tried !== undefined && this.ports.nowMs() - tried < CHAIN_RETRY_MS) continue;
-      const group = groups.get(id) ?? {
-        lead: hearer,
-        key,
-        sentences: [],
-        names: [],
-        stops: [],
-        ...(askedName === undefined ? {} : { asked: askedName }),
-      };
-      group.stops.push(point.stop.key);
-      group.sentences.push(point.stop.sentence);
-      group.names.push(first.name ?? point.stop.subject ?? 'a ferret');
-      groups.set(id, group);
     }
     for (const [id, group] of groups) {
       try {
         const text = await this.ports.mask(chainMessage(group.sentences, group.names, group.asked));
-        await tell(
-          group.lead,
-          text,
-          chainSendId(group.lead, group.key),
-          fleet.get(group.lead)?.config.mode === 'interactive',
-        );
+        await tell(group.lead, text, chainSendId(group.lead, group.key));
         this.chainDone.add(id);
-        for (const stop of group.stops) this.chainPointsTold.add(stop);
       } catch (error) {
         this.chainTried.set(id, this.ports.nowMs());
         this.ports.journal.record('fleet.warden_stop_chain_unsent', {
