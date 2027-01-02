@@ -46,6 +46,17 @@ describe('a row of many tabs', () => {
               inSight: at !== undefined && at.left >= from - 1 && at.right <= to + 1,
             };
           });
+        /** What the row says once it is right and at rest: two looks in a row, the same place. A slow machine gets its time, a quick one waits for nothing. */
+        const once = async (right: (now: Awaited<ReturnType<typeof read>>) => boolean) => {
+          let now = await read();
+          for (let same = 0, looks = 0; same < 1 && looks < 40; looks += 1) {
+            await page.waitForTimeout(50);
+            const next = await read();
+            same = right(next) && next.left === now.left ? same + 1 : 0;
+            now = next;
+          }
+          return now;
+        };
         // Opening an item moves no box around the row: the sheet still stands at its top.
         expect(
           await page.evaluate(() => document.querySelector('.fy-ask-sheet')?.scrollTop ?? -1),
@@ -59,24 +70,21 @@ describe('a row of many tabs', () => {
         // The wheel over the row moves the row.
         await page.locator('.fy-item .kt-page-tabs__list').hover();
         await page.mouse.wheel(0, 300);
-        await page.waitForTimeout(300);
-        const wheeled = await read();
+        const wheeled = await once(now => now.left > first.left && now.start);
         expect(wheeled.left, 'the wheel moved the row').toBeGreaterThan(first.left);
         expect(wheeled.start, 'more now waits at the start too').toBe(true);
         // An arrow at the end moves it on; the last page, chosen, stands in sight.
         // Where the wheel already brought the row to its end (a wide window), no arrow stands there any more: that is the rule, not a miss.
         if (wheeled.end) {
           await page.locator('.fy-item [data-page-tabs-arrow="end"]').click();
-          await page.waitForTimeout(500);
-          expect((await read()).left).toBeGreaterThan(wheeled.left);
+          expect((await once(now => now.left > wheeled.left)).left).toBeGreaterThan(wheeled.left);
         } else
           expect(
             await page.locator('.fy-item [data-page-tabs-arrow="end"]').count(),
             'no arrow at an end with nothing beyond',
           ).toBe(0);
         await page.locator('.fy-item .kt-page-tabs__list').getByRole('tab', { name: 'Part 16', exact: true }).click();
-        await page.waitForTimeout(500);
-        const last = await read();
+        const last = await once(now => now.inSight && !now.end);
         expect(last.on, 'the pressed tab is the chosen one').toBe('Part 16');
         expect(
           [wheeled.wide, last.wide],
@@ -103,19 +111,15 @@ describe('a row of many tabs', () => {
         await page.waitForTimeout(100);
         await (cell.width === 390 ? page.locator('[data-item-full="on"]').click() : page.keyboard.press('Escape'));
         await page.waitForSelector('[data-reading-full]', { state: 'detached' });
-        // Right is what two looks in a row say, and a slow machine gets its time.
-        for (let right = 0, looks = 0; right < 2 && looks < 20; looks += 1) {
-          await page.waitForTimeout(100);
-          const now = await read();
-          right = now.inSight && !now.end ? right + 1 : 0;
-        }
-        expect(await read(), 'after full screen').toMatchObject({ inSight: true, end: false });
+        expect(await once(now => now.inSight && !now.end), 'after full screen').toMatchObject({
+          inSight: true,
+          end: false,
+        });
         expect(await stands(), 'nothing read on: the page stands as it did').toEqual(before);
         await page.locator('.fy-item .kt-page-tab[aria-selected="true"]').focus();
         // The first again by key: in sight at the other end.
         await page.keyboard.press('Home');
-        await page.waitForTimeout(500);
-        const home = await read();
+        const home = await once(now => now.inSight && now.left <= 1);
         expect(home.inSight && home.left <= 1, 'Home brings the first page into sight').toBe(true);
       });
     });
