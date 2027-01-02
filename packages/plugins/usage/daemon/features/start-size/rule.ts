@@ -2,9 +2,9 @@ import type { Instant } from '@ferretry/std';
 import type { StartSizeFile } from '../../../contract/start-size.ts';
 
 /** An update that adds more than this to every start is worth a word. */
-export const LARGER_BY_TOKENS = 3_000;
+const LARGER_BY_TOKENS = 3_000;
 /** So many comparable starts of each version, so that one odd start (a long first message, a large project) proves nothing. */
-export const STARTS_TO_COMPARE = 3;
+const STARTS_TO_COMPARE = 3;
 const KEPT_GROUPS = 64;
 const KEPT_COUNTED = 200;
 

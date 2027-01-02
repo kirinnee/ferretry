@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import { NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { instantFromEpochMs } from '@ferretry/std';
-import { type StartSizeFile, StartSizeFileSchema } from '../../../contract/index.ts';
+import { type StartSizeFile, StartSizeFileSchema } from '../../../contract/start-size.ts';
 import {
   isDue,
   largerStart,

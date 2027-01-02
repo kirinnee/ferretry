@@ -35,12 +35,12 @@ import {
   PRICING_SYNCED_AUDIT,
   PROFILE_STARTED_AUDIT,
   QUOTAS_STATE,
-  START_SIZE_STATE,
   USAGE_CONFIG,
   USAGE_READ_MODELS,
   USAGE_WORDS,
   UsagePort,
 } from './contract/index.ts';
+import { START_SIZE_STATE } from './contract/start-size.ts';
 
 const none = (why: string) => ({ none: why }) as const;
 

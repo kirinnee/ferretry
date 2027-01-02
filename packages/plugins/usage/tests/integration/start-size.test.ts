@@ -11,7 +11,7 @@ import type { ContextEventPage } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { err, type Instant, instantFromEpochMs, ok } from '@ferretry/std';
-import { START_SIZE_STATE } from '../../contract/index.ts';
+import { START_SIZE_STATE } from '../../contract/start-size.ts';
 import usagePlugin from '../../daemon/index.ts';
 import { message, usage } from '../support/context-fixtures.ts';
 
@@ -59,7 +59,8 @@ async function world() {
   const h = await testHost({
     plugins: [usagePlugin],
     clock,
-    fakes: { ferrets, conversation, logins: fakeLogins([sampleLogin('work')]), vault: new FakeVault(), asks },
+    fakes: { ferrets, conversation, logins: fakeLogins([sampleLogin('work')]), vault: new FakeVault() },
+    uses: { asks },
   });
   const launch = (name: string, tokens: number): void => {
     first.set(name, { at: clock.now(), tokens });
