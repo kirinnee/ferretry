@@ -1279,8 +1279,8 @@ off a minute every minute, and the messages behind it stood `queued` at an idle 
 | State                                                                                                           | What ends it                                          |
 | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
 | `draft`: somebody else's words, or ours too short to claim (`/compact`), in the box                             | a person, in the app or the terminal; the row says so |
-| a panel a command opened (`/status`, `/config`), read as `draft` for the command's words above it               | a person: Esc in the terminal                         |
-| half a command, or another name of one (`/cost`, which Claude Code lists as `/usage`): its Enter is not pressed | a person, as for `draft`                              |
+| `dialog`: a screen a command opened (`/status`, `/config`, `/mcp`)                                              | a person: Esc, in Chat or in the terminal              |
+| half a command: its Enter is not pressed                                                                        | a person, as for `draft`                              |
 | `question`, `dialog`                                                                                            | the answer                                            |
 | `unreadable`: a screen that proves nothing                                                                      | the next readable screen; the row says so             |
 | `launching`: Codex holds a submission until its startup ends                                                    | the startup's end                                     |

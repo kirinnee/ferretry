@@ -174,6 +174,13 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
   // A full page with one answer (2.1.353, a login that is not Anthropic's own): Enter continues, Esc cancels.
   'claude-2.1.353-auto-mode-notice-120': AUTO_MODE_NOTICE,
   'claude-2.1.353-auto-mode-notice-80': AUTO_MODE_NOTICE,
+  // A screen one of its own commands opened, where the input box was: nothing to choose here, Esc closes it. The last is a small pane
+  // whose footer wraps and whose heading has run off the top.
+  'claude-2.1.353-panel-cost-80': { harness: 'claude-code', kind: 'other', title: 'Settings', options: [], escape: 'close' },
+  'claude-2.1.353-panel-mcp-80': { harness: 'claude-code', kind: 'other', title: 'MCP servers', options: [], escape: 'close' },
+  'claude-2.1.353-panel-model-80': { harness: 'claude-code', kind: 'other', title: 'Select model', options: [], escape: 'cancel' },
+  'claude-2.1.353-panel-rewind-80': { harness: 'claude-code', kind: 'other', title: 'Rewind', options: [], escape: 'cancel' },
+  'claude-2.1.327-panel-model-60': { harness: 'claude-code', kind: 'other', title: 'A screen of Claude Code', options: [], escape: 'cancel' },
 };
 
 const parsed = (name: string): HarnessDialog => parseHarnessDialog(fixture(name)) as HarnessDialog;
@@ -828,5 +835,37 @@ describe('a full page with one answer, Enter to continue (Claude Code 2.1.353 au
     should(
       [idle, quoted, noRule, oneLine, underComposer, numbered, notWhole].map(frame => parseHarnessDialog(frame)),
     ).deepEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
+  });
+});
+
+describe('a screen one of Claude’s own commands opened (2.1.327, 2.1.353)', () => {
+  const PANELS = Object.keys(EXPECTED).filter(name => name.includes('-panel-'));
+  const footer = '  ←/→ to switch · esc to close';
+
+  it('is never read while the input box stands under the rule: then the words are somebody’s text', () => {
+    const quoted = ['● The screen ends so:', footer, '', RULE, '❯ ', RULE, '  ? for shortcuts'].join('\n');
+    const boxed = [RULE, '❯ a draft', RULE, footer].join('\n');
+    const words = [RULE, '  Settings', '', '  press esc to close'].join('\n');
+
+    should([quoted, boxed, words].map(frame => parseHarnessDialog(frame))).deepEqual([undefined, undefined, undefined]);
+  });
+
+  it('leaves Claude’s question form to its own reader', () => {
+    const form = [RULE, '  Which one?', '', '  Enter to select · ↑/↓ to navigate · Esc to cancel'].join('\n');
+
+    should(parseHarnessDialog(form)).be.undefined();
+  });
+
+  it('reads a footer wrapped over four rows, and no longer one', () => {
+    const wrapped = (rows: number): string =>
+      [RULE, '  Settings', '', ...Array.from({ length: rows - 1 }, () => '  ←/→ to switch ·'), '  esc to close'].join('\n');
+
+    should(parseHarnessDialog(wrapped(4))?.title).equal('Settings');
+    should(parseHarnessDialog(wrapped(5))).be.undefined();
+  });
+
+  it('offers no row to pick, however the screen lights one', () => {
+    should(PANELS.length).equal(5);
+    for (const name of PANELS) should(readHarnessDialogFrame(fixture(name))).containEql({ cursorRead: true });
   });
 });

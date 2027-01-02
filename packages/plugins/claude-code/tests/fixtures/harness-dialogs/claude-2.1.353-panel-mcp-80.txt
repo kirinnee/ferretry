@@ -1,0 +1,23 @@
+     ├ update-config: ~240 tokens
+     ├ run: ~120 tokens
+     ├ loop: ~120 tokens
+     ├ plugin-authoring: ~90 tokens
+     ├ workflow-authoring: ~80 tokens
+     ├ keybindings-help: ~80 tokens
+     ├ fewer-permission-prompts: ~60 tokens
+     ├ simplify: ~60 tokens
+     ├ security-review: ~30 tokens
+     └ init: ~20 tokens
+
+❯ /mcp
+
+────────────────────────────────────────────────────────────────────────────────
+  MCP servers
+  1 server
+
+    Other MCPs
+  ❯ ✘ ferretry
+
+  Learn more: https://code.claude.com/docs/en/mcp
+
+  enter to view · esc to close

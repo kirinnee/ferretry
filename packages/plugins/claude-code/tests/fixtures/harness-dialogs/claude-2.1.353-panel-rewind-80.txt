@@ -1,0 +1,23 @@
+  ⎿  Did not add a working directory.
+
+────────────────────────────────────────────────────────────────────────────────
+  Rewind
+
+  Restore the code and/or conversation to the point before…
+
+    ↑ 19 more
+    /plugin
+    No code changes
+
+    /export
+    No code changes
+
+    /add-dir
+    No code changes
+
+  ❯ (current)
+
+
+
+
+  ↑/↓ to navigate · enter to continue · esc to cancel

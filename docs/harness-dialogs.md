@@ -90,6 +90,7 @@ same frames in `packages/plugins/terminals/tests/fixtures/harness-dialogs/`).
 | Claude  | Detected a custom API key            | `other`           | — ("Yes" uses the key; no rule picks either row)                                        |
 | Claude  | WARNING: Bypass Permissions mode     | `other`           | — (a home key skips it; "Yes, I accept" is never pressed)                               |
 | Claude  | Claude in Chrome (`--chrome`)        | `other`           | — (no rows: Enter continues, Esc closes; see the rules below)                           |
+| Claude  | A screen a command opened (`/cost`)  | `other`           | — (no rows: Esc closes; see the rules below)                                            |
 | Codex   | Folder access: Trust this folder?    | `directory-trust` | Trust and continue                                                                      |
 | Codex   | Folder access: Open restricted       | `directory-trust` | — (opening changes no saved trust)                                                      |
 | Codex   | Model migration ("Meet GPT-6 Sol")   | `other`           | — (0.164 asks it when the model has a successor; the generic reading carries it)        |
@@ -100,6 +101,14 @@ not its shape: the notice's own title ("Claude in Chrome" is the one known) and 
 under the rule, and no cursor row, numbered row or composer glyph — a bare `❯` included — between them.
 An editor or help frame that borrows the footer, a list, the idle composer or a bare footer is never one. A new notice is
 added by its own title, never by the shape.
+
+**A screen one of Claude's own commands opened** (`/cost`, `/status`, `/config`, `/model`, `/mcp`, `/rewind`, `/tasks` and the rest
+of 23 commands read off 2.1.327 and 2.1.353 at four pane sizes) is `other` too, with no rows and Esc as its only answer
+(`commandPanel`). It stands where the input box was and takes every key. Its mark is its last words, key hints that end in "esc to
+close", "cancel" or "go back", wrapped over up to four rows, and no input box above them. Its rows are never offered: Enter
+changes a setting on one screen and rewinds the conversation on another. Before, the command echoed above such a screen passed for
+a draft, and the lit row of `/mcp`, `/rewind` or `/tasks` for the grey hint of an empty box, so the next message could be typed into
+the screen and entered there. Claude's question form ends in the same words and keeps its own reader.
 
 Any other screen of the same shape — a header, a list with a cursor on one row, and a key-hint footer that
 names Enter or Esc ("enter confirm · esc skip", "Press enter to continue", "Enter to confirm · Esc to

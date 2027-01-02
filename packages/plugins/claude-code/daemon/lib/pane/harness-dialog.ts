@@ -379,6 +379,58 @@ export interface HarnessDialogFrame {
 }
 
 /**
+ * A SCREEN ONE OF CLAUDE'S OWN COMMANDS OPENED (`/cost`, `/config`, `/model`, `/mcp`, `/rewind`…). It stands where the input box
+ * was, takes every key, and waits. Read off 27 commands of Claude Code 2.1.327 and 2.1.353 at four widths, they differ in
+ * everything but their LAST words: key hints parted by `·`, ending in `Esc to close`, `cancel` or `go back`.
+ *
+ * Unread, such a screen passed for an input box: the command echoed above it was "a draft", and the lit row of `/mcp`, `/rewind`
+ * or `/tasks` was the grey hint of an EMPTY box, so the next message could be typed into the screen and entered there.
+ *
+ * It is read only where the box is gone: under a live box there is always its own rule and a status line. Its rows are never
+ * offered as choices, for Enter changes a setting on some and rewinds the conversation on another: Esc is the one answer. The
+ * title is the screen's heading alone, so another tab or row of the same screen is still the same dialog.
+ *
+ * MIRRORS the runner's own reader (`plugins/terminals/daemon/lib/tmux/harness-dialog.ts`), which blocks every key at it.
+ */
+const PANEL_FOOTER = /(?:^|\s\u00B7\s)esc to (close|cancel|go back)$/iu;
+
+/** How many rows of a narrow pane that footer may be wrapped over. */
+const PANEL_FOOTER_ROWS = 4;
+
+/** Claude's question form ends in the same words; it has its own reader and its own answers. */
+const QUESTION_FOOTER = /^(?:-- insert --\s*\u00B7?\s*)?enter to select \u00B7 .+ \u00B7 esc to cancel$/iu;
+
+/** The prompt row of Claude's live box: its glyph, flush left. */
+const BOX_ROW = /^\u276F/u;
+
+/** What a panel is called when its heading has run off the top of the pane. */
+const PANEL_UNNAMED = 'A screen of Claude Code';
+
+function commandPanel(lines: readonly string[]): HarnessDialog | undefined {
+  let top = lines.length - 1;
+  let footer = (lines[top] as string).trim();
+  while (!PANEL_FOOTER.test(footer)) {
+    const above = lines[top - 1];
+    if (above === undefined || blank(above) || RULE.test(above) || lines.length - top >= PANEL_FOOTER_ROWS) return undefined;
+    top -= 1;
+    footer = `${above.trim()} ${footer}`;
+  }
+  if (QUESTION_FOOTER.test(footer)) return undefined;
+  const rule = lines.findLastIndex(line => RULE.test(line));
+  const opening = lines.slice(0, Math.max(0, rule)).findLastIndex(line => RULE.test(line));
+  if (opening >= 0 && BOX_ROW.test(lines[opening + 1] as string)) return undefined;
+  const heading = rule < 0 ? undefined : lines.slice(rule + 1, top).find(line => !blank(line));
+  const dialog = {
+    harness: 'claude-code' as const,
+    kind: 'other' as const,
+    title: clip(heading?.trim().split(/\s{2,}/u)[0] ?? PANEL_UNNAMED, LIMITS.title),
+    options: [],
+    escape: (PANEL_FOOTER.exec(footer)?.[1] as string).toLowerCase(),
+  };
+  return { id: promptDigest(JSON.stringify(dialog)), ...dialog };
+}
+
+/**
  * The harness dialog this frame is parked on, or `undefined` when it shows none — or shows one whose cursor cannot be
  * read (see {@link readHarnessDialogFrame}, which tells those apart).
  *
@@ -483,8 +535,15 @@ function loginEndedFrame(lines: readonly string[]): HarnessDialogFrame | undefin
  */
 export function readHarnessDialogFrame(pane: string): HarnessDialogFrame | undefined {
   const all = pane.replaceAll('\r\n', '\n').trimEnd().split('\n');
-  const from = Math.max(0, all.length - WINDOW_LINES);
-  const lines = all.slice(from);
+  const lines = all.slice(Math.max(0, all.length - WINDOW_LINES));
+  const answerable = answerableFrame(pane, lines);
+  if (answerable !== undefined) return answerable;
+  const panel = parsePermissionPrompt(pane) === undefined ? commandPanel(lines) : undefined;
+  return panel === undefined ? undefined : { dialog: panel, cursorRead: true, names: namesOf(panel) };
+}
+
+/** A dialog read by its own rows or its own words: everything but a command's panel. */
+function answerableFrame(pane: string, lines: readonly string[]): HarnessDialogFrame | undefined {
   const footerAt = lines.length - 1;
   const footer = (lines[footerAt] as string).trim();
   // No key-hint footer: not a modal. Claude's "login ended" line sits in a live conversation (see loginEndedFrame).
