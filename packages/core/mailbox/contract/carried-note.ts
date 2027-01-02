@@ -35,6 +35,14 @@ export const GIT_ACCOUNT_NOTES = {
   gone: 'Git has no account of Ferretry in this folder any more: `git push` over ssh is refused, and your commits keep the last name and are not signed. If your work needs it, tell the person: once this folder is in one project with a linked account it works again at once, without a restart.',
   back: 'Git works in this folder now, whatever you were told before about a missing account: commit and push as usual. A push that is closed here says so itself.',
 } as const;
+/**
+ * The writing prompt in effect changed (Writing says the same words, a row compares them). Not exported on purpose: the sentence is Writing's, and the
+ * Mailbox only has to know it for the part it belongs to.
+ */
+const WRITING_NOTES = {
+  changed:
+    'Ferretry changed the writing prompt the owner set. Before your next task title or spec, agenda ask, topic page or title, run `fy writing` and follow what it prints in place of the prompt you were given. No reply is needed; carry on with your work.',
+} as const;
 const EARLIER: readonly string[] = [];
 const PARTS: readonly { readonly part: string; readonly notes: Readonly<Record<string, string>> }[] = [
   { part: 'Agenda', notes: AGENDA_NOTES },
@@ -43,6 +51,7 @@ const PARTS: readonly { readonly part: string; readonly notes: Readonly<Record<s
   { part: 'Drawings', notes: DRAWING_NOTES },
   { part: 'Rules', notes: RULES_NOTES },
   { part: 'Git accounts', notes: GIT_ACCOUNT_NOTES },
+  { part: 'Writing', notes: WRITING_NOTES },
 ];
 const NOTES: readonly string[] = [...PARTS.flatMap(({ notes }) => Object.values(notes)), ...EARLIER];
 

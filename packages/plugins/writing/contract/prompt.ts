@@ -66,7 +66,8 @@ export function writingInstruction(prompt: string, binaryName: string): string {
  * It carries no prompt text on purpose. It opens with "Ferretry changed", which Conversation's owner-words reader
  * already knows for Ferretry's own notice, so a machine-wide style change is never kept as something the owner said
  * to every ferret (Board reads those words as proof of who asked for a task); a message with the prompt under it would
- * put the prompt's own paragraphs among them.
+ * put the prompt's own paragraphs among them. It is sent as a note under the ferret's next message, so the Mailbox knows it word for
+ * word (part Writing, `carried-note.ts`); a row compares the two, and `fy` is the name in both.
  */
 export function writingChangedMessage(binaryName: string): string {
   return `Ferretry changed the writing prompt the owner set. Before your next task title or spec, agenda ask, topic page or title, run \`${binaryName} writing\` and follow what it prints in place of the prompt you were given. No reply is needed; carry on with your work.`;
