@@ -6,7 +6,8 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { TaskView } from '../../../contract/index.ts';
 import { GhSpawnRunner, GitSpawnCopies, KEPT_FOR_MS } from '../../../daemon/adapters/github.ts';
-import { ConversationMessages, sendIdOf } from '../../../daemon/adapters/messages.ts';
+import { FerretsHelpers } from '../../../daemon/adapters/ferrets.ts';
+import { ConversationMessages, sendIdOf, type StoppedPorts } from '../../../daemon/adapters/messages.ts';
 import { ConversationOwnerWords } from '../../../daemon/adapters/owner-words.ts';
 import { BoardReferenceCatalog } from '../../../daemon/adapters/reference-catalog.ts';
 import { boardTask, withLane } from '../../support/board.ts';
@@ -251,6 +252,98 @@ describe('Board’s messages through Conversation', () => {
 
     expect((await conversation.sends(FERRET)).sends.map(send => send.sendId)).toEqual(['k1']);
     expect(warned).toEqual([]);
+  });
+
+  describe('news of a change goes to the ONE ferret the rule names', () => {
+    /** Ada and Bo are interactive; Cy and Di are automatic helpers of Ada, and Ed an automatic helper of Cy. */
+    const fleet = (stopped?: StoppedPorts) => {
+      const conversation = fakeConversation();
+      const ferrets = new FakeFerrets();
+      ferrets.add({ id: ferretId('ada'), mode: 'interactive' });
+      ferrets.add({ id: ferretId('bo'), mode: 'interactive' });
+      ferrets.add({ id: ferretId('cy'), mode: 'auto', parent: ferretId('ada') });
+      ferrets.add({ id: ferretId('di'), mode: 'auto', parent: ferretId('ada') });
+      ferrets.add({ id: ferretId('ed'), mode: 'auto', parent: ferretId('cy') });
+      ferrets.add({ id: ferretId('fi'), mode: 'auto' });
+      const warned: string[] = [];
+      const messages = new ConversationMessages(
+        () => conversation,
+        ferrets,
+        new FerretsHelpers(ferrets),
+        { warn: m => warned.push(m) },
+        stopped,
+      );
+      /** How many messages each ferret holds. */
+      const counts = async (): Promise<Record<string, number>> =>
+        Object.fromEntries(
+          await Promise.all(
+            ['ada', 'bo', 'cy', 'di', 'ed'].map(
+              async each => [each, (await conversation.sends(ferretId(each))).sends.length] as const,
+            ),
+          ),
+        );
+      return { messages, warned, counts, ferrets };
+    };
+
+    test('should reach the interactive ferret the news is about, or the first one above the helper, once, and nobody beside', async () => {
+      const { messages, counts } = fleet();
+      const news = { task: 'F1' as never, start: false, news: true } as const;
+      await messages.send('ada', 'news of ada', 'n1', news);
+      await messages.send('bo', 'news of bo', 'n2', news);
+      await messages.send('cy', 'news of cy', 'n3', news);
+      await messages.send('di', 'news of di', 'n4', news);
+      await messages.send('ed', 'news of ed', 'n5', news);
+      // Ada hears her own and the three helpers' under her, Bo only his own: nobody is told twice, and nobody is told what is not theirs.
+      expect(await counts()).toEqual({ ada: 4, bo: 1, cy: 0, di: 0, ed: 0 });
+    });
+
+    test('should go to the lead of a helper for an order, the same as before: the rule is for news only', async () => {
+      const { messages, counts } = fleet();
+      await messages.send('ed', 'do this', 'o1', { task: 'F1' as never, start: false });
+      await messages.send('cy', 'do that', 'o2', { task: 'F1' as never, start: false });
+      expect(await counts()).toEqual({ ada: 1, bo: 0, cy: 1, di: 0, ed: 0 });
+    });
+
+    test('should go to the very ferret that was named when the sender chose, whoever that is', async () => {
+      const { messages, counts } = fleet();
+      await messages.send('ed', 'this one is yours', 'x1', { task: 'F1' as never, start: false, exactly: true });
+      expect(await counts()).toEqual({ ada: 0, bo: 0, cy: 0, di: 0, ed: 1 });
+    });
+
+    test('should be written on the task when nobody hears it: no ferret is sent anything', async () => {
+      const notes: { task: string; text: string; key: string }[] = [];
+      const { messages, counts } = fleet({
+        refusal: async () => undefined,
+        resume: async () => ({ ok: false, error: 'no' }) as never,
+        note: async (task, text, key) => void notes.push({ task, text, key }),
+      });
+      const news = { task: 'F1' as never, start: false, news: true } as const;
+      await messages.send('fi', 'the build is green', 'n9', news);
+      expect(await counts()).toEqual({ ada: 0, bo: 0, cy: 0, di: 0, ed: 0 });
+      expect(notes.map(each => [each.task, each.text, each.key])).toEqual([
+        ['F1', 'Nobody was told: no interactive ferret and no lead is there. the build is green', sendIdOf('n9')],
+      ]);
+    });
+
+    test('should be said in the log when nobody hears it and there is no task to write it on', async () => {
+      const { messages, warned, counts } = fleet();
+      await messages.send('fi', 'the build is green', 'n8', { task: 'F1' as never, start: false, news: true });
+      expect(await counts()).toEqual({ ada: 0, bo: 0, cy: 0, di: 0, ed: 0 });
+      expect(warned).toEqual(['a board message had nobody to hear it and was dropped: the build is green']);
+    });
+
+    test('should skip a ferret that ended for good: the news goes on to the one above it', async () => {
+      const { messages, counts, ferrets } = fleet();
+      ferrets.add({
+        id: ferretId('cy'),
+        mode: 'auto',
+        parent: ferretId('ada'),
+        state: 'stopped',
+        cause: { kind: 'completed' } as never,
+      });
+      await messages.send('ed', 'news of ed', 'e1', { task: 'F1' as never, start: false, news: true });
+      expect(await counts()).toEqual({ ada: 1, bo: 0, cy: 0, di: 0, ed: 0 });
+    });
   });
 
   test('a done on version 1 and on version 2 of the plan, and every kind of answer, are different messages; the same key is the one message', async () => {

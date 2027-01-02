@@ -206,21 +206,30 @@ describe('the sweep plan: a go-ahead once the last blocker ships', () => {
   ];
   const wasBlocked = sawChild({ blockedBy: ['/F9', '/F8', 'mac/F7', '/F6', '/F5', '/F4', '/F3'] });
 
-  it("should tell only the dependent card's lead that it can go ahead, naming what shipped", () => {
+  it('should plan one go-ahead for the dependent card, naming its lead and its holder and what shipped', () => {
     // Act
     const plan = planSweep(wasBlocked, board(leadTask, blockedChild(), ...blockers), everyone, NOW);
 
     // Assert
     should(plan.goAheads).eql([
-      { cardId: 'F2', lead: 'lead', message: '&F2 can go ahead: &F9 built, &F8 built.', key: `go-ahead.F2.${EARLIER}` },
+      {
+        cardId: 'F2',
+        lead: 'lead',
+        holder: 'child',
+        message: '&F2 can go ahead: &F9 built, &F8 built.',
+        key: `go-ahead.F2.${EARLIER}`,
+      },
     ]);
   });
 
-  it('should tell the lead whoever is on it, also when nobody is or its helper has ended', () => {
+  it('should plan the go-ahead whoever is on it, also when nobody is or its helper has ended, and name the holder', () => {
     const swept = (assignee: string | null) => board(leadTask, { ...blockedChild(), assignee }, ...blockers);
 
     should(sentTexts(wasBlocked, swept(null))).have.length(1);
     should(sentTexts(wasBlocked, swept('child'), rosterOf([liveSession('lead')]))).have.length(1);
+    const holders = (assignee: string | null) =>
+      planSweep(wasBlocked, swept(assignee), everyone, NOW).goAheads.map(each => each.holder);
+    should([holders(null), holders('child')]).eql([[null], ['child']]);
   });
 
   it('should name the next move only while the work has not begun', () => {
@@ -266,32 +275,44 @@ class MemoryStore implements SweepMemoryStore {
   }
 }
 
+type Hearer = BoardSweepPorts['tell']['hearerOf'];
+
+/** `hearerOf`: the one ferret the rule names for a go-ahead; by default the lead of its task. */
 const tickWorld = (
   swept: SweepBoard,
   memory: SweepMemory,
   failing: ReadonlySet<string> = new Set(),
   roster: FerretRoster = everyone,
+  hearerOf: Hearer = async go => go.lead,
 ) => {
   const sent: string[] = [];
+  /** Every go-ahead message: who it went to and which tasks it carried. */
+  const goAheads: { to: string; cards: string[] }[] = [];
   const warnings: string[] = [];
   const store = new MemoryStore(memory);
   const say = (ferret: string, line: string): void => {
     if (failing.has(ferret)) throw new Error('composer busy');
     sent.push(line);
   };
+  const goAhead = (to: string, goes: readonly { readonly cardId: string }[]): void =>
+    void goAheads.push({ to, cards: goes.map(each => each.cardId) });
   const ports: BoardSweepPorts = {
     board: { sweepBoard: async () => swept },
     sessions: new FakeSessions(roster),
     memory: store,
     tell: {
-      goAhead: async ({ lead, message, cardId }) => say(lead, `${cardId} -> ${lead}: ${message}`),
+      hearerOf,
+      goAhead: async (to, goes) => {
+        say(to, `${goes.map(each => each.cardId).join('+')} -> ${to}: ${goes.map(each => each.message).join(' | ')}`);
+        goAhead(to, goes);
+      },
       due: async ({ lead, message, cardId }) => say(lead, `${cardId} -> ${lead}: ${message}`),
       left: async ({ task, ferret }) => say(ferret, `${ferret} left ${task.id}`),
     },
     clock: { now: () => NOW },
     diagnostics: { warn: message => warnings.push(message) },
   };
-  return { sweep: new BoardSweep(ports), sent, warnings, store };
+  return { sweep: new BoardSweep(ports), sent, goAheads, warnings, store };
 };
 
 describe('the sweep plan: a task that waits on something else too', () => {
@@ -344,6 +365,7 @@ describe('the sweep plan: a time its lead named has come', () => {
       {
         cardId: 'F2',
         lead: 'lead',
+        holder: 'child',
         message: '&F2 was snoozed until now: the shop opens (next: fy task unblock F2 --kind snoozed).',
         key: `due.F2.snoozed.${EARLIER}`,
         mark: `F2:due:snoozed:${EARLIER}`,
@@ -464,6 +486,106 @@ describe('the board sweep tick', () => {
     should(store.current.sweptAt).equal(NOW);
   });
 
+  describe('who is told that a task can go ahead', () => {
+    const shipped = view({ id: 'F9', laneId: 'built' });
+    const freedTask = (id: string, assignee: string) =>
+      view(childTask([], { id, assignee, dependsOn: [{ task: { id: 'F9' }, until: 'shipped' }] }), { blockedBy: [] });
+    const was = (...ids: readonly string[]): SweepMemory => ({
+      ...sawChild(),
+      seen: { F1: { blockedBy: [] }, ...Object.fromEntries(ids.map(id => [id, { blockedBy: ['/F9'] }])) },
+    });
+    const by =
+      (table: Readonly<Record<string, string | undefined>>): Hearer =>
+      async go =>
+        table[go.cardId];
+
+    it('should send what one ship frees for one hearer as ONE message, and what it frees for another as its own', async () => {
+      const swept = board(
+        leadTask,
+        freedTask('F2', 'child'),
+        freedTask('F3', 'child'),
+        freedTask('F4', 'other'),
+        shipped,
+      );
+      const { sweep, sent, goAheads } = tickWorld(
+        swept,
+        was('F2', 'F3', 'F4'),
+        new Set(),
+        everyone,
+        by({ F2: 'lead', F3: 'lead', F4: 'bo' }),
+      );
+
+      const report = await sweep.tick();
+
+      should(report.unblocked).eql(['F2', 'F3', 'F4']);
+      should(goAheads).eql([
+        { to: 'lead', cards: ['F2', 'F3'] },
+        { to: 'bo', cards: ['F4'] },
+      ]);
+      should(sent).eql([
+        'F2+F3 -> lead: &F2 can go ahead: &F9 built. | &F3 can go ahead: &F9 built.',
+        'F4 -> bo: &F4 can go ahead: &F9 built.',
+      ]);
+      // Said: nothing is said again at the next look.
+      should((await sweep.tick()).unblocked).eql([]);
+      should(sent).have.length(2);
+    });
+
+    it('should ask for the hearer of each task with its lead and its holder, and tell the one it names, never the lead beside', async () => {
+      const asked: string[] = [];
+      const swept = board(leadTask, freedTask('F2', 'child'), shipped);
+      const { sweep, goAheads } = tickWorld(swept, was('F2'), new Set(), everyone, async go => {
+        asked.push(`${go.cardId} lead=${go.lead} holder=${String(go.holder)}`);
+        // An automatic holder that waits on it hears it for itself.
+        return go.holder ?? go.lead;
+      });
+
+      await sweep.tick();
+
+      should(asked).eql(['F2 lead=lead holder=child']);
+      should(goAheads).eql([{ to: 'child', cards: ['F2'] }]);
+    });
+
+    it('should tell nobody when nobody hears it, and not ask again: the task shows that it is free', async () => {
+      const swept = board(leadTask, freedTask('F2', 'child'), shipped);
+      const { sweep, sent, store, warnings } = tickWorld(swept, was('F2'), new Set(), everyone, async () => undefined);
+
+      should((await sweep.tick()).unblocked).eql(['F2']);
+      should((await sweep.tick()).unblocked).eql([]);
+
+      should([sent, warnings]).eql([[], []]);
+      should(store.current.seen.F2).eql({ blockedBy: [] });
+    });
+
+    it('should try the whole message again at the next look when it could not be said, for every task of it', async () => {
+      const swept = board(leadTask, freedTask('F2', 'child'), freedTask('F3', 'child'), shipped);
+      const failing = new Set(['lead']);
+      const { sweep, sent, warnings, store } = tickWorld(swept, was('F2', 'F3'), failing);
+
+      should((await sweep.tick()).unblocked).eql([]);
+      should(warnings).eql(['could not tell lead about &F2, &F3: composer busy']);
+      should([store.current.seen.F2, store.current.seen.F3]).eql([{ blockedBy: ['/F9'] }, { blockedBy: ['/F9'] }]);
+      failing.clear();
+      should((await sweep.tick()).unblocked).eql(['F2', 'F3']);
+      should(sent).have.length(1);
+    });
+
+    it('should try again when it could not be known who hears it, and tell the others meanwhile', async () => {
+      const swept = board(leadTask, freedTask('F2', 'child'), freedTask('F3', 'child'), shipped);
+      let known = false;
+      const { sweep, sent, warnings } = tickWorld(swept, was('F2', 'F3'), new Set(), everyone, async go => {
+        if (go.cardId === 'F2' && !known) throw new Error('not all ferrets could be read yet');
+        return go.lead;
+      });
+
+      should((await sweep.tick()).unblocked).eql(['F3']);
+      should(warnings).eql(['could not tell who hears of &F2: not all ferrets could be read yet']);
+      known = true;
+      should((await sweep.tick()).unblocked).eql(['F2']);
+      should(sent).eql(['F3 -> lead: &F3 can go ahead: &F9 built.', 'F2 -> lead: &F2 can go ahead: &F9 built.']);
+    });
+  });
+
   it('should report what it could not say and carry on, so it is tried again', async () => {
     const world = tickWorld(swept, sawChild({ blockedBy: ['/F9'] }), new Set(['other', 'lead']), roster);
 
@@ -514,7 +636,12 @@ describe('the board sweep tick: stacked work', () => {
       sessions: new FakeSessions(everyone),
       stack: { tick },
       memory: store,
-      tell: { goAhead: async () => undefined, due: async () => undefined, left: async () => undefined },
+      tell: {
+        hearerOf: async go => go.lead,
+        goAhead: async () => undefined,
+        due: async () => undefined,
+        left: async () => undefined,
+      },
       clock: { now: () => NOW },
       diagnostics: { warn: message => warnings.push(message) },
     });

@@ -1,10 +1,9 @@
 /**
  * THE ONE ROAD OF WHAT THE PROGRAM HAS TO SAY ABOUT A FERRET'S WORK (docs/board.md "The program raises nothing by itself"): the ferret decides how to go on, so
  *
- *   1. the ferret is told, once (one that another ferret started never hears the Board: its lead is told for it); one that ended by itself is started for it, one that a
- *      person or a limit stopped is not;
- *   2. it cannot hear, or it did nothing in ten minutes: the nearest ferret above it is told, once, by the same rule, then the one above that one, and so on to the top;
- *   3. nobody is left: it stands on the task, where the owner finds it. Never an item of the program's own.
+ *   1. ONE ferret is told, once: the one the rule names (`whoHears`: the ferret itself when it is interactive, else the first interactive one above it, else its nearest
+ *      lead); one that ended by itself is started for it, one that a person or a limit stopped is not;
+ *   2. it cannot hear, or it did nothing in ten minutes: nobody else is told, and it stands on the task, where the owner finds it. Never an item of the program's own.
  *
  * What is due for one ferret at one look goes out as ONE message, so many tasks are one start and one turn. The ten minutes begin when the ferret can have
  * read it: one in the middle of a long turn has it in its queue, and nobody else begins the same work meanwhile.
@@ -57,10 +56,11 @@ export interface RoadWord {
 export type RoadEnd = 'settled' | 'waiting' | 'left';
 
 export interface RoadPorts {
-  /** Who hears a word to this ferret: itself, or for a helper its lead. */
-  readonly hears: (ferret: string) => Promise<string>;
-  /** The ferrets above it, nearest first. It throws while that cannot be known. */
-  readonly above: (ferret: string) => Promise<readonly string[]>;
+  /**
+   * The one ferret that hears a word about this ferret's work (`whoHears`), or `undefined`: nobody. `beyond`: the ferret itself is not to be told, so the walk begins at its
+   * lead. It throws while that cannot be known.
+   */
+  readonly hears: (ferret: string, beyond: boolean) => Promise<string | undefined>;
   readonly nameOf: (ferret: string) => Promise<string>;
   /** Whether no word reaches it: it does not run, and may not be started for one (`asItIs`: for this word nobody is). */
   readonly deaf: (ferret: string, asItIs: boolean) => Promise<boolean>;
@@ -144,18 +144,6 @@ export const oneRoad = (ports: RoadPorts): Road['look'] => {
   const has = (word: RoadWord, ferret: string, told: Told): boolean =>
     word.onlyToRead === true && told !== 'never' && !unread.has(mark(word, ferret));
 
-  /** How the story names those above `name`: a line is found by the name, so one with the very name of the ferret, or of one nearer than itself, is another one by its id. */
-  const namedAbove = async (
-    name: string,
-    above: readonly string[],
-  ): Promise<readonly { readonly lead: string; readonly name: string }[]> => {
-    const names = [name, ...(await Promise.all(above.map(async lead => await ports.nameOf(lead))))];
-    return above.map((lead, at) => {
-      const own = names[at + 1] as string;
-      return { lead, name: names.indexOf(own) <= at ? `${own} (${lead})` : own };
-    });
-  };
-
   /**
    * A word that was left on the task at `at`, for nobody could hear it: the first of them that can hear is told now. Only a line that says who was told ends
    * it: while nobody can hear, or a message comes back unread, nothing is written and it is asked again at every look.
@@ -168,20 +156,13 @@ export const oneRoad = (ports: RoadPorts): Road['look'] => {
       what: `${word.what}; nobody could hear it before`,
       startsNobody: true,
     };
-    const ferret = await ports.hears(word.ferret);
-    const name = await ports.nameOf(ferret);
-    let told: { to: string; due: Due } | undefined;
-    for (const { lead: each, name: own } of [
-      { lead: ferret, name },
-      ...(await namedAbove(name, await ports.above(ferret))),
-    ]) {
-      const story = storyOf(own, now);
-      if ((await ports.notedAt(now.task, story, now.since)) !== undefined) return 'settled';
-      if (told !== undefined || (await ports.deaf(each, true))) continue;
-      const line = each === word.ferret ? word.line : await word.leadLine(await ports.nameOf(word.ferret));
-      told = { to: each, due: { word: now, line, story } };
-    }
-    return told ?? 'waiting';
+    const ferret = await ports.hears(word.ferret, word.notItself === true);
+    if (ferret === undefined) return 'waiting';
+    const story = storyOf(await ports.nameOf(ferret), now);
+    if ((await ports.notedAt(now.task, story, now.since)) !== undefined) return 'settled';
+    if (await ports.deaf(ferret, true)) return 'waiting';
+    const line = ferret === word.ferret ? word.line : await word.leadLine(await ports.nameOf(word.ferret));
+    return { to: ferret, due: { word: now, line, story } };
   };
 
   /** Where one word stands: who is to be told now, or what became of it. */
@@ -190,32 +171,22 @@ export const oneRoad = (ports: RoadPorts): Road['look'] => {
     const left = await ports.notedAt(word.task, leftOf(word), word.since);
     if (left !== undefined) return word.saidLater === true ? await later(word, left) : 'settled';
     if (word.forNobody === true) return 'nobody';
-    const ferret = await ports.hears(word.ferret);
+    // ONE hearer, once. Whoever that is has the whole of the time; when it did nothing, or cannot hear, nobody else is asked: it stands on the task.
+    const ferret = await ports.hears(word.ferret, word.notItself === true);
+    if (ferret === undefined) return 'nobody';
     const name = await ports.nameOf(ferret);
     const told = await toldTo(word, ferret, storyOf(name, word));
     if (has(word, ferret, told)) return 'settled';
     if (told === 'waiting') return 'waiting';
-    const deafTo = async (to: string): Promise<boolean> => await ports.deaf(to, word.startsNobody === true);
-    const lineFor = async (to: string): Promise<string> =>
-      to === word.ferret ? word.line : await word.leadLine(await ports.nameOf(word.ferret));
-    // A helper's word is heard by its lead, which is another one than the helper that is not to be told.
-    const passed = word.notItself === true && ferret === word.ferret;
-    if (told === 'never' && !passed && !(await deafTo(ferret)))
-      return { to: ferret, due: { word, line: await lineFor(ferret), story: storyOf(name, word) } };
-    const above = await ports.above(ferret);
-    const leads = await namedAbove(name, above);
-    // One after the other, and never back down: whoever is nearer than the last one told had its turn, also when it runs again since.
-    let from = 0;
-    for (const [at, each] of leads.entries()) {
-      const { lead } = each;
-      const lately = await toldTo(word, lead, storyOf(each.name, word));
-      if (has(word, lead, lately)) return 'settled';
-      if (lately === 'waiting') return 'waiting';
-      if (lately === 'silent') from = at + 1;
-    }
-    for (const each of leads.slice(from))
-      if (!(await deafTo(each.lead)))
-        return { to: each.lead, due: { word, line: await lineFor(each.lead), story: storyOf(each.name, word) } };
+    if (told === 'never' && !(await ports.deaf(ferret, word.startsNobody === true)))
+      return {
+        to: ferret,
+        due: {
+          word,
+          line: ferret === word.ferret ? word.line : await word.leadLine(await ports.nameOf(word.ferret)),
+          story: storyOf(name, word),
+        },
+      };
     return 'nobody';
   };
 

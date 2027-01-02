@@ -6,6 +6,7 @@ import {
   type AlertAbout,
   type FerretTranscriptTail,
   type HelperDirectory,
+  hearerOf,
   nudgeTarget,
   type TranscriptTailResult,
 } from '../lib/board/index.ts';
@@ -17,7 +18,13 @@ import {
  */
 interface FerretMessenger {
   /** Sends one message to one ferret as the Board; the same `key` twice is one message. `about` says what becomes of it when the ferret is stopped. */
-  send(ferret: string, message: string, key: string, about?: AlertAbout): Promise<'stopped' | undefined>;
+  send(
+    ferret: string,
+    message: string,
+    key: string,
+    about?: AlertAbout,
+    named?: { readonly exactly: true },
+  ): Promise<'stopped' | undefined>;
   /** The newest transcript events of a ferret. */
   tail: FerretTranscriptTail['tail'];
 }
@@ -65,13 +72,21 @@ export class ConversationMessages implements FerretMessenger {
   ) {}
 
   /** The ordinary send of one board message (an alert, a nudge), keyed so it is typed once. Held when Conversation is off. */
-  async send(ferret: string, message: string, key: string, about?: AlertAbout): Promise<'stopped' | undefined> {
+  async send(
+    ferret: string,
+    message: string,
+    key: string,
+    about?: AlertAbout,
+    named?: { readonly exactly: true },
+  ): Promise<'stopped' | undefined> {
     const conversation = this.conversation();
     if (conversation === undefined) {
       this.held(ferret, message);
       return undefined;
     }
-    const to = FerretIdSchema.safeParse(about?.exactly === true ? ferret : await nudgeTarget(this.helpers, ferret));
+    const hearer = await this.hearerFor(ferret, about, named?.exactly === true);
+    if (hearer === undefined) return await this.nobodyHears(message, key, about);
+    const to = FerretIdSchema.safeParse(hearer);
     if (!to.success) return undefined;
     if (await this.isStopped(to.data)) return await this.whenStopped(to.data, message, key, about);
     try {
@@ -84,6 +99,36 @@ export class ConversationMessages implements FerretMessenger {
     } catch (error) {
       this.diagnostics.warn(`a board message for ${to.data} was not sent: ${errorText(error)}`);
     }
+    return undefined;
+  }
+
+  /**
+   * Who hears it: the named ferret when the sender chose (`exactly`), the ONE ferret of the hearing rule for news of a change (`news`),
+   * else the ferret an order for its work is typed to (a helper's lead).
+   */
+  private async hearerFor(
+    ferret: string,
+    about: AlertAbout | undefined,
+    exactly: boolean,
+  ): Promise<string | undefined> {
+    if (exactly || about?.exactly === true) return ferret;
+    if (about?.news === true) return await hearerOf(this.helpers, ferret);
+    return await nudgeTarget(this.helpers, ferret);
+  }
+
+  /** News that nobody hears: the rule named no ferret, so it is written on its task, where the owner finds it; about no task it is said in the log. */
+  private async nobodyHears(message: string, key: string, about: AlertAbout | undefined): Promise<undefined> {
+    if (about === undefined || this.stopped === undefined) {
+      this.diagnostics.warn(`a board message had nobody to hear it and was dropped: ${message}`);
+      return undefined;
+    }
+    await this.stopped
+      .note(about.task, `Nobody was told: no interactive ferret and no lead is there. ${message}`, sendIdOf(key))
+      .catch((error: unknown) =>
+        this.diagnostics.warn(
+          `a board message nobody heard could not be written on &${about.task}: ${errorText(error)}`,
+        ),
+      );
     return undefined;
   }
 

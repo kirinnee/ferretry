@@ -9,6 +9,8 @@ export const record = (id: string, parent?: string): FerretRecord => ({
   name: id,
   ...(parent === undefined ? {} : { parent: ferretId(parent) }),
   role: parent === undefined ? 'lead' : 'helper',
+  // A lead is a person's own ferret and hears the Board for itself; a helper does not (the hearing rule).
+  mode: parent === undefined ? 'interactive' : 'auto',
   harness: 'claude-code',
   runner: 'tmux',
   folder: `/work/${id}`,

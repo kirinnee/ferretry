@@ -111,7 +111,11 @@ export const startWiring = (needs: StartWiringNeeds) => {
       await names
         .nameOf(ferret)
         .then(name =>
-          tell(lead, startedPast(task, name), `started:${task.id}:${ferret}`, { task: task.id, start: false }),
+          tell(lead, startedPast(task, name), `started:${task.id}:${ferret}`, {
+            task: task.id,
+            start: false,
+            news: true,
+          }),
         )
         .catch((error: unknown) => log.warn(`the lead of ${task.id} was not told of its start: ${String(error)}`)),
     stop: async (ferret, reason) => {

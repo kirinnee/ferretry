@@ -127,7 +127,7 @@ export interface ReconcilerPorts {
     ferret: string,
     message: string,
     key: string,
-    about?: { readonly task: TaskId; readonly start: boolean },
+    about?: { readonly task: TaskId; readonly start: boolean; readonly news?: true },
   ) => Promise<void>;
   /** One line for the task's lead, beside its next message: why nobody was started. It wakes nobody. */
   readonly waits?: (task: Task, why: string) => Promise<void>;
@@ -716,7 +716,7 @@ export class Reconciler {
     const holder = task.assignee;
     if (holder === null) return;
     await this.ports
-      .told(holder, leadFailedNote(task), intent.key, { task: task.id, start: false })
+      .told(holder, leadFailedNote(task), intent.key, { task: task.id, start: false, news: true })
       .catch((error: unknown) => {
         this.ports.diagnostics.warn(`could not tell ${holder}: ${wordsOf(error)}`);
       });
