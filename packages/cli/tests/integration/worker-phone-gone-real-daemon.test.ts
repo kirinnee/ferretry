@@ -10,7 +10,11 @@ let it: WorkerComputer;
 beforeAll(async () => {
   it = await workerComputer();
 });
-afterAll(async () => await it?.dispose());
+afterAll(async () => {
+  // How a worker ends when it is told to has rows of its own, and waits for its older line.
+  it?.worker.kill('SIGKILL');
+  await it?.dispose();
+});
 
 const remote = async () => await it.daemon.fy(LEAD, ['remote', 'run', 'office-box', '--', 'echo', 'from-there']);
 
@@ -30,4 +34,8 @@ test('a yes that stood ends when the daemon starts again without the phone it ca
   expect((await view()).grants).toEqual([]);
   const refused = await remote();
   expect([refused.code, refused.out]).toEqual([125, '']);
+  // Of the true list of paired devices: a list that could not be read ends every yes too, and says something else.
+  const log = async () => (await it.daemon.call('GET', '/v1/audit?limit=200')).text;
+  await it.until('its end in the security log', async () => (await log()).includes('the yes came from'));
+  expect(await log()).toContain('The device the yes came from was taken away.');
 });
