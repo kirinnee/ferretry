@@ -649,6 +649,37 @@ is outside the recorded launch's fixed-layer fingerprint, so it can never make a
 exception: its EFFECT (the setting on AND bypass mode) is in the `fixed-layer` fingerprint, so turning it off leaves a
 ferret launched with it on **Restart needed**. A record from before this reads as off, so no earlier ferret is flagged.
 
+## The light start: what a Claude ferret starts without
+
+Claude Code sends the description of every tool and skill it has with each start, used or not. A ferret starts without the ones Ferretry
+has another way for, or that no ferret uses (`contract/light-start.ts` of the Claude Code plugin is the one list):
+
+- **Tools, refused by name in `permissions.deny`:** `Artifact`, `ScheduleWakeup` (`fy wait` and `fy job wait` do it), `ReportFindings`,
+  `Workflow` and `ListAgents` (Ferretry's own helpers are `fy new` and `fy status --subtree`). `enableArtifact` is `false`. Claude's
+  `Agent` tool stays, but for a ferret with Pack mode on ([pack-mode.md](pack-mode.md)): without `fy new`, a skill that needs
+  helpers would look for a worse way.
+- **Skills, in `skillOverrides`:** the ones a ferret has no use for are `off`; the rest of Claude's own are `name-only`, so they can be used
+  and only their description stays away. `workflow-authoring` is `name-only` on purpose: `off` made the start larger.
+
+It is written into the ferret's own `settings.json` at every start, a lead's and a helper's alike. A Claude a person starts by hand is not
+touched. Two things follow from how Claude reads its files: a list in one of our settings files replaces the same list of the file before,
+and a tool one file denies no other file can allow. So the list is added **beneath** the person's settings and never as a file beside them,
+and **`permissions.deny` adds up** over the settings files of a profile, as it does over Claude's own files: no guard goes because a second
+file denies something too.
+
+**Switching something back on** is said in Claude's own words, in a settings file of the profile or in the project's approved
+`.claude/settings.json`:
+
+| To get back | Write                                                            |
+| ----------- | ---------------------------------------------------------------- |
+| a tool      | `permissions: { allow: [Workflow] }` (also for some calls of it) |
+| Artifact    | `enableArtifact: true`, or the tool in `permissions.allow`       |
+| a skill     | `skillOverrides: { loop: on }`                                   |
+
+It counts from the ferret's next start. Where the person switched Artifact off themselves, a project cannot switch it on. With Pack mode on,
+`Agent` and `Workflow` stay off whatever a file says. The list is part of the `fixed-layer` fingerprint, so a ferret that started before
+it is never marked **Restart needed** for it.
+
 ## Claude's questions reach the app from the screen, not a hook
 
 An interactive ferret's `AskUserQuestion` is offered as a question only when the daemon knows the question is

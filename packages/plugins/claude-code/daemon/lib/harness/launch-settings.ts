@@ -8,6 +8,7 @@ import { canonicalJson } from '@ferretry/std';
 import type { HarnessConfig, HooksItem, LaunchSettingsRecord, SettingsItem } from '../../../contract/index.ts';
 import { CLAUDE_HOME_ENV, CLAUDE_RM_WAIVER_ENV, fixedLayer, rmWaiverApplies } from './fixed-layer.ts';
 import { settingsDocument, settingsFlags } from './launch.ts';
+import { withLightStart } from './light-start.ts';
 
 /**
  * WHAT A CLAUDE CODE LAUNCH RAN UNDER, AS FINGERPRINTS (W2-c; today's `FileLaunchSettingsDigest`, `fyd.ts:8020`).
@@ -63,6 +64,9 @@ export function launchSettingsRecord(inputs: LaunchSettingsInputs): LaunchSettin
         settings: fixed.settings,
         overlay: fixed.overlay,
         env: CLAUDE_HOME_ENV,
+        // What every start leaves out of Claude's own tools and skills: Ferretry's own like the rest of this section, so a changed
+        // list is known to a comparison and still marks nobody's ferret "Restart needed" (`isPersons` in Ferrets' launch-basis.ts).
+        light: withLightStart({}),
         ...(rmWaiverApplies(inputs.dangerousRmWaiver ?? false, inputs.permissionMode)
           ? { rmWaiver: CLAUDE_RM_WAIVER_ENV }
           : {}),

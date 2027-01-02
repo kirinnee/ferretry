@@ -1501,6 +1501,9 @@ here knows waits.
   `model: "x; y"` waits. `outputStyle`, `language` and a `custom:` theme are not on it: they bring instructions or a file. The flags are
   read by the launch's own rule (`launchFlagsKept`), so there is one reading; a list with a word the launch leaves out (a word of
   no flag, a flag it decides itself such as a permission mode) waits whole, as it is written.
+  **A change that only takes away waits for nobody** in a Claude Code settings file: a tool or rule more in `permissions.deny`, a skill shown
+  less than before in `skillOverrides`, `enableArtifact: false`. Denying a tool and allowing another in the same edit waits, and so
+  does taking a rule out, showing a skill again and deleting the file.
 - **Profiles:** a layer pulled in, taken out or moved, and every other key. A list of models and `compactAt` pass.
 - **Runtimes:** every key but `label` and `compactAt`; a new one and a deletion too. Switching one **off** waits like switching
   it on: with the default off, a start can fall to another login. In `runtimes.yaml` the default runtime
