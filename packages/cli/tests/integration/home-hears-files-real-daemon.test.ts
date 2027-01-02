@@ -27,9 +27,13 @@ const inHome = async (name: string): Promise<string> => {
     ? ''
     : await readFile(join(world.daemon.home, 'fleet/homes', id, name), 'utf8').catch(() => '');
 };
-const denied = async (): Promise<readonly string[]> =>
-  (JSON.parse((await inHome('settings.json')) || '{}') as { permissions?: { deny?: string[] } }).permissions?.deny ??
-  [];
+/** `undefined` while there is no file: one that changes is taken aside and made anew, and a moment without it is not one that denies nothing. */
+const denied = async (): Promise<readonly string[] | undefined> => {
+  const text = await inHome('settings.json');
+  return text === ''
+    ? undefined
+    : ((JSON.parse(text) as { permissions?: { deny?: string[] } }).permissions?.deny ?? []);
+};
 async function until<T>(look: () => Promise<T>, wanted: T): Promise<void> {
   const end = Date.now() + 30_000;
   for (let seen = await look(); ; seen = await look()) {
@@ -48,9 +52,12 @@ it('a denial saved in Ferretry, one written on the disk, one taken away and a ch
   const first = (await manifest()).generatedAt;
   await save('claude-code/settings/guard.yaml', denies('Glob', 'Grep'));
   await until(denied, ['Glob', 'Grep']);
-  // The homes are written before the manifest: this change is over when that one is new.
-  await until(async () => (await manifest()).generatedAt !== first, true);
-  const { generatedAt } = await manifest();
+  // The homes are written before the manifest: this change is over when a new one stands there, not while there is none.
+  let generatedAt = first;
+  await until(async () => {
+    generatedAt = (await manifest()).generatedAt;
+    return generatedAt !== undefined && generatedAt !== first;
+  }, true);
   // The same words again: heard within the time the change before took, and nothing is written for them.
   await save('claude-code/settings/guard.yaml', `${denies('Glob', 'Grep')}\n`);
 
