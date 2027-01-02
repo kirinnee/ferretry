@@ -318,6 +318,56 @@ describe('an item on the ask page', () => {
     await spin();
   };
 
+  it('FULL SCREEN left where it was entered: at the beginning of the text the page stands as before; who read on, or came from the middle, keeps the line', async () => {
+    const { root } = await open(saying(choicePage(), {}));
+    await click(root, '[data-item-tab="notes"]');
+    const sheet = root.querySelector('.fy-ask-sheet') as HTMLElement;
+    const panel = root.querySelector('.fy-item__panel') as HTMLElement;
+    // Twenty lines of 100 under a head of 300; in full screen the head is gone and only the bar of 50 is over them.
+    const lines = Array.from({ length: 20 }, () => panel.appendChild(document.createElement('p')));
+    const above = () => (root.querySelector('[data-reading-full]') === null ? 350 : 50);
+    let down = 0;
+    Object.defineProperty(sheet, 'scrollTop', {
+      configurable: true,
+      get: () => down,
+      set: (value: number) => (down = Math.max(0, Math.min(value, above() + 2000 - 700))),
+    });
+    sheet.getBoundingClientRect = () => new DOMRect(0, 0, 390, 700);
+    lines.forEach((line, at) => {
+      line.getBoundingClientRect = () => new DOMRect(0, above() + at * 100 - down, 390, 100);
+    });
+    const top = (at: number): number => above() + at * 100 - down;
+    const ways = [pressEscape, () => click(root, '[data-item-full]'), () => interact(() => window.history.back())];
+    for (const [at, leave] of ways.entries()) {
+      const walk = async (before: number, inside?: number): Promise<void> => {
+        sheet.scrollTop = before;
+        await click(root, '[data-item-full]');
+        if (inside !== undefined) sheet.scrollTop = inside;
+      };
+      const out = async (): Promise<void> => {
+        await leave();
+        await spin();
+        expect(root.querySelector('[data-reading-full]')).toBeNull();
+      };
+      await walk(0);
+      expect(down, 'nothing is above the text in full screen').toBe(0);
+      await out();
+      expect([down, top(0)], `way ${String(at)}: nothing read on, the page as it was`).toEqual([0, 350]);
+      await walk(120);
+      await out();
+      expect(down, `way ${String(at)}: and from a little further down`).toBe(120);
+      await walk(0, 500);
+      const read = top(5);
+      await out();
+      expect([top(5), down], `way ${String(at)}: read on, the line read stands`).toEqual([read, 800]);
+      await walk(900);
+      expect(down, 'from the middle: the line keeps its height going in').toBe(600);
+      sheet.scrollTop = 0;
+      await out();
+      expect([top(0), down], `way ${String(at)}: up to the beginning inside, its line stands`).toEqual([50, 300]);
+    }
+  });
+
   it('FULL SCREEN pushes ONE marked entry, and a way out that takes it out first goes on after ONE popstate', async () => {
     const { root } = await open(saying(choicePage(), {}));
     await click(root, '[data-item-tab="notes"]');
