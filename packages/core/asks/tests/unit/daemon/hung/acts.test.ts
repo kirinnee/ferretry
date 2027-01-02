@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import { type AskId, type HungAct, hungThingOf, shownNoMore } from '../../../../contract/v2/index.ts';
 import { planLone, planShowing, settleHung } from '../../../../daemon/lib/hung/statements.ts';
+import { wasPreparedOnOlder } from '../../../../../kernel/tests/support/older-sqlite-guard.ts';
 import { outerNamesInOrderBy } from '../../../support/daemon/outer-names.ts';
 import { AsksSummaryDb } from '../../../../daemon/adapters/store/summary-db.ts';
 import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
@@ -742,6 +743,14 @@ describe('Later, a Got it, and who may', () => {
     expect(await read()).toBe(false);
   });
 });
+
+test.skipIf((process.env.FY_OLDER_SQLITE ?? '') === '')(
+  'what runs behind a write of the program itself went through an older SQLite, as on a Mac',
+  async () => {
+    await ask('F1');
+    expect(settleHung(1, []).filter(({ sql }) => !wasPreparedOnOlder(sql))).toEqual([]);
+  },
+);
 
 test('no inner query sorts by a name of the query around it: the SQLite of macOS does not find it there, and the whole write is lost', () => {
   const sent = [...settleHung(1, [2]), ...settleHung(1, [], true), planShowing('f-wren/spec/F1'), planLone(WREN)];
