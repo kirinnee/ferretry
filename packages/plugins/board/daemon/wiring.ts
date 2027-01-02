@@ -86,7 +86,6 @@ import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
   actorOf,
   ancestorsOf,
-  hearerOf,
   BoardService,
   effectiveAssignee,
   HeldReady,
@@ -596,7 +595,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const door = boardDoor({
     ...{ asks: needs.asks, above },
     road: roadWiring({
-      ...{ ferrets, helpers, note, warn: diagnostics.warn },
+      ...{ ferrets, helpers, above, note, warn: diagnostics.warn },
       story: storyLines,
       send: async (...message) => await tellOutcome(...message),
       deaf: async ferret => await messages.deaf(ferret, true),
@@ -695,7 +694,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     await messages.send(effectiveAssignee(task), sentence, `board-not-tiny-${task.id}`, {
       task: task.id,
       start: false,
-      news: true,
     });
   });
   const designs = designWiring({
@@ -759,11 +757,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       const failed = await designs.service.back(task.id, { kind: 'owner' });
       const asked = await specs.service.arrived(task.id, { kind: 'owner' });
       const words = backSentence(task, [failed, asked].filter(Boolean).join(' ') || undefined);
-      await tellFerret(effectiveAssignee(task), words, `back.${task.id}.${String(task.history.at(-1)?.seq ?? 0)}`, {
-        task: task.id,
-        start: false,
-        news: true,
-      });
+      await tellFerret(effectiveAssignee(task), words, `back.${task.id}.${String(task.history.at(-1)?.seq ?? 0)}`);
     } catch (error) {
       diagnostics.warn(`${formatTaskRef(task)} is back, but its question was not asked again: ${String(error)}`);
     }
@@ -898,20 +892,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     stack,
     memory: sweepMemory,
     tell: {
-      hearerOf: async ({ lead, holder }) => {
-        // An automatic ferret that holds the task and waits on this one hears it itself: it is its own work. Else the rule, from whoever holds it.
-        const facts = holder === null ? undefined : await helpers.facts?.(holder);
-        if (holder !== null && facts !== undefined && facts.ended !== true && facts.mode !== 'interactive') return holder;
-        return await hearerOf(helpers, holder ?? lead);
-      },
-      goAhead: async (to, goes) => {
-        const [first] = goes;
-        if (first === undefined) return;
-        const message =
-          goes.length === 1 ? first.message : ['There is more than one thing to go on with:', ...goes.map(each => `- ${each.message}`)].join('\n');
-        const key = goes.length === 1 ? first.key : `go-ahead.${goes.map(each => each.key).toSorted().join('+')}`;
-        await tellFerret(to, message, key, { task: first.cardId, start: true, exactly: true });
-      },
+      goAhead: async ({ lead, message, key, cardId }) =>
+        await tellFerret(lead, message, key, { task: cardId, start: true }),
       due: async ({ lead, message, key, cardId }) =>
         await tellFerret(lead, message, key, { task: cardId, start: true }),
       left: async ({ task, ferret }) => {

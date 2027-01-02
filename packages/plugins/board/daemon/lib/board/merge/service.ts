@@ -63,8 +63,6 @@ export interface TaskMergePorts extends MergeAuthorityPorts {
   readonly focus: Pick<FerretFocus, 'focusOfAll' | 'anchorOf'>;
   /** One line to a ferret that runs, in its own name; the same key twice is one line. One that does not run hears nothing. */
   readonly tell: (ferret: string, text: string, key: string) => Promise<void>;
-  /** The one ferret the hearing rule names for what belongs to this ferret (`whoHears`); `undefined`: nobody. Left out: only the holder hears. */
-  readonly hears?: (ferret: string) => Promise<string | undefined>;
   /** What waited for the owner's yes is asked again, once; the sentence for the ferret when something is. */
   readonly askAgain: (task: Task) => Promise<string | undefined>;
   /** Asks are read again: what stood on the old number stands on the other task now. */
@@ -393,7 +391,7 @@ export class TaskMerges {
       if (stands)
         await this.quietly(record.old, async () => {
           const [old, target] = await this.both(record);
-          if (old !== undefined && target !== undefined && (await this.workers(record, old)).includes(ferret))
+          if (old !== undefined && target !== undefined && this.workers(record, old).includes(ferret))
             await this.sayJoined(record, target, ferret);
         });
   }
@@ -544,7 +542,7 @@ export class TaskMerges {
     await this.quietly(record.old, async () => {
       const [old, target] = await this.both(record);
       if (old === undefined || target === undefined) return;
-      for (const ferret of await this.workers(record, old)) await this.sayJoined(record, target, ferret);
+      for (const ferret of this.workers(record, old)) await this.sayJoined(record, target, ferret);
     });
   }
 
@@ -566,7 +564,7 @@ export class TaskMerges {
       const [old, target] = await this.both(record);
       if (old === undefined || target === undefined || old.dropped !== null || record.was === null) return;
       const asked = await this.ports.askAgain(old);
-      for (const ferret of await this.workers(record, old))
+      for (const ferret of this.workers(record, old))
         await this.ports.tell(
           ferret,
           `${ref(old.id)} stands by itself again, the join into ${ref(target.id)} was taken back. ${ferret === effectiveAssignee(old) && asked !== undefined ? asked : `Go on with it where it was: fy task show ${old.id}`}`,
@@ -575,15 +573,9 @@ export class TaskMerges {
     });
   }
 
-  /**
-   * Who hears of a join: whoever holds the old task (unless it was dropped before) and the one ferret the hearing rule names for the holder, when that is another one.
-   * Not everybody who had the old task in focus: that was a line for every ferret that once looked at it.
-   */
-  private async workers(record: MergeRecord, old: Task): Promise<readonly string[]> {
-    if (record.was === null) return [];
-    const holder = effectiveAssignee(old);
-    const hearer = await this.ports.hears?.(holder);
-    return [...new Set([holder, ...(hearer === undefined ? [] : [hearer])])];
+  /** Who works on the old task: whoever holds it, unless it was dropped before, and all who stood on it. */
+  private workers(record: MergeRecord, old: Task): readonly string[] {
+    return [...new Set([...(record.was === null ? [] : [effectiveAssignee(old)]), ...record.on])];
   }
 
   private async both(record: MergeRecord): Promise<readonly [Task | undefined, Task | undefined]> {

@@ -2,14 +2,16 @@
 import { createHash } from 'node:crypto';
 import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { TaskId } from '../contract/index.ts';
+import type { LeadsAbove } from './adapters/asks.ts';
 import { stoppedLead } from './adapters/stopped-lead.ts';
 import type { StoryLines } from './adapters/store/story-lines.ts';
-import { type AlertAbout, type HelperDirectory, hearerOf } from './lib/board/index.ts';
+import { type AlertAbout, type HelperDirectory, nudgeTarget } from './lib/board/index.ts';
 import { leftOf, oneRoad, type Road, type RoadPorts, toldLineOf } from './lib/work/one-road.ts';
 
 export interface RoadNeeds {
   readonly ferrets: Pick<FerretsApi, 'list' | 'get' | 'causes' | 'rosterComplete'>;
   readonly helpers: HelperDirectory;
+  readonly above: LeadsAbove;
   readonly story: Pick<StoryLines, 'at' | 'has'>;
   /** A line into the story as the daemon, once per request. */
   readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
@@ -29,10 +31,11 @@ export const roadWiring = (needs: RoadNeeds): Road => {
     return id.success ? await needs.ferrets.get(id.data) : undefined;
   };
   const ports: RoadPorts = {
-    hears: async (ferret, beyond) => {
+    hears: async ferret => await nudgeTarget(needs.helpers, ferret),
+    above: async ferret => {
       // Before all ferrets are read a missing lead only looks as if there were none, and the owner would be asked too early.
       if ((await needs.ferrets.rosterComplete?.()) === false) throw new Error('not all ferrets could be read yet');
-      return await hearerOf(needs.helpers, ferret, { beyond });
+      return await needs.above(ferret);
     },
     nameOf: async ferret => (await recordOf(ferret))?.name ?? ferret,
     // One of which there is no record cannot be sent to at all, and the sending says nothing of it.

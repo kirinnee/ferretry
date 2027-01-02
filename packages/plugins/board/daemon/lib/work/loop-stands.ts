@@ -81,7 +81,7 @@ export const sayLoopsStand = async (ports: LoopStandsPorts): Promise<void> => {
       if ((last === undefined || last.text === ON) === on) continue;
       const key = `loop-stands-${id}-${String(last?.seq ?? 0)}`;
       if (typeof task.assignee === 'string')
-        await ports.tell(task.assignee, words(task, on), key, { task: id, start: false, news: true });
+        await ports.tell(task.assignee, words(task, on), key, { task: id, start: false });
       await ports.note(id, on ? ON : OFF, `board.${key}`);
     } catch (error) {
       ports.warn(`board: the ferret of ${id} was not told that Loops is ${on ? 'on' : 'off'}: ${String(error)}`);

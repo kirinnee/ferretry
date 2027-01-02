@@ -6,6 +6,4 @@ export interface AlertAbout {
   readonly start: boolean;
   /** To this very ferret: whoever sends it chose who hears it already, so a lead that has a lead itself is not passed over. */
   readonly exactly?: true;
-  /** News of a change: it goes to the ONE ferret the hearing rule names (`hearerOf`), never to the ferret it is about just because that is a helper. */
-  readonly news?: true;
 }

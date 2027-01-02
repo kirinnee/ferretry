@@ -52,8 +52,6 @@ interface GoAhead {
   readonly cardId: TaskId;
   /** The ferret that owns the task. */
   readonly lead: string;
-  /** The ferret that holds it (its assignee), when there is one: the one whose own work waits. */
-  readonly holder: string | null;
   readonly message: string;
   /** The same telling has the same key, also when a tick says it again. */
   readonly key: string;
@@ -151,7 +149,6 @@ const dueWaits = (view: TaskView, now: string): readonly Due[] => {
   const due = (nudgeAt: string, on: string, message: string): Due => ({
     cardId: view.id,
     lead: view.owner,
-    holder: view.assignee,
     message,
     key: `due.${view.id}.${on}.${nudgeAt}`,
     mark: `${view.id}:due:${on}:${nudgeAt}`,
@@ -185,7 +182,6 @@ const goAhead = (
   return {
     cardId: view.id,
     lead: view.owner,
-    holder: view.assignee,
     message: unblockedMessage(view, shipped),
     key: `go-ahead.${view.id}.${sweptAt ?? ''}`,
   };
@@ -251,10 +247,8 @@ export interface BoardSweepPorts {
   readonly stack?: { tick(signal?: AbortSignal): Promise<void> };
   readonly memory: SweepMemoryStore;
   readonly tell: {
-    /** The ONE ferret that hears that this task can go ahead (`whoHears`; its holder when an automatic one waits on it); `undefined`: nobody. */
-    hearerOf(go: GoAhead): Promise<string | undefined>;
-    /** Tells `to` what can go ahead now (one message for all of it), and wakes one that rests and the owner did not stop. */
-    goAhead(to: string, goes: readonly GoAhead[]): Promise<void>;
+    /** Tells the lead of a task that it can go ahead, and wakes one that rests. */
+    goAhead(go: GoAhead): Promise<void>;
     /** Tells the lead of a task that a time it named has come, and wakes one that rests. */
     due(time: Due): Promise<void>;
     /** Tells the lead of a task that the ferret on it has ended. */
@@ -325,32 +319,15 @@ export class BoardSweep {
     const plan = planSweep(memory, board, roster, now, this.ports.board.schedulerOwns?.() === true);
     const unblocked: TaskId[] = [];
     const seen = { ...plan.memory.seen };
-    // ONE hearer for each task, and what goes to one ferret is ONE message: a ship that frees many tasks of one hearer is one line, not one each.
-    const byHearer = new Map<string, GoAhead[]>();
     for (const go of plan.goAheads) {
       signal?.throwIfAborted();
       try {
-        const to = await this.ports.tell.hearerOf(go);
-        // Nobody to tell: the task shows that it is free, and nothing is asked again.
-        if (to === undefined) unblocked.push(go.cardId);
-        else byHearer.set(to, [...(byHearer.get(to) ?? []), go]);
+        await this.ports.tell.goAhead(go);
+        unblocked.push(go.cardId);
       } catch (error) {
         const previous = memory.seen[go.cardId];
         if (previous !== undefined) seen[go.cardId] = previous;
-        this.ports.diagnostics.warn(`could not tell who hears of &${go.cardId}: ${messageOf(error)}`);
-      }
-    }
-    for (const [to, goes] of byHearer) {
-      signal?.throwIfAborted();
-      try {
-        await this.ports.tell.goAhead(to, goes);
-        unblocked.push(...goes.map(each => each.cardId));
-      } catch (error) {
-        for (const go of goes) {
-          const previous = memory.seen[go.cardId];
-          if (previous !== undefined) seen[go.cardId] = previous;
-        }
-        this.ports.diagnostics.warn(`could not tell ${to} about ${goes.map(each => `&${each.cardId}`).join(', ')}: ${messageOf(error)}`);
+        this.ports.diagnostics.warn(`could not tell ${go.lead} about &${go.cardId}: ${messageOf(error)}`);
       }
     }
     const told: Record<string, string> = { ...plan.memory.nudged };
