@@ -1,4 +1,4 @@
-import { expect, it, setDefaultTimeout } from 'bun:test';
+import { afterAll, expect, it, setDefaultTimeout } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ASKER, HELPER, topLevelWorld } from './support/top-level-world.ts';
@@ -9,6 +9,11 @@ import { ASKER, HELPER, topLevelWorld } from './support/top-level-world.ts';
  */
 setDefaultTimeout(240_000);
 
+// The terminals outlive their daemon, as they should: ended here, before the daemon and its home go (this hook stands before the world's own).
+afterAll(async () => {
+  const { home, run } = world.daemon;
+  await run('owner', ['tmux', '-S', join(home, 'state/terminals/tmux.sock'), 'kill-server'], home);
+});
 const world = topLevelWorld({
   preload: join(import.meta.dir, 'support/quiet-machine-preload.ts'),
   // Asked for its version it answers and ends, as the real one does: a start waits for that answer.
