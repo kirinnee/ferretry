@@ -105,7 +105,7 @@ import { assignRuntimeIds, type RuntimeIds, runtimeIdsPath, serializeRuntimeIds 
 import { resolveProfile } from './layering.ts';
 import type { AccountModel } from './schema.ts';
 import { runtimeHarness } from './scope.ts';
-import { displayNameOf, kindOrUndefined } from '../harness-kind.ts';
+import { addedUpSettingsOf, displayNameOf, kindOrUndefined } from '../harness-kind.ts';
 import { runtimeExtras, sqliteHomeOf, usesSqliteHome } from './runtime-extras.ts';
 
 const DIRECTORY_MODE = 0o700;
@@ -548,6 +548,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
           entries: adapted.entries,
           absent: adapted.absent,
           settings: adapted.settings,
+          addsUp: addedUpSettingsOf(harness),
           claudeJson: adapted.claudeJson,
           // A callback: a harness whose document keeps no prior servers never filters them.
           priorServers: priorServersOf(
@@ -721,6 +722,8 @@ interface ConfigDirectoryInput {
   readonly entries: readonly AdaptedEntry[];
   readonly absent: readonly string[];
   readonly settings: ReturnType<typeof adaptProfile>['settings'];
+  /** The lists of the settings file this harness adds up over its files. */
+  readonly addsUp: readonly (readonly string[])[];
   /** What of the home's settings does not count beside the login; absent for a harness with no such rule. */
   readonly onePair?: HomePair;
   readonly claudeJson: SettingsObject | undefined;
@@ -801,6 +804,7 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
     mode: PRIVATE_FILE_MODE,
     // The harness writes its own keys there (`/effort`), and a re-apply must not reset them.
     preserveExisting: true,
+    ...(input.addsUp.length === 0 ? {} : { addsUp: input.addsUp, record }),
     ...(input.onePair === undefined ? {} : { onePair: input.onePair, record }),
   });
   if (input.claudeJson !== undefined) {

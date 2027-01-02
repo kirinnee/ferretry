@@ -319,6 +319,7 @@ describe('materialiseFleet', () => {
       layers: [{ from: 'inline', settings: { statusLine: { type: 'command', command: "'fy' statusline" } } }],
       mode: 0o600,
       preserveExisting: true,
+      addsUp: [['permissions', 'deny']],
       onePair: {
         harness: 'claude',
         home: HOME_A,

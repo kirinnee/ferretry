@@ -2,6 +2,7 @@
  * EVERY LAUNCH SHAPE PRODUCES WHAT IT DID (FT-24 part b): the argv, the environment handed to the runner, the files of the
  * home and the launch record of 96 different Claude launches, over the real kernel roots, against what they were before the
  * launch builder was gathered into one place for two callers. A shape that differs says which of the three parts did.
+ * The home and the record were taken anew when the light start came (`contract/light-start.ts`); without it they are the older ones.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';

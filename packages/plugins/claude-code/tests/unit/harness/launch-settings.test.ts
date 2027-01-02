@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import type { HooksItem, SettingsItem } from '../../../contract/index.ts';
+import { LIGHT_START_SKILLS } from '../../../contract/light-start.ts';
 import { compareLaunchSettings, launchSettingsRecord } from '../../../daemon/lib/harness/launch-settings.ts';
 
 const settings = (...entries: [string, SettingsItem][]): ReadonlyMap<string, SettingsItem> => new Map(entries);
@@ -42,6 +43,21 @@ describe('launchSettingsRecord', () => {
       kind: 'drifted',
       sections: ['permission-mode', 'fixed-layer'],
     });
+  });
+
+  it('moves only the fixed layer when what every start leaves out changes, which marks no ferret for a restart', () => {
+    const before = launchSettingsRecord(BASE);
+    const list = LIGHT_START_SKILLS as Record<string, string>;
+    const was = list.loop;
+    try {
+      list.loop = 'on';
+      expect(compareLaunchSettings(before, launchSettingsRecord(BASE))).toEqual({
+        kind: 'drifted',
+        sections: ['fixed-layer'],
+      });
+    } finally {
+      list.loop = was as string;
+    }
   });
 
   it('moves only the settings section when a settings item changes', () => {

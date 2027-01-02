@@ -646,6 +646,58 @@ is outside the recorded launch's fixed-layer fingerprint, so it can never make a
 exception: its EFFECT (the setting on AND bypass mode) is in the `fixed-layer` fingerprint, so turning it off leaves a
 ferret launched with it on **Restart needed**. A record from before this reads as off, so no earlier ferret is flagged.
 
+## The light start: what a Claude ferret starts without
+
+Claude Code sends the description of every tool and skill it has with each start, used or not. A ferret starts without the ones Ferretry
+has another way for, or that no ferret uses (`contract/light-start.ts` of the Claude Code plugin is the one list):
+
+- **Tools, refused by name in `permissions.deny`:** `Artifact`, `ScheduleWakeup` (`fy wait` and `fy job wait` do it), `ReportFindings`,
+  `Workflow` and `ListAgents` (Ferretry's own helpers are `fy new` and `fy status --subtree`). `enableArtifact` is `false`. Claude's
+  `Agent` tool stays, but for a ferret with Pack mode on ([pack-mode.md](pack-mode.md)): without `fy new`, a skill that needs
+  helpers would look for a worse way.
+- **Skills, in `skillOverrides`:** the ones a ferret has no use for are `off`; the rest of Claude's own are `name-only`, so they can be used
+  and only their description stays away. `workflow-authoring` is `name-only` on purpose: `off` made the start larger.
+
+It is written into the ferret's own `settings.json` at every start, a lead's and a helper's alike. A Claude a person starts by hand is not
+touched. Two things follow from how Claude reads its files: a list in one of our settings files replaces the same list of the file before,
+and a tool one file denies no other file can allow. So the list is added **beneath** the person's settings and never as a file beside them,
+and **`permissions.deny` adds up** over the settings files of a profile, as it does over Claude's own files: no guard goes because a second
+file denies something too. That holds for a ferret's home and for the command a person starts by hand.
+
+**A change reaches the home of a runtime that a person starts by hand within seconds** (`homesStand`, `#republish`), whether it was saved in
+Ferretry or written on the disk: the settings, the instructions and the MCP servers of its profile. Before Ferretry says that nothing
+changed, it asks each home whether it holds what the files say. Only its own part is compared, so what the harness or the person put beside
+it is no change, and one edit is one write. **A settings file that says already what the files say is not touched** (`leavesFile`,
+`leavesHome`), so an edit writes the settings of the homes it concerns and of no other. **GAP:** where it does change, the file is taken aside
+and made anew, so for some milliseconds there is none; the instructions, the links and the launch files of every home are still made anew by
+each such write. **What a file no longer denies leaves the home too**, the last rule as well: the home's record
+knows, as hashes, which rules Ferretry wrote there, so a rule the person denied from inside Claude stays, also when a file names the same
+rule for a while. **A key that the profile names is the profile's word**: changed from inside Claude, it goes back at the next saved file,
+whichever file that is. A window that is open keeps its
+home as it is until the next start (`windows.ts`). **GAP:** a home from before the record knew this is written once more, by the older rule:
+the profile's list takes the place of the other. A copied folder is not compared, and an edit of an instructions file that lies outside
+Ferretry's folder is heard only with the next change of a file Ferretry keeps.
+
+**Switching something back on** is said in Claude's own words, in a settings file of the profile or in the project's approved
+`.claude/settings.json`:
+
+| To get back | Write                                                              |
+| ----------- | ------------------------------------------------------------------ |
+| a tool      | `permissions: { allow: [Workflow] }` (or `ask`, or for some calls) |
+| Artifact    | `enableArtifact: true`, or the tool in `permissions.allow`         |
+| a skill     | `skillOverrides: { loop: on }`                                     |
+
+It counts from the ferret's next start. Where the person switched Artifact off themselves, a project cannot switch it on. With Pack mode on,
+`Agent` and `Workflow` stay off whatever a file says. The list is part of the `fixed-layer` fingerprint, so a ferret that started before
+it is never marked **Restart needed** for it.
+
+**When an update makes every start larger.** Once an hour Usage reads the first request of each Claude ferret started since (it starts no
+Claude and spends nothing) and keeps, per version of Claude Code, the smallest start without what Ferretry, the project and the brief
+added (`state/usage/start-size.json`: counts and versions, no text). When three starts of the new version and three of the one before
+it can be compared (same runtime, model, servers, skills and instructions) and the new ones are more than 3,000 tokens larger, the owner
+gets **one** agenda notice without a ping. Not seen: an update in the same hours as an update of Ferretry itself (the count begins anew,
+since nobody could say whose change it was), and a version fewer than three comparable ferrets were started on.
+
 ## Claude's questions reach the app from the screen, not a hook
 
 An interactive ferret's `AskUserQuestion` is offered as a question only when the daemon knows the question is

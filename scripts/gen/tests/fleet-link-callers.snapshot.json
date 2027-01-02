@@ -49,6 +49,7 @@
       "FileFleetProvisioner.apply",
       "FileFleetProvisioner.constructor",
       "FileFleetProvisioner.homeStanding",
+      "FileFleetProvisioner.homesStand",
       "FileFleetProvisioner.preview",
       "FileFleetProvisioner: class"
     ]

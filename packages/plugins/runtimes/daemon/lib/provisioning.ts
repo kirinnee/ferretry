@@ -104,6 +104,8 @@ export type FleetWriteOperation =
        * that is equal to one of these is provably Ferretry's and goes; any other member stays and is named.
        */
       readonly priorMembers?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+      /** The lists this harness adds up over its files (`addedUpSettingsOf`): `record` keeps which of their entries the plan wrote (`account/own-entries.ts`). */
+      readonly addsUp?: readonly (readonly string[])[];
       /** What does not count beside the runtime's login (`account/one-pair.ts`), judged over the file as it will stand; `record` keeps what was written. */
       readonly onePair?: HomePair;
     }
@@ -274,6 +276,11 @@ export interface FleetProvisioner {
   apply(plan: FleetApplyPlan, documents?: readonly FleetDocumentWrite[]): Promise<FleetApplyResult>;
   /** How the lines of one home that name a place or bring a key stand against a plan; `marked`: an earlier apply left them waiting. */
   homeStanding(plan: FleetApplyPlan, home: string): Promise<HomeStanding>;
+  /**
+   * Whether every home holds what the plan says for it, read only: its settings, its instructions and the rest Ferretry writes there. What
+   * the harness or the person put beside that does not count, and neither does a file an apply would leave as the person's.
+   */
+  homesStand(plan: FleetApplyPlan): Promise<boolean>;
 }
 
 /**

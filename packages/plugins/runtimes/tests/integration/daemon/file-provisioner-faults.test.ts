@@ -418,6 +418,16 @@ describe('settings operations', () => {
 
     expect(JSON.parse(await readFile(target, 'utf8'))).toEqual({ second: 2 });
   });
+
+  it('takes a key out that the plan has no more, where the file is written without what stands there', async () => {
+    const world = await fleetWorld();
+    const target = join(world.fleet, 'homes', 'one', 'settings.json');
+    for (const keys of [{ first: 1, second: 2 }, { second: 2 }]) {
+      const layers = [{ from: 'inline', settings: keys }];
+      await world.provisioner().apply(planFor(world, [settings(world, { layers, preserveExisting: false })]));
+      expect(JSON.parse(await readFile(target, 'utf8'))).toEqual(keys);
+    }
+  });
 });
 
 describe('pruning wrappers', () => {

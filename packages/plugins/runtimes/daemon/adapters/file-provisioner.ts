@@ -36,6 +36,7 @@ import {
   stableJson,
 } from '../lib/settings.ts';
 import { type HomeLines, type HomePair, homeBesideLogin, waitingMarkOf } from '../lib/account/one-pair.ts';
+import { LIST_LINE, listMembers, listsRecorded, withOwnEntries } from '../lib/account/own-entries.ts';
 import type { OpenWindows } from '../lib/service/windows.ts';
 import { AlreadyExistsError, type FleetDisk } from './fleet-disk.ts';
 import { FileMutationJournal, isMutationReservedName, STAGE_PREFIX } from './mutation-journal.ts';
@@ -218,6 +219,7 @@ function reasonOf(error: unknown): string {
 
 const sha256 = (bytes: Uint8Array): string => new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
 const sha256Text = (text: string): string => sha256(new TextEncoder().encode(text));
+const hashOf = (value: unknown): string => sha256Text(stableJson(value));
 
 /** The sentence for an entry left as found: its name and what happened, never what it holds. */
 function leftReason(name: string, seen: Observed, verdict: Verdict, why: 'write' | 'remove'): string {
@@ -678,8 +680,11 @@ export class FileFleetProvisioner implements FleetProvisioner {
 
     if (operation.kind === 'settings') {
       await journal.captureDirectory(path.dirname(operation.path));
-      if (operation.onePair !== undefined && (await this.leavesHome(operation, operation.onePair, journal, state)))
-        return [];
+      const left =
+        operation.onePair === undefined
+          ? await this.leavesFile(operation, state)
+          : await this.leavesHome(operation, operation.onePair, journal, state);
+      if (left) return [];
       // Clear the path only when this batch already owned it. After a fresh capture the path is empty, and anything
       // that has appeared since belongs to somebody else — the exclusive create then fails rather than silently
       // replacing their file.
@@ -705,6 +710,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
       const content = await this.resolveSettings(existing?.settings, operation.format, operation.layers, {
         replaceKeys: operation.replaceKeys ?? [],
         priorMembers: operation.priorMembers ?? {},
+        addsUp: operation.addsUp ?? [],
         path: operation.path,
         ...(operation.record === undefined ? {} : { record: operation.record }),
         ...(operation.onePair === undefined ? {} : { onePair: operation.onePair }),
@@ -1205,6 +1211,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
     options: {
       readonly replaceKeys: readonly string[];
       readonly priorMembers: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+      readonly addsUp: readonly (readonly string[])[];
       readonly path: string;
       readonly record?: string;
       readonly onePair?: HomePair;
@@ -1214,13 +1221,32 @@ export class FileFleetProvisioner implements FleetProvisioner {
       readonly state: ApplyState;
     },
   ): Promise<string> {
-    const { merged, planned } = await this.layered(existing, format, layers, options.replaceKeys);
     const previous = options.record === undefined ? NO_RECORD : await this.recordView(options.record, options.state);
+    const { merged, planned } = await this.layered(existing, format, layers, { ...options, members: previous.members });
+    const before = { standing: existing ?? {}, members: previous.members };
+    this.recordMembers(options.record, listMembers(planned, options.addsUp, hashOf, before), options.state);
     if (options.onePair !== undefined) {
       const sources = { standing: existing ?? {}, planned, merged };
       return serializeSettings(await this.besideLogin(options.onePair, sources, previous, options), format);
     }
     if (options.replaceKeys.length === 0) return serializeSettings(merged, format);
+    const { result, written } = this.folded(existing, merged, previous, options);
+    this.recordMembers(options.record, written, options.state);
+    return serializeSettings(result, format);
+  }
+
+  /** The maps the plan fills member by member, over what stands: what becomes of the file, and the members that are the plan's. */
+  private folded(
+    existing: SettingsObject | undefined,
+    merged: SettingsObject,
+    previous: RecordView,
+    options: {
+      readonly replaceKeys: readonly string[];
+      readonly priorMembers: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+      readonly path: string;
+      readonly state: Pick<ApplyState, 'skipped'>;
+    },
+  ): { readonly result: SettingsObject; readonly written: Readonly<Record<string, string>> } {
     const written: Record<string, string> = {};
     const result: Record<string, unknown> = { ...merged };
     for (const key of options.replaceKeys) {
@@ -1276,10 +1302,15 @@ export class FileFleetProvisioner implements FleetProvisioner {
       }
       result[key] = out;
     }
-    if (options.record !== undefined) {
-      options.state.members.set(options.record, { ...options.state.members.get(options.record), ...written });
-    }
-    return serializeSettings(result, format);
+    return { result, written };
+  }
+
+  private recordMembers(
+    record: string | undefined,
+    members: Readonly<Record<string, string>>,
+    state: ApplyState,
+  ): void {
+    if (record !== undefined) state.members.set(record, { ...state.members.get(record), ...members });
   }
 
   /** What the plan says for a settings file, alone and over what stands there. A map filled member by member (`replaceKeys`) is not merged. */
@@ -1287,7 +1318,15 @@ export class FileFleetProvisioner implements FleetProvisioner {
     existing: SettingsObject | undefined,
     format: SettingsFormat,
     layers: readonly SettingsLayerSource[],
-    replaceKeys: readonly string[],
+    {
+      replaceKeys = [],
+      addsUp = [],
+      members,
+    }: {
+      readonly replaceKeys?: readonly string[];
+      readonly addsUp?: readonly (readonly string[])[];
+      readonly members: RecordView['members'];
+    },
   ): Promise<{ readonly merged: SettingsObject; readonly planned: SettingsObject }> {
     const ours: SettingsObject[] = [];
     for (const layer of layers) {
@@ -1301,7 +1340,9 @@ export class FileFleetProvisioner implements FleetProvisioner {
       existing === undefined
         ? []
         : [Object.fromEntries(Object.entries(existing).filter(([key]) => !replaceKeys.includes(key)))];
-    return { merged: mergeSettingsLayers([...standing, ...ours]), planned: mergeSettingsLayers(ours) };
+    const planned = mergeSettingsLayers(ours);
+    const merged = mergeSettingsLayers([...standing, ...ours]);
+    return { merged: withOwnEntries(merged, { standing: existing ?? {}, planned, members }, addsUp, hashOf), planned };
   }
 
   /** The rule of a harness, asked at the write. Without it nobody can say which line would take a key away: nothing is written. */
@@ -1317,8 +1358,8 @@ export class FileFleetProvisioner implements FleetProvisioner {
     const found = await this.readExistingSettings(operation.path, operation.format);
     if (found?.kind === 'link' || found?.kind === 'oversized') return undefined;
     const standing = found?.settings ?? {};
-    const made = await this.layered(found?.settings, operation.format, operation.layers, operation.replaceKeys ?? []);
     const { members } = await this.readRecord(operation.record ?? '');
+    const made = await this.layered(found?.settings, operation.format, operation.layers, { ...operation, members });
     const home = homeBesideLogin(
       this.pairOf(onePair),
       onePair,
@@ -1326,21 +1367,18 @@ export class FileFleetProvisioner implements FleetProvisioner {
       (name, value) => members[`${HOME_LINE}${name}`] === sha256Text(stableJson(value)),
     );
     const stands = found !== undefined && stableJson(home.settings) === stableJson(standing);
-    return { ...home, stands, members };
+    const lists = listMembers(made.planned, operation.addsUp ?? [], hashOf, { standing, members });
+    return { ...home, stands, members, lists };
   }
 
   private recordLines(record: string | undefined, lines: Readonly<Record<string, unknown>>, state: ApplyState): void {
-    if (record === undefined) return;
-    const written = Object.entries(lines).map(([name, value]) => [
-      `${HOME_LINE}${name}`,
-      sha256Text(stableJson(value)),
-    ]);
-    state.members.set(record, { ...state.members.get(record), ...Object.fromEntries(written) });
+    const written = Object.entries(lines).map(([name, value]) => [`${HOME_LINE}${name}`, hashOf(value)]);
+    this.recordMembers(record, Object.fromEntries(written), state);
   }
 
   /**
-   * Whether a home's settings file is left as it is, not a byte of it touched: it holds an address or a key and says already what the plan
-   * says, or it may not be written now. Then a mark stays beside it, and its launch file has the home settled first.
+   * Whether a home's settings file is left as it is, not a byte of it touched: it says already what the plan says, or it holds an address or
+   * a key and may not be written now. Then a mark stays beside it, and its launch file has the home settled first.
    *
    * The mark is set BEFORE the look for windows: a launch file shows itself before it looks for the mark, so one that starts now is seen
    * here, or it finds the mark. An apply that dies in between leaves the mark, and the next start settles the home.
@@ -1353,10 +1391,12 @@ export class FileFleetProvisioner implements FleetProvisioner {
   ): Promise<boolean> {
     const now = await this.homeNow(operation, onePair);
     // A link or a file past the read limit is never written over, open window or not: the write itself leaves it and says so.
-    if (now === undefined || (!now.doubt && !now.holdsPair)) return false;
+    if (now === undefined) return false;
+    if (!now.doubt && !now.holdsPair && !(now.stands && (await this.modeStands(operation)))) return false;
     const mark = waitingMarkOf(onePair.home);
     if (now.stands && !now.doubt) {
       this.recordLines(operation.record, now.planned, state);
+      this.recordMembers(operation.record, now.lists, state);
       if (now.lines.kept.length > 0) state.homeLines.set(operation.path, now.lines);
       await this.clearMark(onePair, journal);
       return true;
@@ -1373,8 +1413,10 @@ export class FileFleetProvisioner implements FleetProvisioner {
     if (!now.doubt && (await this.windows.look(onePair)).now === 'none') return false;
     // The lines that wait are still the ones an earlier apply wrote.
     if (operation.record !== undefined) {
-      const ours = Object.entries(now.members).filter(([name]) => name.startsWith(HOME_LINE));
-      state.members.set(operation.record, { ...state.members.get(operation.record), ...Object.fromEntries(ours) });
+      const ours = Object.entries(now.members).filter(([name]) =>
+        [HOME_LINE, LIST_LINE].some(line => name.startsWith(line)),
+      );
+      this.recordMembers(operation.record, Object.fromEntries(ours), state);
     }
     state.homeLines.set(operation.path, { takenOut: [], kept: [], waits: now.doubt ? 'doubt' : 'window' });
     return true;
@@ -1396,6 +1438,127 @@ export class FileFleetProvisioner implements FleetProvisioner {
       return { lines: now.doubt ? 'doubt' : now.holdsPair && !now.stands ? 'move' : 'stand', marked };
     }
     return { lines: 'stand', marked };
+  }
+
+  /** What {@link FleetProvisioner.homesStand} asks. Nothing is written, and a file nobody can judge counts as standing: an apply leaves it. */
+  async homesStand(plan: FleetApplyPlan): Promise<boolean> {
+    for (const operation of plan.operations) {
+      const stands =
+        operation.kind === 'settings'
+          ? await this.settingsStand(operation).catch(() => true)
+          : operation.kind === 'file' && operation.recordsMaterialised === true
+            ? await this.recordStands(operation)
+            : operation.kind === 'file' || operation.kind === 'symlink' || operation.kind === 'copy'
+              ? await this.entryStands(operation)
+              : true;
+      if (!stands) return false;
+    }
+    return true;
+  }
+
+  private async settingsStand(operation: Extract<FleetWriteOperation, { kind: 'settings' }>): Promise<boolean> {
+    const found = await this.readExistingSettings(operation.path, operation.format);
+    if (found?.kind === 'link' || found?.kind === 'oversized') return true;
+    const record = await this.readRecord(operation.record ?? '');
+    const { planned, stands } = await this.fileNow(operation, found?.settings, record);
+    if (!listsRecorded(record.members, planned, operation.addsUp ?? [], hashOf)) return false;
+    if (operation.onePair === undefined) return stands;
+    const now = await this.homeNow(operation, operation.onePair);
+    return now === undefined || now.doubt || now.stands;
+  }
+
+  /** What the plan makes of a settings file that holds no login's line, and what is the plan's in it. Nothing is written. */
+  private async fileNow(
+    operation: Extract<FleetWriteOperation, { kind: 'settings' }>,
+    standing: SettingsObject | undefined,
+    record: RecordView,
+  ) {
+    const { addsUp = [], replaceKeys = [], priorMembers = {} } = operation;
+    const { members } = record;
+    const { merged, planned } = await this.layered(standing, operation.format, operation.layers, {
+      replaceKeys,
+      addsUp,
+      members,
+    });
+    const skipped: ApplyState['skipped'] = [];
+    const asked = { replaceKeys, priorMembers, path: operation.path, state: { skipped } };
+    const { result, written } = this.folded(standing, merged, record, asked);
+    const lists = listMembers(planned, addsUp, hashOf, { standing: standing ?? {}, members });
+    const stands = standing !== undefined && stableJson(result) === stableJson(standing);
+    return { planned, stands, skipped, members: { ...lists, ...written } };
+  }
+
+  /**
+   * Whether a settings file holds already what the plan makes of it, and so is not touched: taken aside and made anew it would be gone for a
+   * moment, for a harness that reads or writes it right then. What is the plan's in it is recorded all the same, or the next apply would
+   * take it for the person's. A file nobody can read is not judged here: the write refuses it.
+   */
+  private async leavesFile(
+    operation: Extract<FleetWriteOperation, { kind: 'settings' }>,
+    state: ApplyState,
+  ): Promise<boolean> {
+    // Written without what stands there, a key too many would have to go: that is the write's to do.
+    if (!operation.preserveExisting || !(await this.modeStands(operation))) return false;
+    const found = await this.readExistingSettings(operation.path, operation.format).catch(() => undefined);
+    if (found?.kind !== 'settings') return false;
+    const record = operation.record === undefined ? NO_RECORD : await this.recordView(operation.record, state);
+    const now = await this.fileNow(operation, found.settings, record);
+    if (!now.stands) return false;
+    this.recordMembers(operation.record, now.members, state);
+    state.skipped.push(...now.skipped);
+    return true;
+  }
+
+  private async modeStands({ path: target, mode }: { readonly path: string; readonly mode: number }): Promise<boolean> {
+    const found = await this.disk.lstat(target);
+    return found?.kind === 'file' && found.mode === mode;
+  }
+
+  /** Whether the record names nothing the plan has no more: such an entry still has to leave the home. */
+  private async recordStands({
+    path: target,
+    content,
+  }: {
+    readonly path: string;
+    readonly content: string;
+  }): Promise<boolean> {
+    const found = await this.disk.lstat(target);
+    if (found === undefined) return false;
+    const planned = MaterialisedRecordSchema.safeParse(safeJson(content));
+    if (found.kind !== 'file' || !planned.success) return true;
+    // The record of a copied folder names what is in it too.
+    return [...(await this.readRecord(target)).entries].every(entry =>
+      planned.data.entries.some(name => entry === name || entry.startsWith(`${name}/`)),
+    );
+  }
+
+  /** Whether a file, a link or a copy of the plan is in the home, or what stands there is not Ferretry's to replace. */
+  private async entryStands(
+    operation: Extract<FleetWriteOperation, { kind: 'file' | 'symlink' | 'copy' }>,
+  ): Promise<boolean> {
+    const rule = operation.unlessUnrecorded;
+    // A file outside the homes (a launch file, the ids) is asked for elsewhere.
+    if (rule === undefined) return true;
+    const seen = await this.observe(operation.path);
+    if (seen === undefined) return false;
+    if (operation.kind === 'symlink') {
+      if (seen.kind === 'link' && (await this.leadTogether(operation.path, operation.source))) return true;
+    } else {
+      const wanted =
+        operation.kind === 'file'
+          ? sha256Text(operation.content)
+          : // A folder that is copied is read whole only by an apply.
+            await this.disk.readSourceText(operation.source).then(sha256Text, () => undefined);
+      if (wanted === undefined || (seen.kind === 'file' && seen.hash === wanted)) return true;
+    }
+    if (rule.byName === true) return seen.kind !== 'file';
+    return verdictOf(await this.readRecord(rule.record), rule.key, seen) !== 'ours';
+  }
+
+  private async leadTogether(link: string, source: string): Promise<boolean> {
+    const [at, to] = [await this.disk.realPath(link), await this.disk.realPath(source)];
+    // Where the source cannot be followed nobody can tell, and the link stands.
+    return to === undefined || at === to;
   }
 
   /**

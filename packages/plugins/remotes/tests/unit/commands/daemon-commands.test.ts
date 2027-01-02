@@ -151,6 +151,79 @@ describe('this side of the commands', () => {
     expect(far.heard.at(-1)).toEqual({ t: 'stop', ch: 1 });
   });
 
+  describe('an answer that stands behind what was printed before it', () => {
+    /** One command that prints, and ten seconds at a time. */
+    const printing = () => {
+      const { commands, link, clock } = world({ commands: { ...OFFER, can: ['run', 'terminal'] } as never });
+      const far = link();
+      start(commands);
+      far.say({ t: 'started', ch: 1 });
+      const prints = (): void => {
+        far.say({ t: 'out', ch: 1, fd: 1, b64: 'aGk=' });
+        clock.fire();
+      };
+      return { clock, commands, far, prints };
+    };
+
+    test('is waited for while something comes: the terminal opens, and what was typed before goes in its order', async () => {
+      const { commands, far, prints } = printing();
+      const terminal = commands.terminal(
+        'w1',
+        { id: 'term000000000001', ferret: 'f1', cols: 100, rows: 30 },
+        { output: () => undefined },
+        () => true,
+      );
+      for (const word of ['one', 'two']) terminal.write(new TextEncoder().encode(word));
+      for (let ten = 0; ten < 4; ten += 1) prints();
+      expect(far.heard.some(frame => frame.t === 'stop')).toBe(false);
+      far.say({ t: 'started', ch: 2 });
+      expect(
+        far.heard.flatMap(frame => (frame.t === 'in' ? [Buffer.from(frame.b64, 'base64').toString()] : [])),
+      ).toEqual(['one', 'two']);
+      far.say({ t: 'ended', ch: 2, code: 0, dropped: 0 });
+      expect(await terminal.ended).toMatchObject({ kind: 'ended', code: 0 });
+    });
+
+    test('is given up ten seconds after the last thing came', async () => {
+      const { clock, commands, far, prints } = printing();
+      const run = start(commands, { id: 'run0000000000002' });
+      prints();
+      expect(far.heard.some(frame => frame.t === 'stop')).toBe(false);
+      clock.fire();
+      expect(await run.ended).toMatchObject({ kind: 'lost', started: false });
+      expect(far.heard.at(-1)).toEqual({ t: 'stop', ch: 2 });
+    });
+
+    test('is given up after two minutes, whatever still comes', async () => {
+      const { commands, far, prints } = printing();
+      const run = start(commands, { id: 'run0000000000002' });
+      for (let ten = 0; ten < 11; ten += 1) prints();
+      expect(far.heard.some(frame => frame.t === 'stop')).toBe(false);
+      prints();
+      expect(await run.ended).toMatchObject({ kind: 'lost', started: false });
+      expect(far.heard.at(-1)).toEqual({ t: 'stop', ch: 2 });
+    });
+
+    test('the same for a press of the owner’s, for fifty seconds', async () => {
+      const { commands, far, prints } = printing();
+      const press = 'press00000000001';
+      const yes = commands.yes('w1', { press, ferret: 'f1', minutes: 60, why: 'look', proof });
+      for (let ten = 0; ten < 4; ten += 1) prints();
+      far.say({ t: 'granted', press, leftMs: 5 });
+      expect(await yes).toMatchObject({ kind: 'ok', leftMs: 5 });
+      const late = commands.yes('w1', { press, ferret: 'f1', minutes: 60, why: 'look', proof });
+      let over = false;
+      void late.then(() => {
+        over = true;
+      });
+      for (let ten = 0; ten < 4; ten += 1) prints();
+      await Promise.resolve();
+      expect(over).toBe(false);
+      prints();
+      expect(await late).toMatchObject({ kind: 'lost' });
+    });
+  });
+
   test.each([
     ['output of a command nobody sent', [{ t: 'out', ch: 9, fd: 1, b64: 'aGk=' }]],
     ['output before the start', [{ t: 'out', ch: 1, fd: 1, b64: 'aGk=' }]],

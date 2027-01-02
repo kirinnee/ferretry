@@ -1,6 +1,6 @@
 import type { FerretId, KernelPorts, SecretResolver } from '@ferretry/kernel/contract';
 import { SecretOwnerReveal, secretRevealRoute } from './lib/secrets/owner-reveal.ts';
-import { commandNameOf, type FerretState } from '@ferretry/core-ferrets/contract';
+import { commandNameOf, type FerretState, TERMINAL_NAME_ENV } from '@ferretry/core-ferrets/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
 import { implementDaemon, type Needer, neederMayReach, perNeeder } from '@ferretry/kernel/manifest';
 import { err, ok, type Result } from '@ferretry/std';
@@ -531,7 +531,11 @@ export default implementDaemon(manifest, {
         await copyRunner.run({
           command: spec.command,
           cwd: spec.cwd,
-          env: environments.mint({}, { requester: SECURE_COPY_OWNER }),
+          // A start in it is the ferret's own (docs/pack-mode.md): a name, never a credential.
+          env: environments.mint(
+            { [TERMINAL_NAME_ENV]: commandNameOf(kernel.identity.daemonId, spec.ferret) },
+            { requester: SECURE_COPY_OWNER },
+          ),
           timeoutMs: spec.timeoutMs,
           maxOutputBytes: spec.maxOutputBytes,
         }),

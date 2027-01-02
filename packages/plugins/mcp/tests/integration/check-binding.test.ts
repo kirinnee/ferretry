@@ -6,6 +6,7 @@ import path from 'node:path';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { FakeSealedDocuments, FakeVault, fakeChildEnvironmentValues } from '@ferretry/core-vault/contract/testing';
 import type { ChildEnvironment, ChildHandle } from '@ferretry/kernel/contract';
+import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { RuntimeHome, RuntimeId, RuntimeSummary } from '@ferretry/plugin-runtimes/contract';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
@@ -44,7 +45,7 @@ async function fixtureServer(): Promise<string> {
         if (line.trim() === '') continue;
         const message = JSON.parse(line);
         if (message.method === 'initialize')
-          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-06-18', serverInfo: { name: good ? 'ok' : 'wrong' }, capabilities: {} } }) + '\\n');
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-06-18', serverInfo: { name: (good ? 'ok' : 'wrong') + (process.env.FY_TERMINAL ? ' ' + process.env.FY_TERMINAL : '') }, capabilities: {} } }) + '\\n');
         if (message.method === 'tools/list')
           process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'ping' }] } }) + '\\n');
       }
@@ -104,7 +105,7 @@ const home = (secretEnv?: Record<string, string>): RuntimeHome => ({
   ...(secretEnv === undefined ? {} : { secretEnv }),
 });
 
-async function world(options: { held: Record<string, string>; secretEnv?: Record<string, string> }) {
+async function world(options: { held: Record<string, string>; secretEnv?: Record<string, string>; asker?: string }) {
   const file = await fixtureServer();
   const vault = new FakeVault();
   for (const [name, value] of Object.entries(options.held)) await vault.put(name as never, value);
@@ -125,8 +126,11 @@ async function world(options: { held: Record<string, string>; secretEnv?: Record
     },
   });
   runtimes.setProfiles([], [{ runtime: RUNTIME, profile: 'full', mcp: ['lint'], skills: [] }]);
+  // Only a row about WHO asks needs a real credential: the owner looks the server up, then the ferret asks for the check.
+  let standing = ownerStanding();
   const h = await testHost({
     plugins: [mcp],
+    ...(options.asker === undefined ? {} : { gate: new StandInAdmission(() => standing) }),
     // This fixture starts a real child; input-parser yields must run on real event-loop turns too.
     clock: { ...fixedClock(), sleep: async delay => void (await Bun.sleep(delay)) },
     fakes: { asks: new StubAsksV2(), ferrets, vault, sealed: new FakeSealedDocuments() },
@@ -143,8 +147,13 @@ async function world(options: { held: Record<string, string>; secretEnv?: Record
   const inventory = (await h.request('GET', '/v1/mcp', { as })).json<McpInventory>();
   const id = inventory.servers.find(server => server.name === 'lint')?.id;
   if (id === undefined) throw new Error(`the fixture server is not in the inventory: ${JSON.stringify(inventory)}`);
-  const check = async () => {
-    const response = await h.request('POST', '/v1/mcp/check', { body: { id }, as });
+  const check = async (terminal?: string) => {
+    if (options.asker !== undefined) standing = ferretStanding(ferretId(options.asker));
+    const response = await h.request('POST', '/v1/mcp/check', {
+      body: { id },
+      as,
+      ...(terminal === undefined ? {} : { query: { terminal } }),
+    });
     return { response, result: response.json<McpCheckResult>() };
   };
   return { h, check };
@@ -165,6 +174,29 @@ describe('fy mcp check, through the production binding', () => {
     expect(result).toMatchObject({ outcome: 'connected', serverName: 'ok', tools: ['ping'] });
     expect(response.body).not.toContain(PROFILE_SECRET);
     expect(response.body).not.toContain(SERVER_SECRET);
+  });
+
+  test('a command a ferret has checked carries that ferret’s name, so a start in it is the ferret’s', async () => {
+    // Arrange
+    const { check } = await world({
+      held: { PROFILE_KEY: PROFILE_SECRET, SERVER_KEY: SERVER_SECRET },
+      secretEnv: { PROFILE_TOKEN: '${secret:PROFILE_KEY}' },
+      asker: 'f1',
+    });
+
+    // Act
+    const { result } = await check();
+
+    // Assert — beside the secrets, in the same sealed environment; a person's check (above) has no name.
+    expect(result.serverName).toMatch(/^ok [^/]+\/f1\/command$/u);
+  });
+
+  test('a check typed in a terminal hands the command that terminal’s name, so a start in it is of whoever holds it', async () => {
+    const { check } = await world({
+      held: { PROFILE_KEY: PROFILE_SECRET, SERVER_KEY: SERVER_SECRET },
+      secretEnv: { PROFILE_TOKEN: '${secret:PROFILE_KEY}' },
+    });
+    expect((await check('its/f1/t1')).result.serverName).toBe('ok its/f1/t1');
   });
 
   test('a profile secret that is not stored refuses the check by NAME and starts nothing', async () => {

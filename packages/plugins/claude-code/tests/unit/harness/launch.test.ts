@@ -17,6 +17,7 @@ import {
   API_KEY_SEED_SHELL,
 } from '../../../daemon/lib/harness/api-key-seed.ts';
 import { parseEntries, parseEntry, parseUsage } from '../../../daemon/lib/harness/transcript.ts';
+import { LIGHT_START_TOOLS } from '../../../contract/light-start.ts';
 import { CLAUDE_PROMPTS_SEEN, fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import { CLAUDE_COMPACTION_HOOKS } from '../../../daemon/lib/harness/compaction.ts';
 import { withSignalHooks } from '../../../daemon/lib/harness/signal-hook.ts';
@@ -102,7 +103,7 @@ describe('homeText', () => {
       });
       const mode = permissionMode === 'skip' ? 'bypassPermissions' : 'auto';
       const settings = JSON.parse(text.settings);
-      should(settings.permissions).eql({ defaultMode: mode, deny: ['Bash(rm *)'] });
+      should(settings.permissions).eql({ defaultMode: mode, deny: ['Bash(rm *)', ...LIGHT_START_TOOLS] });
       should(settings.remoteControlAtStartup).equal(false);
       should(settings.effortLevel).equal('high');
       should(settings.hooks.PreToolUse).eql([userHook]);
