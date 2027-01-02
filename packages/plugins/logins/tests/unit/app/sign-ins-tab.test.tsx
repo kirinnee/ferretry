@@ -359,9 +359,8 @@ describe('an idle Claude login that holds its renewal token', () => {
     expect(idle).not.toContain('Needs you to sign in');
     expect(idle).not.toContain('Refresh due');
     // Its last number, with its age; the five hours refilled since, so their old number is not said.
-    expect(idle).toContain('99% used');
-    expect(idle).toContain('Read 9 hours ago');
-    expect(idle).toContain('refilled since, as far as we know');
+    expect(idle).toContain('99% used, read 9 h ago');
+    expect(idle).toMatch(/refilled at .+, not read since/u);
     expect(idle).not.toContain('18% used');
     expect(card('claude-idle')?.querySelector('[data-status-shape="refresh_due"]')).toBeNull();
     expect(card('claude-idle')?.querySelector('[data-login-renewal="needs_you"]')).toBeNull();

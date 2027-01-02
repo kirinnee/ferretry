@@ -1,4 +1,5 @@
 import {
+  LoginChanged,
   LoginsRequestReminders,
   LoginsToolRenewals,
   RenewNowAnswerSchema,
@@ -8,6 +9,8 @@ import {
 import { StateLoginHealth } from '../adapters/credentials/state-login-health.ts';
 import { AskAhead, type AskAheadFlows, askAheadAsks, type FlowSeen } from '../lib/health/ask-ahead.ts';
 import { registerHealth } from '../lib/health/index.ts';
+import { QuotaClock } from '../lib/health/quota-clock.ts';
+import { activeDisable } from '../lib/shared/disabled.ts';
 import { ToolRenewals } from '../lib/health/tools.ts';
 import { type LoginsFeature, built } from './types.ts';
 
@@ -70,14 +73,35 @@ export default {
       clock: f.kernel.clock,
       warn: (message, fields) => f.kernel.log.warn(message, fields),
     });
+    const catalog = built(f.late.catalog, 'logins catalog');
+    const status = built(f.late.status, 'status service');
+    const quotaClock = new QuotaClock(
+      {
+        // Held by Ferretry only, never the terminal's own sign-in, and nobody is asked for a login that is switched off.
+        logins: async () =>
+          (await catalog.entries()).entries
+            .filter(
+              ({ credential, resolution }) =>
+                resolution.store === 'ferretry' &&
+                !('unavailable' in resolution) &&
+                activeDisable(credential.disabled, f.kernel.clock.nowMs()) === undefined,
+            )
+            .map(entry => entry.id),
+        readAt: async id => (await status.view(await catalog.entry(id), { settled: true })).usage.at,
+        read: async id =>
+          await status.readByClock(await catalog.entry(id)).finally(() => credentials.forgetKeptLists()),
+        readAgain: id => f.kernel.events.publish(LoginChanged, { loginId: id as LoginId, change: 'status' }),
+      },
+      f.kernel.clock,
+    );
     f.late.health = registerHealth(f.daemon, {
-      catalog: built(f.late.catalog, 'logins catalog'),
-      status: built(f.late.status, 'status service'),
+      catalog,
+      status,
       renew: (id, signal, canStart) => credentials.renewAhead(id, signal, canStart),
       forgetLists: () => credentials.forgetKeptLists(),
       store: new StateLoginHealth(f.kernel.state),
-      // After the agent logins, in the same pass and in this order: the installed tools, then asking ahead. MCP servers join later.
-      groups: [tools, askAhead],
+      // After the agent logins, in the same pass and in this order: the installed tools, asking ahead, then the numbers that are old. MCP servers join later.
+      groups: [tools, askAhead, quotaClock],
     });
     const registered = f.late.health;
     return {

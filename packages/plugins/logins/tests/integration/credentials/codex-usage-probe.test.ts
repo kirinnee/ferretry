@@ -23,6 +23,7 @@ interface Reply {
   readonly text?: string;
   readonly truncated?: boolean;
   readonly throws?: Error;
+  readonly retryAfter?: string;
 }
 
 function transport(reply: Reply): { fetch: QuotaFetch; requests: QuotaRequest[] } {
@@ -35,7 +36,7 @@ function transport(reply: Reply): { fetch: QuotaFetch; requests: QuotaRequest[] 
       status,
       ok: status >= 200 && status < 300,
       headerNames: [],
-      header: () => null,
+      header: name => (name === 'retry-after' ? (reply.retryAfter ?? null) : null),
       body: { bytes: new TextEncoder().encode(reply.text ?? ''), truncated: reply.truncated === true },
     });
   };
@@ -128,6 +129,22 @@ describe('CodexUsageProbe', () => {
       should(actual).not.have.property('credentialSignal');
     });
   }
+
+  it('should say that the maker was asked too often, with the seconds it named, and nothing of the kind for another refusal', async () => {
+    // Arrange
+    const limitedOf = async (reply: Reply): Promise<unknown> =>
+      (await probe(transport(reply).fetch).probeMaterial(SIGNED_IN)).limited;
+
+    // Act
+    const actual = [
+      await limitedOf({ status: 429, retryAfter: '90' }),
+      await limitedOf({ status: 429 }),
+      await limitedOf({ status: 503, retryAfter: '90' }),
+    ];
+
+    // Assert
+    should(actual).deepEqual([{ retryAfterMs: 90_000 }, {}, undefined]);
+  });
 
   const unusable: readonly [string, CredentialMaterial][] = [
     ['no file', { outcome: 'absent' }],

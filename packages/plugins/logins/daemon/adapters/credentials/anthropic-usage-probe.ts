@@ -52,6 +52,7 @@ import {
   usageEndpointHttpVerdict,
 } from '../../lib/credentials/quota.ts';
 import {
+  askedTooOften,
   type FleetUsageProbeResult,
   type ProviderAuthenticationShape,
   type ProviderResponseCode,
@@ -474,6 +475,7 @@ export class AnthropicUsageProbe {
         ...(verdict.authOk === undefined ? {} : { authOk: verdict.authOk }),
         credentialSignal: usageEndpointCredentialSignal(response.status),
         responseFingerprint: inspected.fingerprint,
+        ...askedTooOften(response.status, response.header('retry-after')),
         ...(verdict.unavailable ? { unavailable: true, unavailableReason: 'this credential was rejected' } : {}),
       });
     }

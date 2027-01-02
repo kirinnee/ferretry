@@ -59,6 +59,29 @@ describe('a maker block of Status', () => {
     expect(markup).not.toContain('hidden=""');
     expect(markup).toContain('Plan not known');
   });
+  it('an old number says its age on its own row, and what brings a new one where no check can', () => {
+    const markup = draw(
+      [kind()],
+      [
+        row('a', { age: 'read 3 h ago' }),
+        row('b', { age: 'read 1 day ago', resting: true }),
+        row('c', { resting: true }),
+        row('d', { counts: false, words: 'not known yet', reason: 'not-measured', resting: true }),
+        row('e', { counts: false, words: 'switched off', reason: 'switched-off', resting: true }),
+      ],
+    );
+    expect(markup).toContain('>Read 3 h ago<');
+    expect(markup).toContain('>Read 1 day ago, read again when a ferret uses it<');
+    expect(markup.match(/data-status-age/gu)).toHaveLength(2);
+    expect(markup).toContain('Not known yet, not counted. Read again when a ferret uses it.');
+    expect(markup).toContain('>Switched off, not counted.<');
+  });
+  it('a login that is used up says so with its refill, not its refill alone', () => {
+    const resets = 'fresh again Thu 3:00 PM';
+    const markup = draw([kind()], [row('a', { week: 0, resets }), row('b', { week: 20, resets })]);
+    expect(markup).toContain('>Used up, refills Thu 3:00 PM<');
+    expect(markup).toContain('>Refills Thu 3:00 PM<');
+  });
   it('the five hours: three plain ways, and nothing where they were not read (never "No five-hour limit", which we cannot know)', () => {
     const markup = draw(
       [kind()],

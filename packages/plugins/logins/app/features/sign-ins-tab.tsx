@@ -21,7 +21,7 @@ import {
   WORKS_WITH_SLOT,
 } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
-import { isResting, REFILLED_WORDS, RESTING_WORDS } from '../../contract/resting.ts';
+import { isResting, RESTING_WORDS } from '../../contract/resting.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
@@ -42,7 +42,6 @@ import {
   type UsageBar,
   usageBars,
   usageBarText,
-  usageReadAgo,
 } from '../lib/logins-view.ts';
 import { Badge, Button, ChangeApplyPanel, cn, InlineCode } from '../ui.ts';
 import { useSignInsLogin } from '../lib/sign-ins-route.ts';
@@ -77,7 +76,6 @@ const METER_WORDS = 'fy-lg-meter__words min-w-0 flex-1 basis-0 text-right text-m
 
 function UsageBars({ login, now }: { readonly login: LoginView; readonly now: number }) {
   const bars = usageBars(login, now);
-  const readAgo = usageReadAgo(login.usage.at, now);
   if (bars === null)
     return (
       <p className="m-0 text-meta text-muted" data-login-usage="unknown">
@@ -102,20 +100,16 @@ function UsageBars({ login, now }: { readonly login: LoginView; readonly now: nu
             />
           </span>
           <span className={METER_WORDS}>
-            {usage.refilled === true
-              ? REFILLED_WORDS
-              : usage.percent === null
-                ? 'not measured'
-                : `${String(usage.percent)}% used`}
-            {usage.resets === null ? '' : ` · ${usage.resets}`}
+            {usage.words}
+            {usage.resets === null ? null : (
+              <>
+                {' '}
+                <span className="whitespace-nowrap">{`· ${usage.resets}`}</span>
+              </>
+            )}
           </span>
         </div>
       ))}
-      {readAgo === null ? null : (
-        <p className="m-0 text-meta text-muted" data-login-usage-age="">
-          {readAgo}
-        </p>
-      )}
     </div>
   );
 }
@@ -723,7 +717,7 @@ export function SignInsTab(props: SignInsTabProps) {
 function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browser }: SignInsTabProps) {
   // The logins whose page, or a box of whose card, is open now: a background read never takes one of them away.
   const holding = useRef<ReadonlySet<string>>(new Set());
-  const [state, reload, settle] = useLoginReads(client, holding);
+  const [state, reload, settle] = useLoginReads(client, holding, now);
   // What waited was answered in the Requests window: the logins are read again.
   const answers = useContext(LoginAnswers);
   useEffect(() => {
