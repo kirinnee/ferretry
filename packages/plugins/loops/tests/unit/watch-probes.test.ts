@@ -143,11 +143,20 @@ describe('a command probe runs as the lead, sealed and bounded (rules 2-4)', () 
     // the child leads its own group, and the deadline is ours (it is killed by the clock, not by a byte cap)
     expect(call.options?.ownGroup).toBe(true);
     expect(call.options?.timeout).toBeUndefined();
-    // the spec can never hand the child an environment or stdin
-    expect(call.options?.env).toBeUndefined();
+    // the spec can never hand the child an environment or stdin: the one name in it says whose a start in it is
+    expect(call.options?.env).toEqual({ FY_TERMINAL: 'its/fy-lead' });
     expect(call.options?.stdin).toBeUndefined();
     expect(got.observation.status).toBe('ok');
     expect(got.observation.exitCode).toBe(0);
+  });
+
+  test('a check the lead chose alone has no name a start could go by, only the lead’s id and a closed GitHub', async () => {
+    const r = recorder({ stdout: '', stderr: '' });
+    const run = probeRunner({ spawn: r.port, folder: '/w' });
+    await run.run({ ...approve(commandSpec('true')), alone: true }, signal);
+    expect(r.calls.map(call => call.options?.env)).toEqual([
+      { FY_SESSION_ID: 'fy-lead', GH_CONFIG_DIR: '/dev/null/closed' },
+    ]);
   });
 
   test('a placement that refuses means the probe does not start, and the check is a failed probe', async () => {

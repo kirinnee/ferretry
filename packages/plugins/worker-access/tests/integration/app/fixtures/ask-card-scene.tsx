@@ -1,5 +1,5 @@
 /**
- * The Requests window of the app over one made-up question: may a ferret run commands on a worker computer? `?minutes=<asked for>`; every text on the
+ * The Requests window of the app over one made-up question: may a ferret use a worker computer? `?minutes=<asked for>`; every text on the
  * card is as long as it may be. The window, its row of answers and the card are the real ones; the machine behind them is made up.
  */
 import { openRequest, useRegisterRequestKind } from '@ferretry/app';
@@ -26,6 +26,7 @@ const ask = {
     itself: 'build-07',
     user: 'deploy',
     reaches: longest('The office network and the database for trying things. ', REACHES_MAX),
+    can: ['run', 'terminal'],
   },
   connected: true,
   minutes: Number(params.get('minutes') ?? '1440'),

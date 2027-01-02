@@ -82,6 +82,7 @@ function fixture() {
     clock: systemClock(),
     work: () => root,
     placement: () => ({ place: async (_ferret: string, argv: readonly string[]) => ok(argv) }) as never,
+    commandName: ferret => `its/${ferret}`,
   };
   return { folder, host, commands: commandsAdapter(host), git: gitAdapter(host) };
 }
@@ -153,14 +154,15 @@ describe('a checkpoint command on the real kernel spawn', () => {
     expect(alive(pid)).toBe(false);
   });
 
-  test('`env` shows only the sealed names, and nothing the daemon holds', async () => {
+  test('`env` shows only the sealed names and whose a start in it is, and nothing the daemon holds', async () => {
     const { commands, folder } = fixture();
     const sha = commit(folder);
     const result = await exec(commands, sha, { lead: 'fy-lead', folder, command: 'env', timeoutMs: 30_000 });
     expect(result.exitCode).toBe(0);
     const names = result.tail.split('\n').map(line => line.split('=')[0] as string);
     expect(names).toContain('PATH');
-    expect(names.filter(name => !SEALED.includes(name) && !BY_THE_SHELL.includes(name))).toEqual([]);
+    expect(names.filter(name => !SEALED.includes(name) && !BY_THE_SHELL.includes(name))).toEqual(['FY_TERMINAL']);
+    expect(result.tail).toContain('FY_TERMINAL=its/fy-lead');
     expect(result.tail).not.toContain('hunter2');
     expect(result.tail).not.toContain('FY_ROUND_TEST_SECRET');
   });

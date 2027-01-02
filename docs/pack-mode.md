@@ -457,13 +457,14 @@ start, and the daemon looks up **whose hand the terminal is in at that moment**:
   holds one, so the ferret asks from its own shell. It is the same for a person who types there.
 - **A person's**, because they opened it, or took it over and did not give it back: their own start, as from any shell.
 - **A job** is in the hand of whoever started it ([jobs.md](jobs.md)), for as long as it is kept: nobody can take one over.
-- **A command Ferretry runs for a ferret** (`fy secret use`) has such a name too, and is that ferret's.
+- **A command Ferretry runs for a ferret** (`fy secret use`, `fy tool run`, and for the lead a round's `Built check` and a
+  watch's check you said yes to) has such a name too, and is that ferret's.
 - **A terminal that is gone** is in its last known hand: the last 200 are remembered until the program starts again, and what a ferret opened is
   written down. Where nobody knows it any more, nothing starts and the answer says where to start it. That also meets a `tmux` of a person's
   own that was begun in such a terminal and outlived it.
 - **Could not look** (the terminals did not answer): nothing starts, and the answer says to try again.
-- **No name** (a shell outside Ferretry, a terminal opened before the update that brought this, or one of **another Ferretry**, when `fy` is told to
-  steer this one from there): a person's start, as before.
+- **No name** (a shell outside Ferretry, a terminal on a worker computer, one opened before the update that brought this, or one of
+  **another Ferretry**, when `fy` is told to steer this one from there): a person's start, as before.
 
 It counts for starts alone: every other command typed there is as it was. It keeps a start from losing its lead by accident and is no wall: the
 honest limit of the shared admin token stays ([agent-tools.md](agent-tools.md)).
@@ -707,8 +708,8 @@ to report back. Enforced by the daemon from the caller's session identity, not b
 - **Prompt:** a sub-ferret's fixed layer is the tools and settings rules plus one line (`SUB_FERRET_INSTRUCTION`):
   never raise agenda items or notify the owner, report to your lead with `fy send` and label every send (`--kind blocker|action|fyi`, [message-delivery.md](message-delivery.md#labels-and-combined-delivery)); and, while Board is on, Board's own helper line (`plugins/board/instructions/board-helper.md`): at each step it reads its task and rewrites the stale parts of its status and How to test (`fy task edit`), routine progress goes on its task (`fy task note`), and its lead is messaged only for a result, a blocker or a decision; if it has a task, link its PR to it, and the task moves itself (the daemon enters its working lane when the session starts); with none, make none. The Notify, Board and Agenda mode paragraphs are left
   out. Sizes with the default binary name: **lead 2910 characters** (4300 with Agenda mode on), **sub-ferret 2744** (it now also says a sub-ferret may `fy send <name>` a sibling, never stop or read one).
-  `FY_SUB_FERRET=1` is derived from the record's `role` (a helper) at each launch; a running ferret is told the changed always-on section on the
-  owner's next message like any other ([launch-settings.md](launch-settings.md#instructions-that-changed-since-the-launch)).
+  `FY_SUB_FERRET=1` is derived from the record's `role` (a helper) at each launch; a running ferret is told that a section changed with its
+  next message, like any other ([launch-settings.md](launch-settings.md#instructions-that-changed-since-the-launch)).
 - **Nudges** about a sub-ferret's task (the turn-check, a reopen, a go-ahead) go to its lead.
   The Warden's liveness checks on the sub-ferret itself are unchanged.
 

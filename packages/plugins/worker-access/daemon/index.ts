@@ -5,12 +5,14 @@ import { EMPTY_LEDGER, WorkerAccessChanged, WorkerAccessLedger } from '../contra
 import manifest from '../manifest.ts';
 import { AddedNames } from './adapters/added-names.ts';
 import { asksOf } from './adapters/asks.ts';
+import { paneWords } from './adapters/pane-words.ts';
 import { ferretsOf } from './adapters/ferrets.ts';
 import { taughtSource } from './lib/launch.ts';
 import { CommandLog } from './lib/log.ts';
 import type { RunsPorts } from './lib/runs.ts';
 import { Runs } from './lib/runs.ts';
 import { WorkerAccess } from './lib/service.ts';
+import { WorkerTerminals } from './lib/terminals.ts';
 import { workerAccessRoutes } from './routes.ts';
 
 /** Commands on worker computers (daemon half): who may, each one written down before it leaves, and what ends it. */
@@ -25,6 +27,8 @@ export default implementDaemon(manifest, {
       learned: changed,
       warn: line => kernel.log.warn(line),
     });
+    const ferrets = ferretsOf(needs.ferrets);
+    const log = new CommandLog(kernel.state);
     const access = new WorkerAccess(
       {
         ...runs,
@@ -33,7 +37,7 @@ export default implementDaemon(manifest, {
         nowMs: () => kernel.clock.nowMs(),
         forwardMs: () => performance.now(),
         once: () => randomBytes(12).toString('hex'),
-        ferrets: ferretsOf(needs.ferrets),
+        ferrets,
         asks: asksOf(needs.asks),
         ledger: {
           read: async () => {
@@ -52,11 +56,30 @@ export default implementDaemon(manifest, {
         changed,
         warn: line => kernel.log.warn(line),
       },
-      new CommandLog(kernel.state),
+      log,
       new Runs(runs),
     );
+    const words = paneWords(kernel.state);
+    const terminals = new WorkerTerminals(
+      {
+        commands,
+        bridge: () => {
+          const api = uses.terminals.current();
+          return api?.bridge?.bind(api);
+        },
+        words,
+        ferretName: ferrets.name,
+        nowMs: () => kernel.clock.nowMs(),
+        after,
+        once: () => randomBytes(12).toString('hex'),
+        warn: line => kernel.log.warn(line),
+      },
+      access,
+      log,
+    );
     return {
-      routes: workerAccessRoutes(access),
+      routes: workerAccessRoutes(access, terminals),
+      sockets: { 'GET /v1/worker-access/terminal-line': async () => async pane => terminals.line(pane) },
       subscribers: {
         'access.devices-changed': async ({ device, change }) => {
           if (change === 'revoked' || change === 'expired') await access.deviceGone(device);
@@ -76,6 +99,7 @@ export default implementDaemon(manifest, {
         // The notes of who may still run there come first: a worker that links is told them. A name can come a moment later.
         await access.start();
         await names.read();
+        await words.sweep();
       },
     };
   },

@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "asks": [
+    {
+      "ask": "A1",
+      "ferret": "mother01-0000000c",
+      "worker": {
+        "id": "fy_device_id_BBBBBBBBBBBBBBBBBBBBBB",
+        "name": "lab",
+        "itself": "build-07",
+        "user": "deploy",
+        "reaches": "the lab"
+      },
+      "minutes": 60,
+      "why": "See why it is slow.",
+      "askedAt": 1797670800000
+    }
+  ],
+  "grants": [
+    {
+      "ferret": "mwillow1-0000000a",
+      "worker": "fy_device_id_AAAAAAAAAAAAAAAAAAAAAA",
+      "workerName": "office-box",
+      "why": "Read why the database is slow.",
+      "since": 1797670800000,
+      "until": 1797685200000,
+      "by": "fy_device_id_CCCCCCCCCCCCCCCCCCCCCC",
+      "commands": 3
+    }
+  ],
+  "nos": [
+    {
+      "ferret": "mhelper1-0000000b",
+      "worker": "fy_device_id_AAAAAAAAAAAAAAAAAAAAAA",
+      "at": 1797670900000
+    }
+  ]
+}

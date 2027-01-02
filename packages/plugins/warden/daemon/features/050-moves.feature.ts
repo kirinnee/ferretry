@@ -200,6 +200,8 @@ function register({
       stopsJobsInWords((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile)
         ? 0
         : (await host.logins?.()?.autoMoveAnswers?.())?.jobsFrom,
+    // An older Ferrets without the question answers nothing: the jobs are stopped as allowed, and the move decides.
+    moveRefusal: async (sessionId, agent, keep) => await ferrets.moveRefusal?.(sessionId as FerretId, agent, keep),
     stopJobs: async (sessionId, stillMay) => {
       if (ferrets.stopBackgroundJobs === undefined) throw new Error('Ferrets cannot stop background jobs');
       return await ferrets.stopBackgroundJobs(sessionId as FerretId, stillMay);

@@ -349,16 +349,15 @@ export const LaunchInstructionSectionSchema = z.object({
   chars: NonNegativeIntegerSchema,
   digest: z.string().min(1).max(64).optional(),
 });
-export type LaunchInstructionSection = z.infer<typeof LaunchInstructionSectionSchema>;
 
 /**
  * What one launch of a session was told, recorded when its pane was built: which Ferretry
  * system-prompt sections it carried, its mode, and whether it may ask the owner a question.
  *
  * A LAUNCH FACT, refreshed by every launch and relaunch: a switch flipped while the session runs
- * reaches the agent only at its next launch, so the stored environment is not what it was told. The one
- * exception is an always-on section whose words changed: the daemon tells a running ferret the new words
- * once, with its owner's next message, and then records that section as told (docs/launch-settings.md).
+ * reaches the agent only at its next launch, so the stored environment is not what it was told. Words
+ * of Ferretry's own that an update changed are told to a running ferret with its next message; that is kept
+ * in `rules-read.json`, not here (docs/launch-settings.md).
  */
 export const SessionLaunchInstructionsSchema = z.object({
   sections: z.array(LaunchInstructionSectionSchema),

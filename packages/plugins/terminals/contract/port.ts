@@ -85,6 +85,16 @@ export type PaneWatchers =
   | { readonly kind: 'read'; readonly watchers: number }
   | { readonly kind: 'unreadable'; readonly reason: string };
 
+/** A terminal of a ferret's that stands on another computer: what its pane here runs is one verb of Ferretry's own `fy`. */
+export interface BridgeRequest {
+  /** The words after `fy`. */
+  readonly words: readonly string[];
+  /** That computer, as this daemon knows it. The title always ends with it, whatever a later rename says. */
+  readonly on: string;
+  /** The name the ferret's tools know it by. */
+  readonly name: string;
+}
+
 export interface TerminalsApi {
   /** The terminals one ferret holds. */
   of(ferret: FerretId): Promise<readonly TerminalView[]>;
@@ -113,6 +123,11 @@ export interface TerminalsApi {
    * serves it must (a ferret may not read other ferrets' names). Absent on a host with no limits at all.
    */
   ferretMemory?(): Promise<FerretMemoryView>;
+  /**
+   * Opens a terminal that is a ferret's in every way (its tools, the tab, the limits, its end) but runs no shell of this computer. The ONE road to such
+   * a pane: no route and no tool takes a program. The error is one sentence for the ferret.
+   */
+  bridge?(ferret: FerretId, request: BridgeRequest): Promise<Result<TerminalView, string>>;
 }
 
 export const TerminalsPort = definePort<TerminalsApi>('terminals');

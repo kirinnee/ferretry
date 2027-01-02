@@ -41,7 +41,9 @@ const switchesOf = (answered: readonly LaunchPart[]): Readonly<Record<string, st
   Object.assign({}, ...answered.flatMap(part => (part.kind === 'env' ? [part.env] : [])));
 
 type Spec = Parameters<LaunchPartSource['parts']>[0];
-type Build = (spec: Spec, answered: readonly LaunchPart[]) => Promise<readonly LaunchPart[]> | readonly LaunchPart[];
+/** What the rules are decided from besides the switches. */
+type Who = Pick<Spec, 'role' | 'parent' | 'mode'>;
+type Build = (spec: Who, answered: readonly LaunchPart[]) => Promise<readonly LaunchPart[]> | readonly LaunchPart[];
 
 /** The id of the part that says Ferretry's own rules could not be worked out for this launch. */
 export const OWN_RULES_MISSING_ID = 'ferretry-rules-missing';
@@ -87,7 +89,12 @@ export interface OwnRulesDeps {
 const buildOwnRules =
   (fy: string): Build =>
   (spec, answered) => {
-    const part = (id: string, text: string): LaunchPart => ({ kind: 'instruction', id, text });
+    const part = (id: string, rule: string, added = ''): LaunchPart => ({
+      kind: 'instruction',
+      id,
+      text: `${rule}${added}`,
+      rule,
+    });
     const env = switchesOf(answered);
     const helper = spec.role === 'helper' || spec.parent !== undefined;
     // A switch nobody set is off; hypermedia alone has the launch's own default: on for an interactive ferret.
@@ -109,10 +116,7 @@ const buildOwnRules =
             !(helper && section.unlessEnv === SUB_FERRET_ENV),
         )
         .map(section =>
-          part(
-            ownRuleId(section.id),
-            section.env === PACK_ENV && routing !== '' ? `${section.text}\n${routing}` : section.text,
-          ),
+          part(ownRuleId(section.id), section.text, section.env === PACK_ENV && routing !== '' ? `\n${routing}` : ''),
         ),
       ...(on(PACK_ENV) && env[PACK_ROUTING_FAILED_ENV] === '1'
         ? [part(PACK_ROUTING_MISSING_ID, routingMissingText(fy, helper))]
@@ -130,6 +134,11 @@ export function ownRuleParts(fy: string, deps: OwnRulesDeps): LaunchPartSource {
   const build = (deps.build ?? buildOwnRules)(fy);
   return {
     parts: async () => [],
+    // The same rules for a ferret that runs, from the switches its launch recorded (the routing line is none of them, and is no rule).
+    rulesNow: async ({ switches, ...who }) =>
+      (await build(who, [{ kind: 'env', env: switches }])).flatMap(part =>
+        part.kind === 'instruction' ? [{ id: part.id, text: part.rule ?? part.text }] : [],
+      ),
     after: async (spec: Spec, answered: readonly LaunchPart[]): Promise<readonly LaunchPart[]> => {
       let cancel: () => void = () => undefined;
       try {

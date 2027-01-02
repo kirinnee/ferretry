@@ -2,7 +2,7 @@ import { PERSON_ORIGIN } from '../../../../contract/index.ts';
 import { describe, expect, test } from 'bun:test';
 import type { InstructionEntry } from '@ferretry/kernel/contract';
 import { type Instant, instantFromEpochMs, ok } from '@ferretry/std';
-import type { FerretId, FerretRecord, LaunchRecord } from '../../../../contract/index.ts';
+import type { FerretId, FerretRecord, LaunchRecord, RulesRead } from '../../../../contract/index.ts';
 import {
   emptyChildEnvironment,
   FakeHarness,
@@ -103,7 +103,13 @@ function slowStart() {
   return { clock, harness: new SlowHarness('claude-code'), now };
 }
 
-function fixture(records: readonly FerretRecord[], failWrite: () => boolean, slow?: ReturnType<typeof slowStart>) {
+function fixture(
+  records: readonly FerretRecord[],
+  failWrite: () => boolean,
+  slow?: ReturnType<typeof slowStart>,
+  failRules = () => false,
+) {
+  const rules = new Map<FerretId, RulesRead>();
   const kept = new Map<FerretId, LaunchRecord>();
   const forgotten: FerretId[] = [];
   const ports: FerretsPorts = {
@@ -132,6 +138,10 @@ function fixture(records: readonly FerretRecord[], failWrite: () => boolean, slo
         forgotten.push(ferret);
         kept.delete(ferret);
       },
+      rules: async (ferret, read) => {
+        if (failRules()) throw new Error('disk full');
+        rules.set(ferret, read);
+      },
       files: async () => {
         if (failWrite()) throw new Error('unreadable');
         return [{ name: 'AGENTS.md', bytes: 40 }];
@@ -140,6 +150,7 @@ function fixture(records: readonly FerretRecord[], failWrite: () => boolean, slo
   };
   return {
     kept,
+    rules,
     forgotten,
     service: new FerretsService(new FerretRegistry(records), new FerretTokenDirectory(), ports),
   };
@@ -170,6 +181,30 @@ describe('a launch writes what it loaded', () => {
     if (at === undefined) throw new Error('no record');
     // A call made the moment the harness is up (before the record is written) must not fall below the boundary.
     expect(Date.parse(at)).toBeLessThan(slow.clock.upAt);
+  });
+
+  test('the fingerprints of its rules carry the instant of the same launch; where they cannot be written the ferret starts and keeps its record', async () => {
+    const id = ferretId('old');
+    const launched = async (full: boolean) => {
+      const f = fixture(
+        [stopped],
+        () => false,
+        slowStart(),
+        () => full,
+      );
+      f.rules.set(id, { at: T0, rules: [] });
+      const resumed = await f.service.resume(id, undefined, { origin: PERSON_ORIGIN });
+      if (!resumed.ok) throw new Error(resumed.error.reason);
+      expect(f.forgotten).toEqual([]);
+      return { at: f.kept.get(id)?.at, read: f.rules.get(id) };
+    };
+    const written = await launched(false);
+    expect(written.read).toMatchObject({ at: written.at, rules: [{ name: 'board' }] });
+    const refused = await launched(true);
+    expect(refused.at).toBeDefined();
+    // What is left is of the launch before this one: its instant does not fit, so nobody counts it.
+    expect(refused.read?.at).toBe(T0);
+    expect(refused.at).not.toBe(T0);
   });
 
   test('a launch whose write lands records its sections and files', async () => {

@@ -2,3 +2,4 @@
 # Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
 
 1 packages/plugins/worker-access/daemon/lib/log.ts::whole-read  # bounded: one worker's list of commands, halved when it passes 4 MiB; read when the owner opens it and when it is halved
+1 packages/plugins/worker-access/daemon/adapters/pane-words.ts::walk  # bounded: the words of terminals that are about to come in, each for 15 seconds; looked at once when the daemon starts, to take away what the last one left

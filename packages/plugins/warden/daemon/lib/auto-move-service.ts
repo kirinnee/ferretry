@@ -2965,55 +2965,66 @@ export class WardenAutoMoveService {
       // EVERY CHECK OF THE MOVE FIRST, so no job ends for a move that is then not made: the hold, the logins, the caps, the marks.
       const before = await decide();
       if ('answer' in before) return before.answer;
-      // Asked once more by Ferrets when it knows the jobs, right before the first signal: nothing is stopped under a card opened since.
-      const opened: { hold?: string | undefined } = {};
-      const result = await this.ports
-        .stopJobs(subject.id, async () => {
-          opened.hold = await this.holdNow(subject.id, subject.trigger === 'login_ended', 'with-owner');
-          return opened.hold === undefined;
-        })
-        .catch((error: unknown) => ({ refused: failureMessage(error) }));
-      if (opened.hold !== undefined) return this.hold(subject, memory, nowMs, 'owner', words(opened.hold));
-      if ('refused' in result)
-        return await heldCause(
-          'jobs',
-          `Not moved although ${because}: its background jobs are still running (${jobList(jobs)}) and could not be stopped: ${result.refused}. The Warden will check again.`,
-          {
-            kind: 'move_rejected',
-            from: subject.agent,
-            to: target.wrapper,
-            because,
-            why: { code: 'jobs', jobs: jobList(jobs), ...(waitedMinutes === undefined ? {} : { waitedMinutes }) },
-            ...resetFacts(subject, config, nowMs),
-          },
-          false,
-        );
-      // Written down before anything else can fail: from here on the ferret is owed the words that name them.
-      memory = withStoppedJobs(memory, subject.id, await this.maskedJobs(result.stopped));
-      await this.ports.ledger.write(memory);
-      await this.ports.emit(subject.id, 'warden.auto_move_stopped_jobs', {
-        stopped: jobFacts(result.stopped),
-        survivors: jobFacts(result.survivors),
-      });
-      this.ports.journal.record('fleet.warden_auto_move_stopped_jobs', {
-        sessionId: subject.id,
-        stopped: result.stopped.map(job => job.pid),
-        survivors: result.survivors.map(job => job.pid),
-      });
-      if (result.survivors.length > 0)
-        return await heldCause(
-          'survivors',
-          `Not moved although ${because}: these background jobs were still running after the Warden stopped them: ${jobList(result.survivors)}.`,
-          {
-            kind: 'move_rejected',
-            from: subject.agent,
-            to: target.wrapper,
-            because,
-            why: { code: 'survivors', jobs: jobList(result.survivors) },
-            ...resetFacts(subject, config, nowMs),
-          },
-          true,
-        );
+      // A move that would be refused whatever runs in the pane (its conversation cannot go to the other login) ends no job: the move below is
+      // refused in its own words, with nothing touched. A question that breaks stops none either: the move, never forced, decides.
+      const { target: onto, keep } = before.gate;
+      const refusedAnyway = await (
+        this.ports.moveRefusal?.(subject.id, onto.wrapper, keep) ?? Promise.resolve(undefined)
+      ).then(
+        sentence => sentence !== undefined,
+        () => true,
+      );
+      if (!refusedAnyway) {
+        // Asked once more by Ferrets when it knows the jobs, right before the first signal: nothing is stopped under a card opened since.
+        const opened: { hold?: string | undefined } = {};
+        const result = await this.ports
+          .stopJobs(subject.id, async () => {
+            opened.hold = await this.holdNow(subject.id, subject.trigger === 'login_ended', 'with-owner');
+            return opened.hold === undefined;
+          })
+          .catch((error: unknown) => ({ refused: failureMessage(error) }));
+        if (opened.hold !== undefined) return this.hold(subject, memory, nowMs, 'owner', words(opened.hold));
+        if ('refused' in result)
+          return await heldCause(
+            'jobs',
+            `Not moved although ${because}: its background jobs are still running (${jobList(jobs)}) and could not be stopped: ${result.refused}. The Warden will check again.`,
+            {
+              kind: 'move_rejected',
+              from: subject.agent,
+              to: target.wrapper,
+              because,
+              why: { code: 'jobs', jobs: jobList(jobs), ...(waitedMinutes === undefined ? {} : { waitedMinutes }) },
+              ...resetFacts(subject, config, nowMs),
+            },
+            false,
+          );
+        // Written down before anything else can fail: from here on the ferret is owed the words that name them.
+        memory = withStoppedJobs(memory, subject.id, await this.maskedJobs(result.stopped));
+        await this.ports.ledger.write(memory);
+        await this.ports.emit(subject.id, 'warden.auto_move_stopped_jobs', {
+          stopped: jobFacts(result.stopped),
+          survivors: jobFacts(result.survivors),
+        });
+        this.ports.journal.record('fleet.warden_auto_move_stopped_jobs', {
+          sessionId: subject.id,
+          stopped: result.stopped.map(job => job.pid),
+          survivors: result.survivors.map(job => job.pid),
+        });
+        if (result.survivors.length > 0)
+          return await heldCause(
+            'survivors',
+            `Not moved although ${because}: these background jobs were still running after the Warden stopped them: ${jobList(result.survivors)}.`,
+            {
+              kind: 'move_rejected',
+              from: subject.agent,
+              to: target.wrapper,
+              because,
+              why: { code: 'survivors', jobs: jobList(result.survivors) },
+              ...resetFacts(subject, config, nowMs),
+            },
+            true,
+          );
+      }
     }
 
     // Everything above awaited (facts, jobs, stopping them): read the hold and the gate once more, immediately before the move.

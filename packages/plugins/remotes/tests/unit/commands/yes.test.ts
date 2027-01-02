@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  allowsKnown,
   readYesKey,
   SIGNED_FIRST_WORDS,
   type SignedWords,
@@ -7,6 +8,7 @@ import {
   signedList,
   yesKeyMark,
   yesKeyText,
+  yesWords,
 } from '../../../contract/index.ts';
 import { ownerPasskey, PAGE } from '../../support/owner-passkey.ts';
 
@@ -37,6 +39,23 @@ describe('what the owner signs', () => {
     const { ferret: _f, minutes: _m, why: _w, ...own } = words as Extract<SignedWords, { for: 'run' }>;
     expect(JSON.parse(signedList({ ...own, for: 'reaches', next: 'x' }))[0]).toBe('reaches');
     expect(JSON.parse(signedList(words))[0]).toBe('run');
+  });
+});
+
+describe('what a yes allows', () => {
+  const { for: _for, ferret, minutes, why, ...own } = words as Extract<SignedWords, { for: 'run' }>;
+  const asked = { ferret, minutes, why };
+
+  test('is signed as a list: another list is another yes, and one without a list is for commands as ever', () => {
+    expect(yesWords(own, asked)).toEqual(words);
+    const all = signedList(yesWords(own, { ...asked, allows: ['run', 'terminal'] }));
+    expect(JSON.parse(all)).toEqual(['use', ...JSON.parse(signedList(words)).slice(1), ['run', 'terminal']]);
+    const others = [asked, { ...asked, allows: ['run'] as const }, { ...asked, allows: ['terminal'] as const }];
+    for (const other of others) expect(signedList(yesWords(own, other))).not.toBe(all);
+  });
+
+  test('is written one way: each name once, in one order, and none this version does not know', () => {
+    expect(allowsKnown(['terminal', 'sudo', 'run', 'terminal'])).toEqual(['run', 'terminal']);
   });
 });
 
