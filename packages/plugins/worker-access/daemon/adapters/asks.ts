@@ -8,7 +8,7 @@ export const ASK_KEY = 'worker-access.ask:';
  * The questions on the one agenda. The ferret's words stand in them, raised by the daemon. THE ANSWER THERE APPROVES NOTHING: a yes is the
  * owner's signature over the card, sent to this plugin's own door and judged by the worker.
  */
-export function asksOf(asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'tell'>): WorkerAccessPorts['asks'] {
+export function asksOf(asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'tell' | 'askedAgain'>): WorkerAccessPorts['asks'] {
   return {
     raise: async ({ ferret, once, title, why, context, howToResolve }) =>
       await asks.raise(
@@ -31,6 +31,10 @@ export function asksOf(asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'tell'
       await asks
         .close(id.data, { reason, note }, { requestId: `worker-access.close:${id.data}` })
         .catch(() => undefined);
+    },
+    again: async ask => {
+      const id = AskIdSchema.safeParse(ask);
+      if (id.success) await asks.askedAgain?.(id.data).catch(() => false);
     },
     open: async ask => {
       const id = AskIdSchema.safeParse(ask);

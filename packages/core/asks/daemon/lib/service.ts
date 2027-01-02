@@ -103,7 +103,21 @@ import {
 import { AskSearch, FindReader } from '../find/index.ts';
 import { planItemFacts } from '../find/plans.ts';
 import { planChatOf } from './chats/statements.ts';
-import { GONE_FIXED, keptWords, LOST_FIXED, readerOf, readsWords } from './replies.ts';
+import {
+  ARRIVED_FIXED,
+  askedAnew,
+  givenUp,
+  GONE_FIXED,
+  keptWords,
+  LOST_FIXED,
+  planFerretsReplied,
+  planWithFerret,
+  planWrote,
+  readerOf,
+  readsWords,
+  WAITS_FIXED,
+} from './replies.ts';
+import { planAllStopped, planStopped, writeStopped } from './stopped.ts';
 import { patchedWords, readDocument } from './document.ts';
 import { decidedLine, finishedOf, finishedWords } from './finished.ts';
 import {
@@ -206,6 +220,8 @@ export interface AsksServiceDeps {
   readonly warn?: (message: string) => void;
 }
 
+/** How many items are named when a ferret stops or starts. */
+const ITEMS_TOLD = 10;
 /** How long an item its ferret never came back to keeps the acts on it, once the person answered the item itself. */
 const ACT_WAITS_MS = 24 * 60 * 60 * 1_000;
 /** A raiser that has not answered `apply` by then is stuck: the ask is freed, the answer stays owed (M6). */
@@ -445,6 +461,7 @@ export class AsksService {
       search: (query, options) => this.#search.search(query, options),
       show: ref => this.show(ref),
       finishedAmong: refs => this.finishedAmong(refs),
+      askedAgain: ref => this.askedAgain(caller, ref),
       child: ((ref: AskRef, which: AskChild, query?: AskChildQuery) =>
         this.child(ref, which, query)) as AsksApiV2['child'],
     };
@@ -1355,9 +1372,9 @@ export class AsksService {
     `${name ?? 'The ferret'} may not have your answer: it was typed, but not confirmed. Look in its chat.`;
   static arrivedLine = (name: string | undefined): string => `${name ?? 'The ferret'} has your answer now.`;
   /** The FIXED part of each line: whether a line stands compares only this, so a rename between two looks (or a name that appears later) never doubles a line. */
-  static readonly WAITS_FIXED = ' is stopped, so your answer waits.';
+  static readonly WAITS_FIXED = WAITS_FIXED;
   static readonly GONE_FIXED = GONE_FIXED;
-  static readonly ARRIVED_FIXED = ' has your answer now.';
+  static readonly ARRIVED_FIXED = ARRIVED_FIXED;
   static readonly LOST_FIXED = LOST_FIXED;
 
   /** The ask and the messages of the item that came AFTER this answer (`deliver:<answerId>`), or after the answer a further line followed (`more:<ask>/…`); `undefined` for an effect with no act (a `tell`, a notice). */
@@ -1385,13 +1402,21 @@ export class AsksService {
   }
 
   /** Writes ONE message on the item, once per request id; the item's own change is published when it was really written. */
-  async #sayOnItem(askId: number, requestId: string, text: string): Promise<void> {
+  async #sayOnItem(
+    askId: number,
+    requestId: string,
+    text: string | undefined,
+    also: readonly Statement[] = [],
+  ): Promise<void> {
     const { store, clock } = this.#deps;
     const done = await this.#single(askId, async () =>
       unwrap(
         await store.commit({
           request: { caller: 'self', requestId, digest: digestOf('say-on-item', requestId), result: '{}' },
-          statements: [insertMessage(askId, 'asks', clipText(text, MAX_MESSAGE), clock.now())],
+          statements: [
+            ...(text === undefined ? [] : [insertMessage(askId, 'asks', clipText(text, MAX_MESSAGE), clock.now())]),
+            ...also,
+          ],
           changes: [mark(askId)],
         }),
       ),
@@ -1405,10 +1430,16 @@ export class AsksService {
    * id is the effect's), so a retry of the drainer after a failed `complete` adds no second line.
    */
   async answerNeverArrived(effectId: string, name: string | undefined): Promise<void> {
+    await this.#gaveUp(effectId, `never-arrived:${effectId}`, AsksService.goneLine(name), AsksService.GONE_FIXED);
+  }
+
+  /** A reply ends with no ferret that has it: the item's line, once, and an open item is the owner's again (also when earlier words of theirs wrote the line). */
+  async #gaveUp(effectId: string, requestId: string, line: string, fixed: string): Promise<void> {
     const after = await this.#afterAnswer(effectId);
     if (after === undefined) return;
-    if (after.texts.some(text => text.includes(AsksService.GONE_FIXED))) return;
-    await this.#sayOnItem(after.askId, `never-arrived:${effectId}`, AsksService.goneLine(name));
+    const said = after.texts.some(text => text.includes(fixed));
+    if (said && (await this.#deps.store.ask(after.askId))?.waiting !== 'ferret') return;
+    await this.#sayOnItem(after.askId, requestId, said ? undefined : line, [givenUp(after.askId, effectId)]);
   }
 
   /** The reply stands in a turn of its ferret now (its row in the outbox is gone): whoever shows the item reads it again and sees that the ferret works on it. */
@@ -1431,10 +1462,7 @@ export class AsksService {
    * The item says so, once.
    */
   async answerNotConfirmed(effectId: string, name: string | undefined): Promise<void> {
-    const after = await this.#afterAnswer(effectId);
-    if (after === undefined) return;
-    if (after.texts.some(text => text.includes(AsksService.LOST_FIXED))) return;
-    await this.#sayOnItem(after.askId, `not-confirmed:${effectId}`, AsksService.lostLine(name));
+    await this.#gaveUp(effectId, `not-confirmed:${effectId}`, AsksService.lostLine(name), AsksService.LOST_FIXED);
   }
 
   /**
@@ -2260,6 +2288,59 @@ export class AsksService {
     return true;
   }
 
+  /** `AsksApiV2.askedAgain`: the ferret asks the question of `caller` anew, so what the owner wrote on it is no reply that it still works on. */
+  async askedAgain(caller: string, ref: AskRef): Promise<boolean> {
+    const { store, publish } = this.#deps;
+    const row = await store.ask(askNumber(ref));
+    if (row === undefined || row.raiser !== caller || row.state !== 'open' || row.waiting !== 'ferret') return false;
+    const done = await store.commit({
+      request: {
+        caller: 'asks',
+        requestId: `asked-again:${randomUUID()}`,
+        digest: digestOf('asked-again', row.id),
+        result: '{}',
+      },
+      statements: [askedAnew(row.id)],
+      changes: [mark(row.id)],
+    });
+    // Answered in this very moment, or resting with no word of theirs: it stays as it is.
+    if (!done.ok) return false;
+    publish.changed({ ask: idText(row.id) });
+    return true;
+  }
+
+  /**
+   * A ferret stopped, was archived or runs again (`stoppedAt`: since when it is stopped): what the owner answered before a stop is over while it stands, and is
+   * with its ferret again once that runs. Written only for a ferret that holds such an item, so a stop of any other writes nothing.
+   */
+  async ferretStands(ferret: string, stoppedAt: string | undefined): Promise<void> {
+    const { store, publish } = this.#deps;
+    const known = (await store.one<{ at: string }>(planStopped(ferret)))?.at;
+    if (known === stoppedAt) return;
+    const items = await store.rows<{ id: number }>(planWithFerret(ferret));
+    if (items.length === 0 && known === undefined) return;
+    unwrap(
+      await store.commit({
+        request: {
+          caller: 'asks',
+          requestId: `stands:${randomUUID()}`,
+          digest: digestOf('stands', ferret),
+          result: '{}',
+        },
+        statements: writeStopped(ferret, stoppedAt),
+        changes: items.map(item => mark(item.id)),
+      }),
+    );
+    // A list reads all that changed at the first word; an item that is open on a screen is most likely one of the newest.
+    for (const item of items.slice(0, ITEMS_TOLD)) publish.changed({ ask: idText(item.id) });
+  }
+
+  /** Every ferret that an answered item counts as with, and every one written down as stopped: whom a start looks at once. */
+  async ferretsReplied(): Promise<readonly string[]> {
+    const read = async (plan: typeof planAllStopped) => await this.#deps.store.rows<{ ferret: string }>(plan);
+    return [...new Set([...(await read(planFerretsReplied)), ...(await read(planAllStopped))].map(row => row.ferret))];
+  }
+
   #decideSnooze(row: AskDb, until: string | null): Decision {
     if (row.state !== 'open') return { statements: [] };
     return {
@@ -2358,6 +2439,17 @@ export class AsksService {
         ? undefined
         : (await this.closeNotes([row.id])).get(row.id);
     const full = note === undefined ? head : { ...head, closeNote: clipText(note, 2_048) };
+    if (row.state === 'open' && row.kind !== 'topic' && row.waiting === 'owner') {
+      const wrote = await this.#deps.store.one<{ text: string; at: string }>(planWrote(row.id));
+      if (wrote === undefined) return full;
+      // It is theirs again: because their words never arrived, which its line says, or because its ferret asks a question of the program's anew.
+      const line = await this.#ownLine(row.id, wrote.at, [AsksService.GONE_FIXED, AsksService.LOST_FIXED]);
+      return {
+        ...full,
+        ...(row.raised_by === 'daemon' && row.kind !== 'agenda' ? { wrote: clipText(wrote.text, 2_048) } : {}),
+        ...(line === undefined ? {} : { delivery: line }),
+      };
+    }
     // Archived by its age, the answer may still wait: the item goes on saying what it said.
     if (row.state !== 'answered' && row.state !== 'archived') return full;
     const delivery = await this.#deliveryLine(row.id);
@@ -2375,11 +2467,20 @@ export class AsksService {
       params: [askId],
     });
     if (act === undefined) return undefined;
-    const rows = await store.rows<{ text: string }>({
+    return await this.#ownLine(askId, act.at, [
+      AsksService.WAITS_FIXED,
+      AsksService.GONE_FIXED,
+      AsksService.ARRIVED_FIXED,
+      AsksService.LOST_FIXED,
+    ]);
+  }
+
+  /** The newest line of the item's own since `at` that holds one of these fixed parts. */
+  async #ownLine(askId: number, at: string, fixed: readonly string[]): Promise<string | undefined> {
+    const rows = await this.#deps.store.rows<{ text: string }>({
       sql: "SELECT text FROM ask_messages WHERE ask_id = ? AND who = 'asks' AND at >= ? ORDER BY seq DESC LIMIT 20",
-      params: [askId, act.at],
+      params: [askId, at],
     });
-    const fixed = [AsksService.WAITS_FIXED, AsksService.GONE_FIXED, AsksService.ARRIVED_FIXED, AsksService.LOST_FIXED];
     return rows.find(row => fixed.some(part => row.text.includes(part)))?.text;
   }
 
