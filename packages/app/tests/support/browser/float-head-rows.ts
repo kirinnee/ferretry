@@ -41,7 +41,7 @@ export interface FloatHeadCell {
   readonly pullsOut?: string;
 }
 
-/** Where the first thing drawn after the head stands, where the bar ends, and how far its page is scrolled; `to` scrolls it there first. */
+/** Where the first thing drawn after the head stands, where the bar ends, how far its page is scrolled and can be; `to` scrolls it there first. */
 const underBar = (given: { readonly head: string; readonly to?: number }) => {
   let first = document.querySelector(given.head)?.nextElementSibling as HTMLElement;
   while (first.getBoundingClientRect().height === 0) first = first.nextElementSibling as HTMLElement;
@@ -52,6 +52,7 @@ const underBar = (given: { readonly head: string; readonly to?: number }) => {
     first: Math.round(first.getBoundingClientRect().top),
     bar: Math.round(document.querySelector('[data-test-bar]')?.getBoundingClientRect().bottom ?? -1),
     at: Math.round(box.scrollTop),
+    way: box.scrollHeight - box.clientHeight,
   };
 };
 /** The lowest place a thumb can pull the page at: right over what stands at the foot, which on a short page is empty. */
@@ -86,6 +87,9 @@ export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
           const before = await composer();
           const head = cell.pullsOut;
           const still = head === undefined ? undefined : await page.evaluate(underBar, { head });
+          // The item is longer than the screen and the Inbox of this scene is not: each holds one half of the rule for a bar that goes.
+          const long = head === '.fy-ask-head';
+          if (still !== undefined) expect(still.way > 0, 'the page is longer than the screen').toBe(long);
           await page.evaluate(hang);
           await run.shot(page, `status-float-head-${cell.name}`);
           const bar = await page.evaluate(() => {
@@ -142,9 +146,10 @@ export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
           expect(pulled.first, 'a pull brings it out from under the bar').toBeGreaterThanOrEqual(pulled.bar);
           await page.evaluate(unhang);
           await frame();
-          expect((await page.evaluate(underBar, { head })).first, 'pulled out, it stays when the bar goes').toBe(
-            pulled.first,
-          );
+          expect(
+            (await page.evaluate(underBar, { head })).first,
+            'pulled out, a long page stays when the bar goes, and a short one keeps no empty strip',
+          ).toBe(long ? pulled.first : still.first);
           await page.evaluate(underBar, { head, to: under.at });
           await frame();
           const after = await page.evaluate(underBar, { head });
@@ -167,6 +172,7 @@ export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
               return (box?.scrollHeight ?? -1) - (box?.clientHeight ?? 0);
             });
             expect(way, 'the short page does not scroll').toBe(0);
+            const bare = await page.evaluate(underBar, { head });
             await page.evaluate(hang);
             await frame();
             const held = (await page.evaluate(underBar, { head })).at;
@@ -186,6 +192,35 @@ export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
               await page.waitForTimeout(50);
             const short = await page.evaluate(underBar, { head });
             expect(short.first, 'a pull brings it out on a short page too').toBeGreaterThanOrEqual(short.bar);
+            // It can not be scrolled past the room, so the room does not wait for that.
+            await page.evaluate(unhang);
+            await frame();
+            const left = await page.evaluate(underBar, { head });
+            expect([left.first, left.at], 'no empty strip stays on a short page').toEqual([bare.first, 0]);
+            await page.evaluate(hang);
+            await frame();
+            // Opened while the bar hangs: the head is new to the page, and the page begins under the bar, with no way to scroll.
+            await page.evaluate(async of => {
+              const own = document.querySelector(of) as HTMLElement;
+              const [parent, next] = [own.parentElement, own.nextSibling];
+              own.remove();
+              await new Promise(done => requestAnimationFrame(() => setTimeout(done, 0)));
+              parent?.insertBefore(own, next);
+            }, head);
+            await frame();
+            const begun = await page.evaluate(underBar, { head });
+            expect(begun.first, 'opened under the bar it begins below it').toBeGreaterThanOrEqual(begun.bar);
+            await page.mouse.down();
+            await page.evaluate(unhang);
+            await frame();
+            expect((await page.evaluate(underBar, { head })).first, 'nothing moves under a press').toBe(begun.first);
+            await page.mouse.up();
+            for (let look = 0; look < 40 && (await page.evaluate(underBar, { head })).first !== bare.first; look += 1)
+              await page.waitForTimeout(50);
+            const free = await page.evaluate(underBar, { head });
+            expect([free.first, free.at], 'let go, the strip is gone too').toEqual([bare.first, 0]);
+            await page.evaluate(hang);
+            await frame();
             // Last, for it takes the cards out of the page: with them the tabs are not under the title, without them they are.
             const gap = () =>
               page.evaluate(() => {

@@ -4,7 +4,9 @@
  * and is scrolled by the same amount in the same frame: nothing moves, and a pull down brings out what lay under the lines.
  *
  * - A page that is opened while the lines are there begins under them.
- * - The room goes with the lines. A reader who has pulled it out keeps it until they scroll past it, so nothing jumps then either.
+ * - The room goes with the lines. A reader who has pulled it out keeps it until they scroll past it, so nothing jumps then either. A page too short
+ *   to be scrolled past it gives it back at once and moves up by it: else an empty strip would stay there for good. Never under a finger or a mouse
+ *   button that is down: then a moment after it is let go.
  * - A head that is none any more (full screen was left) gives its room back at once. One that is gone takes the way at the end of its box with it: the
  *   box may stay and hold the next page.
  * - A page too short to scroll gets the way it lacks at its end. That makes it as high as it may be, so a pull works in the empty space under its
@@ -13,6 +15,10 @@
 
 /** The heads that stay on top while the page under them scrolls. */
 const HEADS = '.fy-ask-head, .fy-inbox-head, .fy-item[data-reading-full] .fy-item__full-bar';
+
+/** From the release to the move: a phone sends the press itself a moment after the finger has gone, and it must meet what was under the finger. */
+const AFTER_RELEASE_MS = 350;
+const PRESSES = ['mousedown', 'mouseup', 'dragend', 'touchstart', 'touchend', 'touchcancel'] as const;
 
 interface Room {
   readonly box: HTMLElement;
@@ -58,6 +64,17 @@ const trim = ({ box, px }: Room): void => {
   box.scrollTop = at;
 };
 
+/** Whether the page by itself, without the way given at its end, is too short to be scrolled on by this much. */
+const cannotPass = (box: HTMLElement, px: number): boolean => {
+  const at = box.scrollTop;
+  const given = box.style.paddingBlockEnd;
+  box.style.paddingBlockEnd = '';
+  const own = box.scrollHeight - box.clientHeight;
+  box.style.paddingBlockEnd = given;
+  box.scrollTop = at;
+  return own < px;
+};
+
 const give = (head: HTMLElement, px: number): void => {
   head.style.marginBlockEnd = px === 0 ? '' : `${String(px)}px`;
 };
@@ -65,6 +82,9 @@ const give = (head: HTMLElement, px: number): void => {
 /** Gives the page under each head its room, as the lines come, change and go. Answers how to stop. */
 export function roomUnderLines(lines: HTMLElement, page: HTMLElement): () => void {
   const rooms = new Map<HTMLElement, Room>();
+  /** A finger or a mouse button is down, or was a moment ago. */
+  let pressed = false;
+  let released: ReturnType<typeof setTimeout> | undefined;
 
   /** Changes the room above what follows the head, and holds that where it stands. */
   const change = (head: HTMLElement, box: HTMLElement, px: number): void => {
@@ -85,7 +105,7 @@ export function roomUnderLines(lines: HTMLElement, page: HTMLElement): () => voi
     box.style.paddingBlockEnd = `${String(more - (box.scrollHeight - box.clientHeight - box.scrollTop))}px`;
   };
 
-  const fit = (opened: boolean): void => {
+  const fit = (opened: boolean, scrolling = false): void => {
     const low = lines.offsetHeight === 0 ? undefined : lines.getBoundingClientRect().bottom;
     const heads = new Set([...page.querySelectorAll<HTMLElement>(HEADS)].filter(head => head.offsetHeight > 0));
     for (const [head, room] of rooms) {
@@ -106,7 +126,13 @@ export function roomUnderLines(lines: HTMLElement, page: HTMLElement): () => voi
       if (room === undefined && opened) {
         give(head, px);
         rooms.set(head, { box, px });
-      } else if (px > (room?.px ?? 0) || (room !== undefined && px < room.px && box.scrollTop >= room.px - px))
+      } else if (
+        px > (room?.px ?? 0) ||
+        // While the reader scrolls nothing is measured: that would stop the page on its way.
+        (room !== undefined &&
+          px < room.px &&
+          (box.scrollTop >= room.px - px || (!scrolling && !pressed && cannotPass(box, room.px - px))))
+      )
         change(head, box, px);
       else if (room === undefined) rooms.set(head, { box, px });
     }
@@ -114,24 +140,37 @@ export function roomUnderLines(lines: HTMLElement, page: HTMLElement): () => voi
   };
 
   const added = new MutationObserver(() => look(true));
-  const scrolled = (): void => look(false);
+  const scrolled = (): void => look(false, true);
   const unwatch = (): void => {
     added.disconnect();
     page.removeEventListener('scroll', scrolled, true);
   };
   /** Looks, and goes on watching the page for as long as there are lines or a room is left. */
-  const look = (opened: boolean): void => {
-    fit(opened);
+  const look = (opened: boolean, scrolling = false): void => {
+    fit(opened, scrolling);
     unwatch();
     const hanging = lines.offsetHeight > 0;
     if (!hanging && ![...rooms.values()].some(room => room.px > 0)) return;
     added.observe(page, { attributeFilter: ['data-reading-full'], childList: true, subtree: true });
     if (!hanging) page.addEventListener('scroll', scrolled, { capture: true, passive: true });
   };
+  const press = (event: Event): void => {
+    clearTimeout(released);
+    const down = event.type === 'mousedown' || ('touches' in event && (event as TouchEvent).touches.length > 0);
+    if (down) pressed = true;
+    else
+      released = setTimeout(() => {
+        pressed = false;
+        look(false);
+      }, AFTER_RELEASE_MS);
+  };
+  for (const kind of PRESSES) document.addEventListener(kind, press, { capture: true, passive: true });
   const sized = new ResizeObserver(() => look(false));
   sized.observe(lines);
   return () => {
     sized.disconnect();
     unwatch();
+    clearTimeout(released);
+    for (const kind of PRESSES) document.removeEventListener(kind, press, true);
   };
 }
