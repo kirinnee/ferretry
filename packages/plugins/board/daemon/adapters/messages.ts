@@ -77,14 +77,14 @@ export class ConversationMessages implements FerretMessenger {
     message: string,
     key: string,
     about?: AlertAbout,
-    to?: { readonly exactly: true },
+    named?: { readonly exactly: true },
   ): Promise<'stopped' | undefined> {
     const conversation = this.conversation();
     if (conversation === undefined) {
       this.held(ferret, message);
       return undefined;
     }
-    const hearer = await this.hearerFor(ferret, about, to?.exactly === true);
+    const hearer = await this.hearerFor(ferret, about, named?.exactly === true);
     if (hearer === undefined) return await this.nobodyHears(message, key, about);
     const to = FerretIdSchema.safeParse(hearer);
     if (!to.success) return undefined;

@@ -27,6 +27,7 @@ export const noticesWorld = (
     holders: {} as Record<string, string>,
     over: new Set<string>(),
     stopped: new Set<string>(),
+    /** A helper and the one ferret that hears what belongs to it (its interactive lead). */
     helpers: new Map<string, string>(),
     isUnread: false,
     isOff: false,
@@ -36,6 +37,8 @@ export const noticesWorld = (
     /** A message to one of these is on its way until its promise ends. */
     slow: new Map<string, Promise<void>>(),
     fates: new Map<string, NoticeFate>(),
+    /** Whom each message went to: a record is found by the ferret it was sent to, and by no other. */
+    sentTo: new Map<string, string>(),
     ids: 0,
     /** What each ferret does; one that is not named has rested since the start. */
     doing: new Map<string, FerretNow>(),
@@ -76,19 +79,27 @@ export const noticesWorld = (
         return world.over.has(ferret);
       },
       spokenFor: async ferret => world.helpers.get(ferret) ?? ferret,
+      // The ONE ferret that hears: the helper's hearer, else the ferret itself, else the nearest one above that is there. One look, no second step.
+      hears: async ferret => {
+        if (world.isUnread) throw new Error('not all ferrets could be read yet');
+        const line = [world.helpers.get(ferret) ?? ferret];
+        for (let next = above[line[0] as string]; next !== undefined; next = above[next]) line.push(next);
+        return line.find(each => !world.over.has(each));
+      },
       canSend: () => !world.isOff,
       send: async (to, text, sendId, task) => {
         if (world.isKilled) throw new Error('killed');
         await world.slow.get(to);
         if (world.stopped.has(to)) return 'stopped';
         if (!world.fates.has(sendId)) world.said.push({ to, text, sendId, task });
+        world.sentTo.set(sendId, to);
         world.fates.set(
           sendId,
           world.deaf.has(to) ? { kind: 'waiting' } : { kind: 'in', at: new Date(world.ms).toISOString() },
         );
         return undefined;
       },
-      fateOf: async (_to, sendId) => world.fates.get(sendId) ?? { kind: 'absent' },
+      fateOf: async (to, sendId) => (world.sentTo.get(sendId) === to ? world.fates.get(sendId) : undefined) ?? { kind: 'absent' },
       doing: async ferret => {
         if (world.isUnread) throw new Error('not all ferrets could be read yet');
         const isStopped = world.stopped.has(ferret);

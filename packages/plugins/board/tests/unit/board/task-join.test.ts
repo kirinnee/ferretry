@@ -534,12 +534,13 @@ describe('one write', () => {
 });
 
 describe('nobody is stopped', () => {
-  test('who works on the old task hears one line, and stands on the other task', async () => {
+  test('the one that holds the old task hears one line, and everybody who stood on it stands on the other task', async () => {
     const w = joinWorld([task('F8', { assignee: 'child' }), task('F2', { assignee: 'worker' })]);
     for (const ferret of ['child', 'grandchild']) await w.focus.setFocus(ferret, { id: 'F8' as TaskId });
     await w.join('F8', 'F2');
     const text = '&F8 was joined into &F2: go on there. worker has it. Read it first: fy task show F2';
-    expect(w.told).toEqual(['child', 'grandchild'].map(ferret => ({ ferret, text, key: `joined.F8.${NOW}` })));
+    // A ferret that only looked at it is not told: there is no line for everybody who once had it in focus.
+    expect(w.told).toEqual([{ ferret: 'child', text, key: `joined.F8.${NOW}` }]);
     const stand = async () => [await w.focus.focusOf('child'), await w.focus.focusOf('grandchild')];
     expect(await stand()).toEqual([{ id: 'F2' }, { id: 'F2' }]);
     expect([await w.merges.cameAlong('F2', 'child'), await w.merges.cameAlong('F2', 'worker')]).toEqual([true, false]);
@@ -547,12 +548,68 @@ describe('nobody is stopped', () => {
     expect([await w.merges.standsJoined('F8'), await w.merges.standsJoined('F2')]).toEqual([true, false]);
     await w.undo('F8');
     expect(await w.merges.standsJoined('F8')).toBe(false);
-    expect(w.told.slice(2).map(each => each.text)).toEqual(
-      Array(2).fill(
+    expect(w.told.slice(1).map(each => [each.ferret, each.text])).toEqual([
+      [
+        'child',
         '&F8 stands by itself again, the join into &F2 was taken back. Go on with it where it was: fy task show F8',
-      ),
-    );
+      ],
+    ]);
     expect([await stand(), w.asked]).toEqual([[{ id: 'F8' }, { id: 'F8' }], ['F8']]);
+  });
+
+  describe('with the rule that names who hears for the holder', () => {
+    const SAID = '&F8 was joined into &F2: go on there. worker has it. Read it first: fy task show F2';
+    /** The owner joins them, so every ferret of the rule is told: child holds the old task and lead is its interactive lead. */
+    const world = (hears: (ferret: string) => Promise<string | undefined>) =>
+      joinWorld([task('F8', { assignee: 'child' }), task('F2', { assignee: 'worker' })], { hears });
+    const countOf = (told: readonly { readonly ferret: string }[], ferret: string): number =>
+      told.filter(each => each.ferret === ferret).length;
+
+    test('should tell the holder and the one ferret that hears for it, once each, and nobody else', async () => {
+      const w = world(async ferret => (ferret === 'child' ? 'lead' : ferret));
+      for (const ferret of ['child', 'stranger', 'grandchild']) await w.focus.setFocus(ferret, { id: 'F8' as TaskId });
+      await w.join('F8', 'F2', OWNER);
+      expect(w.told).toEqual([
+        { ferret: 'child', text: SAID, key: `joined.F8.${NOW}` },
+        { ferret: 'lead', text: SAID, key: `joined.F8.${NOW}` },
+      ]);
+      expect([countOf(w.told, 'stranger'), countOf(w.told, 'grandchild')]).toEqual([0, 0]);
+      // Taken back: the same two hear it, once each again.
+      await w.undo('F8', OWNER);
+      expect(w.told.slice(2).map(each => each.ferret)).toEqual(['child', 'lead']);
+      expect(w.told.slice(2).every(each => each.text.startsWith('&F8 stands by itself again'))).toBe(true);
+    });
+
+    test('should tell one ferret once when the holder hears for itself', async () => {
+      const w = world(async ferret => ferret);
+      await w.join('F8', 'F2', OWNER);
+      expect(w.told.map(each => each.ferret)).toEqual(['child']);
+    });
+
+    test('should tell only the holder when nobody hears for it', async () => {
+      const w = world(async () => undefined);
+      await w.join('F8', 'F2', OWNER);
+      expect(w.told.map(each => each.ferret)).toEqual(['child']);
+    });
+
+    test('should not tell a hearer that joined them itself', async () => {
+      const w = world(async ferret => (ferret === 'child' ? 'lead' : ferret));
+      await w.join('F8', 'F2', LEAD);
+      expect(w.told.map(each => each.ferret)).toEqual(['child']);
+    });
+
+    test('should be tried again at the next look when it could not be known who hears it', async () => {
+      let known = false;
+      const w = world(async ferret => {
+        if (!known) throw new Error('not all ferrets could be read yet');
+        return ferret === 'child' ? 'lead' : ferret;
+      });
+      await w.join('F8', 'F2', OWNER);
+      expect(w.told).toEqual([]);
+      known = true;
+      await w.merges.look();
+      expect(w.told.map(each => each.ferret)).toEqual(['child', 'lead']);
+    });
   });
 
   test('a lead that joins two of its own stands on the old one again after the undo, and a start moves nobody', async () => {
