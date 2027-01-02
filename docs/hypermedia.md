@@ -497,7 +497,9 @@ fails while it starts, and when it opens another address. Its place then shows `
   open WebRTC; each was measured leaving a frame of this shape. What such a request can carry is the page's own content, **what the reader types into the part** (it can look like a
   form), the theme's paint and the reader's IP address: nothing else of the app is in there. The frame is ended at its second `load`, which bounds what the other page can do and not the request.
 - **Work is not bounded, time is.** No browser offers a quota of processor or memory for one frame.
-- **Chromium's evidence is not Safari's.** The frame's rules are tested in Chromium; Safari has its own job (`packages/plugins/conversation/tests/safari`).
+- **Chromium's evidence is not Safari's.** The frame's rules are tested in Chromium; Safari has its own job (`packages/plugins/conversation/tests/safari`),
+  which blocks nothing. What a release waits for is one Durian page in a real Safari (`safaridriver` on a `macos-15` runner, `.github/actions/safari-durian`, a step of
+  the macOS smoke in `cd.yaml`), unless the macOS smoke is switched off for it.
 - Fonts the app downloads are not in the frame: its text falls back to the reader's installed ones.
 
 An MCP App's frame (`mcp-app.html`, [mcp-apps-frame.md](mcp-apps-frame.md)) and a plugin's frame are of the same kind and leave the same open.
