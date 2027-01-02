@@ -325,7 +325,8 @@ export interface FleetCatalogServiceDeps {
    * under a refusal that says "nothing was changed". Absent: nothing refuses ahead of a write.
    */
   preflight?(): Promise<void>;
-  readonly provisioner: Pick<FleetProvisioner, 'preview' | 'apply'> & Partial<Pick<FleetProvisioner, 'homeStanding'>>;
+  readonly provisioner: Pick<FleetProvisioner, 'preview' | 'apply'> &
+    Partial<Pick<FleetProvisioner, 'homeStanding' | 'homesStand'>>;
   /** Which windows run in the runtimes' homes, asked before a launch file's home is settled. Absent: none does. */
   readonly windows?: OpenWindows;
   readonly layout: FleetLayout;
@@ -720,7 +721,12 @@ export class FleetCatalogService {
     }
     // While the plugins start a runtime would be written without its models, so the list stays: the publish after the start follows.
     if (this.#toolsUnasked(published)) return 'skipped';
-    if (sameManifest(plan.manifest, published) && (await this.deps.wrappersCurrent?.(plan)) !== false)
+    // Neither the manifest nor a launch file says what a settings or an instructions file says: the homes themselves are asked.
+    if (
+      sameManifest(plan.manifest, published) &&
+      (await this.deps.wrappersCurrent?.(plan)) !== false &&
+      (await this.deps.provisioner.homesStand?.(plan)) !== false
+    )
       return 'unchanged';
     await this.#publish(plan);
     return 'applied';
