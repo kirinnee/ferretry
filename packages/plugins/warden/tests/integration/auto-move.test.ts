@@ -1028,7 +1028,7 @@ describe('a ferret at its limit that no login can take: the stops ladder, on the
       retryAt: RESET,
       config: { enabled: true, autoMove: { enabled: true, when: ['rate_limited'] } },
     });
-    w.ferrets.add({ id: ferretId('top'), mode: 'auto', state: 'working' });
+    w.ferrets.add({ id: ferretId('top'), mode: top, state: 'working' });
     const boss = await w.ferrets.get(ferretId('boss'));
     if (boss === undefined) throw new Error('missing boss');
     w.ferrets.add({ ...boss, parent: ferretId('top') });
