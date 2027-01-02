@@ -104,6 +104,7 @@ export class RetentionRunner {
             signal,
             undefined,
             () => retentionRule(this.deps.rules(), kind).deleteAfter === rule.deleteAfter,
+            true,
           );
           if (report.deleted > 0) this.deps.deletedBySetting?.(report);
           if (report.more && report.skipped.length === 0 && report.deleted === 0) return;
@@ -240,6 +241,7 @@ export class RetentionRunner {
     signal?: AbortSignal,
     deadlineMs?: number,
     stands: () => boolean = () => true,
+    bySetting?: true,
   ): Promise<PurgeReport> {
     const skipped: { id: string; why: string; sentence: string }[] = [];
     let deleted = 0;
@@ -266,7 +268,7 @@ export class RetentionRunner {
           return { kind: archivable.kind, deleted, skipped, gone, more: true };
         if (!stands() || (deadlineMs !== undefined && this.deps.nowMs() >= deadlineMs))
           return { kind: archivable.kind, deleted, skipped, gone, more: true };
-        const outcome = await this.act(archivable, 'delete', candidate.id);
+        const outcome = await this.act(archivable, 'delete', candidate.id, bySetting);
         if (outcome.done) deleted += 1;
         else if (outcome.why === 'gone') gone += 1;
         else {
@@ -283,9 +285,15 @@ export class RetentionRunner {
   }
 
   /** One id, never throwing: a plugin that throws is a refusal with its message, logged once. */
-  private async act(archivable: Archivable, action: RetentionAction, id: string): Promise<RetentionOutcome> {
+  private async act(
+    archivable: Archivable,
+    action: RetentionAction,
+    id: string,
+    bySetting?: true,
+  ): Promise<RetentionOutcome> {
     try {
-      return action === 'archive' ? await archivable.archive(id) : await archivable.remove(id);
+      if (action === 'archive') return await archivable.archive(id);
+      return await (bySetting === undefined ? archivable.remove(id) : archivable.remove(id, bySetting));
     } catch (error) {
       const sentence = error instanceof Error ? error.message : String(error);
       this.deps.log.warn('retention could not act on one item', { kind: archivable.kind, action, id, error: sentence });

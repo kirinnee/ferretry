@@ -78,6 +78,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         await kept.held();
         return await unfinished(id);
       },
+      openItem: async id => {
+        for (const { item } of hooks.contributions(ArchiveKeeps))
+          if (item.kind === 'agenda' && (await item.hasOpenItem(id))) return true;
+        return false;
+      },
       kept: id => kept.holds(id),
       removeFiles: ferretFileRemover({
         state: kernel.state,
