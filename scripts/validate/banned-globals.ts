@@ -308,6 +308,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         'fy at a terminal writes the bytes a command printed into the one file that was named with --out (a path outside every declared root), 0600, piece by piece as they come; it reads nothing and deletes nothing (same owner-ruled gap as the Registry export: the CLI half has no file port)',
     },
     {
+      pkg: 'worker-access',
+      folder: 'cli/adapters/own-terminal.ts',
+      reason:
+        'the fy that stands in a live terminal reads the one word the daemon wrote for it, 0600 under this plugin’s own state, by the path the daemon handed it: at most 64 bytes, a link is not followed, and the file is taken away at once so that the word counts once (the CLI half reads no state file)',
+    },
+    {
       pkg: 'git-accounts',
       folder: 'cli/adapters/regular-file.ts',
       reason:

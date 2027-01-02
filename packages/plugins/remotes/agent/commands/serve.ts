@@ -1,4 +1,4 @@
-import { type ByteLink, FrameLink, type YesKey } from '../../contract/index.ts';
+import { type ByteLink, FrameLink, type YesAllows, type YesKey } from '../../contract/index.ts';
 import {
   COMMAND_CHUNK_BYTES,
   COMMAND_OUTPUT_MAX_BYTES,
@@ -7,9 +7,12 @@ import {
   type CommandWorkerFrame,
   commandWordsRefusal,
   MAX_COMMANDS,
+  MAX_TERMINALS,
 } from '../../contract/command-wire.ts';
-import type { CommandExit, CommandSpec, CommandStart } from './child.ts';
+import type { LinkPipe } from '../pipe.ts';
+import type { CommandChild, CommandExit, CommandSpec, CommandStart } from './child.ts';
 import type { OwnersYes } from './owner.ts';
+import type { TerminalChild, TerminalSpec, TerminalStart } from './terminal.ts';
 
 /**
  * THE WORKER'S END OF THE COMMANDS LANE. Only a worker started with `--offer terminal` runs this at all.
@@ -25,6 +28,8 @@ import type { OwnersYes } from './owner.ts';
 
 /** Past this much unsent output the worker stops reading its commands, which then wait as they would for a slow pipe. */
 const WAITING_MAX_BYTES = 1_048_576;
+/** While a live terminal is open on the link everybody sends in turns, so much at a time: one turn is one record of the session below. */
+const TURN_BYTES = 2 * 1024;
 const WAIT_MS = 20;
 /** How long the last output of a command may still come once it has ended. Time in which WE hold it back for the link is not counted. */
 const LAST_OUTPUT_MS = 1_000;
@@ -34,12 +39,20 @@ const IDS_KEPT = 4_096;
 const SENTENCE_MAX = 400;
 
 /** What touches processes (`child.ts`); a port, so the rules above are a table of tests. */
+const isTerminal = (child: CommandChild | TerminalChild): child is TerminalChild => 'hangUp' in child;
+
 export interface CommandProcesses {
   start(spec: CommandSpec): Promise<CommandStart>;
+  /** A login shell on a real terminal (`terminal.ts`). */
+  open(spec: TerminalSpec): Promise<TerminalStart>;
   /** Ends what carries a mark beginning with `prefix`, and the groups. `false`: what still runs is another user's. */
   end(prefix: string, groups: Iterable<number>): Promise<boolean>;
   left(mark: string, group: number): 'ours' | 'theirs' | undefined;
   forgetEmpty(groups: Set<number>): void;
+  /** Whether what begins now would also end if this worker were killed hard. Nothing begins while it would not. */
+  ready(): boolean;
+  /** From here on this group ends with the worker too, however the worker ends. */
+  hold(group: number): void;
 }
 
 export interface CommandServerPorts {
@@ -55,8 +68,37 @@ export interface CommandServerPorts {
   readonly say: (line: string) => void;
 }
 
+/** One thing that runs under a grant: a command, or what else a yes can allow. */
+export interface Under {
+  /** Stands in the environment of every process of it, so an end finds them. */
+  readonly mark: string;
+  /**
+   * A process group of it has started: it ends with the grant, and with this worker however that one ends. ASK {@link stands} RIGHT AFTER IT: an end
+   * that came between the beginning and this has looked at the groups already, so then the caller ends this one itself.
+   */
+  readonly hold: (group: number) => void;
+  /** Whether it may go on: no end has reached it, and the yes still covers it. Look again after anything that was waited for. */
+  readonly stands: () => boolean;
+  /** It is over. */
+  readonly done: () => void;
+}
+
+/** What runs now, with the way to end it. */
+interface Begun {
+  readonly ferret: string;
+  readonly what: YesAllows;
+  readonly mark: string;
+  readonly groups: Set<number>;
+  readonly end: () => void;
+}
+
+const CALLED: Readonly<Record<YesAllows, string>> = { run: 'commands', terminal: 'terminals' };
+const NOT_READY = 'The worker there is not ready yet. Try again in a few seconds.';
+
 interface Grant {
   key: YesKey;
+  /** What the card said, and the owner signed. */
+  allows: readonly YesAllows[];
   forwardEnd: number;
   wallEnd: number;
   /** What runs under it since it was last ended: part of every mark, so an end that still looks never touches what was started after it. */
@@ -65,10 +107,9 @@ interface Grant {
   cancelClock: () => void;
 }
 
-interface Running {
-  readonly ferret: string;
-  /** Ends this one command; harmless more than once, and while it is still being started. */
-  readonly end: () => void;
+/** One who has output and waits for the link. */
+interface Turn {
+  readonly what: YesAllows;
 }
 
 /** The output of one command. */
@@ -91,14 +132,16 @@ export class CommandServer {
   readonly #grants = new Map<string, Grant>();
   readonly #ran = new Set<string>();
   readonly #links = new Set<ServedLink>();
-  running = 0;
+  readonly #begun = new Set<Begun>();
+  /** How many run now, of each kind. */
+  readonly running = { run: 0, terminal: 0 };
   #rounds = 0;
 
   constructor(readonly ports: CommandServerPorts) {}
 
   /** Serves one link's lane. Returns what to call when the link ends. */
-  serve(lane: ByteLink): () => void {
-    const link = new ServedLink(this, lane);
+  serve(lane: ByteLink, small: LinkPipe['small'] = () => undefined): () => void {
+    const link = new ServedLink(this, lane, small);
     this.#links.add(link);
     return () => link.stop();
   }
@@ -113,13 +156,57 @@ export class CommandServer {
     return Math.min(grant.forwardEnd - this.ports.forward(), grant.wallEnd - this.ports.wall());
   }
 
-  /** From now on, for so many minutes. A second yes for the same ferret sets a new end for what runs already. */
-  allow(ferret: string, minutes: number, key: YesKey): number {
+  /** Why nothing of this kind may begin for a ferret now; `undefined` when it may. */
+  refusal(ferret: string, what: YesAllows): string | undefined {
+    const grant = this.grantOf(ferret);
+    if (grant === undefined)
+      return 'This computer knows of no yes for this ferret: its time is over, or the worker was started again. Ask anew.';
+    if (!grant.allows.includes(what)) return `The yes for this ferret does not cover ${CALLED[what]}. Ask anew.`;
+    return this.ports.processes.ready() ? undefined : NOT_READY;
+  }
+
+  /**
+   * Puts one thing under a ferret's grant. `end` is called for every end there is: its time, the owner's, the link's, a yes that covers less.
+   * It may come more than once, and while the thing is still being started. `undefined`: it may not begin, or `id` was there before.
+   */
+  begin(ferret: string, what: YesAllows, id: string, end: () => void): Under | undefined {
+    const grant = this.grantOf(ferret);
+    if (grant === undefined || this.refusal(ferret, what) !== undefined || !this.#firstTime(id)) return undefined;
+    const { groups } = grant;
+    let ended = false;
+    const mark = `${this.#markOf(ferret, grant)}${id}`;
+    const begun: Begun = {
+      ferret,
+      what,
+      mark,
+      groups: new Set(),
+      end: () => {
+        ended = true;
+        end();
+      },
+    };
+    this.#begun.add(begun);
+    return {
+      mark,
+      hold: group => {
+        groups.add(group);
+        begun.groups.add(group);
+        this.ports.processes.hold(group);
+      },
+      stands: () => !ended && this.grantOf(ferret) === grant && grant.allows.includes(what),
+      done: () => void this.#begun.delete(begun),
+    };
+  }
+
+  /** From now on, for so many minutes. A second yes for the same ferret sets a new end for what runs already, and ends what it does not cover. */
+  allow(ferret: string, minutes: number, key: YesKey, allows: readonly YesAllows[]): number {
     const lifeMs = minutes * 60_000;
-    const ends = { key, forwardEnd: this.ports.forward() + lifeMs, wallEnd: this.ports.wall() + lifeMs };
+    const ends = { key, allows, forwardEnd: this.ports.forward() + lifeMs, wallEnd: this.ports.wall() + lifeMs };
     const known = this.#grants.get(ferret);
-    if (known !== undefined) Object.assign(known, ends);
-    else {
+    if (known !== undefined) {
+      Object.assign(known, ends);
+      for (const one of this.#begun) if (one.ferret === ferret && !allows.includes(one.what)) this.#end(one);
+    } else {
       const grant: Grant = { ...ends, round: this.#nextRound(), groups: new Set(), cancelClock: () => undefined };
       this.#grants.set(ferret, grant);
       const look = (): void => {
@@ -155,13 +242,26 @@ export class CommandServer {
 
   /** Ends the processes of a grant and leaves the grant. */
   endWhatRuns(ferret: string, grant: Grant): void {
-    for (const link of this.#links) link.endOf(ferret);
-    const [mark, groups] = [this.markOf(ferret, grant), grant.groups];
+    for (const one of this.#begun) if (one.ferret === ferret) this.#end(one);
+    const [mark, groups] = [this.#markOf(ferret, grant), grant.groups];
     grant.round = this.#nextRound();
     grant.groups = new Set();
-    void this.ports.processes.end(mark, groups).then(all => {
-      if (!all) this.ports.say('Something a command started runs on as another user; this worker may not end it.');
-    });
+    void this.#endMarked(mark, groups);
+  }
+
+  /** One that fails to end keeps nobody else from it, and its own processes are ended by its mark: under a yes that only covers less nothing else would. */
+  #end(one: Begun): void {
+    try {
+      one.end();
+    } catch (reason) {
+      this.ports.say(`One of the ${CALLED[one.what]} here could not be told to end: ${String(reason)}`);
+      void this.#endMarked(one.mark, one.groups);
+    }
+  }
+
+  async #endMarked(mark: string, groups: Iterable<number>): Promise<void> {
+    if (!(await this.ports.processes.end(mark, groups)))
+      this.ports.say('Something that was started here runs on as another user; this worker may not end it.');
   }
 
   left(link: ServedLink): void {
@@ -169,7 +269,7 @@ export class CommandServer {
     for (const [ferret, grant] of this.#grants) this.endWhatRuns(ferret, grant);
   }
 
-  markOf(ferret: string, grant: Pick<Grant, 'round'>): string {
+  #markOf(ferret: string, grant: Pick<Grant, 'round'>): string {
     return `${this.ports.own}.${ferret}.${grant.round}.`;
   }
 
@@ -178,7 +278,7 @@ export class CommandServer {
     return this.#rounds;
   }
 
-  firstTime(id: string): boolean {
+  #firstTime(id: string): boolean {
     if (this.#ran.has(id)) return false;
     this.#ran.add(id);
     for (const oldest of this.#ran) {
@@ -191,12 +291,19 @@ export class CommandServer {
 
 class ServedLink {
   readonly #frames: FrameLink<CommandHostFrame, CommandWorkerFrame>;
-  readonly #running = new Map<number, Running>();
+  /** By channel: ends this one command; harmless more than once, and while it is still being started. */
+  readonly #running = new Map<number, () => void>();
+  /** The live terminals among them, once they have started. */
+  readonly #terminals = new Map<number, TerminalChild>();
+  /** Who has output for the link, in the order it came. Kept to while a live terminal is open. */
+  readonly #line: Turn[] = [];
+  #last: YesAllows | undefined;
   #over = false;
 
   constructor(
     private readonly server: CommandServer,
     lane: ByteLink,
+    private readonly small: LinkPipe['small'],
   ) {
     this.#frames = new FrameLink<CommandHostFrame, CommandWorkerFrame>(lane, CommandHostFrameSchema);
     this.#frames.onFrame(frame => this.#hear(frame));
@@ -208,12 +315,8 @@ class ServedLink {
     this.#over = true;
     if (this.#running.size > 0)
       this.server.ports.say(`The link ended, and with it ${this.#running.size} command(s) here.`);
-    for (const one of this.#running.values()) one.end();
+    // Each one's own end, guarded, and then whatever carries a mark.
     this.server.left(this);
-  }
-
-  endOf(ferret: string): void {
-    for (const one of this.#running.values()) if (one.ferret === ferret) one.end();
   }
 
   tellOver(ferret: string): void {
@@ -226,9 +329,12 @@ class ServedLink {
       // And the other way round: a grant that went with this program's last start is told as over, so nobody counts on it there.
       for (const ferret of frame.ferrets) if (this.server.grantOf(ferret) === undefined) this.tellOver(ferret);
     } else if (frame.t === 'over') this.server.over(frame.ferret);
-    else if (frame.t === 'stop') this.#running.get(frame.ch)?.end();
+    else if (frame.t === 'stop') this.#running.get(frame.ch)?.();
+    // Typed on its way while it ended: that is no fault, and it goes nowhere.
+    else if (frame.t === 'in') this.#terminals.get(frame.ch)?.write(Buffer.from(frame.b64, 'base64'));
+    else if (frame.t === 'size') this.#terminals.get(frame.ch)?.resize(frame.cols, frame.rows);
     else
-      void (frame.t === 'run' ? this.#run(frame) : this.#press(frame)).catch(() => {
+      void (frame.t === 'run' || frame.t === 'open' ? this.#run(frame) : this.#press(frame)).catch(() => {
         this.server.ports.say('Something went wrong with what the daemon asked for, so the link is ended.');
         this.#frames.close();
       });
@@ -247,8 +353,12 @@ class ServedLink {
       this.#frames.send(kept.ok ? { t: 'kept', press } : { t: 'denied', press, sentence: kept.sentence });
       return;
     }
-    const { ferret, minutes, why } = frame;
-    const yes = await owner.run(press, { ferret, minutes, why }, frame.proof);
+    const { ferret, minutes, why, allows } = frame;
+    const yes = await owner.run(
+      press,
+      { ferret, minutes, why, ...(allows === undefined ? {} : { allows }) },
+      frame.proof,
+    );
     if (!yes.ok) {
       say('A yes was refused: it was not signed by a passkey this worker knows, or not over what it says of itself.');
       this.#frames.send({ t: 'denied', press, sentence: yes.sentence });
@@ -256,31 +366,28 @@ class ServedLink {
     }
     // The link went while the signature was checked: the daemon will never hear of it, so there is no grant.
     if (this.#over) return;
-    const leftMs = this.server.allow(ferret, minutes, yes.key);
-    say(`The owner let ferret ${ferret} run commands here for ${minutes} minutes.`);
+    const leftMs = this.server.allow(ferret, minutes, yes.key, yes.allows);
+    say(
+      `The owner let ferret ${ferret} use this computer for ${minutes} minutes: ${yes.allows.map(each => CALLED[each]).join(', ')}.`,
+    );
     this.#frames.send({ t: 'granted', press, leftMs });
   }
 
-  async #run(frame: Extract<CommandHostFrame, { t: 'run' }>): Promise<void> {
-    const { ch, id, ferret, argv, dir } = frame;
+  /** One command, or one live terminal: both begin under the grant, are counted, and end in the same ways. */
+  async #run(frame: Extract<CommandHostFrame, { t: 'run' | 'open' }>): Promise<void> {
+    const { ch, id, ferret, dir } = frame;
+    const what = frame.t === 'run' ? 'run' : 'terminal';
     const { server } = this;
     const { processes } = server.ports;
     const refuse = (sentence: string): void =>
       void this.#frames.send({ t: 'refused', ch, sentence: sentence.slice(0, SENTENCE_MAX) });
-    const grant = server.grantOf(ferret);
-    if (grant === undefined)
-      return refuse(
-        'This computer knows of no yes for this ferret: its time is over, or the worker was started again. Ask anew.',
-      );
-    const words = commandWordsRefusal(argv, dir);
+    const no = server.refusal(ferret, what);
+    if (no !== undefined) return refuse(no);
+    const words = commandWordsRefusal(frame.t === 'run' ? frame.argv : ['shell'], dir);
     if (words !== undefined) return refuse(words);
-    if (server.running >= MAX_COMMANDS)
-      return refuse(`${MAX_COMMANDS} commands run there already. Wait until one has ended.`);
-    if (this.#running.has(ch) || !server.firstTime(id))
-      return refuse('This command was sent before. It is never run twice.');
-
-    const mark = `${server.markOf(ferret, grant)}${id}`;
-    const { groups } = grant;
+    const most = what === 'run' ? MAX_COMMANDS : MAX_TERMINALS;
+    if (server.running[what] >= most)
+      return refuse(`${most} ${CALLED[what]} run there already. Wait until one has ended.`);
     let group: number | undefined;
     let asked = false;
     let ending: Promise<boolean> | undefined;
@@ -301,20 +408,36 @@ class ServedLink {
         if (!all) cannotEnd({ code: null });
         return all;
       });
+      // After the first look above: what the shell started has lost its parent once the shell is gone.
+      this.#terminals.get(ch)?.hangUp();
     };
-    this.#running.set(ch, { ferret, end });
-    server.running += 1;
+    const under = this.#running.has(ch) ? undefined : server.begin(ferret, what, id, end);
+    if (under === undefined) return refuse('This was sent before. It is never run twice.');
+    const { mark } = under;
+    this.#running.set(ch, end);
+    server.running[what] += 1;
     try {
-      const started = await processes.start({ argv, mark, ...(dir === undefined ? {} : { dir }) });
+      const where = { mark, ...(dir === undefined ? {} : { dir }) };
+      const started =
+        frame.t === 'run'
+          ? await processes.start({ argv: frame.argv, ...where })
+          : await processes.open({ cols: frame.cols, rows: frame.rows, ...where });
       if (!started.ok) return refuse(started.sentence);
       const { child } = started;
+      if (isTerminal(child)) {
+        this.#terminals.set(ch, child);
+        this.small(true);
+      }
       group = child.group;
-      groups.add(group);
+      under.hold(group);
       this.#frames.send({ t: 'started', ch });
       // Ended while it was being started: a stop, the time, the link.
-      if (asked || this.#over || server.grantOf(ferret) !== grant) end();
+      if (asked || this.#over || !under.stands()) end();
       const count: Output = { sent: 0, dropped: 0, held: 0, waited: false, cut: false, told: false };
-      const pumps = Promise.all([this.#pump(ch, 1, child.stdout, count), this.#pump(ch, 2, child.stderr, count)]);
+      const pumps = Promise.all([
+        this.#pump(ch, 1, child.stdout, count, what),
+        this.#pump(ch, 2, child.stderr, count, what),
+      ]);
       const exit = await Promise.race([child.exited, beyondUs]);
       await this.#lastOutput(pumps, count, () => asked, toldToEnd);
       const all = ending === undefined ? undefined : await ending;
@@ -329,8 +452,10 @@ class ServedLink {
         ...(left === undefined ? {} : { left }),
       });
     } finally {
+      under.done();
       this.#running.delete(ch);
-      server.running -= 1;
+      if (this.#terminals.delete(ch)) this.small(this.#terminals.size > 0);
+      server.running[what] -= 1;
     }
   }
 
@@ -365,20 +490,23 @@ class ServedLink {
   }
 
   /** One stream, to its end. Past the bound, and once the end was told, it is still read (and let go), so nothing there stands still. */
-  async #pump(ch: number, fd: 1 | 2, stream: AsyncIterable<Uint8Array>, count: Output): Promise<void> {
+  async #pump(ch: number, fd: 1 | 2, stream: AsyncIterable<Uint8Array>, count: Output, what: YesAllows): Promise<void> {
+    // A terminal stands for hours and is looked at now: no end to all it prints, and little of it waits for a slow link.
+    const most = what === 'run' ? COMMAND_OUTPUT_MAX_BYTES : Number.POSITIVE_INFINITY;
     try {
       for await (const chunk of stream) {
         if (count.told) continue;
-        const kept = chunk.subarray(0, count.cut ? 0 : Math.max(0, COMMAND_OUTPUT_MAX_BYTES - count.sent));
+        const kept = chunk.subarray(0, count.cut ? 0 : Math.max(0, most - count.sent));
         count.sent += kept.length;
         count.dropped += chunk.length - kept.length;
-        for (let at = 0; at < kept.length; at += COMMAND_CHUNK_BYTES) {
-          await this.#room(count);
+        for (let at = 0; at < kept.length; ) {
+          await this.#room(count, what);
           if (count.cut) {
             count.dropped += kept.length - at;
             break;
           }
-          const part = kept.subarray(at, at + COMMAND_CHUNK_BYTES);
+          const part = kept.subarray(at, at + (this.#terminals.size > 0 ? TURN_BYTES : COMMAND_CHUNK_BYTES));
+          at += part.length;
           this.#frames.send({ t: 'out', ch, fd, b64: Buffer.from(part).toString('base64') });
         }
       }
@@ -387,13 +515,28 @@ class ServedLink {
     }
   }
 
-  /** Waits until the link takes more. */
-  async #room(count: Output): Promise<void> {
-    if (this.#frames.waitingBytes <= WAITING_MAX_BYTES) return;
-    count.held += 1;
-    count.waited = true;
-    while (!this.#over && !count.cut && this.#frames.waitingBytes > WAITING_MAX_BYTES) await this.#pause(WAIT_MS);
-    count.held -= 1;
+  /**
+   * Waits until the link takes more. While a live terminal is open everybody has one turn after the other, or a command that prints without
+   * end would hold the link for itself until its bound is reached.
+   */
+  async #room(count: Output, what: YesAllows): Promise<void> {
+    const mine: Turn = { what };
+    this.#line.push(mine);
+    if (!this.#takes(mine)) {
+      count.held += 1;
+      count.waited = true;
+      while (!this.#over && !count.cut && !this.#takes(mine)) await this.#pause(WAIT_MS);
+      count.held -= 1;
+    }
+    this.#line.splice(this.#line.indexOf(mine), 1);
+    this.#last = what;
+  }
+
+  #takes(mine: Turn): boolean {
+    if (this.#terminals.size === 0) return this.#frames.waitingBytes <= WAITING_MAX_BYTES;
+    // A terminal goes before every command, and after its turn a command that waits has one.
+    const first = this.#last === 'terminal' ? 'run' : 'terminal';
+    return this.#frames.waitingBytes === 0 && (this.#line.find(one => one.what === first) ?? this.#line[0]) === mine;
   }
 
   #pause(ms: number): Promise<void> {
