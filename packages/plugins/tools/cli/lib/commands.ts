@@ -1,3 +1,4 @@
+import { TERMINAL_QUERY } from '@ferretry/core-ferrets/contract';
 import type { PluginClient, TerminalIo, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
 import { endpointsClient } from '@ferretry/kernel/manifest';
 import {
@@ -108,6 +109,8 @@ export function buildToolVerbs(
   io: TerminalIo,
   disk: PackageFolder,
   cwd: () => string | undefined,
+  /** The name of the terminal this is typed in, when it has one. */
+  terminal?: string,
 ): Record<ToolVerb, VerbHandler> {
   const api = endpointsClient(ToolsEndpoints, client);
   const usage = (message: string): number => {
@@ -171,6 +174,8 @@ export function buildToolVerbs(
         body: { ...typed, cwd: folder },
         // A run has effects: the daemon refuses a resend of this id while the run is still going, instead of running the tool twice.
         headers: { 'x-fy-request-id': crypto.randomUUID() },
+        // A start in the tool's command is of whoever holds this terminal, as a start typed here is (docs/pack-mode.md).
+        ...(terminal === undefined ? {} : { query: { [TERMINAL_QUERY]: terminal } }),
         timeoutMs: RUN_REQUEST_MS,
       });
       if ('refused' in answer) {
