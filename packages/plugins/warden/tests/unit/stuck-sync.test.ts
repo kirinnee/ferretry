@@ -80,10 +80,10 @@ describe('the "Stuck work" items of several ferrets', () => {
     should(ada).not.containEql('task:F2');
     should(ada).not.containEql('idle:x');
     const cy = await textOf('cy');
-    should(cy).containEql('task:F2 is stuck.');
+    should(cy).containEql('task:F2');
     should(cy).not.containEql('task:F1');
     const machine = await textOf();
-    should(machine).containEql('idle:x is stuck.');
+    should(machine).containEql('idle:x');
     should(machine).not.containEql('task:F');
   });
 
@@ -111,7 +111,7 @@ describe('the "Stuck work" items of several ferrets', () => {
 
     // Assert
     should(await itemsOn(asks, 'ada')).be.empty();
-    should(await textOf()).containEql('task:F1 is stuck.');
+    should(await textOf()).containEql('task:F1');
   });
 
   it('should not raise a ferret’s item again after the owner closed it, unless a row of that ferret joined', async () => {

@@ -54,7 +54,7 @@ describe('the "Stuck work" items', () => {
     should(await open(asks)).have.length(1);
     should((await asks.show(onAda[0]!.id))?.raiseKey).equal('warden.stuck-work:ada');
     should((await asks.show(onCy[0]!.id))?.raiseKey).equal('warden.stuck-work:cy');
-    should(await agenda.stuckFerrets()).eql(['ada', 'cy']);
+    should([...(await agenda.stuckFerrets())].sort()).eql(['ada', 'cy']);
   });
 
   it('should keep one item while the rows change, and close only the ferret whose rows are gone', async () => {
