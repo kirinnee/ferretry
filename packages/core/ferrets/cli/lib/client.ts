@@ -164,6 +164,8 @@ export class ClientSessionApi
   constructor(
     private readonly client: PluginClient,
     private readonly typedIn?: TypedIn,
+    /** What `fy` says of where it runs (`sentFrom`): whose the words are that a resume carries. */
+    private readonly from: Readonly<Record<string, string>> = {},
   ) {
     const conditional = client.conditional?.bind(client);
     this.#held =
@@ -379,6 +381,7 @@ export class ClientSessionApi
     return await this.client.call<StartAnswer>(FERRET_ROUTES.resume, {
       ...at(reference),
       ...(message === undefined ? {} : { body: { message } }),
+      ...(message === undefined || Object.keys(this.from).length === 0 ? {} : { query: this.from }),
     });
   }
 

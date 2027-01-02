@@ -12,7 +12,7 @@ import {
   promotedToUrgent,
 } from '../../../contract/index.ts';
 import { defaultQueueCoalesceSettings, type QueueCoalesceSettings } from '../../../contract/index.ts';
-import { type SendTarget } from '../../../contract/index.ts';
+import type { SendTarget } from '../../../contract/index.ts';
 import { parseSessionId } from '../../../contract/index.ts';
 
 const at = (seconds: number): Instant =>
@@ -55,6 +55,25 @@ describe('who goes first', () => {
       'warden-1',
       'warden-2',
     ]);
+  });
+
+  it('should deliver what a script sent behind everything the owner typed, and before a ferret’s', () => {
+    const script = {
+      ...message('script', 'human', 0),
+      by: { kind: 'owner' as const, feature: 'Script', name: 'nova' },
+    };
+    const queue = [script, message('peer', 'agent', 1), message('typed', 'human', 5)];
+
+    should(deliveryOrder(queue, 'auto').map(entry => entry.id)).eql(['typed', 'script', 'peer']);
+    // It waits for nothing: with no word of the owner's before it, it goes at once and alone.
+    should(
+      planDelivery(
+        [script, message('peer', 'agent', 1)],
+        { target: { id: parseSessionId('s'), status: 'awaiting_user', mode: 'auto', turn: 1 } },
+        at(1),
+        defaultQueueCoalesceSettings,
+      ),
+    ).eql({ kind: 'single', message: script });
   });
 
   it('should keep acceptance order within one sender, even for messages accepted in the same instant', () => {
@@ -358,6 +377,24 @@ describe('a flurry to a pane that sends now (Claude Code: C-x C-s interrupts the
       : result?.kind === 'single'
         ? [result.message.id]
         : [];
+
+  it('sends what scripts sent in a turn of their own, behind the one with the words of the owner and of ferrets', () => {
+    const typed = (id: string, ms: number): QueuedMessage => ({
+      ...message(id, 'human', 0),
+      enqueuedAt: atMs(ms),
+      stateAt: atMs(ms),
+    });
+    const script = (id: string, ms: number): QueuedMessage => ({
+      ...typed(id, ms),
+      by: { kind: 'owner', feature: 'Script', name: 'nova' },
+    });
+    const queue = [script('s1', 1_000), typed('o', 1_100), blocker('f', 1_200), script('s2', 1_300)];
+
+    // Nothing says where a script's words end, so the owner's never stand behind them in one turn.
+    should(ids(plan(queue, 1_100 + WINDOW))).eql(['o', 'f']);
+    // Scripts alone are one turn, so the running one is cut once.
+    should(ids(plan([script('s1', 1_000), script('s2', 1_300)], 1_000 + WINDOW))).eql(['s1', 's2']);
+  });
 
   it('names a window of 1.5 s by default', () => {
     should(WINDOW).equal(1_500);

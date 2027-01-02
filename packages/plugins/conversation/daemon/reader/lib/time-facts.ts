@@ -12,7 +12,12 @@
  * The task-id and notification forms are also read by Terminals for its own purposes (`transcript-evidence.ts`); that is
  * another plugin's internals and is not imported, so a change to either wording must be made in both.
  */
-import { parseCombinedDelivery, parsePeerEnvelope, parseFerretryNotice } from '@ferretry/core-mailbox/contract';
+import {
+  parseAutomaticMessage,
+  parseCombinedDelivery,
+  parseFerretryNotice,
+  parsePeerEnvelope,
+} from '@ferretry/core-mailbox/contract';
 import type { ContextMessageFrom } from '../../../contract/index.ts';
 import type { TranscriptJsonValue } from './transcript/types.ts';
 
@@ -396,7 +401,7 @@ export function endReport(message: string): { readonly handle: string; readonly 
 
 /**
  * Who wrote a user message. The harness's own record decides first (`harness`: it wrote the text itself, or it is a Ferretry
- * notice). A banner of Ferretry's own then says `ferret`. WHAT REMAINS A GUESS: Claude records a message pushed through
+ * notice, or a script's message that nobody typed). A banner of Ferretry's own then says `ferret`. WHAT REMAINS A GUESS: Claude records a message pushed through
  * Ferretry's channel with a channel origin, but the daemon also types a short message straight into an idle agent, which the
  * harness records as an ordinary prompt — so a banner is accepted as a ferret's wherever it comes from, and a person who
  * types one is read as a ferret. Only ever drawn as "waiting for another ferret", never as authority.
@@ -404,6 +409,7 @@ export function endReport(message: string): { readonly handle: string; readonly 
 export function messageFrom(message: { readonly text: string; readonly harness: boolean }): ContextMessageFrom {
   if (message.harness) return 'harness';
   if (parseFerretryNotice(message.text) !== null) return 'harness';
+  if (parseAutomaticMessage(message.text.trimStart()) !== undefined) return 'harness';
   if (parsePeerEnvelope(message.text) !== null || parseCombinedDelivery(message.text) !== null) return 'ferret';
   return 'person';
 }

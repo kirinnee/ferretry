@@ -62,7 +62,7 @@ export type TypedSend = UnwiredSend & {
 
 export type TypedTextRequest = Pick<
   TypedSend,
-  'label' | 'replyExpected' | 'message' | 'senderSessionId' | 'parts' | 'retryOf'
+  'label' | 'replyExpected' | 'message' | 'senderSessionId' | 'parts' | 'retryOf' | 'by'
 >;
 export interface RenderedWords {
   readonly text: string;

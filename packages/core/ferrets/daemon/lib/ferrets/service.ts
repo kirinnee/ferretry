@@ -150,6 +150,7 @@ import {
   StartRefusalCodeSchema,
   TranscriptProvenanceSchema,
   type FerretDetails,
+  withItsLine,
 } from '../../../contract/index.ts';
 import { effectiveMode, type FerretRegistry, type FerretFilter } from '../registry/registry.ts';
 import { launchMode } from '../session/peers/fleet.ts';
@@ -2264,14 +2265,14 @@ export class FerretsService
         await this.write(starting, settled.state, 'state');
         // Once committed as starting under the ferret queue, this message belongs to the relaunch.
         tellDecided(options, 'relaunching');
-        const author = resumeTurnAuthor(options.actor ?? 'unknown');
+        const author = resumeTurnAuthor(options.actor ?? 'unknown', options.script);
         const resumed = await this.launch(
           starting,
           undefined,
           record.harnessConversation,
           'resume',
           {
-            ...(words === undefined ? {} : { message: words }),
+            ...(words === undefined ? {} : { message: withItsLine(author, words) }),
             mode: launchMode(starting.mode),
             ...(author === undefined ? {} : { by: author }),
           },

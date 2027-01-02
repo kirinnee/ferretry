@@ -101,11 +101,11 @@ describe('a message from another ferret', () => {
     expect(view.root.findByProps({ 'data-peer': 'torrey' })).toBeDefined();
     const words = view.root.findByProps({ className: 'fy-peer-text' });
     expect(words.props['data-open']).toBeUndefined();
-    // The cut is the stylesheet's (two lines): nothing is measured, so the whole text is in the page.
+    // The cut is the stylesheet's (two lines), so the whole text is in the page.
     expect(textOf(view)).toContain('Lots more detail');
-    const more = view.root.findByProps({ 'data-peer-more': '' });
-    expect(more.props['aria-expanded']).toBe(false);
-    run(() => more.props.onClick());
+    // No page laid it out here, so nothing says that it is cut (`folded-words.test.tsx`): the words themselves open it.
+    expect(view.root.findAllByProps({ 'data-peer-more': '' })).toHaveLength(0);
+    run(() => words.props.onClick({ target: { closest: () => null } }));
     expect(view.root.findByProps({ className: 'fy-peer-text' }).props['data-open']).toBe('');
     expect(view.root.findByProps({ 'data-peer-more': '' }).children).toEqual(['Show less']);
     run(() => view.root.findByProps({ className: 'fy-peer-text' }).props.onClick({ target: { closest: () => null } }));
