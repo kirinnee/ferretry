@@ -185,15 +185,20 @@ So one line stays one line: it is typed as it is, where more than one line goes 
 
 ## Notices from Ferretry itself
 
-**No tag and no footer, on anything** (the owner, 2026-10-30: "there should not be any append or prepend on
-any feature"). A message Ferretry types into a session on its own account is plain sentences with Ferretry
-— or its Warden — as their subject ("Ferretry restarted you mid-turn…", "Ferretry's Warden resumed you…",
-"Ferretry could not confirm your message to…"), so the agent reads whose it is from the words themselves.
-Who it is from is METADATA the app reads, never text: a queued message's `by` (`QueuedMessage.by`), and a
-relaunch turn's author kept beside its document (`turns/turn-NNN.by.json`, `SessionHandoff.by`, from
-`resumeTurnAuthor`: the Warden, a restart, the owner or a ferret). Both Chats draw it as Ferretry's, never as
-the owner's bubble. Older history that still opens with `[ferretry] ` (`agent-messages.ts`) is stripped for
-display. A contract test (`tests/unit/no-prepend-notices.test.ts`) holds every notice to this.
+**One line in front, and nothing behind.** Every message Ferretry types into a session on its own account opens with the line of
+[a message nobody typed](#messages-nobody-typed), and names the part that speaks:
+
+```text
+[automatic message · from Ferretry (Board) · not typed by the owner] &F20 can go ahead: &F18 merged (next: fy task stage F20 work).
+```
+
+- The line is put in front when the message is typed (`withItsLine`). The queue and the app keep the words without it, and who it is
+  from as data: a queued message's `by` (`QueuedMessage.by`), and a relaunch turn's author beside its document (`turns/turn-NNN.by.json`,
+  `SessionHandoff.by`, from `resumeTurnAuthor`: the Warden, a restart, the owner or a ferret). A producer writes plain sentences and no tag.
+- **What the owner pressed or wrote is theirs**, and has no line: an answer to an item, and the Board's or Git accounts' sentence that hands on such
+  an answer (`speakerOf`). A sentence that only reports what the owner did ("The owner closed the topic …") has the line.
+- **A note that goes along under the next message** opens with the line too, in a paragraph of its own below the sender's words (`carriedNote`).
+- Both Chats draw it as Ferretry's, never as the owner's bubble. Older history that still opens with `[ferretry] ` is stripped for display.
 
 **In the chat the first paragraph of a notice stands whole and wraps.** Its sentences are never cut. Behind Show stands what is no sentence (a list of steps, a command, printed output), and
 **everything after the first blank line, sentences too**: that part is for the ferret. So all a person has to know belongs in the first paragraph. A notice that tells the FERRET what to do and the person nothing has one short sentence in its place, written by hand in
@@ -229,8 +234,7 @@ alone the offer says to update this machine's daemon instead of offering the ask
 
 ## What the board types into a chat
 
-No board news reaches a chat (the owner, 2026-10-30: "there should not be any append or prepend on any
-feature"). A task's move, block, unblock, drop, reopen or done is never typed into the lead's chat, alone
+No board news reaches a chat. A task's move, block, unblock, drop, reopen or done is never typed into the lead's chat, alone
 or as a batched digest: the ferret that finished tells its lead in its own words (`fy signal done` reaches
 it through `fy wait`), the board shows the state, and the task's history keeps every event.
 
@@ -239,9 +243,9 @@ labelled `fyi` (`fy send --kind fyi`), which the queue holds and delivers with t
 ferret messages ([rules](message-delivery.md#labels-and-combined-delivery)). The board's messages are the
 daemon's, carry no label, and are never held or combined.
 
-The board types only what a ferret has to **act on**, each as a plain sentence with no tag in front and no
-footer behind. Who sent it is the queue item's metadata, `by: {kind: 'ferretry', feature: 'Board'}`, which
-the app shows as a "Ferretry · Board" sender chip — never as text in the message:
+The board types only what a ferret has to **act on**, each as a plain sentence behind the line every automatic message opens
+with. Who sent it is the queue item's metadata, `by: {kind: 'ferretry', feature: 'Board'}`, which the app shows as a
+"Ferretry · Board" sender chip:
 
 | Producer                                   | To                                                     | Message                                                                                                         |
 | ------------------------------------------ | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |

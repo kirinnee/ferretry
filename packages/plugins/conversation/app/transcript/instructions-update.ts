@@ -1,3 +1,5 @@
+import { withoutItsLine } from '@ferretry/core-mailbox/contract';
+
 /** The tag older notes opened with, before the sender said so as metadata: read for history only. */
 const MARK = '[instructions updated]';
 
@@ -31,7 +33,7 @@ const SECTION_START = /^([A-Z][^:\n]{1,30}):/u;
  * that opens `Label:` starts a section and the paragraphs after it belong to that section.
  */
 export function parseInstructionsUpdate(text: string, by?: InstructionsSender): InstructionsUpdate | null {
-  const trimmed = text.trimStart();
+  const trimmed = withoutItsLine(text).trimStart();
   const tagged = trimmed.startsWith(MARK);
   if (by?.feature !== FEATURE && !tagged) return null;
   const [, ...paragraphs] = (tagged ? trimmed.slice(MARK.length) : trimmed).trim().split(/\n[^\S\n]*\n/u);

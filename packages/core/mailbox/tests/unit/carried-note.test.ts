@@ -15,7 +15,9 @@ describe('a note that went under a message', () => {
   const NOTE = carriedNote(AGENDA_NOTES.off);
 
   test('comes off again, one or several, also inside Claude’s paste mark', () => {
-    expect(NOTE.startsWith('\n\nFrom Ferretry, not from the owner: Agenda is OFF for you.')).toBe(true);
+    expect(
+      NOTE.startsWith('\n\n[automatic message · from Ferretry · not typed by the owner] Agenda is OFF for you.'),
+    ).toBe(true);
     expect(withoutCarriedNotes(`hello${NOTE}`)).toBe('hello');
     expect(withoutCarriedNotes(`two\n\nparts${NOTE}${carriedNote(AGENDA_NOTES.on)}\n`)).toBe('two\n\nparts\n');
     expect(withoutCarriedNotes(`<pasted_content id="a">\nhello${NOTE}\n</pasted_content>`)).toBe(
