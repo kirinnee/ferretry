@@ -18,7 +18,13 @@ import {
  */
 interface FerretMessenger {
   /** Sends one message to one ferret as the Board; the same `key` twice is one message. `about` says what becomes of it when the ferret is stopped. */
-  send(ferret: string, message: string, key: string, about?: AlertAbout): Promise<'stopped' | undefined>;
+  send(
+    ferret: string,
+    message: string,
+    key: string,
+    about?: AlertAbout,
+    to?: { readonly exactly: true },
+  ): Promise<'stopped' | undefined>;
   /** The newest transcript events of a ferret. */
   tail: FerretTranscriptTail['tail'];
 }
@@ -66,13 +72,19 @@ export class ConversationMessages implements FerretMessenger {
   ) {}
 
   /** The ordinary send of one board message (an alert, a nudge), keyed so it is typed once. Held when Conversation is off. */
-  async send(ferret: string, message: string, key: string, about?: AlertAbout): Promise<'stopped' | undefined> {
+  async send(
+    ferret: string,
+    message: string,
+    key: string,
+    about?: AlertAbout,
+    to?: { readonly exactly: true },
+  ): Promise<'stopped' | undefined> {
     const conversation = this.conversation();
     if (conversation === undefined) {
       this.held(ferret, message);
       return undefined;
     }
-    const hearer = await this.hearerFor(ferret, about);
+    const hearer = await this.hearerFor(ferret, about, to?.exactly === true);
     if (hearer === undefined) return await this.nobodyHears(message, key, about);
     const to = FerretIdSchema.safeParse(hearer);
     if (!to.success) return undefined;
@@ -94,8 +106,8 @@ export class ConversationMessages implements FerretMessenger {
    * Who hears it: the named ferret when the sender chose (`exactly`), the ONE ferret of the hearing rule for news of a change (`news`),
    * else the ferret an order for its work is typed to (a helper's lead).
    */
-  private async hearerFor(ferret: string, about: AlertAbout | undefined): Promise<string | undefined> {
-    if (about?.exactly === true) return ferret;
+  private async hearerFor(ferret: string, about: AlertAbout | undefined, exactly: boolean): Promise<string | undefined> {
+    if (exactly || about?.exactly === true) return ferret;
     if (about?.news === true) return await hearerOf(this.helpers, ferret);
     return await nudgeTarget(this.helpers, ferret);
   }

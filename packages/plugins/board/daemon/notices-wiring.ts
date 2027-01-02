@@ -127,7 +127,8 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
         hand: needs.hand,
         look: needs.look,
         over: needs.over,
-        tell: async (ferret, text, key) => void (await needs.messages.send(ferret, text, key)),
+        // The ferret was named by the rule already: no second step up at the send.
+        tell: async (ferret, text, key) => void (await needs.messages.send(ferret, text, key, undefined, { exactly: true })),
         leave: needs.leave,
         warn: message => {
           // Said once while it stays so: the next beat asks again.
