@@ -5,13 +5,13 @@ import { FY_COMMAND } from './real-daemon.ts';
 import { topLevelWorld } from './top-level-world.ts';
 
 /** What the two files of a start typed in a terminal or run in a command share: the world of a top-level start, and `fy` with no ferret in its shell. */
-export function terminalStartWorld() {
+export function terminalStartWorld(options: { readonly workOn?: boolean } = {}) {
   // The terminals outlive their daemon, as they should: ended here, before the daemon and its home go (this hook stands before the world's own).
   afterAll(async () => {
     const { home, run } = world.daemon;
     await run('owner', ['tmux', '-S', join(home, 'state/terminals/tmux.sock'), 'kill-server'], home);
   });
-  const world = topLevelWorld();
+  const world = topLevelWorld(options);
   const { fleet } = world;
   /** A folder of its own: a ferret starts nothing in the home of the daemon. */
   const yardOf = async (): Promise<string> => {

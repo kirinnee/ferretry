@@ -21,8 +21,6 @@ export const AgendaSummaryReadSchema = z.object({
   closedAt: z.string().optional(),
   /** Why it closed without an answer (approved, refused, withdrawn…); absent while open and for an answered one. */
   closeReason: z.string().optional(),
-  /** The ferret whose item it is; absent when none made it. */
-  whose: z.string().optional(),
 });
 export type AgendaSummaryRead = z.infer<typeof AgendaSummaryReadSchema>;
 
