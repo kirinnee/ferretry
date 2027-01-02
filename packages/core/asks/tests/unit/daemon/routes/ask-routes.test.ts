@@ -648,6 +648,34 @@ const idOf = (made: Awaited<ReturnType<typeof send>>, subject: string): string =
   AgendaSnapshotSchema.parse(jsonBody(made)).items.find(item => item.subject === subject)?.id as string;
 
 describe('the versions of an ask', () => {
+  test('only the owner gives an item to a ferret, and it goes to the ferret the address names', async () => {
+    const given: string[] = [];
+    const giving = routeDispatcher(
+      askRoutes(
+        rig.service(),
+        {
+          sessions: { has: async () => true },
+          subFerrets: NO_SUB_FERRETS,
+          focus: { focusOf: async () => null },
+          reach: { mayTouch: async () => true, startedByWarden: async () => false },
+          give: async (ref, ferret) => void given.push(`${String(ref)} ${ferret}`),
+        },
+        { now: () => NOW },
+      ),
+    );
+    const give = async (headers: unknown) =>
+      await giving({
+        method: 'POST',
+        path: path(OTHER),
+        headers: headers as never,
+        body: JSON.stringify({ action: 'give', id: 'A7' }),
+      });
+    expect((await give(agentIn(OTHER))).status).toBe(403);
+    expect(given).toEqual([]);
+    expect((await give(device('phone'))).status).toBe(200);
+    expect(given).toEqual(['A7 f-other']);
+  });
+
   test('a list and one version read back as the item the ask was, and an answered ask’s last version is addressed', async () => {
     const id = idOf(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Versioned' }), 'Versioned');
     const listed = jsonBody(await get(FERRET, human, `/${id}/versions`)) as {
