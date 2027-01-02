@@ -345,6 +345,13 @@
       "recordedAs": "skills"
     }
     {
+      "addsUp":
+        [
+          [
+            "permissions"
+            "deny"
+          ]
+        ]
       "format": "json"
       "kind": "settings"
       "layers":

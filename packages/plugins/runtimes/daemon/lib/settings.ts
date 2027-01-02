@@ -53,7 +53,7 @@ export function deepMergeSettings(base: SettingsObject, overlay: SettingsObject)
 }
 
 /** The list at `path`, or `undefined` where something else or nothing stands. */
-const listAt = (document: SettingsObject, path: readonly string[]): readonly unknown[] | undefined => {
+export const listAt = (document: SettingsObject, path: readonly string[]): readonly unknown[] | undefined => {
   const value = path.reduce<unknown>((at, key) => (isPlainObject(at) ? at[key] : undefined), document);
   return Array.isArray(value) ? value : undefined;
 };

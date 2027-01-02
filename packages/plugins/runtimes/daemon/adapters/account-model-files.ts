@@ -249,6 +249,7 @@ export function configThenFleet(
   return {
     preview: async plan => await inner.preview(plan),
     ...(inner.homeStanding === undefined ? {} : { homeStanding: inner.homeStanding.bind(inner) }),
+    ...(inner.homesStand === undefined ? {} : { homesStand: inner.homesStand.bind(inner) }),
     apply: async (plan, documents = []) => {
       const inFleet = documents.filter(document => disk.contains(document.path));
       const inConfig = documents.filter(
