@@ -5,7 +5,7 @@ import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing'
 import { renderToString } from 'react-dom/server';
 import { IDLE_PAGES, useAskList } from '../../../app/hooks/use-ask-list.ts';
 import { useAsk } from '../../../app/hooks/use-ask.ts';
-import { useNextItem } from '../../../app/hooks/use-next-item.ts';
+import { EVERY_FERRET, useNextItem } from '../../../app/hooks/use-next-item.ts';
 import { type MachineNeeds, useNeedsYou } from '../../../app/hooks/use-needs-you.ts';
 import { AGENDA_QUERY, ferretQuery, ME_QUERY } from '../../../app/lib/ask-find.ts';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
@@ -129,51 +129,48 @@ describe('useAskList', () => {
 });
 
 describe('useNextItem', () => {
-  it('reads ahead the next item of the chat’s ferret, never one of another ferret', async () => {
+  it('reads ahead the next item of the chat’s ferret from its chat, and the next one of the Inbox from there', async () => {
     // A1 and A3 are ferret-1's, A2 is ferret-2's: after A1 the Inbox goes on to A2, a chat of ferret-1 to A3.
     const rows = [row(1, { from: 'ferret-1' }), row(2, { from: 'ferret-2' }), row(3, { from: 'ferret-1' })];
     const world = askWorld({ '': page(rows) });
     for (const n of [1, 2, 3]) world.daemon.asks[`A${n}`] = full(n);
     const table = tableOf(world);
     const seen: { current: (() => { id: string } | undefined) | undefined } = { current: undefined };
-    const Probe = ({ ferret }: { readonly ferret?: string }) => {
-      seen.current = useNextItem(table.runtime, 'A1', ferret) as never;
+    const Probe = ({ from }: { readonly from: Parameters<typeof useNextItem>[2] }) => {
+      seen.current = useNextItem(table.runtime, 'A1', from) as never;
       return null;
     };
-    mounted = await mount(<Probe ferret="ferret-1" />);
+    mounted = await mount(<Probe from="ferret-1" />);
     await spin();
     const readAhead = () =>
       table.world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks/:ask').map(each => each.params?.ask);
     expect(readAhead()).toEqual(['A3']);
     expect(String(seen.current?.()?.id)).toBe('A3');
-    // Opened from the Inbox too (the owner, 2026-12-26: "clicking enter should NOT go to another agenda of another ferret"): the next one of the
-    // ferret of the item just answered. Only Answer quickly goes across ferrets.
-    await mounted.render(<Probe />);
+    await mounted.render(<Probe from={EVERY_FERRET} />);
     await spin();
-    expect(String(seen.current?.()?.id)).toBe('A3');
-    expect(readAhead()).toEqual(['A3']);
+    expect(String(seen.current?.()?.id)).toBe('A2');
+    expect(readAhead()).toEqual(['A3', 'A2']);
   });
 
-  it('never goes to another ferret: an item that is not in the open list has no next item, and one that left it is remembered', async () => {
+  it('an item that left the list before the next one is asked for (a yes on a card closes it) leads to the first of the same list', async () => {
     const rows = [row(1, { from: 'ferret-1' }), row(2, { from: 'ferret-2' }), row(3, { from: 'ferret-1' })];
-    const world = askWorld({ '': page(rows) });
-    for (const n of [1, 2, 3]) world.daemon.asks[`A${n}`] = full(n);
-    const table = tableOf(world);
-    const seen: { current: (() => { id: string } | undefined) | undefined } = { current: undefined };
-    const Probe = ({ current }: { readonly current: string }) => {
-      seen.current = useNextItem(table.runtime, current) as never;
-      return null;
-    };
-    // Not in the list (a link opened before the list was read, an item past the first rows): nobody known, so no next item, never another ferret's.
-    mounted = await mount(<Probe current="A9" />);
-    await spin();
-    expect(seen.current?.()).toBeUndefined();
-    // In the list: the next one of its own ferret. Then it leaves the list (a yes on a card closes it): the ferret is remembered.
-    await mounted.render(<Probe current="A1" />);
-    await spin();
-    expect(String(seen.current?.()?.id)).toBe('A3');
-    (table.runtime.store as { list: unknown }).list = () => ({ rows: [rows[1], rows[2]] });
-    expect(String(seen.current?.()?.id)).toBe('A3');
+    for (const [from, next] of [
+      ['ferret-1', 'A3'],
+      [EVERY_FERRET, 'A2'],
+    ] as const) {
+      const table = tableOf(askWorld({ '': page(rows) }));
+      const seen: { current: (() => { id: string } | undefined) | undefined } = { current: undefined };
+      const Probe = () => {
+        seen.current = useNextItem(table.runtime, 'A1', from) as never;
+        return null;
+      };
+      mounted = await mount(<Probe />);
+      await spin();
+      (table.runtime.store as { list: unknown }).list = () => ({ rows: [rows[1], rows[2]] });
+      expect(String(seen.current?.()?.id)).toBe(next);
+      await mounted.unmount();
+      mounted = null;
+    }
   });
 });
 

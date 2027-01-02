@@ -102,6 +102,9 @@ export class AskStore {
     private readonly aside: PutAside = putAside,
   ) {}
 
+  /** This store's own clock, the one `readAt` is taken from. */
+  time = (): number => this.now();
+
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);

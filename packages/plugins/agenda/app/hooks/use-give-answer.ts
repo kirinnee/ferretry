@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { ReplyItem } from '@ferretry/core-asks/contract/v2';
 import type { AskRow } from '../../contract/index.ts';
 import type { AskDeckSeam } from '../features/deck/deck-seam.ts';
 import type { AgendaRound, AgendaRoundReply } from '../lib/agenda-round.ts';
@@ -110,7 +111,7 @@ export function useGiveAnswer({
   const [pressed, setPressed] = useState<string | null>(null);
   const [came] = useState(() => answeredNotice.cameBackTo(daemon, id));
   const [stayed, setStayed] = useState<Stayed | null>(() => {
-    if (came === undefined) return null;
+    if (came === undefined || came.open === true) return null;
     const go = deck === undefined ? leaving() : deck.onward?.();
     return { title: go?.title, onward: () => go?.() };
   });
@@ -155,20 +156,22 @@ export function useGiveAnswer({
     );
   };
   /**
-   * ONE PRESS, ONE ANSWER, NO WAITING: as soon as the answer is on this device the page goes on (the deck's next card, the next item, or
-   * back), and the machine hears it behind that. Only where this device can keep nothing the page waits for the machine and says so.
+   * ONE PRESS, ONE ANSWER, NO WAITING: the page goes on in the frame of the press (the deck's next card, the next item, or back). The answer is stored on this
+   * device behind that, and the machine hears it behind that. Only where this device can keep nothing the page waits for the machine and says so.
    */
   const deliver = async (
     post: () => Promise<PostedAnswer>,
     { said = '', counted }: Along,
     sent: Sent | undefined,
+    /** The item stays open: he wrote on it and pressed nothing. */
+    stillOpen = false,
   ): Promise<void> => {
     // Asked for before the item leaves its list.
     const go = deck === undefined ? leaving() : undefined;
     // The way back is the address the item stands under now; a screen whose address names no item (a chat) has none.
     const href = `${globalThis.location?.pathname ?? ''}${globalThis.location?.search ?? ''}`;
     const back = href.split(/[/?&=]/u).includes(id)
-      ? { daemon, ferret: subject === undefined ? undefined : boardOf(subject), ask: id, href, etag: roundEtag }
+      ? { daemon, ferret: subject === undefined ? undefined : boardOf(subject), ask: id, href, etag: roundEtag, ...(stillOpen ? { open: true as const } : {}) }
       : undefined;
     const title = plainTitle(subject?.title ?? '');
     /** The page he is on now is told when the answer did not arrive after all. */
@@ -180,7 +183,7 @@ export function useGiveAnswer({
     /** Goes on, and answers how to take back the line it said (a deck says its own). */
     const leave = (): Correct | undefined => {
       if (deck !== undefined) {
-        deck.onSent(id, sent, roundEtag);
+        deck.onSent(id, sent, roundEtag, stillOpen);
         return undefined;
       }
       // Not needed says its own line, with the Undo.
@@ -189,9 +192,16 @@ export function useGiveAnswer({
       return correct;
     };
     giving.current = true;
-    setPhase({ kind: 'sending' });
+    /** The page has gone on already, with how to take back what it said. */
+    let left: { readonly correct: Correct | undefined } | undefined;
     try {
+      const sure = answers.outbox.stores;
+      // First: the emptied box is drawn while its page is still there, so its saved draft goes too.
+      if (sure) words?.went(said);
       const posting = post();
+      if (sure) left = { correct: leave() };
+      // Drawn by a page that stays; one that goes is gone in the same draw.
+      setPhase({ kind: 'sending' });
       const posted = await posting;
       posted.outcome.then(
         outcome => outcome === 'sent' && counted?.(),
@@ -201,10 +211,13 @@ export function useGiveAnswer({
         setPhase(outcome === 'undone' ? { kind: 'idle' } : { kind: 'sent', maybe: outcome === 'maybe' });
         readAgain();
       };
-      if (posted.kept) {
-        words?.went(said);
+      if (posted.kept || left !== undefined) {
+        if (left === undefined) {
+          words?.went(said);
+          left = { correct: leave() };
+        }
         // "Answered" was said at the press. The machine did not take it, or nobody knows: the page he is on now says so.
-        tellIfWrong(leave(), posted.outcome);
+        tellIfWrong(left.correct, posted.outcome);
         posted.outcome.then(
           outcome => outcome === 'undone' && deck?.onUndone?.(id),
           () => undefined,
@@ -234,6 +247,12 @@ export function useGiveAnswer({
         leave();
       } else deck?.onUnknown(id);
     } catch (failure) {
+      // It was never on its way: the words stand with the item again, and the page he is on now says so.
+      if (left !== undefined) {
+        if (said !== '' && peekKept(runtime.store, wordsKey) === '') putKept(runtime.store, wordsKey, said);
+        left.correct?.(refusedLine(title, failureWords(failure)));
+        if (here.current) words?.back();
+      }
       deck?.onRefused(id);
       // Nothing is in flight any more: the same button can be pressed again, and what is on screen is read afresh (a rewrite is why an answer is refused).
       setPressed(null);
@@ -308,6 +327,23 @@ export function useGiveAnswer({
       roundSent(held, picked, to),
     );
   };
+  /** Words on an open item that press nothing ({@link AgendaAnswers.words}): the page goes on like after every answer. */
+  const write = async (
+    asks: { readonly ferret: string; readonly item: ReplyItem; readonly etag: string },
+    { said = '', taken, counted }: Along,
+  ): Promise<void> => {
+    if (subject === undefined || giving.current || said === '') return;
+    if (deck?.onSending(id) === false) return;
+    setPressed('words');
+    taken?.();
+    const drafts = alongWith([], said);
+    await deliver(
+      () => answers.words(daemon, subject, asks, said, drafts),
+      { said, counted },
+      { sent: 'words', to },
+      true,
+    );
+  };
   /** One more line on an answered item he came back to. A refusal is heard by the effect above, which puts the words back. */
   const more = (said: string): void => {
     if (subject === undefined) return;
@@ -319,5 +355,5 @@ export function useGiveAnswer({
       void answers.leftOver(daemon, id).then(() => words?.back());
     });
   };
-  return { phase, pressed, sending: phase.kind === 'sending', away, refusal, giving, here, act, reply, stayed, more };
+  return { phase, pressed, sending: phase.kind === 'sending', away, refusal, giving, here, act, reply, write, stayed, more };
 }

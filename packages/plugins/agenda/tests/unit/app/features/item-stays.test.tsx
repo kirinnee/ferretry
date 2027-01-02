@@ -1,7 +1,7 @@
 /**
- * ANY REPLY MOVES ON (the owner, 2026-12-29: "when i reply to a agenda, shouldn't it move to the next agenda, or close it?"): typed words like a pressed
- * option lead to the next item, or back to where the item was opened. One press on "Back to it" opens the answered item again, and what is typed there
- * follows the answer: it is never a second answer. Made-up content.
+ * ANY REPLY MOVES ON, typed words like a pressed option: to the next item, or back to where the item was opened. That holds for words that press nothing
+ * too: the item is with its ferret then, and its buttons stay. One press on "Back to it" opens the item again; on an answered one what is typed there
+ * follows the answer and is never a second one. Made-up content.
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -14,8 +14,8 @@ import { Deck } from '../../../../app/features/deck/deck.tsx';
 import { onwardTo } from '../../../../app/hooks/use-next-item.ts';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { peekKept, putKept } from '../../../../app/hooks/use-kept.ts';
-import { moreWordsKey, TOO_OLD_FOR_MORE } from '../../../../app/lib/ask-answers.ts';
-import { click, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { answerWordsKey, moreWordsKey, TOO_OLD_FOR_MORE } from '../../../../app/lib/ask-answers.ts';
+import { click, keepsNothing, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full, row } from '../../../support/app/ask-world.ts';
 import { FERRET, openWithBox } from '../../../support/app/item-box.tsx';
 
@@ -142,6 +142,7 @@ describe('a typed answer', () => {
 
   it('where this device keeps nothing and the machine says no, the words stand in the box again, with why, and nothing moved on', async () => {
     const table = itemOf();
+    keepsNothing(table);
     table.backend.put = () => Promise.reject(new Error('private window'));
     const refuse = refuseLater(table, { status: 409, code: 'refused' }, 'Not now.');
     const { root, box, line, went } = await open(table);
@@ -151,6 +152,24 @@ describe('a typed answer', () => {
     expect(root.querySelector('[data-ask-refused]')?.textContent).toContain('Not now.');
     expect(box.draft).toBe('Green, please.');
     expect(went).toEqual([]);
+  });
+
+  it('the first one that a full device can not store goes on too; the machine says no, and the words are with the item and the next page says why', async () => {
+    const table = itemOf();
+    await table.runtime.answers.start();
+    table.backend.put = () => Promise.reject(new Error('This device is full.'));
+    const refuse = refuseLater(table, { status: 409, code: 'refused' }, 'Not now.');
+    const { box, line, went } = await open(table);
+    await line('Green, please.');
+    expect(went).toEqual(['Oil the gate']);
+    expect(box.draft).toBe('');
+    refuse();
+    await spin(40);
+    expect(answeredNotice.snapshot()).toContain('Your answer to “The garden door” was not taken. Not now.');
+    // The page of the item still stands here, so its box has them back; on any other page they wait under the item.
+    const kept = peekKept(table.runtime.store, answerWordsKey(table.runtime.connection.daemonId, 'A1'));
+    expect(`${box.draft}|${kept}`).toContain('Green, please.');
+    expect(table.runtime.answers.outbox.stores, 'from now on an answer waits for the machine').toBe(false);
   });
 
   it('a line whose page closed before this device had stored it stands with its own item again, once', async () => {
@@ -220,6 +239,66 @@ describe('a typed answer', () => {
     await line('Green, please.');
     await spin();
     expect(sent()).toEqual([answer('Green, please.'), answer('Green, please.')]);
+  });
+});
+
+describe('words on an item that only a press answers', () => {
+  /** A Request hangs on it: a yes waits, and words are never that yes. */
+  const waiting = () => {
+    const table = itemOf();
+    table.world.daemon.agendas.A1 = roundOf(COLOUR, { requests: [{ id: 'A3', state: 'open', kind: 'merge', title: 'Merge it' }] });
+    return table;
+  };
+  const inChat = (table: ReturnType<typeof tableOf>) =>
+    table.runtime.answers.replies.hookFor(table.runtime.connection.daemonId).entries(FERRET);
+  const given = (table: ReturnType<typeof tableOf>) =>
+    table.runtime.answers.given.of(table.runtime.connection.daemonId).map(({ row: each }) => [String(each.id), each.reply?.state]);
+
+  it('go on in the same press: the box is empty, the words stand in the chat, and the item is with its ferret, before the machine says a word', async () => {
+    const table = waiting();
+    const refuse = refuseLater(table, { status: 409, code: 'ask_changed' }, 'It changed.');
+    const { box, line, went, sent, root } = await open(table);
+    await line('Which shade of blue?');
+    expect(went).toEqual(['Oil the gate']);
+    expect(box.draft).toBe('');
+    expect(inChat(table)).toHaveLength(1);
+    expect(inChat(table)[0]?.message).toMatch(/^The owner wrote about \^A1 \(The garden door\):\nWhich shade of blue\?\n/u);
+    expect(given(table)).toEqual([['A1', 'awaiting']]);
+    expect(root.querySelector('[data-ask-replied]')?.textContent).toMatch(/^Awaiting /u);
+    await spin();
+    expect(sent()).toEqual([{ more: 'Which shade of blue?', etag: 'etag-1' }]);
+    // The machine did not take it: the words stand on the item again, with why, and it is with nobody.
+    await interact(refuse);
+    await spin();
+    expect(box.draft).toBe('Which shade of blue?');
+    expect(given(table)).toEqual([]);
+    expect(root.querySelector('[data-ask-replied]')).toBeNull();
+    expect(root.textContent).toContain('this changed in the meantime');
+  });
+
+  it('with nothing left go back to where it was opened, and Back to it is an item like any other, not one that was answered', async () => {
+    window.history.replaceState(null, '', '/d/home/agenda/ferret-1/A1?from=chat');
+    const { line, went, root } = await open(waiting(), null);
+    await line('Which shade of blue?');
+    await spin();
+    expect(went).toEqual(['back']);
+    const item = answeredNotice.item();
+    expect(item?.open).toBe(true);
+    await page?.mounted.unmount();
+    page?.release();
+    if (item !== undefined) answeredNotice.comeBack(item);
+    const again = await open(waiting());
+    expect(says(again.root)).toBe('');
+    await again.line('And which brush?');
+    await spin();
+    expect(again.sent()).toEqual([{ more: 'And which brush?', etag: 'etag-1' }]);
+    expect(says(root)).toBe('');
+  });
+
+  it('needs words', async () => {
+    const { send, sent } = await open(waiting());
+    expect(send).toThrow('Write something first.');
+    expect(sent()).toEqual([]);
   });
 });
 
@@ -301,7 +380,7 @@ describe('a further line', () => {
   it('needs words, and says so', async () => {
     const { send, type } = await cameBack();
     expect(send).toThrow('Write something first.');
-    await type('x'.repeat(2_050));
+    await type('x'.repeat(16_002));
     expect(send).toThrow('2 characters too long');
   });
 

@@ -14,6 +14,7 @@
 import { PanelSlot, useScreenHref } from '@ferretry/app';
 import { ChevronDown, ChevronRight, CircleHelp, Pin } from 'lucide-react';
 import { type ReactNode, useContext, useLayoutEffect, useRef, useState, memo } from 'react';
+import { flushSync } from 'react-dom';
 import {
   FERRET_LIST_ROW_MARK_SLOT,
   type FerretListRowMarkSlotProps,
@@ -138,6 +139,22 @@ function FerretRowView({
   const first = needsYou?.first;
   // The number is its own link only where the agenda says where a press goes AND the page can step its router.
   const numberSpot = useNumberSpot(numberBox, lineBox, first !== undefined && onNavigate !== undefined);
+  /**
+   * A PRESS ON THE ROW, or on its number: the first item that waits, over the chat of THIS ferret, so closing the item leaves you there. Asked NOW: the
+   * number may be seconds old. Nothing left (or only put off) = the chat, never an empty window.
+   */
+  const open =
+    onNavigate === undefined
+      ? undefined
+      : (): void => {
+          const chat = ferretChatHref(daemon, ferret.id);
+          const where = first?.();
+          const item = where === undefined ? undefined : screenHref(daemon, where.plugin, where.screen, where.params);
+          // The chat is drawn before the item comes: what an item stands over is the last page that was drawn, and two steps in one draw left out the chat.
+          if (item === undefined) onNavigate(chat);
+          else if (!active) flushSync(() => onNavigate(chat));
+          if (item !== undefined) onNavigate(item);
+        };
   const ask = (x: number, y: number, trigger: RowMenuTrigger): void =>
     openMenu?.({
       ferret,
@@ -180,7 +197,7 @@ function FerretRowView({
           ref={link}
           title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder ?? ferretDirectory(ferret)}${ferret.tags === undefined ? '' : `\nTags: ${ferret.tags.join(', ')}`}${needsYou === undefined || needsYou.ask === '' ? '' : `\nWaiting on you: ${needsYou.ask}`}`}
           to={ferretChatHref(daemon, ferret.id)}
-          {...(onNavigate === undefined ? {} : { onNavigate })}
+          {...(open === undefined ? {} : { onNavigate: open })}
         >
           <StatusMark ferret={ferret} />
           <span className="fy-sbar__title" ref={titleLine}>
@@ -303,7 +320,7 @@ function FerretRowView({
             </span>
           )}
         </RouteLink>
-        {first === undefined || onNavigate === undefined || needsYou === undefined || numberSpot === null ? null : (
+        {first === undefined || open === undefined || needsYou === undefined || numberSpot === null ? null : (
           <a
             className="fy-sbar__number-link"
             // A right press, the Menu key and a held finger on the number are the row's own: its menu, not the browser's.
@@ -314,17 +331,7 @@ function FerretRowView({
               // Ctrl, Cmd, Shift, Alt: what a browser does with the row's own link (the chat). The middle button never clicks.
               if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
               event.preventDefault();
-              // Asked NOW: the number may be seconds old. Nothing left (or only put off) = the chat, never an empty window.
-              const where = first();
-              const item =
-                where === undefined ? undefined : screenHref(daemon, where.plugin, where.screen, where.params);
-              const chat = ferretChatHref(daemon, ferret.id);
-              if (item === undefined) onNavigate(chat);
-              else {
-                // The chat of THIS ferret stands under the item, so closing the item leaves you there.
-                if (!active) onNavigate(chat);
-                onNavigate(item);
-              }
+              open();
             }}
             style={{ left: numberSpot.x, top: numberSpot.y, ['--nb-half' as string]: `${numberSpot.half}px` }}
           >

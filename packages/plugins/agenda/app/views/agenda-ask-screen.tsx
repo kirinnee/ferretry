@@ -11,7 +11,7 @@ import { AskStepsContext } from '../features/agenda/ask-steps.tsx';
 import { AskPage } from '../features/agenda/ask-page.tsx';
 import { useItemOpened } from '../hooks/use-item-opened.tsx';
 import { useItemSteps } from '../hooks/use-item-steps.ts';
-import { onwardTo, useNextItem } from '../hooks/use-next-item.ts';
+import { EVERY_FERRET, onwardTo, useNextItem } from '../hooks/use-next-item.ts';
 import { useRequestWay } from '../hooks/use-request-way.ts';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
 import type { AgendaFleet } from '../lib/agenda-fleet.ts';
@@ -63,7 +63,7 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
         ? `${daemon}/${ofFerret}`
         : undefined;
     const skipped = useCallback(() => ferretPass.skippedOf(pass ?? ''), [pass]);
-    const next = useNextItem(runtime, ask.success ? ask.data : '', chat ?? ferret, skipped);
+    const next = useNextItem(runtime, ask.success ? ask.data : '', ofFerret ?? EVERY_FERRET, skipped);
     /** Another item in place of this one: the address is replaced, so Back is the way out and not the last item. */
     const goTo = useCallback(
       (row: AskRow) =>
@@ -126,6 +126,7 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
                     ? 'Back to the chat'
                     : 'Back to the agenda'
               }
+              fromItsChat={ferret !== undefined && (chat === ferret || previousPath === links.chat(daemon, ferret))}
               key={ask.data}
               ofRequest={ofRequest}
               onAnswering={onAnswering}

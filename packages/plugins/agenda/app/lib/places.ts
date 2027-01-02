@@ -73,6 +73,7 @@ const openRequests = (rows: readonly AskRow[], waiting: AskRow['waiting']): read
 /** The Requests that wait on the owner, each once, as one queue: the one waiting longest first, a new one at the end. */
 export const requestsOf = (rows: readonly AskRow[]): readonly AskRow[] =>
   openRequests(rows, 'owner')
+    .filter(row => row.reply === undefined)
     .map((row, index) => ({ row, index }))
     .sort((a, b) => Date.parse(a.row.at) - Date.parse(b.row.at) || a.index - b.index)
     .map(({ row }) => row);
@@ -99,9 +100,16 @@ export const INBOX_FILTER_LABELS: Readonly<Record<InboxFilter, string>> = {
 const openFilterOf = (row: AskRow): Exclude<InboxFilter, 'done'> =>
   row.waiting === 'snoozed' ? 'later' : groupOf(row) === 'needs-you' ? 'needs' : 'updates';
 
-/** Never a Request: the query leaves them out, and a row that still carries the machine's mark (a stale page) is not drawn here either. */
+/**
+ * Never a Request: the query leaves them out, and a row that still carries the machine's mark (a stale page) is not drawn here either. Nor what is with its
+ * ferret since the owner replied (`with-ferret.ts`): in no list and in no number here, until that ferret puts something new on it.
+ */
 const isInboxRow = (row: AskRow): boolean =>
-  row.state === 'open' && row.type !== 'topic' && row.request === undefined && row.noticeAs !== 'seen';
+  row.state === 'open' &&
+  row.type !== 'topic' &&
+  row.request === undefined &&
+  row.noticeAs !== 'seen' &&
+  row.reply === undefined;
 
 /** The rows under one open filter, in the order the page gave them; under Needs you the Got its stand after the questions. `done` reads the closed list instead: see {@link doneOf}. */
 export const inboxRows = (rows: readonly AskRow[], filter: Exclude<InboxFilter, 'done'>): readonly AskRow[] => {
@@ -117,7 +125,8 @@ export const olderNotices = (rows: readonly AskRow[]): readonly AskRow[] => rows
  * is over for him though its raiser still holds it open, so the open rows are given too.
  */
 export const doneOf = (closed: readonly AskRow[], open: readonly AskRow[] = []): readonly AskRow[] => {
-  const over = closed.filter(row => row.state !== 'open' && row.type !== 'topic');
+  // Answered and not done: it is with its ferret, whose own list names it.
+  const over = closed.filter(row => row.state !== 'open' && row.type !== 'topic' && row.reply === undefined);
   const known = new Set(over.map(row => row.id));
   const seen = open.filter(row => row.noticeAs === 'seen' && !known.has(row.id));
   return [...over, ...seen].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
