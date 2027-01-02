@@ -34,6 +34,8 @@ export const START_SIZE_STATE = defineState({
   path: 'start-size.json',
   store: 'json',
   format: 1,
+  // The lists above hold about 30 KB at their fullest.
+  maxBytes: 128 * 1024,
   schema: StartSizeFileSchema,
   onDamaged: { narrower: 'reads as nothing counted yet, so the next Claude Code update may go by without a notice' },
 });

@@ -142,6 +142,9 @@ describe('a change that only takes away', () => {
       'x',
     ])
       expect(lighter('permissions', { allow: ['Read'], deny: ['A'] }, now)).toBe(false);
+    // Another order alone is a change like any other: it is said, and waits.
+    expect(lighter('permissions', { deny: ['A', 'B'] }, { deny: ['B', 'A'] })).toBe(false);
+    expect(lighter('permissions', { deny: ['A', 'B'] }, { deny: ['A', 'C', 'B'] })).toBe(true);
     expect(lighter('permissions', 'x', { deny: ['A'] })).toBe(false);
     expect(lighter('permissions', { deny: 'x' }, { deny: ['A'] })).toBe(false);
   });

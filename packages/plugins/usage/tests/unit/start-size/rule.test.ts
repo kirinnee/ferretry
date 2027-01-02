@@ -1,5 +1,6 @@
 /** When a Claude Code update is said to have made every start larger: what is compared, what proves nothing, and the words. */
 import { describe, expect, test } from 'bun:test';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { instantFromEpochMs } from '@ferretry/std';
 import { type StartSizeFile, StartSizeFileSchema } from '../../../contract/start-size.ts';
@@ -99,6 +100,15 @@ test('the notice fits an agenda notice, rounds what is an estimate, and says tha
   const words = largerStartWords({ version: '2.1.360', before: '2.1.353', tokens: 5_260 });
   expect(words.title.length).toBeLessThanOrEqual(NOTICE_TITLE_LENGTH);
   expect(words.why.length).toBeLessThanOrEqual(NOTICE_LINE_LENGTH);
-  expect(words.why).toBe('About 5,500 tokens more with every start since 2.1.360 (before: 2.1.353).');
+  expect(words.why).toBe('About 5,500 tokens more with every start since version 2.1.360.');
+  expect(words.context).toStartWith('The version before was 2.1.353. ');
   expect(words.context).toContain('you need do nothing');
+});
+
+test('the notice is understandable and whole with the longest names of two versions that are kept', () => {
+  const [version, before] = [`9.${'1'.repeat(62)}`, `8.${'1'.repeat(62)}`];
+  const words = largerStartWords({ version, before, tokens: 999_999_999 });
+  checkNoticeWords(words);
+  expect(words.why).toContain(version);
+  expect(words.context).toContain(before);
 });

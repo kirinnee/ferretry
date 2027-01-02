@@ -102,8 +102,10 @@ export function largerStartWords(larger: LargerStart): {
   const about = (Math.round(larger.tokens / 500) * 500).toLocaleString('en-US');
   return {
     title: 'Each Claude Code start is larger now',
-    why: `About ${about} tokens more with every start since ${larger.version} (before: ${larger.before}).`,
-    context:
-      'Nothing is broken and you need do nothing. Claude Code sends its own tools and skills with each start, and this version sends more. To leave some out, name them under `permissions.deny` or `skillOverrides` in a Claude Code settings file of the profile.',
+    why: `About ${about} tokens more with every start since version ${larger.version}.`,
+    context: [
+      `The version before was ${larger.before}. Nothing is broken and you need do nothing.`,
+      'Claude Code sends its own tools and skills with each start, and this version sends more. To leave some out, name them under `permissions.deny` or `skillOverrides` in a Claude Code settings file of the profile.',
+    ].join(' '),
   };
 }

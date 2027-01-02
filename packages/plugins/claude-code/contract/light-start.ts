@@ -69,7 +69,7 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 /** A tool's name, or a rule over what it is called with, on one line: `Workflow`, `Bash(rm:*)`, `mcp__shop__buy`. */
 const DENY_RULE = /^[A-Za-z_][\w.-]{0,127}(?:\([^\p{Cc}]{0,300}\))?$/u;
 
-/** `permissions` where nothing but `deny` differs, and `deny` only grew. */
+/** `permissions` where nothing but `deny` differs, and `deny` only grew: what stood there stands there still, in the same order. */
 function onlyDeniesMore(was: unknown, now: unknown): boolean {
   if (!isFields(now) || !(was === undefined || isFields(was))) return false;
   const before = was ?? {};
@@ -80,7 +80,10 @@ function onlyDeniesMore(was: unknown, now: unknown): boolean {
   return (
     Array.isArray(denied) &&
     Array.isArray(denies) &&
-    denied.every(rule => denies.includes(rule)) &&
+    same(
+      denies.filter(rule => denied.includes(rule)),
+      denied,
+    ) &&
     denies.every(rule => denied.includes(rule) || (typeof rule === 'string' && DENY_RULE.test(rule)))
   );
 }
