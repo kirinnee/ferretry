@@ -69,8 +69,28 @@ export interface CompactionExtras {
   readonly page?: string;
   /** Its place in the lists, small first; parts with the same one stand as they came. Board's task is 10, the agenda 50. */
   readonly order?: number;
+  /**
+   * This plugin adds ONE list of everything the ferret holds, its rules among them. In a launch where a part has it, its words stand in place of the two
+   * texts and nobody's list of things to read again is printed; those lists stay for when the one list cannot be had.
+   */
+  readonly list?: CompactionList;
   /** This part says how the ferret reads its rules. In a launch where none does, core prints the rules in force themselves (`standing-rules.ts`). */
   readonly says?: 'rules';
+}
+
+/** One list of everything a ferret holds, printed by a command of the plugin that makes it. */
+export interface CompactionList {
+  /** What the summary is asked for beside it. */
+  readonly keep: string;
+  /** The one sentence above it, after a compaction and after a `/clear`. */
+  readonly opening: Readonly<Record<ContextLoss, string>>;
+  /**
+   * The commands that print it, a part each: every one prints at most what a harness hands on of ONE command, and nothing where it has no part. The first
+   * one failing or printing nothing means that there is no list now.
+   */
+  readonly commands: readonly string[];
+  /** What a ferret is told where its harness can print nothing after a compaction: to get the list itself. */
+  readonly firstStep: string;
 }
 
 /** The additions a launch's parts carry, in their order. */
@@ -82,6 +102,10 @@ export const compactionExtrasOf = (parts: readonly LaunchPart[]): readonly Compa
       return [extras];
     })
     .toSorted((one, other) => (one.order ?? 0) - (other.order ?? 0));
+
+/** The one list of this launch, when a plugin adds it. */
+export const compactionListOf = (extras: readonly CompactionExtras[] = []): CompactionList | undefined =>
+  extras.find(extra => extra.list !== undefined)?.list;
 
 /**
  * What cleared the ferret's context: a compaction (it keeps a summary) or `/clear` (it keeps nothing). The lines say which, so the first
@@ -135,7 +159,12 @@ export const compactionPageTemplate = (
 };
 
 /** What the summary of a compaction must keep, for one launch. */
-export const compactionKeepLines = (extras: readonly CompactionExtras[] = []): readonly string[] => [
+export const compactionKeepLines = (extras: readonly CompactionExtras[] = []): readonly string[] => {
+  const list = compactionListOf(extras);
+  return list === undefined ? keepList(extras) : [list.keep];
+};
+
+const keepList = (extras: readonly CompactionExtras[]): readonly string[] => [
   `When you summarise this conversation, keep: ${['your assignment and how far you are', ...extras.flatMap(extra => extra.keep ?? [])].join('; ')};`,
   'every message you still owe a reply to and who sent it; and the branch and PR links you own. After the compaction',
   `you will be told to read ${['the assignment', ...extras.flatMap(extra => extra.reread ?? [])].join(', ')} and the owed messages again, so the summary must name where each one is.`,

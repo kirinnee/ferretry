@@ -6,11 +6,12 @@
  * before him again and push his real answers off the 20. An item that is its own topic, or has none, comes with no `topic`.
  */
 
-import type { AskId, TopicRead } from '../../../contract/v2/index.ts';
+import type { AskId, HeldTopic, HeldWork, TopicRead } from '../../../contract/v2/index.ts';
 import { idText } from '../store/rows.ts';
 import { MAX_OPEN_PER_FERRET } from '../store/statements.ts';
 import { STANDING_OF_SQL } from '../../find/plans.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
+import { withoutDeleted } from './deleting.ts';
 import { joinsOfRead } from './joining-items.ts';
 import { STANDS_MARKS } from './standing-items.ts';
 import { readTopic, topics as topicRows } from './reads.ts';
@@ -133,4 +134,41 @@ export async function ownTopics(ctx: TopicsContext, by: string): Promise<OwnTopi
     else topics.push(read);
   }
   return { topics, unread, more };
+}
+
+/** The most open topics of one ferret one read of rows gives. */
+const HELD_TOPICS = 500;
+
+const HELD_TOPICS_SQL = `SELECT a.id AS id, a.title AS title,
+  MAX(o.updated_at, COALESCE((SELECT MAX(MAX(own.updated_at, COALESCE(item.closed_at, ''))) FROM ask_objects own JOIN asks item ON item.id = own.ask_id
+    WHERE own.topic_id = a.id AND own.ask_id <> a.id), '')) AS changed,
+  (SELECT COUNT(*) FROM ask_objects own JOIN asks item ON item.id = own.ask_id
+    WHERE own.topic_id = a.id AND own.ask_id <> a.id AND item.state = 'open') AS open_items
+  FROM asks a JOIN ask_objects o ON o.ask_id = a.id
+  WHERE a.kind = 'topic' AND a.state = 'open' AND (a.raiser = ? OR a.from_ferret = ?) ORDER BY a.id DESC LIMIT ?`;
+
+/** The open topics of `by` as rows, newest first: what a list of everything it holds needs, without opening one document. */
+async function heldTopics(ctx: TopicsContext, by: string): Promise<{ topics: readonly HeldTopic[]; more: boolean }> {
+  const rows = await ctx.deps.store.rows<{ id: number; title: string; changed: string; open_items: number }>({
+    sql: HELD_TOPICS_SQL,
+    params: [by, by, HELD_TOPICS + 1],
+  });
+  const listed = rows
+    .slice(0, HELD_TOPICS)
+    .map(row => ({ id: idText(row.id), title: row.title, updatedAt: row.changed, openItems: row.open_items }));
+  return { topics: (await withoutDeleted(ctx, { rows: listed })).rows, more: rows.length > HELD_TOPICS };
+}
+
+/** Everything a ferret holds here, as rows: its open and answered items, those asked with another ferret's, and its topics. */
+export async function heldWork(ctx: TopicsContext, by: string): Promise<HeldWork> {
+  const [items, standing, held] = await Promise.all([
+    ownAgendas(ctx, by),
+    ownStanding(ctx, by),
+    topicsOff(ctx) ? undefined : heldTopics(ctx, by),
+  ]);
+  return {
+    items: items.map(({ id, title, state, waiting, at }) => ({ id, title, state, waiting, at })),
+    standing: standing.map(({ id, title, of }) => ({ id, title, of })),
+    ...(held === undefined ? {} : { topics: held.topics, ...(held.more ? { moreTopics: true as const } : {}) }),
+  };
 }

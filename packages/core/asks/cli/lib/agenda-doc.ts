@@ -51,6 +51,8 @@ export interface TopicsClient {
 export interface TopicsIo {
   success(message: string): void;
   readFile(path: string): Promise<string>;
+  /** Told of each topic a write leaves open (`nextStepTeller`). */
+  readonly stillOpen?: ((topic: string) => Promise<void>) | undefined;
 }
 
 /** `--new`, and why where it was said. */
@@ -196,6 +198,7 @@ export class AgendaDocController {
     const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${topicReference(made.topic)}` : '';
     if (made.existing !== true) this.io.success(`item ${made.id ?? ''} created${onTopic} (${made.etag ?? ''})`);
     if (made.hint !== undefined) this.io.success(made.hint);
+    if (made.topic !== undefined && made.topic !== made.id) await this.io.stillOpen?.(made.topic);
   }
 
   /** `fy agenda put <id> --file f` for a file with `type:`: the item written whole under the etag its `show --yaml` printed. */
@@ -223,6 +226,7 @@ export class AgendaDocController {
       this.io.success(
         `his tick stays on a step whose detail changed: ${result.detailChanged.map(words => `«${words}»`).join(', ')}`,
       );
+    if (typeof item.topic === 'string' && item.topic !== id) await this.io.stillOpen?.(item.topic);
   }
 
   /**

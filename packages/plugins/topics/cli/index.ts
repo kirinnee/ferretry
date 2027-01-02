@@ -1,6 +1,6 @@
 import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
-import { requireTopicId } from '@ferretry/core-asks/contract/v2';
+import { nextStepTeller, requireTopicId } from '@ferretry/core-asks/contract/v2';
 import { ModePatchResultSchema, ModeReadingSchema } from '@ferretry/plugin-conversation/contract';
 import { TopicsController } from './lib/topics.ts';
 
@@ -24,11 +24,15 @@ export default implementCli(manifest, {
     };
     // Inside a ferret (`FY_SESSION_ID`) `topic ls` puts its own topics first; at the owner's terminal it prints the whole list.
     const ferret = text(ctx.env?.FY_SESSION_ID);
+    const stillOpen = nextStepTeller(ferret, ctx.pluginOff?.bind(ctx), terminal.success);
     const run =
       (act: (c: TopicsController, invocation: VerbInvocation) => Promise<void>) =>
       async (invocation: VerbInvocation): Promise<number> => {
         try {
-          await act(new TopicsController(client as never, terminal, ferret === undefined, ferret), invocation);
+          await act(
+            new TopicsController(client as never, { ...terminal, stillOpen }, ferret === undefined, ferret),
+            invocation,
+          );
           return 0;
         } catch (error) {
           io.err(`${error instanceof Error ? error.message : String(error)}\n`);

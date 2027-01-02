@@ -256,6 +256,9 @@ passkey UI lives and the declared gaps are [docs/simple-mode.md](docs/simple-mod
 start. The project names its contexts in `CONTEXTS.yaml`, which Ferretry only reads. It is told, never a lock, and it **starts off**. It adds all of it
 through the general places ([docs/places.md](docs/places.md)), so Board, Agenda and Topics know nothing of it. The contract is [docs/ddd.md](docs/ddd.md).
 
+**The map** (`packages/plugins/map`, `fy map`) is everything a ferret holds, one line each, built from Ferretry's records whenever it is asked for; after a
+compaction a ferret reads it in place of reading everything again. Only a map that read every record says that it is complete. The contract is [docs/map.md](docs/map.md).
+
 **Lessons** are rules learned from ferrets ([docs/lessons.md](docs/lessons.md)). The passive switch only
 decides whether a ferret is **instructed** to file them (`fy lesson suggest "<rule>" --scope global|repo`);
 the daemon attaches the evidence from the session credential, so it cannot be forged. **Accept never

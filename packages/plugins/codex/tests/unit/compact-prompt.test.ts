@@ -127,3 +127,25 @@ describe('the Codex compaction prompt, with the work switch on and off', () => {
     expect(CODEX_COMPACT_PROMPT).toContain('2. Messages you still owe');
   });
 });
+
+describe('the Codex compaction prompt where one list holds everything', () => {
+  const text = codexCompactPrompt(SESSION, [
+    { reabsorb: 'the agenda' },
+    {
+      reabsorb: '',
+      list: {
+        keep: 'It is added for you.',
+        opening: { compact: 'a', clear: 'b' },
+        commands: [],
+        firstStep: 'First step: run `fy map`.',
+      },
+    },
+  ]);
+
+  test('ends with the one first step, and says nowhere that the list comes by itself', () => {
+    expect(text).toEndWith('word for word:\nFirst step: run `fy map`.');
+    expect(text).toStartWith('Write a handoff summary');
+    expect(text).not.toContain('added for you');
+    expect(text).not.toContain('the agenda');
+  });
+});
