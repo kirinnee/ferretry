@@ -86,6 +86,6 @@ export function pluginEnvironment(environment: Environment, cwd: string, unatten
     const value = name === 'PWD' ? cwd : environment[name];
     if (value !== undefined) allowed[name] = value;
   }
-  if (unattended) allowed['FY_UNATTENDED'] = '1';
+  if (unattended) allowed.FY_UNATTENDED = '1';
   return Object.freeze(allowed);
 }

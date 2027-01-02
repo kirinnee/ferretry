@@ -2,7 +2,7 @@ import { withoutRepliesOnJoined } from '@ferretry/core-asks/contract/v2';
 import { type FerretId, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import {
   type ConversationApi,
-  isScripts,
+  isAutomatic,
   parseHandoffPointer,
   parseMessageAttachments,
   typedWordsOf,
@@ -23,7 +23,7 @@ const byPerson = (sent: Sent): boolean =>
   (sent.senderKind ?? 'human') === 'human' &&
   sent.from === undefined &&
   // What a script sent in his name nobody typed: it opens no work and is no word of his.
-  (sent.by === undefined || (sent.by.kind === 'owner' && !isScripts(sent.by)));
+  (sent.by === undefined || (sent.by.kind === 'owner' && !isAutomatic(sent.by)));
 
 /**
  * A message the owner wrote himself. Not his: what the ledger says another sent, one of the Board's (their send ids start with
