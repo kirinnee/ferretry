@@ -128,7 +128,7 @@ export const fullScreenRows = (cells: readonly FullScreenCell[]): void => {
             const line = document.createElement('p');
             line.className = 'fy-item__line fy-item__topic';
             line.setAttribute('data-item-topic', 'open');
-            line.textContent = 'On the topic The plan of the week #T28.';
+            line.textContent = 'Topic: The plan of the week #T28.';
             const below = document.createElement('div');
             below.className = 'fy-item-below';
             below.textContent = 'Tasks';

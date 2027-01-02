@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Statement } from '@ferretry/kernel/worker-db';
-import type { AskId } from '../../../contract/v2/index.ts';
+import { type AskId, AskRefusedError } from '../../../contract/v2/index.ts';
 import type { AsksStorePort } from '../store/ports.ts';
 import type { Plan } from '../store/queries.ts';
 import { idText } from '../store/rows.ts';
 import { insertMessage } from '../store/statements.ts';
+import { numberOf } from './service-parts.ts';
 
 /**
  * AN ITEM OR TOPIC THAT NAMES NO FERRET GETS ONE. An older build took what was typed in a ferret's terminal for a person's, and it stands in no ferret's
@@ -12,7 +13,8 @@ import { insertMessage } from '../store/statements.ts';
  *
  *  - A TOPIC goes to the one ferret whose items stand on it; where two have some, nobody is guessed.
  *  - AN ITEM goes to the lead of its topic, else to the ferret of the one task it names. Topics first: one that just got its ferret gives it on.
- *  - Given is as if the ferret had written it: it may change and finish it, and an answer reaches it. No new version, no buzz, no letter; one line says it.
+ *  - Given is as if the ferret had written it: it may change and finish it, and an answer reaches it. No new version, no buzz; one line says it. An answer that
+ *    was given while nobody read it is kept, and goes to that ferret now: a ferret the owner picks is started for it, one that is found here hears it when it runs.
  *  - A ferret that ended, or that cannot be read, gets nothing; a stopped one does.
  */
 export interface OrphansDeps {
@@ -24,6 +26,15 @@ export interface OrphansDeps {
   /** What is known of a ferret; `undefined`: none such, or it cannot be read now. */
   readonly facts: (ferret: string) => Promise<{ readonly ended: boolean } | undefined>;
   readonly nameOf: (ferret: string) => Promise<string>;
+  /** What the owner said on it while it had no ferret, as the one that gets it now is told of it (`AsksService.handedOver`). */
+  readonly handedOver: (id: number, ferret: string, at: string, hold: boolean) => Promise<readonly HandedOver[]>;
+}
+
+/** A row of the outbox. */
+export interface HandedOver {
+  readonly effectId: string;
+  readonly kind: string;
+  readonly payload: string;
 }
 
 /** How far back an ANSWERED item with no result still gets its ferret: older ones are past caring for. */
@@ -61,6 +72,14 @@ interface Alone {
   readonly task: string | null;
 }
 
+/** How the line begins that says why an item has the ferret it has. */
+const GIVEN = 'Given to ';
+/** That line, the last one where it was given twice. */
+export const planGiven = (id: number): Plan => ({
+  sql: `SELECT text FROM ask_messages WHERE ask_id = ? AND who = 'daemon' AND text LIKE '${GIVEN}%' ORDER BY seq DESC LIMIT 1`,
+  params: [id],
+});
+
 /** As if that ferret had written it. */
 const given = (id: number, ferret: string, name: string, at: string): readonly Statement[] => [
   {
@@ -68,12 +87,38 @@ const given = (id: number, ferret: string, name: string, at: string): readonly S
     params: [ferret, ferret, id],
     expectChanges: 1,
   },
-  insertMessage(id, 'daemon', `Given to ${name}: it had no ferret.`, at),
+  insertMessage(id, 'daemon', `${GIVEN}${name}: it had no ferret.`, at),
 ];
+
+/** The owner gives one to a ferret by hand. Given once: a second press, or one on an item that has its ferret by now, is refused and changes nothing. */
+export async function giveOrphan(
+  { store, publish, now, facts, nameOf, handedOver }: Omit<OrphansDeps, 'ferretsOf'>,
+  ref: AskId,
+  ferret: string,
+  requestId: string,
+): Promise<void> {
+  const id = numberOf(ref);
+  if ((await facts(ferret))?.ended !== false)
+    throw new AskRefusedError('that ferret is not here any more: pick another one', 'invalid');
+  const [alone] = await store.rows<{ id: number }>({
+    sql: `SELECT a.id AS id FROM asks a WHERE a.id = ? AND a.kind = 'agenda' AND a.state IN ('open', 'answered') AND ${ORPHAN} LIMIT 1`,
+    params: [id],
+  });
+  if (alone === undefined) throw new AskRefusedError('that item has its ferret, or is closed', 'closed');
+  const at = now();
+  const done = await store.commit({
+    request: { caller: 'asks', requestId: `give:${requestId}`, digest: `${String(id)} ${ferret}`, result: '{}' },
+    statements: [...given(id, ferret, await nameOf(ferret).catch(() => ferret), at)],
+    changes: [{ entity: 'ask', id: ref, tombstone: false }],
+    outbox: await handedOver(id, ferret, at, false),
+  });
+  if (!done.ok) throw new AskRefusedError('the item changed in this moment: look at it again', 'ask_changed');
+  publish.changed({ ask: ref });
+}
 
 /** One look. `answered`: those the owner answered lately too. How many were given. */
 export async function orphansToTheirFerrets(deps: OrphansDeps, answered: boolean): Promise<number> {
-  const { store, publish, now, ferretsOf, facts, nameOf } = deps;
+  const { store, publish, now, ferretsOf, facts, nameOf, handedOver } = deps;
   /** A ferret that may get it: known, and not ended for good. */
   const living = async (ferret: string | null | undefined): Promise<string | undefined> =>
     ferret != null && (await facts(ferret).catch(() => undefined))?.ended === false ? ferret : undefined;
@@ -84,6 +129,7 @@ export async function orphansToTheirFerrets(deps: OrphansDeps, answered: boolean
       const ferret =
         (await living(lead)) ?? (task === null ? undefined : await living((await ferretsOf(task).catch(() => []))[0]));
       if (ferret === undefined) continue;
+      const at = now();
       const done = await store.commit({
         request: {
           caller: 'asks',
@@ -91,8 +137,9 @@ export async function orphansToTheirFerrets(deps: OrphansDeps, answered: boolean
           digest: `${String(id)} ${ferret}`,
           result: '{}',
         },
-        statements: [...given(id, ferret, await nameOf(ferret).catch(() => ferret), now())],
+        statements: [...given(id, ferret, await nameOf(ferret).catch(() => ferret), at)],
         changes: [{ entity: 'ask', id: idText(id), tombstone: false }],
+        outbox: await handedOver(id, ferret, at, true),
       });
       // Given, or gone, in this very moment: the next look sees what it is now.
       if (!done.ok) continue;

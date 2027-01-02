@@ -185,7 +185,9 @@ describe('reading an ask', () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { from: undefined, waiting: 'snoozed', snoozedUntil: until });
     const root = await open(tableOf(world));
-    expect(root.querySelector('.fy-ask-page__meta')?.textContent).toBe(`snoozed until ${viewerMoment(until)}`);
+    expect(root.querySelector('[data-ask-sleeps] .fy-ask-page__meta')?.textContent).toBe(
+      `snoozed until ${viewerMoment(until)}`,
+    );
   });
 
   describe('one that sleeps can be brought back on its page, as from the menu of its row', () => {
@@ -660,7 +662,7 @@ it('mounts MCP’s before-bed rows on a machine ask without inventing a ferret s
     context: 'the expiry snapshot',
     ferret: '',
   });
-  expect(mounted.container.querySelector('.fy-ask-page__meta')).toBeNull();
+  expect([...mounted.container.querySelectorAll('.fy-ask-page__meta')].map(each => each.textContent)).toEqual(['No ferret']);
 });
 
 it('never folds what a permission allows, while Approve is in sight', async () => {

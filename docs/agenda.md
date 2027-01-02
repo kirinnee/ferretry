@@ -889,7 +889,11 @@ Agenda lists (`GET /v1/ferrets/:ferretId/agenda?count=open`); a notice that only
 **An item or topic that names no ferret gets one** (`topics/orphans.ts`, once a minute, with no new version and no buzz): an older build took what was typed in a
 ferret's terminal for a person's, and its answer reached nobody. An item goes to the lead of its topic, else to the ferret of the one task it names; a topic goes to the
 ferret whose items are linked to it, when that is one ferret. At the start of the daemon the ones the owner answered in the last 14 days and nobody finished get theirs too.
-From then on it is that ferret's: it may write and finish it, and an answer reaches it. Where nobody is sure it stays as it is. Never a Request, never a question of the program.
+From then on it is that ferret's: it may write and finish it, and an answer reaches it. Where nobody is sure the owner gives it to one by hand (`{ action: 'give', id }` on that
+ferret's agenda, the owner's alone). Never a Request, never a question of the program.
+
+**The page of an item says whose it is**, under its state: the name of its ferret, and a press opens that chat. An item of the program says "Ferretry"; one without a ferret says that nobody would read an answer there, with **Give it to a ferret** beside it, the ferrets
+that run first. An answer given before that is kept: it goes to the ferret the owner picks, and starts it; where the program finds the ferret itself, that one hears it when it runs. Where an item was given to its ferret later, one line says so (`given` on the read).
 Every time the app shows (until when an item sleeps, its history, an answer) is on the reader's own clock with the zone named, the same clock a
 Later is picked on (`viewer-time.ts` in the app). The page of an item that sleeps has **Bring back now**, as the menu of its row does.
 
