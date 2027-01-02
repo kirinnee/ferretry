@@ -403,7 +403,7 @@ export function defineCspSuite(slice: CspSlice): void {
         expect(FIXTURES.length).toBe(HALF_SIZE);
       });
 
-      // The fixtures are split into PARTS parts (every PARTS-th fixture each) that are drawn AT THE SAME TIME inside ONE test. WHY ONE TEST:
+      // The fixtures are shared by PARTS parts that are drawn AT THE SAME TIME inside ONE test. WHY ONE TEST:
       // the 30-second file gate adds up the seconds of the tests of a file, and eight `it.concurrent` tests that overlap in time were
       // counted eightfold (8 x 15 s read as 120 s for a file that takes 12 to 18 s). One test shows the seconds the file really takes; the
       // work, the pages and the checks are the same. A fixture has its own context and page and is judged by the same `expectClean`; no
@@ -411,12 +411,16 @@ export function defineCspSuite(slice: CspSlice): void {
       // failure is collected with its fixture's name, and the test judges all of them together after every part has finished. The fixtures
       // really DRAWN are counted at the end, so a part that did nothing is red.
       it(`draws its fixtures in ${PARTS} parts at the same time with 0 CSP violations, 0 Trusted Types errors, 0 off-origin requests and no live author node`, async () => {
+        // Each part takes the next one that waits, so no part is left alone with the long ones at the end. The attack message is first: what it
+        // waits for passes while the others are drawn.
+        const names = FIXTURES.map(({ name }) => name);
+        const waiting = [...names.filter(name => name === ATTACK), ...names.filter(name => name !== ATTACK)];
         const parts = await Promise.all(
-          Array.from({ length: PARTS }, async (_, part) => {
+          Array.from({ length: PARTS }, async () => {
             const failures: string[] = [];
             const plain: string[] = [];
             let drawn = 0;
-            for (const { name } of FIXTURES.filter((_fixture, index) => index % PARTS === part)) {
+            for (let name = waiting.shift(); name !== undefined; name = waiting.shift()) {
               let visit: Visit | undefined;
               try {
                 visit = await open(`fixture=${encodeURIComponent(name)}`);
