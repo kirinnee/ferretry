@@ -34,6 +34,8 @@ const deps = () => ({
   isLeadOf: async (lead: string, ferret: string) => lead === 'lead-up' && ferret.startsWith('ferret-'),
   nameOf: async (ferret: string) => `Name-${ferret}`,
   projectOf: async (ferret: string) => projects.get(ferret),
+  // Every ferret here is a person's own, so each one hears what is done to its own topics.
+  ferretFacts: async () => ({ ended: false, mode: 'interactive' as const }),
   tell: async (ferret: string, text: string) => {
     told.push({ ferret, text });
   },

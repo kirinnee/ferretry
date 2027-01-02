@@ -29,7 +29,7 @@ beforeAll(async () => {
     publish: { changed: () => undefined },
     activity: () => 'unavailable',
     nameOf: async ferret => (ferret === 'f-nobody' ? undefined : ferret.slice(2)),
-    ferretFacts: async () => ({ ended: false, project: 'orchard' }),
+    ferretFacts: async () => ({ ended: false, project: 'orchard', mode: 'interactive' }),
     tell: async (to, text, sendId) => {
       if (refuse) throw new Error('nobody there');
       told.push({ to, text, sendId });

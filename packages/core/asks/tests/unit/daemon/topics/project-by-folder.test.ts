@@ -178,6 +178,7 @@ describe('the project of a ferret whose record names only its folder', () => {
     expect(await known('pine')).toEqual(['shop', 'shop']);
     expect(await agendaContext(key => (key === 'ferrets' ? ferrets : board) as never).facts?.('rowan')).toEqual({
       ended: true,
+      mode: 'interactive',
     });
   });
 });

@@ -22,7 +22,7 @@ import type { Statement } from '@ferretry/kernel/worker-db';
 import { mark, numberOf } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
 import { howItStands, noOthersQuestionGuard, refuseIfOthersQuestion, standing } from './other-questions.ts';
-import { tellWhileStopped } from './tidied-while-stopped.ts';
+import { type News, tellHearer } from './hearer.ts';
 import { tidyFact, writeTidy } from './tidy.ts';
 
 /** The fact. `by` is who closed it (the owner, or a lead ferret, named by `ferret`); `name` is how the sentences say so. */
@@ -143,26 +143,19 @@ const openClosedStatement = (row: Pick<AskDb, 'id' | 'version'>, at: string): St
 });
 
 /**
- * The ferret that leads the topic learns, at its next turn and as one quiet line, that the owner closed it: else it goes on working for a
- * topic nobody reads. The line is held (it wakes nobody), is the same sentence a write onto the closed topic is refused with, and a failure
- * to tell never undoes the close: it has happened and stays.
+ * The ONE ferret that hears of the topic (`hearer.ts`: the ferret that made it when a person's own, else the first interactive one above it)
+ * learns, at its next turn and as one quiet line, that it was closed: else it goes on working for a topic nobody reads. The line is held (it wakes
+ * nobody), is the same sentence a write onto the closed topic is refused with, and a failure to tell never undoes the close: it has happened and
+ * stays. `who.actor` is the ferret that acted, never told of its own act; `who.tidy` is the ferret whose act a stopped hearer is told of.
  */
 async function tellLead(
   ctx: TopicsContext,
   row: Pick<AskDb, 'id' | 'from_ferret'>,
   text: string,
   sendId: string,
-  by?: string,
+  who: Pick<News, 'actor' | 'tidy'> = {},
 ): Promise<void> {
-  const lead = row.from_ferret;
-  if (ctx.deps.tell === undefined || lead === null || lead === '' || isOwner(lead)) return;
-  // A lead that was stopped hears ONE line for all that other ferrets did meanwhile, not one for each (`tidied-while-stopped.ts`).
-  if (await tellWhileStopped(ctx, lead, by)) return;
-  try {
-    await ctx.deps.tell(lead, text, sendId);
-  } catch {
-    // A ferret that cannot be told learns it from the refusal of its next write: what the owner did is theirs and stays.
-  }
+  await tellHearer(ctx, row.from_ferret, { text, sendId, ...who });
 }
 
 /** The topic a write is about to open again, when a FERRET had closed it: its lead does not know why it is back (`undefined`: any other). */
@@ -180,6 +173,7 @@ export async function tellReopened(ctx: TopicsContext, by: string, topic: AskDb,
     topic,
     `#T${String(topic.id)}, which was closed, is open again: ${who} has a new question on it (^${item}). There is nothing for you to do; close it again when that is answered.`,
     `topic-reopened:${idText(topic.id)}:v${String(topic.version)}`,
+    { actor: by },
   );
 }
 
@@ -320,7 +314,10 @@ export async function closeTopic(
     ctx.deps.publish.changed({ ask: idText(row.id) });
     // The lead is told, unless it is the one that closed it.
     if (ferret === undefined || ferret !== row.from_ferret)
-      await tellLead(ctx, row, closedSentence(row.id, fact), `topic-closed:${String(row.id)}:${fact.at}`, ferret);
+      await tellLead(ctx, row, closedSentence(row.id, fact), `topic-closed:${String(row.id)}:${fact.at}`, {
+        actor: ferret,
+        tidy: ferret,
+      });
   }
   return { closed: true };
 }
