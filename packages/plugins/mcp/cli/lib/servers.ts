@@ -6,7 +6,7 @@
  * home and its project — so an agent can ask "why is my server not there?" and get the scope, the
  * approval and the check in words. Outside one, or with `--machine`, they read the whole machine.
  */
-import { byRecordedHarnessKey, isRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
+import { byRecordedHarnessKey, isRecordedHarnessKey, TERMINAL_QUERY } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
   type McpCheckResult,
@@ -28,7 +28,8 @@ export interface McpServersGateway {
   check(id: string, ferretId?: string): Promise<McpCheckResult>;
 }
 
-export function clientServersGateway(client: PluginClient): McpServersGateway {
+/** @param terminal the name of the terminal this is typed in, when it has one. */
+export function clientServersGateway(client: PluginClient, terminal?: string): McpServersGateway {
   return {
     async list(ferretId) {
       const answer =
@@ -39,7 +40,11 @@ export function clientServersGateway(client: PluginClient): McpServersGateway {
     },
     async check(id, ferretId) {
       return McpCheckResultSchema.parse(
-        await client.call(ROUTES.check, { body: { id, ...(ferretId === undefined ? {} : { sessionId: ferretId }) } }),
+        await client.call(ROUTES.check, {
+          body: { id, ...(ferretId === undefined ? {} : { sessionId: ferretId }) },
+          // A start in the server's command is of whoever holds this terminal, as a start typed here is (docs/pack-mode.md).
+          ...(terminal === undefined ? {} : { query: { [TERMINAL_QUERY]: terminal } }),
+        }),
       );
     },
   };

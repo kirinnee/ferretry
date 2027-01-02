@@ -457,8 +457,13 @@ start, and the daemon looks up **whose hand the terminal is in at that moment**:
   holds one, so the ferret asks from its own shell. It is the same for a person who types there.
 - **A person's**, because they opened it, or took it over and did not give it back: their own start, as from any shell.
 - **A job** is in the hand of whoever started it ([jobs.md](jobs.md)), for as long as it is kept: nobody can take one over.
-- **A command Ferretry runs for a ferret** (`fy secret use`, `fy tool run`, and for the lead a round's `Built check` and a
-  watch's check you said yes to) has such a name too, and is that ferret's.
+- **A command Ferretry runs for a ferret** (`fy secret use`, `fy tool run`, the command of a secure copy, a server it has checked with
+  `fy mcp check`, and for the lead a round's `Built check` and a watch's check you said yes to) has such a name too, and is that ferret's.
+  A round's `Built check` runs in a fresh checkout of its commit, made without the repository's hooks: what a hook would prepare there
+  (an install, links), the check's command does itself.
+  Typed in a terminal, `fy tool run`, `fy secret use` and `fy mcp check` hand the command that terminal's name: a start in it is of whoever holds
+  the terminal. A job (`fy job run`) or a terminal (`fy terminal open`) opened from a ferret's terminal is that ferret's, as if it had opened it itself.
+  Every file of the daemon that starts a program stands in `config/program-starts.tsv`, and a test is red for one that does not.
 - **A terminal that is gone** is in its last known hand: the last 200 are remembered until the program starts again, and what a ferret opened is
   written down. Where nobody knows it any more, nothing starts and the answer says where to start it. That also meets a `tmux` of a person's
   own that was begun in such a terminal and outlived it.
@@ -466,8 +471,9 @@ start, and the daemon looks up **whose hand the terminal is in at that moment**:
 - **No name** (a shell outside Ferretry, a terminal on a worker computer, one opened before the update that brought this, or one of
   **another Ferretry**, when `fy` is told to steer this one from there): a person's start, as before.
 
-It counts for starts alone: every other command typed there is as it was. It keeps a start from losing its lead by accident and is no wall: the
-honest limit of the shared admin token stays ([agent-tools.md](agent-tools.md)).
+The name counts for starts and for the calls about terminals and jobs, which are then the ferret's own
+([agent-tools.md](agent-tools.md)). Every other command typed there is as it was. It keeps a start from losing its lead by accident and is no wall:
+the honest limit of the shared admin token stays.
 
 ## A start with the owner's yes
 

@@ -1,4 +1,5 @@
 /** The JSON routes over Tools' services: the shared rows own body parsing and path decoding. */
+import { TERMINAL_QUERY } from '@ferretry/core-ferrets/contract';
 import { ferretOf } from '@ferretry/core-gate/contract';
 import { ApiError, type CallContext, jsonResponse, queryValue, REQUEST_ID_HEADER } from '@ferretry/kernel/contract';
 import { rawAnswer, serveEndpoints } from '@ferretry/kernel/manifest';
@@ -99,7 +100,9 @@ export function toolRoutes(
       run: async ({ call, body }) => {
         const ferret = ferretOf(call);
         const id = call.request.headers.get(REQUEST_ID_HEADER);
-        return await runs.run(ferret === undefined ? {} : { ferret }, body, id ?? undefined);
+        const terminal = queryValue(call.request, TERMINAL_QUERY);
+        const caller = ferret !== undefined ? { ferret } : terminal === undefined ? {} : { terminal };
+        return await runs.run(caller, body, id ?? undefined);
       },
       need: async ({ call, body }) => await needs.need(ferretOf(call), body),
       use: async ({ body }) => await written(service.use(body)),

@@ -1,4 +1,4 @@
-import { TERMINAL_NAME_ENV } from '@ferretry/core-ferrets/contract';
+import { parseTerminalName, TERMINAL_NAME_ENV } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
 import { isDeepStrictEqual } from 'node:util';
 import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
@@ -51,6 +51,7 @@ export async function runToolCommand(
   deps: ToolRunDeps,
   command: ToolCommand,
   expectedPackage?: ToolPackage,
+  terminal?: string,
 ): Promise<ToolCommandResult> {
   const [program, ...args] = command.argv;
   const entry = deps.installs.all().get(command.project)?.tools[command.tool];
@@ -89,9 +90,11 @@ export async function runToolCommand(
   if (install.signIn === 'needed')
     return refused(`${label} waits for sign-in: sign in on the sign-in list, or install it again with --skip-sign-in`);
 
-  // A start in a ferret's command is that ferret's (docs/pack-mode.md): a name, never a credential.
-  const its: Readonly<Record<string, string>> =
-    command.ferret === undefined ? {} : { [TERMINAL_NAME_ENV]: deps.commandName(command.ferret) };
+  // A start in a ferret's command is that ferret's, and one in a command typed in a terminal is of whoever holds it (docs/pack-mode.md): a name,
+  // never a credential.
+  const typedIn = terminal !== undefined && parseTerminalName(terminal) !== undefined ? terminal : undefined;
+  const name = command.ferret === undefined ? typedIn : deps.commandName(command.ferret);
+  const its: Readonly<Record<string, string>> = name === undefined ? {} : { [TERMINAL_NAME_ENV]: name };
   const opened = await deps.environment({ ...install.secrets, ...its });
   if (!opened.ok) {
     const missing = [...new Set(opened.unknown)];

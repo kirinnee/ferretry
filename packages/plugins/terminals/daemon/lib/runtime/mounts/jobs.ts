@@ -47,7 +47,7 @@ export interface JobSubsystem {
  * A ferret acts only on its OWN jobs: whatever credential a ferret holds, a path naming another ferret is refused. A person
  * (a device, the host's admin token) acts for any ferret, as for terminals — what a device may do is the `terminal` grant.
  */
-function scoped(call: CallContext, ferret: string): JobStartedBy {
+function callerOn(call: CallContext, ferret: string): JobStartedBy {
   const caller = ferretOf(call);
   if (caller !== undefined && caller !== ferret)
     throw new ApiError(403, 'a ferret acts on its own jobs only', 'forbidden');
@@ -68,7 +68,16 @@ const whole = (value: string | undefined, name: string): number | undefined => {
 };
 
 /** The job rows, answered. Each one checks the caller FIRST: a ferret never reaches another ferret's jobs. */
-export function jobRouteHandlers(jobs: JobSubsystem) {
+export function jobRouteHandlers(
+  jobs: JobSubsystem,
+  /** The ferret in whose terminal the call was typed, when it was. */
+  typedBy: (call: CallContext, owner: string) => Promise<string | undefined> = async () => undefined,
+) {
+  const scoped = async (call: CallContext, ferret: string): Promise<JobStartedBy> => {
+    const caller = callerOn(call, ferret);
+    const typed = await typedBy(call, ferret);
+    return typed === undefined ? caller : { by: 'agent', sessionId: typed };
+  };
   return serveEndpoints(
     rowsOf(
       TerminalsEndpoints,
@@ -84,11 +93,11 @@ export function jobRouteHandlers(jobs: JobSubsystem) {
     ),
     {
       jobs: async ({ call, params }) => {
-        scoped(call, params.ferretId);
+        await scoped(call, params.ferretId);
         return await jobs.list(params.ferretId);
       },
       startJob: async ({ call, params, body }) => {
-        const startedBy = scoped(call, params.ferretId);
+        const startedBy = await scoped(call, params.ferretId);
         return await jobs.start(
           params.ferretId,
           {
@@ -100,11 +109,11 @@ export function jobRouteHandlers(jobs: JobSubsystem) {
         );
       },
       job: async ({ call, params }) => {
-        scoped(call, params.ferretId);
+        await scoped(call, params.ferretId);
         return await jobs.get(params.ferretId, jobKey(params.jobId));
       },
       jobOutput: async ({ call, params }) => {
-        scoped(call, params.ferretId);
+        await scoped(call, params.ferretId);
         const from = whole(queryValue(call.request, 'from'), 'from');
         const tail = whole(queryValue(call.request, 'tail'), 'tail');
         const attachment = queryValue(call.request, 'attachment');
@@ -115,22 +124,22 @@ export function jobRouteHandlers(jobs: JobSubsystem) {
         });
       },
       stopJob: async ({ call, params }) => {
-        scoped(call, params.ferretId);
-        // Who asked is read from Gate's standing on the call, never from the request.
+        const caller = await scoped(call, params.ferretId);
+        // Who asked is read from Gate's standing on the call, or is the ferret in whose terminal it was typed.
         const stoppedBy = jobStoppedBy({
           warden: call.credential?.tokenClass === 'warden',
-          ferret: ferretOf(call),
+          ferret: ferretOf(call) ?? (caller.by === 'agent' ? caller.sessionId : undefined),
           agent: isFerretCall(call),
           jobOwner: params.ferretId,
         });
         return await jobs.stop(params.ferretId, jobKey(params.jobId), stoppedBy);
       },
       attachments: async ({ call, params }) => {
-        scoped(call, params.ferretId);
+        await scoped(call, params.ferretId);
         return await jobs.listAttachments(params.ferretId);
       },
       registerAttachment: async ({ call, params, body }) => {
-        scoped(call, params.ferretId);
+        await scoped(call, params.ferretId);
         return await jobs.registerAttachment(params.ferretId, {
           jobId: body.jobId,
           pid: body.pid,
@@ -138,12 +147,12 @@ export function jobRouteHandlers(jobs: JobSubsystem) {
         });
       },
       unregisterAttachment: async ({ call, params }) => {
-        scoped(call, params.ferretId);
+        await scoped(call, params.ferretId);
         await jobs.unregisterAttachment(params.ferretId, params.attachmentId);
         return { ok: true as const };
       },
       detachAttachments: async ({ call, params, body }) => {
-        scoped(call, params.ferretId);
+        await scoped(call, params.ferretId);
         return { detached: await jobs.detachAll(params.ferretId, body.jobId) };
       },
     },
