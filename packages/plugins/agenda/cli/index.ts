@@ -1,4 +1,4 @@
-import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
+import { implementCli, saysTerminal, type VerbInvocation } from '@ferretry/kernel/manifest';
 import {
   AgendaClearAgentsResultSchema,
   AgendaModeSchema,
@@ -21,7 +21,7 @@ const text = (value: string | boolean | readonly string[] | undefined): string |
  * asks for `--yes`.
  */
 export default implementCli(manifest, {
-  build({ client, io, confirm }) {
+  build({ client, io, confirm, env }) {
     const fail = (message: string): number => {
       io.err(`${message}\n`);
       return 1;
@@ -93,7 +93,8 @@ export default implementCli(manifest, {
         },
 
         'agenda merge': async ({ args, options }) => {
-          const joins = new JoinItemsController(client as never, { success: say });
+          // Joined from a ferret's terminal it is that ferret's act.
+          const joins = new JoinItemsController(saysTerminal(client, env?.FY_TERMINAL) as never, { success: say });
           const undo = text(options.undo);
           try {
             if (undo === undefined)

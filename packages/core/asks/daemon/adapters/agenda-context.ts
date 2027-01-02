@@ -3,6 +3,7 @@ import { MACHINE_AGENDA_ID } from '../../contract/snapshot/agenda.ts';
 import type { Lineage, SubFerretDirectory } from '../lib/sub-ferret/index.ts';
 import type { RaiserLook } from '../lib/background-raise.ts';
 import type { FerretReach } from '../lib/routes/visibility.ts';
+import type { TypedIn } from '../lib/routes/typed-calls.ts';
 
 /** Deepest lead chain the lineage walk follows (Ferrets' own bound); a longer one is not a lineage. */
 const MAX_LINEAGE_DEPTH = 16;
@@ -43,6 +44,8 @@ export interface BoundAgendaContext {
   readonly tasksOf: (ferret: string) => Promise<readonly string[] | undefined>;
   /** Lineage and the Warden's own sessions, for what a ferret may read of a Warden notice. */
   readonly reach: FerretReach;
+  /** The ferret in whose terminal a call was typed; a person's where Ferrets is off. */
+  readonly typedIn: TypedIn;
 }
 
 /**
@@ -162,6 +165,7 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
     },
     ferretsOf: async task => (await board()?.ferretsOf?.(task)) ?? [],
     tasksOf: async ferret => await board()?.tasksOf?.(ferret),
+    typedIn: async call => await ferrets()?.typedIn?.(call),
     reach: {
       // The same rule as Ferrets' `mayTouch`: the ferret itself, or a ferret whose lead chain reaches it. A chain that
       // cannot be read is not a lineage.

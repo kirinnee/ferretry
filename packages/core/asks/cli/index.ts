@@ -1,4 +1,5 @@
-import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
+import { ferretHere } from '@ferretry/kernel/contract';
+import { implementCli, saysTerminal, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { readConfigText } from '@ferretry/std/yaml';
 import { z } from 'zod';
@@ -33,7 +34,9 @@ const OwnTopicsSchema = z.object({
  * Agenda plugin adds only its own views (`fy agenda`, `open`, `mode`, `clear`). `fy ask` is the shell's own list-and-answer.
  */
 export default implementCli(manifest, {
-  build(ctx) {
+  build(shell) {
+    // What is typed in a ferret's terminal is that ferret's: every call says where it was typed, and the daemon judges.
+    const ctx = { ...shell, client: saysTerminal(shell.client, shell.env?.FY_TERMINAL) };
     const { client, io } = ctx;
     // A file read once (stdin cannot be read twice): the item verbs below look at it for `type:` before the old put takes it.
     const read = new Map<string, string>();
@@ -72,7 +75,7 @@ export default implementCli(manifest, {
           return 1;
         }
       };
-    const ferret = text(ctx.env?.FY_SESSION_ID);
+    const ferret = ferretHere(ctx.env);
     const topics = sentence(() => new AgendaDocController(client as never, terminal));
     // The agenda verbs run by their home's name (`fy agenda doc …`): the sentences they print name that one.
     const docs = sentence(() => new AgendaDocController(client as never, terminal, 'agenda doc'));
@@ -276,7 +279,7 @@ export default implementCli(manifest, {
           return 0;
         },
         'agenda all': async () => {
-          const own = text(ctx.env?.FY_SESSION_ID);
+          const own = ferret;
           if (own === undefined)
             return failed('`fy agenda all` prints the topics and items of the ferret it runs inside: run it there');
           if (ctx.clock === undefined) return failed('this fy has no clock to read a time against');
@@ -332,7 +335,7 @@ export default implementCli(manifest, {
             text(invocation.options.session) ??
             text(invocation.options.s) ??
             text(invocation.options.ferret) ??
-            text(ctx.env?.FY_SESSION_ID);
+            ferretHere(ctx.env);
           if (ferret === undefined) return fail('no ferret id — run inside a ferret or pass --session <id>');
           const buzzes = invocation.options.buzz === true;
           let request: ReturnType<typeof composeNoticeRequest>;
