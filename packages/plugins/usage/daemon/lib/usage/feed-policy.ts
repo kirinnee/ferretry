@@ -1,4 +1,4 @@
-import { type AccountUsage, AccountUsageSchema } from '../../../contract/index.ts';
+import { type AccountUsage, AccountUsageSchema, rowNow } from '../../../contract/index.ts';
 import type { UsageSnapshot } from './types.ts';
 
 /**
@@ -13,6 +13,12 @@ import type { UsageSnapshot } from './types.ts';
  * precisely because it now applies only where nothing has been declared.
  */
 export const USAGE_REFRESH_MS = 300_000;
+
+/**
+ * How long the daemon's own feed answers from one list of the logins. Logins keeps THE record of each login's last reading and lists it
+ * without asking anybody, so this is no second copy to grow old beside it: it only lets readers that come together share one list.
+ */
+export const LOGIN_FEED_SHARED_MS = 2_000;
 
 /**
  * The feed's refresh period, from the fleet's declared `usage.interval`.
@@ -124,9 +130,12 @@ export function parseUsageAccounts(payload: unknown): readonly AccountUsage[] | 
 }
 
 /**
- * The rows of the body `/usage` and `/metrics` serve to a caller with NO credential: the same headroom, without when a
- * login was read (`readAt` is for the authenticated view only).
+ * The rows of the body `/usage` and `/metrics` serve to a caller with NO credential: the same headroom as it stands `nowMs` (a window that
+ * has refilled since it was read has no number, and no limit), without when a login was read (`readAt` is for the authenticated view only).
  */
-export function publicUsageRows(rows: readonly AccountUsage[]): readonly AccountUsage[] {
-  return rows.map(({ readAt: _readAt, ...row }) => row);
+export function publicUsageRows(rows: readonly AccountUsage[], nowMs: number): readonly AccountUsage[] {
+  return rows.map(row => {
+    const { readAt: _readAt, ...shown } = rowNow(row, nowMs);
+    return shown;
+  });
 }

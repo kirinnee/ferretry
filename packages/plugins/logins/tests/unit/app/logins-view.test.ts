@@ -98,7 +98,21 @@ describe('how a login is worded', () => {
       login({ usage: { fiveHour: { usedPercent: 85, resetsAt: '2026-11-01T12:00:00.000Z' }, weekly: {} } }),
       NOW,
     );
-    expect(bars?.map(usageBarText)).toEqual(['5h: 85% used · resets in 2h', 'Week: not measured yet']);
+    expect(bars?.map(usageBarText)).toEqual(['5h: 85% used, read time not known · resets in 2h', 'Week: never read']);
+    const read = usageBars(
+      login({
+        usage: {
+          fiveHour: { usedPercent: 85, resetsAt: '2026-11-01T12:00:00.000Z' },
+          weekly: {},
+          at: '2026-11-01T01:00:00.000Z',
+        },
+      }),
+      NOW,
+    );
+    expect(read?.map(usageBarText)).toEqual([
+      '5h: 85% used, read 9 h ago · resets in 2h',
+      'Week: read 9 h ago, no number',
+    ]);
     expect(bars?.[0]?.high).toBe(true);
   });
 
@@ -117,19 +131,21 @@ describe('how a login is worded', () => {
 
     // Read nine hours ago: the five hours refilled four hours ago, the week did not.
     expect(words({ at: ago(9), fiveHour: { usedPercent: 18, resetsAt: ago(4) }, weekly: week })).toEqual([
-      '5h: refilled since, as far as we know',
-      'Week: 99% used · resets in 2d',
+      expect.stringMatching(/^5h: refilled at .+, not read since$/u),
+      'Week: 99% used, read 9 h ago · resets in 2d',
     ]);
     // A reading that named no refill time is believed for as long as the window runs.
-    expect(words({ at: ago(4), fiveHour: { usedPercent: 18 }, weekly: week })?.[0]).toBe('5h: 18% used');
-    expect(words({ at: ago(6), fiveHour: { usedPercent: 18 }, weekly: week })?.[0]).toContain('refilled since');
+    expect(words({ at: ago(4), fiveHour: { usedPercent: 18 }, weekly: week })?.[0]).toBe('5h: 18% used, read 4 h ago');
+    expect(words({ at: ago(6), fiveHour: { usedPercent: 18 }, weekly: week })?.[0]).toContain('not read since');
     // Both refilled: the card says so, and is not empty.
     const both = { at: ago(200), fiveHour: { usedPercent: 18 }, weekly: { usedPercent: 99, resetsAt: ago(1) } };
-    expect(words(both)).toEqual(['5h: refilled since, as far as we know', 'Week: refilled since, as far as we know']);
+    const refilled = (label: string): string =>
+      expect.stringMatching(new RegExp(`^${label}: refilled at .+, not read since$`, 'u')) as unknown as string;
+    expect(words(both)).toEqual([refilled('5h'), refilled('Week')]);
     // Nothing was ever read: nothing is said to have refilled.
     expect(words({ fiveHour: {}, weekly: {} })).toBeUndefined();
-    // A login that is not resting is as it was.
-    expect(words(both, { status: { ...status, word: 'ready' } })?.[1]).toBe('Week: 99% used · resets now');
+    // The same for a login that is not resting: one number means one thing.
+    expect(words(both, { status: { ...status, word: 'ready' } })?.[1]).toEqual(refilled('Week'));
   });
 
   it('puts the logins that need a sign-in first, once, and leaves a switched-off one in its own group', () => {

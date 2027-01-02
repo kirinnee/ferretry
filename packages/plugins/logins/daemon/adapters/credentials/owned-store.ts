@@ -525,6 +525,8 @@ export class OwnedLoginStore {
     readonly hostFacts?: CredentialStatusPorts['hostFacts'];
     /** The one free usage read of the person's own sign-in, as numbers (`host-sign-in-usage.ts`). */
     readonly hostUsage?: CredentialStatusPorts['hostUsage'];
+    /** Where the last free read of each login is kept over a restart (`state/logins/record.json`). Absent: kept in memory only. */
+    readonly record?: CredentialStatusPorts['record'];
   }): CredentialStatusPorts {
     return {
       local: resolution => this.local(resolution),
@@ -553,6 +555,7 @@ export class OwnedLoginStore {
       ...(options.secretNames === undefined ? {} : { secretNames: options.secretNames }),
       ...(options.hostFacts === undefined ? {} : { hostFacts: options.hostFacts }),
       ...(options.hostUsage === undefined ? {} : { hostUsage: options.hostUsage }),
+      ...(options.record === undefined ? {} : { record: options.record }),
       now: this.now,
       usageIntervalMs: options.usageIntervalMs,
     };

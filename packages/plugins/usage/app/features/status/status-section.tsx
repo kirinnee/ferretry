@@ -3,10 +3,18 @@
  * and nothing else. Insights says what was USED; this says what is LEFT, so the two never show the same number.
  *
  * One total on top (each login that tells us counts the same), one bar for each type of plan, one row for each login. It reads once
- * when the page opens, and again after a person's press of "Check now": no timer, no new route, nothing stored. Nothing is added
+ * when the page opens, after a person's press of "Check now", when the computer says a login changed, and when the list it holds is
+ * 15 minutes old while the page is open (`useListOfNow`): no new route, nothing stored. Nothing is added
  * across computers (the same account can be signed in on two of them), so another computer's Status is its own page.
  */
-import { daemonSettingsHref, isOfNow, useAnswersSince } from '@ferretry/app';
+import {
+  type BackgroundRead,
+  daemonSettingsHref,
+  type RereadClient,
+  useListOfNow,
+  useReread,
+  whenEvent,
+} from '@ferretry/app';
 import {
   ActionButton,
   readAgoWords,
@@ -27,6 +35,7 @@ import {
   type LoginBurn,
   LoginBurnSchema,
   fullDaysUsed,
+  LoginChanged,
   type LoginList,
   LoginListSchema,
   type LoginView,
@@ -41,12 +50,15 @@ import { analyticsErrorMessage } from '../analytics/analytics-response-view.tsx'
 /** The daemon's burn points are percents of an Ultra week, which is ten credits. */
 const POINTS_PER_CREDIT = 10;
 
+/** A page with no event feed hears nothing. */
+const NO_EVENTS: RereadClient = {};
+
 /** Reads one machine's logins. */
-type LoginsRequest = (connection: DaemonConnection) => Promise<LoginList>;
+type LoginsRequest = (connection: DaemonConnection, call?: BackgroundRead) => Promise<LoginList>;
 
 /** The default read: this daemon's own `GET /v1/logins`. */
-export const fetchLogins = async (client: UsageClient): Promise<LoginList> =>
-  LoginListSchema.parse(await client.call('GET /v1/logins'));
+export const fetchLogins = async (client: UsageClient, call?: BackgroundRead): Promise<LoginList> =>
+  LoginListSchema.parse(await client.call('GET /v1/logins', call));
 
 /** The default read of how fast the weeks are spent: this daemon's own `GET /v1/logins/burn`. */
 export const fetchBurn = async (client: UsageClient): Promise<LoginBurn> =>
@@ -140,11 +152,13 @@ type Read =
   | { readonly status: 'reading' }
   /** `leftAt` is when the read LEFT, which is what decides whether it is of now (`isOfNow`). */
   | { readonly status: 'answered'; readonly list: LoginList; readonly leftAt: number }
-  | { readonly status: 'failed' };
+  | { readonly status: 'failed'; readonly at: number };
 
 export interface StatusSectionProps {
   readonly connection: DaemonConnection;
   readonly request: LoginsRequest;
+  /** The computer's event feed: a login that changed is drawn without a reload. Absent: the page hears nothing. */
+  readonly events?: RereadClient;
   readonly checkLogin: LoginCheck;
   /** Reads how fast the weeks are spent; absent: no bars. A failed read draws none and says nothing else. */
   readonly readBurn?: (connection: DaemonConnection) => Promise<LoginBurn>;
@@ -168,7 +182,7 @@ export function StatusSection(props: StatusSectionProps) {
     const leftAt = now().getTime();
     request(connection).then(
       list => live && setRead({ status: 'answered', list, leftAt }),
-      () => live && setRead({ status: 'failed' }),
+      () => live && setRead({ status: 'failed', at: now().getTime() }),
     );
     return () => {
       live = false;
@@ -190,30 +204,25 @@ export function StatusSection(props: StatusSectionProps) {
     };
   }, [daemonId, readBurn]);
 
-  // An app left open does not keep an old number: when the tab is shown again, or the computer comes back, what was read before that
-  // moment is read again. The old list stays on screen meanwhile, with its time on it.
-  const since = useAnswersSince(() => now().getTime());
-  const answeredAt = read.status === 'answered' ? read.leftAt : undefined;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a read that is not of now is asked for once more
-  useEffect(() => {
-    if (answeredAt === undefined || isOfNow(answeredAt, since)) return;
-    let live = true;
-    const leftAt = now().getTime();
-    request(connection).then(
-      list => live && setRead({ status: 'answered', list, leftAt }),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [since, answeredAt]);
+  // An app left open does not keep an old number: when the tab is shown again, when the computer comes back, and when the list itself is
+  // old, it is read again, and the words "Read 2 min ago" move on by themselves (`useListOfNow`: the one rule Logins' pages keep too).
+  useListOfNow(
+    read.status === 'answered' ? { readAt: read.leftAt } : read.status === 'failed' ? { failedAt: read.at } : {},
+    async call => {
+      const leftAt = now().getTime();
+      const list = await request(connection, call);
+      if (!call.signal.aborted) setRead({ status: 'answered', list, leftAt });
+    },
+    () => now().getTime(),
+  );
 
-  // The words "Read 2 min ago" move on by themselves.
-  const [tick, setTick] = useState(() => now().getTime());
-  useEffect(() => {
-    const every = setInterval(() => setTick(now().getTime()), 30_000);
-    return () => clearInterval(every);
-  }, [now]);
+  // A login signed in, renewed or switched somewhere else is drawn as it is now. A read that left earlier never replaces a later one.
+  useReread(props.events ?? NO_EVENTS, [whenEvent(LoginChanged)], async call => {
+    const leftAt = now().getTime();
+    const list = await request(connection, call);
+    if (call.signal.aborted) return;
+    setRead(held => (held.status === 'answered' && held.leftAt > leftAt ? held : { status: 'answered', list, leftAt }));
+  });
 
   const link = daemonSettingsHref(daemonId, 'logins', 'logins');
   const together = read.status === 'answered' ? quotaTogether(read.list.logins, now().getTime(), timeZone) : undefined;
@@ -279,7 +288,7 @@ export function StatusSection(props: StatusSectionProps) {
       readAgo={
         together.total.oldestReadAt === undefined
           ? undefined
-          : readAgoWords(together.total.oldestReadAt, Math.max(tick, now().getTime()))
+          : readAgoWords(together.total.oldestReadAt, now().getTime())
       }
       rows={together.rows}
       said={said}

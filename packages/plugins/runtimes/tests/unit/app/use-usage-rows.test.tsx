@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { LoginChanged } from '@ferretry/plugin-logins/contract';
+import { LoginPaused, LoginResumed } from '@ferretry/plugin-usage/contract';
 import type { LiveRuntimesClient } from '../../../app/lib/client.ts';
 import { USAGE_FIRST_READ_MS, USAGE_REREAD_MS, useUsageRows } from '../../../app/hooks/use-usage-rows.ts';
 import { interact, type Mounted, mount } from '../support/dom.ts';
 
-/** The quota rows an open page keeps: read again every five minutes while mounted, and kept when a re-read fails. */
+/** The quota rows an open page keeps: read again every two minutes while mounted, and kept when a re-read fails. */
 
 const mounted: Mounted[] = [];
 afterEach(async () => {
@@ -28,7 +30,7 @@ function Probe({
   return null;
 }
 
-/** Catches the timer the hook sets, so a test can fire it without waiting five minutes. */
+/** Catches the timer the hook sets, so a test can fire it without waiting. */
 const withTimerSpy = async <T,>(
   run: (timers: { fire: () => Promise<void>; delays: number[]; cleared: number }) => Promise<T>,
 ): Promise<T> => {
@@ -107,7 +109,7 @@ const clientOf = (answers: (unknown | Error)[]): LiveRuntimesClient => {
 };
 
 describe('useUsageRows', () => {
-  it('reads again every five minutes while mounted, and stops when unmounted', async () => {
+  it('reads again every two minutes while mounted, and stops when unmounted', async () => {
     await withTimerSpy(async timers => {
       const seen = { at: null as number | null, rows: 0, error: null as string | null };
       const later = { ...feed, at: '2026-12-22T12:05:00.000Z' };
@@ -115,7 +117,7 @@ describe('useUsageRows', () => {
       mounted.push(view);
       await interact(async () => await Promise.resolve());
       expect(seen.at).toBe(Date.parse(AT));
-      expect(timers.delays).toEqual([5 * 60_000]);
+      expect(timers.delays).toEqual([2 * 60_000]);
       await timers.fire();
       await interact(async () => await Promise.resolve());
       expect(seen.at, 'the second read replaced the first').toBe(Date.parse('2026-12-22T12:05:00.000Z'));
@@ -123,6 +125,32 @@ describe('useUsageRows', () => {
       expect(timers.cleared, 'the timer is cleared on unmount').toBe(1);
     });
   });
+
+  for (const event of [LoginChanged, LoginPaused, LoginResumed])
+    it(`reads again at once when the computer says ${event.name}, and no more once unmounted`, async () => {
+      const heard = new Map<string, () => void>();
+      let reads = 0;
+      const client = {
+        call: async () => {
+          reads += 1;
+          return reads === 1 ? feed : { ...feed, at: '2026-12-22T12:01:00.000Z' };
+        },
+        subscribe: (to: { readonly name: string }, run: () => void) => {
+          heard.set(to.name, run);
+          return () => heard.delete(to.name);
+        },
+      } as unknown as LiveRuntimesClient;
+      const seen = { at: null as number | null, rows: 0, error: null as string | null };
+      const view = await mount(<Probe client={client} seen={seen} />);
+      mounted.push(view);
+      await interact(async () => await Promise.resolve());
+      expect(reads).toBe(1);
+      await interact(async () => heard.get(event.name)?.());
+      expect(reads).toBe(2);
+      expect(seen.at).toBe(Date.parse('2026-12-22T12:01:00.000Z'));
+      await view.unmount();
+      expect([...heard.keys()]).toEqual([]);
+    });
 
   it('keeps the last rows and their time when a re-read fails, and says nothing new', async () => {
     await withTimerSpy(async timers => {

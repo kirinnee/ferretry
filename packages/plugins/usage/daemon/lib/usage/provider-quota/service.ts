@@ -153,6 +153,8 @@ export class ProviderQuotaService {
   readonly #pending = new Map<string, Promise<void>>();
   /** Raised by every change that may bring a new key: a read that began before one may have carried the old one. */
   #keyChanges = 0;
+  /** The same, for changes that are about one login. */
+  readonly #keyChangesOf = new Map<string, number>();
   /** When each login was last asked early because a key changed. */
   readonly #askedForKey = new Map<string, number>();
   /** Each login's feed name, as of the last watch. */
@@ -205,12 +207,21 @@ export class ProviderQuotaService {
     await this.#watch(undefined, PROVIDER_QUOTA_MIN_INTERVAL_MS);
   }
 
-  /** A secret or a login changed: a reading that failed for want of a good key is due at the next look, not after its wait. */
-  keysChanged(): void {
-    this.#keyChanges += 1;
+  /**
+   * A secret or a login changed: a reading that failed for want of a good key is due at the next look, not after its wait. `only`: the change
+   * is about that login alone, so no other login's maker is asked again with a key it has refused.
+   */
+  keysChanged(only?: string): void {
+    if (only === undefined) this.#keyChanges += 1;
+    else this.#keyChangesOf.set(only, (this.#keyChangesOf.get(only) ?? 0) + 1);
     for (const [id, entry] of this.#cache)
-      if (wantsGoodKey(entry.reading.note))
+      if ((only === undefined || id === only) && wantsGoodKey(entry.reading.note))
         this.#cache.set(id, { ...entry, reading: afterKeyChange(entry.reading), keyChanged: true });
+  }
+
+  /** How many changes may have brought this login a new key. */
+  #keyChangesFor(id: string): number {
+    return this.#keyChanges + (this.#keyChangesOf.get(id) ?? 0);
   }
 
   /** Whether this login may be asked early for a changed key now; a yes is spent. */
@@ -298,7 +309,7 @@ export class ProviderQuotaService {
     askedAgain = false,
   ): Promise<void> {
     const attemptedAt = this.deps.clock.nowMs();
-    const keyChanges = this.#keyChanges;
+    const keyChanges = this.#keyChangesFor(login.id);
     const source = login.source;
     const unverifiedPreset = login.unverified;
     const stamp = (
@@ -324,7 +335,7 @@ export class ProviderQuotaService {
       const failures = failed ? (last?.failures ?? 0) + 1 : 0;
       const retryMs = failed ? Math.min(IDLE_USAGE_READ_MS, minimumIntervalMs * 2 ** failures) : 0;
       const readAt = failed ? completedAt : attemptedAt;
-      const keyChanged = wantsGoodKey(read.note) && keyChanges !== this.#keyChanges;
+      const keyChanged = wantsGoodKey(read.note) && keyChanges !== this.#keyChangesFor(login.id);
       const reading = keyChanged ? afterKeyChange(read) : read;
       this.#cache.set(login.id, { reading, attemptedAt: readAt, failed, failures, retryMs, keyChanged });
       await this.deps.saved?.write(login.id, { readAt: instantFromEpochMs(readAt), reading }).catch(() => undefined);
@@ -354,7 +365,12 @@ export class ProviderQuotaService {
 
     const spend = await this.#spend(login, attemptedAt);
     // A key changed while this was asked: the refusal may be about the old one, so ask once more, and only once.
-    if (!askedAgain && wantsGoodKey(failure) && keyChanges !== this.#keyChanges && this.#mayAskForKey(login.id))
+    if (
+      !askedAgain &&
+      wantsGoodKey(failure) &&
+      keyChanges !== this.#keyChangesFor(login.id) &&
+      this.#mayAskForKey(login.id)
+    )
       return await this.#read(
         login,
         last === undefined ? undefined : { ...last, failures: 0 },

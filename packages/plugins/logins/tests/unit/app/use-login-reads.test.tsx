@@ -68,10 +68,21 @@ const start = async (holding?: { current: ReadonlySet<string> }) => {
       ),
     settle: () => interact(() => settled()),
     /** Answer a read with logins by (id, status word). */
-    answerStatus: (read: number, ...rows: readonly (readonly [string, 'ready' | 'needs_sign_in'])[]) =>
+    answerStatus: (read: number, ...rows: readonly (readonly [string, 'ready' | 'needs_sign_in' | 'refresh_due'])[]) =>
       interact(() =>
         must(answers[read], `read ${read}`).give(
-          loginList(...rows.map(([id, word]) => login({ id, status: { ...login().status, word } }))),
+          loginList(
+            ...rows.map(([id, word]) =>
+              login({
+                id,
+                status: {
+                  ...login().status,
+                  word,
+                  ...(word === 'refresh_due' ? { reason: 'access_expired_refreshable' as const } : {}),
+                },
+              }),
+            ),
+          ),
         ),
       ),
   };
@@ -125,6 +136,21 @@ describe('a login the background added is not yet held by the page', () => {
     await page.answerStatus(2, ['one', 'needs_sign_in'], ['new', 'ready']);
     // `one` was there before: it keeps still but its numbers; `new` is open: it keeps what it shows.
     expect(page.statuses()).toBe('one ready, new needs_sign_in');
+  });
+
+  it('says "resting" and "ready" as they are now, with its number, and still moves no login that needs a person', async () => {
+    const page = await start();
+    await page.answerStatus(0, ['one', 'refresh_due']);
+    expect(page.statuses()).toBe('one refresh_due');
+    await page.changed();
+    await page.answerStatus(1, ['one', 'ready']);
+    expect(page.statuses()).toBe('one ready');
+    await page.changed();
+    await page.answerStatus(2, ['one', 'refresh_due']);
+    expect(page.statuses()).toBe('one refresh_due');
+    await page.changed();
+    await page.answerStatus(3, ['one', 'needs_sign_in']);
+    expect(page.statuses()).toBe('one refresh_due');
   });
 
   it('is held by the page after a whole read: later background reads take only its numbers', async () => {

@@ -1304,26 +1304,28 @@ export class WardenAutoMoveService {
   /**
    * The ONE ask for fresh numbers, whoever needs them (a look's facts, or a ferret near its limit). It waits at most
    * {@link NUMBERS_READ_BOUND_MS}: a slow login must not hold the one lock every ferret's move runs under, so an ask that has not
-   * answered by then is no number and nothing is moved on it. Never throws.
+   * answered by then is no number and nothing is moved on it. Answers the logins nobody was asked about (Logins had just been
+   * asked for a move): for those this was no try; or `no-answer` when the bound ran out first. Never throws.
    */
-  private async askNumbers(ids: readonly string[]): Promise<void> {
+  private async askNumbers(ids: readonly string[]): Promise<readonly string[] | 'no-answer'> {
     const { refreshNumbers } = this.ports;
-    if (refreshNumbers === undefined) return;
+    if (refreshNumbers === undefined) return [];
     let stopWaiting: (() => void) | undefined;
     try {
       const ask = refreshNumbers.call(this.ports, ids);
       // A port with no clock waits for the answer; the wiring always gives one (the kernel's), so a slow login never holds the lock for long.
       const { after } = this.ports;
-      await (after === undefined
+      return await (after === undefined
         ? ask
         : Promise.race([
             ask,
-            new Promise<void>(resolve => {
-              stopWaiting = after(NUMBERS_READ_BOUND_MS, resolve);
+            new Promise<'no-answer'>(resolve => {
+              stopWaiting = after(NUMBERS_READ_BOUND_MS, () => resolve('no-answer'));
             }),
           ]));
     } catch {
       // A read that did not come is no number: nothing is moved on it.
+      return [];
     } finally {
       stopWaiting?.();
     }
@@ -1728,7 +1730,7 @@ export class WardenAutoMoveService {
    * sign-in is NEVER named: the owner allowed that read for a person's add, sign-in and Check now only. At most once a minute
    * for the whole Warden, and when the numbers then said none has room, not again for this login and window for an hour. The ask
    * waits at most {@link NUMBERS_READ_BOUND_MS} (a slow login must not hold the one lock every other ferret's move runs under);
-   * an ask that has not answered by then is no number. Each ask is written in the journal (ids only). The hour after "none has
+   * an ask that has not answered by then is no number, and writes no such hour. Each ask is written in the journal (ids only). The hour after "none has
    * room" ends early when the reset of one of the logins it asked about has passed. Returns the facts read again (when it asked),
    * and `paused` when it did NOT ask only because a pause holds (the minute, or the hour): a number that is too old for that reason
    * must never turn a move between two marked logins into a question for the owner.
@@ -1770,11 +1772,15 @@ export class WardenAutoMoveService {
       return { paused: 'hour' };
     if (nowMs - this.lastNumbersMs < NUMBERS_MIN_GAP_MS) return { paused: 'minute' };
     this.lastNumbersMs = nowMs;
-    await this.askNumbers(ids);
+    const answer = await this.askNumbers(ids);
+    const held = answer === 'no-answer' ? [] : answer;
+    const read = ids.filter(id => !held.includes(id));
+    // Nobody was asked: no try, so nothing is written of it and nothing is concluded from it. It is asked again a minute later.
+    if (read.length === 0) return { paused: 'minute' };
     this.ports.journal.record('fleet.warden_move_number_read', {
       sessionId: subject.id,
       agent: subject.agent,
-      logins: ids,
+      logins: read,
     });
     let fresh: PackFleetFacts;
     try {
@@ -1793,7 +1799,9 @@ export class WardenAutoMoveService {
       subject.near === undefined
         ? rankedAgain.filter(runtime => noFreshReading(runtime, fresh) === undefined)
         : nearTargets(rankedAgain, fresh, subject, config, new Set());
-    if (placeable.length === 0) {
+    // "None has room" only when every one of them was truly asked and answered in time: a slow login is asked again a minute later, and what is
+    // decided and told at THIS look stays the same, so a login that is slow for good never leaves a ferret waiting in silence.
+    if (placeable.length === 0 && held.length === 0 && answer !== 'no-answer') {
       // The hour ends early when one of these logins' windows resets: its number says nothing after that.
       const resets = fresh.credentials
         .filter(row => ids.includes(row.id))
@@ -1806,7 +1814,7 @@ export class WardenAutoMoveService {
   }
 
   /**
-   * Near its limit and no login has room: one Activity line, one message to the lead per login and window. Nothing is cut yet,
+   * Near its limit and no login has room: one Activity line, one message to EACH lead per login and window (ferrets with no lead share one). Nothing is cut yet,
    * so the owner is not asked, nothing is stopped, and no stop is reported (that begins at the limit).
    */
   private async nearNoRoom(
@@ -1818,8 +1826,10 @@ export class WardenAutoMoveService {
     notMarked?: string,
     begins?: string,
   ): Promise<Considered> {
-    const { detail, key } = nearNoRoomWords(subject, terminal, notMarked, begins);
-    // Said once per login and window, not again after every new turn of the ferret.
+    const words = nearNoRoomWords(subject, terminal, notMarked, begins);
+    const { detail } = words;
+    // Said once per login, window and lead, not again after every new turn of the ferret: another lead's ferret is news to that lead.
+    const key = subject.lead === undefined ? words.key : `${words.key}|lead:${subject.lead}`;
     if (this.nearTold.has(key)) return { memory, moved: false };
     this.nearTold.add(key);
     const held = this.hold(subject, memory, nowMs, 'near_no_room', detail);
@@ -1856,7 +1866,11 @@ export class WardenAutoMoveService {
             ...resetPart,
           };
     // The ferret still RUNS and nothing is cut yet: the owner is not asked. Without a lead the line stays unsent and never reaches their list.
-    await this.toLead(subject.id, key, cause, false, undefined, undefined, true).catch(() => undefined);
+    const heard = await this.toLead(subject.id, key, cause, false, undefined, undefined, true).catch(
+      () => 'unsent' as const,
+    );
+    // A lead nobody could reach has not been told: the next look tells it again. (The ferret's own line stands once either way.)
+    if (heard === 'unsent' && subject.lead !== undefined) this.nearTold.delete(key);
     return held;
   }
 

@@ -38,6 +38,7 @@ import { refreshStep } from './refresh-step.ts';
 import { dirname, join } from 'node:path';
 import { activeDisable, type Disabled } from '../shared/disabled.ts';
 import type { ClaudeAccountIds } from './claude-account.ts';
+import { NumbersTold } from './numbers-told.ts';
 import {
   CLAUDE_SECURE_STORAGE_VARIABLE,
   type ClaudeStoreResolution,
@@ -58,6 +59,7 @@ import {
   type CredentialSubject,
   type CredentialUsage,
   type CredentialViewOptions,
+  type MoveRead,
   type RenewOutcome,
 } from './credential-status.ts';
 import { type Credential, takesAddress } from '../shared/credential.ts';
@@ -131,7 +133,7 @@ interface CredentialStatusReader {
   observe(subject: CredentialSubject): Promise<CredentialStatusView>;
   checkNow(subject: CredentialSubject): Promise<CredentialStatusView>;
   readHostUsage(subject: CredentialSubject, by: 'person' | 'file'): Promise<CredentialStatusView>;
-  readForMove(subject: CredentialSubject): Promise<CredentialStatusView>;
+  readForMove(subject: CredentialSubject): Promise<MoveRead>;
   renewCodex(subject: CredentialSubject, signal?: AbortSignal, canStart?: () => boolean): Promise<RenewOutcome>;
 }
 
@@ -590,6 +592,8 @@ export interface FleetCredentialsServiceDeps {
    * list is shared only by the callers that ask while it is being made.
    */
   readonly listCache?: CredentialListCache;
+  /** A list just made carries a number of this login nobody was told of ({@link NumbersTold}): said once for each new number. */
+  newNumber?(id: string): void;
   /**
    * The runtimes to show per login, once the list's rows exist (`LoginUsers.listed`: files plus the runtimes derived from
    * ready logins). Absent, or throwing: each row keeps the runtimes the files name.
@@ -648,6 +652,7 @@ export type LoginSignOutOutcome =
 export class FleetCredentialsService {
   /** The list per view (`settled` or not), shared — see {@link list}. */
   readonly #lists = new Map<string, KeptList>();
+  readonly #numbers = new NumbersTold();
 
   constructor(private readonly deps: FleetCredentialsServiceDeps) {}
 
@@ -695,6 +700,7 @@ export class FleetCredentialsService {
       const list = await made.list;
       if (cache === undefined) this.#forgetList(view, made);
       else made.at = cache.now();
+      for (const id of this.#numbers.newIn(list.logins)) this.deps.newNumber?.(id);
       return list;
     } catch (error) {
       this.#forgetList(view, made);
@@ -769,21 +775,22 @@ export class FleetCredentialsService {
   /**
    * The free usage read of these logins, asked for by the Warden just before it moves a ferret off a login near its limit (the
    * numbers of its targets). Never rejects: a login that is not here, or whose read fails, keeps its last known word. The
-   * limit (once a minute for each login) is the status service's, and the terminal's own sign-in is never read by it.
+   * limit (once a minute for each login, for moves alone) is the status service's, and the terminal's own sign-in is never read by it.
    */
-  async observeForMove(ids: readonly string[]): Promise<void> {
+  async observeForMove(ids: readonly string[]): Promise<readonly string[]> {
     let entries: readonly CredentialEntry[];
     try {
       entries = (await this.deps.catalog.entries()).entries;
     } catch {
-      return;
+      return [];
     }
-    await Promise.allSettled(
+    const reads = await Promise.allSettled(
       entries
         .filter(entry => ids.includes(entry.id) && entry.credential.store !== 'host')
-        .map(entry => this.deps.status.readForMove(subjectOf(entry))),
+        .map(async entry => ({ id: entry.id, held: (await this.deps.status.readForMove(subjectOf(entry))).held })),
     );
     this.#forgetLists();
+    return reads.flatMap(read => (read.status === 'fulfilled' && read.value.held === true ? [read.value.id] : []));
   }
 
   /**

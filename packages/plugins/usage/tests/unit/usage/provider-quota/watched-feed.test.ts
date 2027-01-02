@@ -61,7 +61,15 @@ describe('WatchedUsageFeed', () => {
     // Assert
     should(watcher.watches).equal(1);
     should(rows).deepEqual([
-      { agent: 'ds-agent', ok: true, authOk: true, atLimit: true, balance: { amount: 0, currency: 'USD' } },
+      {
+        agent: 'ds-agent',
+        ok: true,
+        authOk: true,
+        atLimit: true,
+        balance: { amount: 0, currency: 'USD' },
+        // The number laid over the row brings its own time.
+        readAt: BALANCE.at,
+      },
       ROWS[1],
     ]);
     should(feed.snapshotAt()).equal(42);

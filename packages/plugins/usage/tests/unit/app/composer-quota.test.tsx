@@ -18,12 +18,12 @@ describe('the composer quota: three rings', () => {
   test('words for a percent and for what a person is told', () => {
     expect(composerQuotaPercent(-3)).toBe('0%');
     expect(composerQuotaPercent(12.6)).toBe('13%');
-    expect(composerQuotaSpoken(null)).toBe('Usage not available for this login.');
-    expect(composerQuotaSpoken({ weeklyPercent: 40 })).toBe(
+    expect(composerQuotaSpoken(null, NOW)).toBe('Usage not available for this login.');
+    expect(composerQuotaSpoken({ weeklyPercent: 40 }, NOW)).toBe(
       'Account usage: 5-hour window unknown; weekly window 40% used.',
     );
-    expect(composerQuotaSpoken({ atLimit: true })).toContain('Account is at limit');
-    expect(composerQuotaSpoken({ spendUsd: 3 })).toBe('Account usage: $3.00 this month.');
+    expect(composerQuotaSpoken({ atLimit: true }, NOW)).toContain('Account is at limit');
+    expect(composerQuotaSpoken({ spendUsd: 3 }, NOW)).toBe('Account usage: $3.00 this month.');
   });
 
   test('draws 5 h and week (context is the composer\u2019s), with amber from 70 % and red from 90 %', () => {
@@ -58,6 +58,29 @@ describe('the composer quota: three rings', () => {
       const tree = render(<ComposerQuota now={NOW} quota={quota} />);
       expect(rings(tree)).toEqual([]);
     }
+  });
+
+  test('a window that refilled since it was read is an empty ring that says so, and the limit it was is over', () => {
+    const HOUR = 3_600_000;
+    const quota = {
+      fiveHourPercent: 100,
+      fiveHourResetAt: NOW - HOUR,
+      weeklyPercent: 40,
+      weeklyResetAt: NOW + 48 * HOUR,
+      atLimit: true,
+      readAt: new Date(NOW - 9 * HOUR).toISOString(),
+    };
+    const tree = render(<ComposerQuota now={NOW} quota={quota} />);
+    expect(ringOf(tree, '5h')?.props['data-unknown']).toBe('');
+    expect(ringOf(tree, 'week')?.props['aria-label']).toBe('1w 40%');
+    expect(JSON.stringify(tree.toJSON())).not.toContain('at limit');
+    expect(composerQuotaSpoken(quota, NOW)).toMatch(
+      /^Account usage: 5-hour window refilled at .+, not read since; weekly window 40% used\.$/u,
+    );
+    // Both refilled: still two rings, and never "no usage data", because the login was read.
+    const both = render(<ComposerQuota now={NOW} quota={{ ...quota, weeklyResetAt: NOW - HOUR }} />);
+    expect(rings(both)).toHaveLength(2);
+    expect(JSON.stringify(both.toJSON())).not.toContain('no usage data');
   });
 
   test('a login that needs the person says so in the row', () => {
