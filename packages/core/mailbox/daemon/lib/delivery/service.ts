@@ -319,8 +319,10 @@ interface UnshownTyping {
 }
 
 export class SessionSendService {
-  /** The last message typed into each session's box and never shown there ({@link stillUnshown}). Lost with a restart, and then {@link strandedRow} is what is left. */
+  /** The last message typed into each session's box and never shown there ({@link stillUnshown}). */
   private readonly unshown = new Map<SessionId, UnshownTyping>();
+  /** The sessions whose rows were read for one since this daemon started ({@link recallUnshown}). */
+  private readonly recalled = new Set<SessionId>();
 
   constructor(
     private readonly ports: SessionSendPorts,
@@ -961,6 +963,7 @@ export class SessionSendService {
    * take, or a command opened that screen, and no later message waits for that. A pane that cannot be read is taken for too slow.
    */
   async noteUnshown(id: SessionId, record: SendRecord): Promise<void> {
+    this.recalled.add(id);
     const pane = await this.ports.terminal.observe(id).catch(() => undefined);
     if (pane !== undefined && (pane.draft !== undefined || pane.blockingPrompt !== undefined)) return;
     this.unshown.set(id, {
@@ -975,9 +978,26 @@ export class SessionSendService {
     return (await this.stillUnshown(id, pane))?.sendId;
   }
 
-  /** Whether the last message typed into this box was not shown there, as far as anyone has looked ({@link stillUnshown} looks). */
+  /**
+   * Whether the last message typed into this box was not shown there, as far as anyone has looked ({@link stillUnshown} looks).
+   * Also before the first look since this daemon started: a message typed just before the restart may still be on its way.
+   */
   typedUnshown(id: SessionId): boolean {
-    return this.unshown.has(id);
+    return !this.recalled.has(id) || this.unshown.has(id);
+  }
+
+  /** Finds, once after a start, the message a daemon before this one typed and never saw: the newest row that was typed says it. */
+  private async recallUnshown(id: SessionId): Promise<void> {
+    if (this.recalled.has(id)) return;
+    const typedAt = (record: SendRecord): string => record.attemptAt ?? record.acceptedAt;
+    const last = (await this.ports.ledger.list(id))
+      .filter(record => record.untyped !== true && record.held !== true && record.passive !== true)
+      .reduce<SendRecord | undefined>((newest, record) => (newest === undefined || typedAt(record) >= typedAt(newest) ? record : newest), undefined);
+    // One noted while the rows were read is newer than what they say.
+    if (this.recalled.has(id)) return;
+    this.recalled.add(id);
+    if (last?.unaccountedReason !== 'landing_unconfirmed') return;
+    this.unshown.set(id, { sendId: last.sendId, attemptAt: typedAt(last), text: last.matchText ?? last.message });
   }
 
   /**
@@ -988,6 +1008,7 @@ export class SessionSendService {
    * pane is gone, and at the latest `unshownHoldMs` after the typing: a message that was really lost must not stop the others.
    */
   private async stillUnshown(id: SessionId, pane: SendPaneObservation): Promise<UnshownTyping | undefined> {
+    await this.recallUnshown(id);
     const typing = this.unshown.get(id);
     if (typing === undefined) return undefined;
     const age = Date.parse(this.ports.clock.now()) - Date.parse(typing.attemptAt);
