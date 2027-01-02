@@ -3,9 +3,9 @@ import { footButtons, interact, mount, must } from '@ferretry/app/testing';
 import { REACHES_REFUSED, signedChallenge } from '@ferretry/plugin-remotes/contract';
 import { sayReaches } from '../../../app/lib/yes.ts';
 import { workerAskKind } from '../../../app/request/ask-kind.tsx';
-import type { OpenAsk, PressAnswer, Answered } from '../../../contract/index.ts';
+import type { Answered, GrantRow, OpenAsk, PressAnswer } from '../../../contract/index.ts';
 import { fakePasskeys } from '../../support/passkeys.ts';
-import { OFFICE, WILLOW } from '../../support/world.ts';
+import { LAB, OFFICE, OTHER, WILLOW } from '../../support/world.ts';
 
 /** The card the owner answers on: what it says, the one prompt, and what each answer does to it. */
 const had = (globalThis as { PublicKeyCredential?: unknown }).PublicKeyCredential;
@@ -16,7 +16,14 @@ const ASK: OpenAsk = {
   ask: 'A1',
   ferret: WILLOW,
   ferretName: 'willow',
-  worker: { id: OFFICE, name: 'office-box', itself: 'office-box', user: 'deploy', reaches: 'office network' },
+  worker: {
+    id: OFFICE,
+    name: 'office-box',
+    itself: 'office-box',
+    user: 'deploy',
+    reaches: 'office network',
+    can: ['run'],
+  },
   connected: true,
   minutes: 240,
   why: 'Read why the database is slow.',
@@ -33,7 +40,7 @@ const said = ({ id, itself, user, reaches }: OpenAsk['worker']) => ({ id, name: 
 
 async function card(
   over: Partial<OpenAsk> = {},
-  answers: { press?: PressAnswer; answer?: Answered | Error } = {},
+  answers: { press?: PressAnswer; answer?: Answered | Error; grants?: GrantRow[] } = {},
   passkeys = fakePasskeys(),
 ) {
   const calls: { route: string; body?: Record<string, unknown> }[] = [];
@@ -42,7 +49,7 @@ async function card(
   const client = {
     call: async (route: string, init?: { body?: Record<string, unknown> }) => {
       calls.push({ route, ...(init?.body === undefined ? {} : { body: init.body }) });
-      if (route === 'GET /v1/worker-access') return { workers: [], asks: [ask], grants: [] };
+      if (route === 'GET /v1/worker-access') return { workers: [], asks: [ask], grants: answers.grants ?? [] };
       if (route.endsWith('/press'))
         return answers.press ?? { kind: 'number', number: 'number0000000001', worker: said(ask.worker) };
       if (answers.answer instanceof Error) throw answers.answer;
@@ -156,6 +163,67 @@ describe('the card', () => {
     );
     expect(seen).toEqual(['taken', 'done']);
     expect(text()).toContain('Allowed until');
+  });
+
+  test('a worker that can more than commands: the card says all of it, and that list is what is signed and sent', async () => {
+    const plain = await card();
+    expect(plain.root.querySelector('[data-worker-yes-allows]')).toBeNull();
+    expect(plain.text()).not.toContain('A yes allows');
+    const worker = { ...ASK.worker, can: ['run', 'terminal'] as OpenAsk['worker']['can'] };
+    const { calls, card: drawn, press, passkeys, root, text } = await card({ worker });
+    expect([...root.querySelectorAll('[data-worker-yes-allows]')].map(each => each.textContent)).toEqual([
+      'Commands.',
+      'Live terminals. You see them under Terminals and can type in them or end them. What is started there with sudo can go on after the yes is over.',
+    ]);
+    expect(drawn.title).toBe('willow wants to use office-box');
+    expect(text()).toContain('You can read every command later, but not what is typed in a terminal.');
+    expect(text().indexOf('A yes allows')).toBeLessThan(text().indexOf('Allow for 4 hours with passkey'));
+    // Another list is another card: its buttons wait again.
+    expect(drawn.version).not.toBe(plain.card.version);
+    await press('Allow for 4 hours with passkey');
+    expect(calls.at(-1)?.body).toMatchObject({ say: 'yes', allows: worker.can });
+    expect(passkeys.asked[0]?.challenge).toEqual(
+      new Uint8Array(
+        await signedChallenge({
+          for: 'use',
+          worker: OFFICE,
+          number: 'number0000000001',
+          name: 'office-box',
+          user: 'deploy',
+          reaches: 'office network',
+          ferret: WILLOW,
+          minutes: 240,
+          why: ASK.why,
+          allows: worker.can,
+        }),
+      ),
+    );
+  });
+
+  test('a yes that covers less than one that runs: what it ends at once is said before the press', async () => {
+    const grant = {
+      ferret: WILLOW,
+      ferretName: 'willow',
+      worker: OFFICE,
+      workerName: 'office-box',
+      why: 'look',
+      allows: ['run', 'terminal'],
+      since: 1_000,
+      until: 2_000,
+    } as GrantRow;
+    const less = await card({}, { grants: [grant] });
+    expect(less.root.querySelector('[data-worker-yes-ends]')?.textContent).toBe(
+      'willow has terminals there now. A yes to this ends them at once.',
+    );
+    // Before the choice of the time, so nobody has to scroll past it.
+    expect(less.text().indexOf('ends them at once')).toBeLessThan(less.text().indexOf('For how long'));
+    const plain = await card();
+    expect(less.card.version).not.toBe(plain.card.version);
+    // Another ferret's, another computer's, or one that covers no more: nothing ends.
+    for (const other of [{ ferret: OTHER }, { worker: LAB }, { allows: ['run'] }]) {
+      const same = await card({}, { grants: [{ ...grant, ...other } as GrantRow] });
+      expect(same.root.querySelector('[data-worker-yes-ends]')).toBeNull();
+    }
   });
 
   test('nothing that leaves the page holds the passkey’s id, and it is remembered only once the worker took the yes', async () => {

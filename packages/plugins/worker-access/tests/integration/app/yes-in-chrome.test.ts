@@ -94,6 +94,7 @@ async function worker(text: string) {
   const owner = new OwnersYes({
     self: SELF,
     keys: () => [key],
+    can: ['run', 'terminal'],
     check: checkYes,
     random: () => {
       drawn += 1;

@@ -42,6 +42,48 @@ const terminal = {
   rows: 30,
 };
 
+describe('TmuxTerminalRuntime opening a terminal that stands on another computer', () => {
+  it('should run its one program without a shell of this computer, and say again after a restart where it stands', async () => {
+    // Arrange
+    const executable = Bun.which('tmux');
+    if (executable === null) throw new Error('tmux is required for terminal coverage');
+    const home = await mkdtemp(join(tmpdir(), 'fy-bridge-'));
+    const tmux = new BunTmuxProcess(executable, join(home, 'tmux.sock'));
+    const noShell: LoginShellPort = {
+      shell: async () => {
+        throw new Error('a shell of this computer was asked for');
+      },
+    };
+    const subject = () => new TmuxTerminalRuntime(tmux, () => 1_000, noShell);
+    try {
+      // Act
+      const opened = await subject().create({
+        ownerId: terminal.ownerId,
+        id: terminal.id,
+        title: 'build, on office-box',
+        cwd: home,
+        size: { cols: 100, rows: 30 },
+        name: 'build',
+        bridge: { argv: ['/bin/cat'], environment: { FY_HOME: home }, on: 'office-box' },
+      });
+      const [listed] = await subject().list();
+      await tmux.execute(['new-window', '-t', opened.tmuxSession]);
+
+      // Assert
+      should(opened.on).equal('office-box');
+      should(listed?.on).equal('office-box');
+      should(listed?.title).equal('build, on office-box');
+      await waitForValue(async () => {
+        const panes = await tmux.execute(['list-panes', '-s', '-t', opened.tmuxSession, '-F', '#{pane_start_command}']);
+        return panes.stdout.trim().split('\n').length === 1 ? panes.stdout : undefined;
+      }, 'the second window to end');
+    } finally {
+      await tmux.execute(['kill-server']).catch(() => undefined);
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('TmuxTerminalRuntime launching under limits', () => {
   const create = {
     ownerId: terminal.ownerId,
@@ -112,6 +154,8 @@ describe('TmuxTerminalRuntime', () => {
       '',
       // No name either: a terminal opened without one, or before names existed.
       '',
+      // It stands on this computer.
+      '',
       '2',
       '100',
       '30',
@@ -142,6 +186,8 @@ describe('TmuxTerminalRuntime', () => {
         '1970-01-01T00:00:01.000Z',
         terminal.root,
         '',
+        '',
+        // It stands on this computer.
         '',
         '2',
         '100',
@@ -186,6 +232,8 @@ describe('TmuxTerminalRuntime', () => {
         terminal.root,
         '',
         '',
+        // It stands on this computer.
+        '',
         String(activitySeconds),
         '100',
         '30',
@@ -223,6 +271,8 @@ describe('TmuxTerminalRuntime', () => {
         terminal.root,
         openedBy,
         'dev',
+        // It stands on this computer.
+        '',
         '2',
         '100',
         '30',
@@ -649,6 +699,8 @@ describe('TmuxTerminalRuntime listing a dead pane', () => {
         '1970-01-01T00:00:01.000Z',
         terminal.root,
         '',
+        '',
+        // It stands on this computer.
         '',
         '2',
         '100',

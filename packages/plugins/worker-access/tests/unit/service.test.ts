@@ -244,6 +244,84 @@ describe('the owner answers', () => {
     expect(access.mine(HELPER).workers[0]).toMatchObject({ stands: 'may' });
   });
 
+  test('a yes allows what its card said and never more, also when the worker there can do more later', async () => {
+    const { access, allow, linked, raised, run, told, yeses, security } = await started();
+    const can = (...names: string[]): void => {
+      linked[0] = { ...(linked[0] as (typeof linked)[number]), can: names };
+    };
+    await allow();
+    expect(yeses.at(-1)).not.toHaveProperty('allows');
+    expect(access.still(WILLOW, OFFICE, 'run')).toBe(true);
+    expect(access.still(WILLOW, OFFICE, 'terminal')).toBe(false);
+    expect(access.under(WILLOW, 'office-box', 'terminal')).toMatchObject({
+      sentence: expect.stringContaining('takes no terminals yet: it has to be updated there'),
+    });
+    // The worker there is a newer one now, and says a name this version does not know too.
+    can('terminal', 'run', 'sing');
+    expect((await access.view()).workers[0]?.can).toEqual(['run', 'terminal']);
+    expect(access.under(WILLOW, 'office-box', 'terminal')).toMatchObject({
+      sentence: expect.stringContaining('covers no terminals. Ask the owner: fy remote ask office-box'),
+    });
+    expect((await run()).answer).toMatchObject({ kind: 'running' });
+    // So it may ask for the rest, with all the time in the world left.
+    expect(await access.ask(WILLOW, ask)).toMatchObject({ kind: 'asked', worker: { can: ['run', 'terminal'] } });
+    expect(raised).toHaveLength(2);
+    expect(raised[1]?.title).toBe('Willow wants to use office-box');
+    expect(raised[1]?.context).toContain('A yes allows: Commands. Live terminals.');
+    await access.answer(
+      'A2',
+      { say: 'yes', press: PRESS, minutes: 240, proof, allows: ['run', 'terminal'] },
+      { kind: 'host' },
+    );
+    expect(yeses.at(-1)).toMatchObject({ allows: ['run', 'terminal'] });
+    expect(security.at(-1)?.detail).toMatchObject({ allows: 'commands and terminals' });
+    expect(access.under(HELPER, 'office-box', 'terminal')).toMatchObject({ grant: { ferret: WILLOW } });
+    expect(told.at(-1)?.text).toContain('may use commands and terminals on office-box until');
+    expect((await access.view()).grants).toMatchObject([{ allows: ['run', 'terminal'] }]);
+    expect(await access.ask(WILLOW, ask)).toMatchObject({ kind: 'may' });
+  });
+
+  test('each kind of thing under a yes hears its end before the worker does, until it listens no more', async () => {
+    const { access, allow, over, phone } = await started();
+    const heard: unknown[] = [];
+    const quiet = access.onEnd((grant, because) => void heard.push([grant.worker, grant.ferret, because, over.length]));
+    await allow();
+    await access.endFor(OFFICE, WILLOW, phone);
+    expect(heard[0]).toEqual([OFFICE, WILLOW, 'The owner ended it.', 0]);
+    quiet();
+    const before = heard.length;
+    await allow();
+    await access.endFor(OFFICE, WILLOW, phone);
+    expect(heard).toHaveLength(before);
+  });
+
+  test('one that fails at its end is said, and the worker and everybody else are told all the same', async () => {
+    const { access, allow, over, phone, warned } = await started();
+    const heard: string[] = [];
+    access.onEnd(() => {
+      throw new Error('its pane is gone');
+    });
+    access.onEnd((_grant, because) => void heard.push(because));
+    await allow();
+    await access.endFor(OFFICE, WILLOW, phone);
+    expect(heard[0]).toBe('The owner ended it.');
+    expect(over.length).toBeGreaterThan(0);
+    expect((await access.view()).grants).toEqual([]);
+    expect(warned.join()).toContain('its pane is gone');
+  });
+
+  test('a helper with a small yes of its own asks for nothing that the yes of its lead covers', async () => {
+    const { access, allow, linked, raised } = await started();
+    Object.assign(linked[0] ?? {}, { can: ['run', 'terminal'] });
+    await allow(HELPER, 'office-box', 5);
+    await allow(WILLOW, 'office-box', 240, { allows: ['run', 'terminal'] });
+    const before = raised.length;
+    // The longest counts, not its own one with little left.
+    expect(await access.ask(HELPER, ask)).toMatchObject({ kind: 'may', until: access.mine(WILLOW).workers[0]?.at });
+    expect(access.under(HELPER, 'office-box', 'run')).toMatchObject({ grant: { ferret: WILLOW } });
+    expect(raised).toHaveLength(before);
+  });
+
   test('a yes the worker does not take leaves the question open and allows nothing', async () => {
     const { access, state, phone, run, over } = await started();
     await access.ask(WILLOW, ask);
