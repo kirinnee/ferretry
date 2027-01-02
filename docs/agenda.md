@@ -181,7 +181,9 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   keeps the "…" on a phone too, with Menu, its place, Previous, Next and Copy link. A wide head keeps
   the arrows and the clock beside the title. A page that is no item (the Inbox) keeps a Menu button: in the Inbox it is on the filters' line.
 - **Connected until proved otherwise.** The connection lines (the dead-computer bar, the offline line) hang over the top of the page (`.fy-status-float`, z 61: over an open item's sheet,
-  under the drawer) and take no height, so one that comes or goes moves nothing; a line that says nothing draws nothing. A computer is said not to answer after **8 s** of silence
+  under the drawer) and take no height, so one that comes or goes moves nothing; a line that says nothing draws nothing.
+  What they lie on in an item and in the Inbox can be pulled out from under them: the page gets their room above its first thing and is scrolled by the same amount at once
+  (`room-under-lines.ts`), and the room goes with them, or once the reader has scrolled past it. A computer is said not to answer after **8 s** of silence
   (`quiet.ts`), and "As of 3:42 PM" over a held body waits the same 8 s (`staleMarkGrace`) and no longer says "connecting": a held chat, list or item is drawn as it is.
   The bar has an X that puts it away until the next silence; on a phone it is ONE line of 44 px (the sentence, Try again, "More" for the other ways, the X) and, like
   the "As of" line (which hangs in the same place, so a chat's message box never moves for it), it hangs BELOW the head of what is open (the chat's row, an item's title row),

@@ -4,7 +4,7 @@ import { BackgroundViews } from './background.tsx';
 import { NotCountedNotices } from '../notices/not-counted.tsx';
 import { DeviceViews } from './device-views.tsx';
 import { PhoneTitleBar } from './phone-title-bar.tsx';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isPlaceOf } from '../layout/engine.ts';
 import { DEFAULT_LAYOUT } from '../layout/layout.ts';
 import { CommandBar } from '../ui/command-bar.tsx';
@@ -15,6 +15,7 @@ import { ChatMenu } from './chat-menu.tsx';
 import { BottomNav } from './drawer-nav.tsx';
 import { Drawer, useDrawerShortcut } from './drawer.tsx';
 import { useFindShortcut } from './drawer-find.tsx';
+import { roomUnderLines } from './room-under-lines.ts';
 import { RightSide } from './side-column.tsx';
 import { isChatRoute, routeDaemon, showsNameStep } from './nav-targets.ts';
 import type { Route } from '../router/routes.ts';
@@ -177,6 +178,13 @@ export function Frame() {
   // The frame root, handed to the shell's own overlays (the machine picker, S10) so they draw above every plugin sheet.
   const [frameRoot, setFrameRoot] = useState<HTMLElement | null>(null);
   const [mainEl, setMainEl] = useState<HTMLElement | null>(null);
+  const columns = useRef<HTMLDivElement>(null);
+  const lines = useRef<HTMLDivElement>(null);
+  useLayoutEffect(
+    () =>
+      columns.current === null || lines.current === null ? undefined : roomUnderLines(lines.current, columns.current),
+    [],
+  );
   /** The machine a page line is about: gone once it is unpaired or refuses this device, unnamed while it is the one on screen or the only one. */
   const whereIs = (id: string): string | null | undefined => {
     const paired = runtime.daemons.get(id);
@@ -230,12 +238,12 @@ export function Frame() {
                   <NameThisMachine key={daemon} daemon={daemon} />
                 ) : null}
               </div>
-              <div className="fy-columns">
+              <div className="fy-columns" ref={columns}>
                 {/* THE CONNECTION LINES hang over the top of the page and take NO room of their own (`.fy-status-float`): a line that comes or goes
       moves nothing under it. THE DEAD-COMPUTER BAR: the computer of this route has not answered past the grace, and the page keeps what it had (a full
       stop page carries the same three ways itself). On the first-run setup rail too: nothing there may sit silent behind a dead computer. The
       offline line says the page shows what this device kept. Both are drawn above an open item's sheet, so they are seen with an item open. */}
-                <div className="fy-status-float" data-slot="status-float">
+                <div className="fy-status-float" data-slot="status-float" ref={lines}>
                   {daemon !== undefined && stop === undefined ? <DeadComputerBar daemon={daemon} /> : null}
                   {daemon === undefined ? null : (
                     <MachineOfflineLine daemon={daemon} away={away} words={openedAwayWords} />
