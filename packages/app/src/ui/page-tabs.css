@@ -62,6 +62,8 @@
   flex: 1 1 auto;
   overflow-x: auto;
   overscroll-behavior-x: contain;
+  /* A tab that gets the focus by key is brought beside an arrow, not under it. */
+  scroll-padding-inline: 64px;
   scrollbar-width: none;
 }
 .kt-page-tabs[data-sideways] .kt-page-tabs__list::-webkit-scrollbar {
@@ -79,9 +81,12 @@
   cursor: grab;
   user-select: none;
 }
-/* An arrow at an end of the row, drawn only while more tabs wait beyond that end. */
+/* An arrow at an end of the row, drawn only while more tabs wait beyond that end. It lies OVER the strip's end and takes no room: one that comes or goes
+   moves no tab, so nothing slides away under a finger. */
 .kt-page-tabs__arrow {
-  flex: none;
+  position: absolute;
+  inset-block: 0;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -92,6 +97,28 @@
   background: var(--surface);
   color: var(--fg-soft);
   cursor: pointer;
+}
+/* Solid under the arrow, and beside it a soft edge: a name fades there, it is not cut. The edge takes no press (`EDGE_PX` in page-tabs.tsx counts both). */
+.kt-page-tabs__arrow::before {
+  position: absolute;
+  inset-block: 0;
+  width: 20px;
+  content: '';
+  pointer-events: none;
+}
+.kt-page-tabs__arrow[data-page-tabs-arrow='start'] {
+  left: 0;
+}
+.kt-page-tabs__arrow[data-page-tabs-arrow='start']::before {
+  left: 100%;
+  background: linear-gradient(to right, var(--surface), transparent);
+}
+.kt-page-tabs__arrow[data-page-tabs-arrow='end'] {
+  right: 0;
+}
+.kt-page-tabs__arrow[data-page-tabs-arrow='end']::before {
+  right: 100%;
+  background: linear-gradient(to left, var(--surface), transparent);
 }
 .kt-page-tabs__arrow:hover {
   color: var(--fg);
