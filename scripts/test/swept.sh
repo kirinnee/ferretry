@@ -87,6 +87,8 @@ export FY_TEST_PROTECTED_PATHS="${protected}"
 for name in $(compgen -e); do
   case "${name}" in
   FY_MODEL_CATALOG | FY_LOCAL_MODELS | FY_RELAY_DIRECTORY_ORIGIN | FY_UPDATE_CHECK) ;;
+  # The older SQLite of the devshell, which the tests try each statement on: without it that guard is off.
+  FY_OLDER_SQLITE) ;;
   FY_TEST_* | FY_UNIT_GUARD* | FY_CONTRACT_* | FY_REALWORLD_* | FY_HARNESS_CONTRACT | FY_RENDER_SAFARI_*) ;;
   FY_* | TMUX | TMUX_PANE) unset "${name}" ;;
   esac
