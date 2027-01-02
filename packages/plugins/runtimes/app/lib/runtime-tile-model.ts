@@ -184,7 +184,7 @@ export const tileOrder = (
 /** What a card says in place of its percent when nobody has read what is left on its login. Never 100 and never 0. */
 export const NOT_READ_YET = 'Not read yet';
 /** The same place for a login whose windows have all refilled since it was read: room, and nobody knows how much is used since. */
-export const REFILLED_SINCE = 'Refilled';
+const REFILLED_SINCE = 'Refilled';
 
 /** What one card says, line by line: the same three on every card (the name and what is left; the model and the harness; the bar and when it refills). */
 export interface CardWords {
