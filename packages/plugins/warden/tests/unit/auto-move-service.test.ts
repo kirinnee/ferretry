@@ -411,7 +411,8 @@ function subject(
       ? {
           withdraw: async (sessionId: string, from: string, askId?: string) => {
             recorded.withdrawn.push({ sessionId, from, askId, standing: raised.length });
-            const at = raised.findIndex(row => (askId === undefined ? row.from === from : row.askId === askId));
+            // As Asks closes a question: by the login it was asked from AND by its id.
+            const at = raised.findIndex(row => row.from === from && (askId === undefined || row.askId === askId));
             const last = recorded.proposed.at(-1);
             if (options.answerAtWithdraw === true && at >= 0 && last !== undefined) {
               const id = raised[at]?.askId ?? 'A1';
@@ -582,7 +583,7 @@ function subject(
   };
   /** The login the move in flight was asked to go to. */
   const nextTarget = () => asked;
-  return { service, recorded, ledger, sweep, sweepAt, approve, nextTarget };
+  return { service, recorded, ledger, sweep, sweepAt, approve, nextTarget, open: () => raised.length };
 }
 
 describe('what the one list of waiting ferrets may promise and show', () => {
@@ -8875,6 +8876,57 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
     should(r.recorded.withdrawn.length).equal(1);
   });
 
+  it('should take the question back once its reset has passed, whatever the ferret does', async () => {
+    for (const status of ['stopped', 'waiting', 'awaiting_user'] as const) {
+      const r = subject({ withdraws: true, holdAfter: true, facts: async () => roomFor(100) });
+      const reset = NOW + 10 * MINUTE;
+      await r.sweep(NOW, config(), [limited('s1', 'rate_limited', 'claude-a-wrapper', reset)]);
+
+      await r.sweep(reset + MINUTE, config(), [limited('s1', status, 'claude-a-wrapper', reset)]);
+
+      should(r.recorded.withdrawn.map(each => each.sessionId)).deepEqual(['s1']);
+    }
+  });
+
+  it('should tell the owner after three looks that could not draw the card once more, and ask no more', async () => {
+    const away = { now: false };
+    const r = await pickFails(
+      { resetAt: NOW + 3 * HOUR },
+      {
+        landsThenFails: 'the claude of the login ended at its start',
+        landsCode: 'ended_at_start',
+        propose: () => (away.now ? { refused: 'Asks is away' } : ('raised' as const)),
+      },
+    );
+    away.now = true;
+
+    for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) await r.sweep(NOW + 3 * HOUR + n * MINUTE, config(), onB);
+
+    should(r.recorded.notices.filter(notice => notice.title.includes('failed'))).have.length(1);
+    should(r.recorded.journal.filter(line => line === 'fleet.warden_landed_card_missed')).have.length(3);
+  });
+
+  it('should draw the card once more, and one card only, when Asks is back before the third miss', async () => {
+    const away = { now: false };
+    const r = await pickFails(
+      { resetAt: NOW + 3 * HOUR },
+      {
+        landsThenFails: 'the claude of the login ended at its start',
+        landsCode: 'ended_at_start',
+        propose: () => (away.now ? { refused: 'Asks is away' } : ('raised' as const)),
+      },
+    );
+    away.now = true;
+    await r.sweep(NOW + 3 * HOUR + MINUTE, config(), onB);
+    await r.sweep(NOW + 3 * HOUR + 2 * MINUTE, config(), onB);
+    away.now = false;
+
+    for (const n of [3, 4, 5]) await r.sweep(NOW + 3 * HOUR + n * MINUTE, config(), onB);
+
+    should(r.open()).equal(1);
+    should(r.recorded.notices.filter(notice => notice.title.includes('failed'))).have.length(0);
+  });
+
   it('should not count a ferret that does not work (stopped, waiting for a person) as proof that its limit is over', async () => {
     const r = subject({ withdraws: true, holdAfter: true, facts: async () => roomFor(100) });
     const reset = NOW + 180 * MINUTE;
@@ -8901,8 +8953,8 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
     should(r.recorded.proposed.length).be.above(cards);
     should(after?.wrapper).equal('claude-a-wrapper');
     should(after?.full).equal(undefined);
-    // ONE card stands: the one it replaces was taken away
-    should(r.recorded.withdrawn.length).be.above(0);
+    // ONE card stands: the one it replaces was taken away, by the login it was asked from
+    should(r.open()).equal(1);
     // Once: a look after that draws nothing more
     const drawn = r.recorded.proposed.length;
     await r.sweep(NOW + 3 * HOUR + 2 * MINUTE, config(), onB);

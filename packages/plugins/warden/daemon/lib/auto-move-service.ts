@@ -746,9 +746,8 @@ export class WardenAutoMoveService {
         continue;
       const view = fleet.find(each => each.config.id === id);
       if (view === undefined) continue;
-      // It reads "at its limit" again (a job ended and the limit answered), or it does not work at all (stopped, asleep, waiting for a person):
-      // the proof of work starts over, and the question stays.
-      if (view.state.status === 'rate_limited' || !WORKING_STATUSES.has(view.state.status)) {
+      // It reads "at its limit" again (a job ended and the limit answered): the proof of work starts over, and the question stays.
+      if (view.state.status === 'rate_limited') {
         if (asked.workedSince !== undefined)
           next = withSession(next, id, current =>
             current.proposed === undefined ? current : { ...current, proposed: omitWorked(current.proposed) },
@@ -760,6 +759,14 @@ export class WardenAutoMoveService {
       // seconds after a job ends, and a question the owner is reading must not go and come back as a new one.
       const resetAt = resetOfKey(asked.raiseKey);
       if (resetAt === undefined || resetAt > nowMs) {
+        // Only the five minutes ask for work: a ferret that is stopped or waits for a person proves nothing (its reset has not passed), and starts the proof over.
+        if (!WORKING_STATUSES.has(view.state.status)) {
+          if (asked.workedSince !== undefined)
+            next = withSession(next, id, current =>
+              current.proposed === undefined ? current : { ...current, proposed: omitWorked(current.proposed) },
+            );
+          continue;
+        }
         const since = asked.workedSince === undefined ? undefined : instantMs(asked.workedSince);
         if (since === undefined) {
           next = withSession(next, id, current => ({
@@ -2689,8 +2696,11 @@ export class WardenAutoMoveService {
     });
     if (drawn.raised !== true)
       return await miss(drawn.action?.detail ?? 'the question was not raised (held, or Asks refused it)');
+    // The card that is replaced was asked from the login the ferret stood on then: the first one from the login of the limit, one drawn after a failure
+    // from where the ferret stands. Asks closes a question by the login AND the id, so both are named.
     if (landed.oldAskId !== undefined)
-      await this.ports.withdraw?.(sessionId, subject.agent, landed.oldAskId).catch(() => undefined);
+      for (const from of new Set([subject.agent, landed.on]))
+        await this.ports.withdraw?.(sessionId, from, landed.oldAskId).catch(() => undefined);
     await this.ports.ledger.write(drop(drawn.memory), drawn.action === undefined ? [] : [drawn.action]);
   }
 
@@ -2789,7 +2799,8 @@ export class WardenAutoMoveService {
         asked.askId ?? '',
         nowMs,
       );
-      next = withSession(next, id, current => ({ ...current, landed }));
+      // The note and the taking off of the mark are ONE write: a card that cannot be drawn is then counted by the note (three misses, one notice), not started anew.
+      next = withSession(unmarked(next), id, current => ({ ...current, landed }));
       await this.ports.ledger.write(next);
       await this.drawLanded(id, config, nowMs);
       next = await this.load();
