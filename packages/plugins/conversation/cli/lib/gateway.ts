@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { TERMINAL_NAME_ENV, TERMINAL_QUERY } from '@ferretry/core-ferrets/contract';
 import {
   type SendRecord,
   SendRecordSchema,
   type SendRequest,
   type SendResult,
   SendResultSchema,
+  UNATTENDED_QUERY,
 } from '@ferretry/core-mailbox/contract';
 import {
   type AnswerRequest,
@@ -43,6 +45,21 @@ const at = (ferret: string, extra: Readonly<Record<string, string>> = {}) => ({
 /** Why a gateway built without a file source cannot upload (a host that offers no reader). */
 export const NO_FILE_ACCESS = 'this terminal cannot read a file; put the words in the message itself';
 
+/**
+ * Where a send was made, as `fy` knows it: the Ferretry terminal it was typed in, and that it has no terminal at all. The machine reads from it whose
+ * script a message is that no ferret's own credential sent. A ferret's own send says neither: its credential names it.
+ */
+export const sentFrom = (
+  env: Readonly<Partial<Record<string, string>>> | undefined,
+): Readonly<Record<string, string>> => {
+  if ((env?.['FY_SESSION_ID']?.trim() ?? '') !== '') return {};
+  const terminal = env?.[TERMINAL_NAME_ENV]?.trim() ?? '';
+  return {
+    ...(terminal === '' ? {} : { [TERMINAL_QUERY]: terminal }),
+    ...(env?.['FY_UNATTENDED'] === '1' ? { [UNATTENDED_QUERY]: '1' } : {}),
+  };
+};
+
 /** The one header a half may set (PluginCallHeaders); the shell forwards it. */
 const requestIdHeader = (id: string) => ({ 'x-fy-request-id': id });
 
@@ -58,6 +75,8 @@ export class ClientConversationGateway implements SendGateway, AnswerGateway, Co
     private readonly client: Pick<PluginClient, 'call'>,
     private readonly mintRequestId: () => string = randomUUID,
     private readonly attachments?: AttachmentSource,
+    /** What `fy` says of where a send was made (`sentFrom`): nothing for a ferret's own. */
+    private readonly from: Readonly<Record<string, string>> = {},
   ) {}
 
   async send(ferret: string, request: SendRequest): Promise<SendResult> {
@@ -67,6 +86,7 @@ export class ClientConversationGateway implements SendGateway, AnswerGateway, Co
         ...at(ferret),
         body: { ...request, sendId },
         headers: requestIdHeader(sendId),
+        ...(Object.keys(this.from).length === 0 ? {} : { query: this.from }),
       }),
     );
   }

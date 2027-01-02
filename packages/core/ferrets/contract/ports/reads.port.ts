@@ -1,4 +1,4 @@
-import type { FerretId } from '@ferretry/kernel/contract';
+import type { CallContext, FerretId } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import type { FerretCausesRead } from '../causes.ts';
 import type { FerretState, FerretSummary, HarnessKey, LoginKindKey, PackId } from '../ids.ts';
@@ -191,6 +191,11 @@ export interface ReadsApi {
    * worktree was made on. `undefined` for an unknown ferret or a work folder that fails {@link workFolder}'s checks.
    */
   workBranch?(ferret: FerretId): Promise<FerretWorkBranch | undefined>;
+  /**
+   * The ferret in whose terminal, job or command a call was typed, where no ferret's own credential made it (additive, read only); `undefined` for a
+   * person's. It rejects where nobody can say whose it is.
+   */
+  typedIn?(call: CallContext): Promise<string | undefined>;
   /**
    * Why a ferret was started, stopped and revived, newest last: the latest few lines of its cause record (additive, read
    * only; what `GET /v1/ferrets/:ferretId/causes` answers). Each line carries the machine's boot id from when it was written,

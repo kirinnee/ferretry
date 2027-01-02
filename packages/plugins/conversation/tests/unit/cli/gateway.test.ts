@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { CommandError } from '../../../cli/lib/errors.ts';
-import { ClientConversationGateway, NO_FILE_ACCESS } from '../../../cli/lib/gateway.ts';
+import { ClientConversationGateway, NO_FILE_ACCESS, sentFrom } from '../../../cli/lib/gateway.ts';
 
 type Init = NonNullable<Parameters<PluginClient['call']>[1]>;
 
@@ -16,7 +16,7 @@ const build = (answers: Record<string, unknown | Error>) => {
       return answer;
     }) as unknown as PluginClient['call'],
   };
-  return { gateway: new ClientConversationGateway(client, () => 'minted-1'), calls };
+  return { client, gateway: new ClientConversationGateway(client, () => 'minted-1'), calls };
 };
 
 const record = {
@@ -43,6 +43,25 @@ describe('ClientConversationGateway', () => {
       body: { message: 'hello', sendId: 'minted-1' },
       headers: { 'x-fy-request-id': 'minted-1' },
     });
+  });
+
+  it('says where the send was made: its terminal, and that it has none; a ferret’s own send says neither', async () => {
+    const { client, calls } = build({
+      'POST /v1/ferrets/:ferretId/send': { ferret: 'f1', disposition: 'queued', sendId: 's1' },
+    });
+    const asked = async (env: Record<string, string>) => {
+      await new ClientConversationGateway(client, () => 'minted-1', undefined, sentFrom(env)).send('f1', {
+        message: 'hello',
+      } as never);
+      return calls.at(-1)?.init?.query;
+    };
+    expect(await asked({ PWD: '/work' })).toBeUndefined();
+    expect(await asked({ FY_TERMINAL: 'd1/nova-1/t1' })).toEqual({ terminal: 'd1/nova-1/t1' });
+    expect(await asked({ FY_TERMINAL: 'd1/nova-1/t1', FY_UNATTENDED: '1' })).toEqual({
+      terminal: 'd1/nova-1/t1',
+      unattended: '1',
+    });
+    expect(await asked({ FY_SESSION_ID: 'nova-1', FY_TERMINAL: 'd1/nova-1/t1', FY_UNATTENDED: '1' })).toBeUndefined();
   });
 
   it('keeps a sendId the caller already chose: the header and the body carry that one, so a retry reuses it', async () => {

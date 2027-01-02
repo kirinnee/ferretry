@@ -15,6 +15,7 @@ import {
   type ConversationSlot,
   ROW_TOOL_TEXT_LIMIT,
 } from '../../contract/index.ts';
+import { automaticOf } from './automatic-source.ts';
 import { shellCommandOf } from './peer-delivery.ts';
 import { fyCommandsOf } from './fy-commands.ts';
 import { isSoleClientCommand } from './slot-command.ts';
@@ -70,7 +71,7 @@ export function rowSlotEntry(
     ...(entry.at === undefined ? {} : { at: entry.at }),
     ...(entry.label === undefined ? {} : { label: entry.label }),
     ...(entry.send === undefined ? {} : { send: { sendId: entry.send.sendId } }),
-    ...(entry.peer === undefined ? {} : { peer: true as const }),
+    ...(entry.peer === undefined && automaticOf(entry) === undefined ? {} : { peer: true as const }),
     ...(entry.speechId === undefined ? {} : { speechId: entry.speechId }),
     ...(tools.length === 0 ? {} : { tools }),
     ...(fyCommands.length === 0 ? {} : { fyCommands }),

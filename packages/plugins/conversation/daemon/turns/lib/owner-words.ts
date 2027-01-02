@@ -34,6 +34,9 @@ export const NO_TURN_DOCUMENTS: TurnDocuments = { list: async () => [] };
 /** The first line of a ferret's message, as it is wrapped for the agent: everything under it is the ferret's. */
 const FROM_FERRET = /^\[(?:message|reply|question) from ferret\b/u;
 
+/** The first line of a message nobody typed (`automaticMessage`): everything under it is a script's or Ferretry's. */
+const FROM_NOBODY = /^\[automatic message · /u;
+
 /** A burst of ferrets' messages, as the mailbox heads it: "[2 messages from ferrets, oldest first …". */
 const FROM_FERRETS_BURST = /^\[\d+ messages? from ferrets?\b/u;
 
@@ -65,6 +68,7 @@ const firstLine = (text: string): string => text.trimStart().split('\n', 1)[0] ?
  * summary, progress and context that FERRETS wrote on the card, so none of it is the owner's typing.
  */
 const OPENINGS: readonly RegExp[] = [
+  FROM_NOBODY,
   /^The owner asked you to take over task &/u,
   ...NOTICES,
   /^The owner (?:answered|dismissed|removed|changed|wrote about) /u,
@@ -105,7 +109,7 @@ export const openedByFerretry = (text: string): boolean => OPENINGS.some(pattern
  */
 export const ownerPartOf = (delivered: string): string | null => {
   const text = withoutCarriedNotes(delivered);
-  if (FROM_FERRET.test(firstLine(text))) return null;
+  if (FROM_FERRET.test(firstLine(text)) || FROM_NOBODY.test(firstLine(text))) return null;
   const kept = text
     .split(/\n[ \t]*\n/u)
     .filter(paragraph => paragraph.trim() !== '' && !NOTICES.some(pattern => pattern.test(firstLine(paragraph))));
