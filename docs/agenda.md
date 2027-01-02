@@ -379,6 +379,12 @@ the new ask there.
 - **Two decisions** with different backgrounds belong in two agendas; dependent ones share one. The ferret decides that: a file asks
   one thing, in the last paragraph of `now`, and nothing guesses at its words.
 
+**From a ferret's terminal it is the ferret's.** An item, a note or a topic that is written, changed, joined, listed or marked done in a terminal the ferret
+opened (or a person handed over), in its job or in a command Ferretry runs for it, is that ferret's, with every rule of its own calls: a helper raises nothing
+there either. What a person types in a terminal they opened or took over is theirs. Where nobody can say whose terminal it is, nothing is written and the
+answer says what to do ([pack-mode.md](pack-mode.md#a-start-typed-in-a-terminal)). An answer typed there is taken as from any shell. A terminal opened before the
+update that brought its name has none: what is written there is a person's.
+
 **What the daemon raises on a ferret's behalf.** An input request (`terminal_request_input`,
 `browser_request_input`) raises its own form item, because the form is what the owner answers. When the agent's
 prompt strongly matches an open agenda of the same ferret, the item links to it ("Part of: <title>" → `^A3`), so it
