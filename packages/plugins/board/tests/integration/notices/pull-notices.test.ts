@@ -7,6 +7,7 @@ import type { StateFileDef } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { PullNoticesFile } from '../../../contract/index.ts';
+import { FerretsHelpers } from '../../../daemon/adapters/ferrets.ts';
 import { ConversationMessages } from '../../../daemon/adapters/messages.ts';
 import { PullNoticesStore } from '../../../daemon/adapters/store/pull-notices.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
@@ -23,8 +24,10 @@ const FILE = manifest.data.state.find(each => each.name === 'pull-notices') as u
 >;
 const LEAD = ferretId('f1');
 const BOSS = ferretId('f2');
+const HELPER = ferretId('f3');
 
-const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), startMs = START) => {
+/** `owner`: the ferret every task of the world belongs to. */
+const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), startMs = START, owner = LEAD) => {
   const said: string[] = [];
   const time = { ms: startMs };
   let minted = 0;
@@ -62,9 +65,11 @@ const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), 
     close: async (...asked: Parameters<typeof plain.close>) => await plain.close(...asked),
   };
   const ferrets = new FakeFerrets();
-  ferrets.add({ id: BOSS });
-  ferrets.add({ id: LEAD, parent: BOSS });
-  const helpers = { leadOf: async () => undefined, addressOf: async (ferret: string) => ferret };
+  // Two ferrets of a person, the second started by the first; a helper under them is automatic.
+  ferrets.add({ id: BOSS, mode: 'interactive' });
+  ferrets.add({ id: LEAD, parent: BOSS, mode: 'interactive' });
+  ferrets.add({ id: HELPER, parent: LEAD, mode: 'auto' });
+  const helpers = new FerretsHelpers(ferrets);
   const diagnostics = { warn: (message: string) => void said.push(message) };
   const notices = noticesWiring({
     kernel: {
@@ -81,7 +86,7 @@ const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), 
     ferrets,
     parents: { parentOf: async ferret => (ferret === LEAD ? BOSS : undefined) },
     helpers,
-    store: { many: async ids => ids.map(id => boardTask({ id, owner: LEAD })) },
+    store: { many: async ids => ids.map(id => boardTask({ id, owner })) },
     serial: new KeyedSerial(),
     messages: new ConversationMessages(() => conversation, ferrets, helpers, diagnostics),
     conversation: () => conversation,
@@ -173,6 +178,7 @@ describe('a pull request that waits for its lead', () => {
     ferrets.add({
       id: LEAD,
       parent: BOSS,
+      mode: 'interactive',
       state: 'stopped',
       cause: { kind: 'completed', at: new Date(START).toISOString() } as never,
     });
@@ -183,21 +189,35 @@ describe('a pull request that waits for its lead', () => {
   });
 });
 
+describe('a pull request of a helper', () => {
+  it('should be one message to its interactive lead, found again at that same ferret and never lost to a second one, and nobody else hears it', async () => {
+    const { notices, pass, sent } = world(new MemoryStateFolder(), new StubAsksV2Store(), START, HELPER);
+    await notices.reconcile([look({ task: 'F1' }, [seen('red')])]);
+    await pass(2);
+    await pass(6);
+    expect(await sent(LEAD)).toHaveLength(1);
+    expect(await sent(HELPER)).toEqual([]);
+    expect(await sent(BOSS)).toEqual([]);
+    // Not taken: the same ferret once more, and nobody above it.
+    await pass(11);
+    expect(await sent(LEAD)).toHaveLength(2);
+    expect(await sent(BOSS)).toEqual([]);
+  });
+});
+
 describe('a pull request nobody takes, with no Warden there', () => {
   const merge = (pull: number) => look({ task: 'F1' }, [seen('owner-merge', 'head-1', { waitsFor: 'owner' })], pull);
   const ended = ({ ferrets }: ReturnType<typeof world>): void => {
     for (const id of [LEAD, BOSS])
-      ferrets.add({ id, state: 'stopped', cause: { kind: 'completed', at: new Date(START).toISOString() } as never });
+      ferrets.add({ id, mode: 'interactive', state: 'stopped', cause: { kind: 'completed', at: new Date(START).toISOString() } as never });
   };
 
-  it('should be told again, then to the lead above, then stand on its TASK: no item of the agenda', async () => {
+  it('should be told again, and then stand on its TASK: no ferret above it is told, and no item of the agenda', async () => {
     const { notices, pass, sent, items, left, refuses, said } = world();
     await notices.reconcile([look({ task: 'F1' }, [seen('red')])]);
     await pass(2);
     await pass(11);
     expect(await sent(LEAD)).toHaveLength(2);
-    await pass(11);
-    expect(await sent(BOSS)).toHaveLength(1);
     refuses.hand = true;
     await pass(11);
     await pass(1);
@@ -205,6 +225,7 @@ describe('a pull request nobody takes, with no Warden there', () => {
     expect(left).toEqual([]);
     refuses.hand = false;
     await pass(1);
+    expect(await sent(BOSS)).toEqual([]);
     expect(left.map(each => [each.task, each.line])).toEqual([['F1', 'PR 12 of app waits: no ferret took it']]);
     expect(left[0]?.toRead).toMatch(
       /^\[Pull request 12 of acme\/app\]\(https:\/\/github\.com\/acme\/app\/pull\/12\) for “Board store” has red checks\. \S.* was told on .* P[SD]T and has not answered\.$/u,
@@ -282,7 +303,9 @@ describe('a pull request nobody takes, with no Warden there', () => {
     await pass(1);
     await pass(1);
     expect(left).toEqual([]);
+    // The ferret that was named hears it, though it has a lead of its own: that one is not told in its place.
     expect((await sent(LEAD)).filter(each => each.includes('which is not yours to do'))).toHaveLength(1);
+    expect(await sent(BOSS)).toEqual([]);
   });
 
   it.each([
@@ -389,7 +412,7 @@ describe('a pull request nobody takes, with no Warden there', () => {
     const { notices, ferrets, pass, sent } = world();
     await notices.reconcile([look({ task: 'F1' }, [seen('red')])]);
     await pass(2);
-    ferrets.add({ id: LEAD, parent: BOSS, state: 'working' });
+    ferrets.add({ id: LEAD, parent: BOSS, mode: 'interactive', state: 'working' });
     await pass(30);
     expect(await sent(LEAD)).toHaveLength(1);
   });
