@@ -5,6 +5,7 @@ import type {
   AskDocument,
   AskDocumentRead,
 } from '@ferretry/core-asks/contract';
+import type { OpenItems } from '../../contract/v2/open-items.ts';
 
 /**
  * Presentation port for the agenda commands. Failures travel as thrown errors; the verb table turns those into stderr
@@ -26,6 +27,8 @@ export interface IAgendaGateway {
   apply(ferretId: string, request: AgendaActionRequest): Promise<AgendaListSnapshot>;
   /** What stands open for the owner on the ferret's agenda now; nothing when it cannot be told (the machine's own agenda, an older daemon). */
   openCount(ferretId: string): Promise<OpenCount | undefined>;
+  /** Every open item of the ferret, whether it names a topic or none: the rows the app lists in its chat. Nothing when they could not be read. */
+  openItems(ferretId: string): Promise<OpenItems | undefined>;
   /** The item as the one document its raiser or the owner edits (`show --yaml`). */
   readDocument(ferretId: string, id: string): Promise<AskDocumentRead>;
   /** Replaces the open item with the document, once; `changed` is false for a document that says what the item already says. */

@@ -11,6 +11,7 @@ import type {
   AskDocumentRead,
   ResolvedAgendaItem,
 } from '@ferretry/core-asks/contract';
+import type { OpenItems } from '../../../contract/v2/index.ts';
 import type { DocumentPutResult, IAgendaGateway, IAgendaOutput, OpenCount } from '../../../cli/lib/ports.ts';
 
 export const SESSION = 'ms8kkfyd-95b7037e';
@@ -121,13 +122,20 @@ export function snapshot(
 export class RecordingAgendaGateway implements IAgendaGateway {
   readonly read: string[] = [];
   readonly counted: string[] = [];
+  readonly listed: string[] = [];
   readonly applied: Array<{ sessionId: string; request: AgendaActionRequest }> = [];
 
   constructor(
     private readonly board: AgendaSnapshot,
     private readonly result: AgendaSnapshot = board,
     private readonly open: OpenCount | undefined = { open: 1, putOff: 0 },
+    private readonly written: OpenItems['items'] = [],
   ) {}
+
+  openItems(sessionId: string): Promise<OpenItems | undefined> {
+    this.listed.push(sessionId);
+    return Promise.resolve(this.open === undefined ? undefined : { items: this.written, ...this.open });
+  }
 
   openCount(sessionId: string): Promise<OpenCount | undefined> {
     this.counted.push(sessionId);
