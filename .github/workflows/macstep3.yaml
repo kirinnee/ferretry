@@ -1,0 +1,118 @@
+{
+ "name": "The Mac job step by step",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/macstep3"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "compile": {
+   "runs-on": "ubuntu-latest",
+   "timeout-minutes": 25,
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "9ffbbf67155f0352a0933ca81cc0e72695725b3c",
+      "persist-credentials": false
+     }
+    },
+    {
+     "uses": "./.github/actions/install-nix"
+    },
+    {
+     "run": "./scripts/ci/in-devshell.sh ./scripts/release/compile.sh"
+    },
+    {
+     "run": "./scripts/ci/binaries-manifest.sh write dist/bin"
+    },
+    {
+     "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+     "with": {
+      "name": "cli-binaries",
+      "path": "dist/bin/",
+      "if-no-files-found": "error",
+      "retention-days": 2
+     }
+    }
+   ]
+  },
+  "chromium": {
+   "runs-on": "ubuntu-latest",
+   "timeout-minutes": 20,
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "9ffbbf67155f0352a0933ca81cc0e72695725b3c",
+      "persist-credentials": false
+     }
+    },
+    {
+     "uses": "./.github/actions/install-nix"
+    },
+    {
+     "run": "./scripts/ci/in-devshell.sh bun install --frozen-lockfile 2>&1 | tail -1"
+    },
+    {
+     "env": {
+      "FY_MODEL_CATALOG": "off",
+      "FY_LOCAL_MODELS": "off",
+      "FY_RELAY_DIRECTORY_ORIGIN": "off",
+      "FY_UPDATE_CHECK": "off"
+     },
+     "run": "./scripts/ci/in-devshell.sh bun packages/plugins/conversation/tests/safari/durian-page.ts --self-check"
+    }
+   ]
+  },
+  "mac": {
+   "needs": "compile",
+   "runs-on": "macos-15",
+   "timeout-minutes": 30,
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "9ffbbf67155f0352a0933ca81cc0e72695725b3c",
+      "persist-credentials": false
+     }
+    },
+    {
+     "run": "sw_vers; echo \"WALK sha $(git rev-parse HEAD)\""
+    },
+    {
+     "uses": "./.github/actions/smoke-darwin"
+    },
+    {
+     "if": "${{ !cancelled() }}",
+     "uses": "./.github/actions/kernel-darwin"
+    },
+    {
+     "if": "${{ !cancelled() }}",
+     "uses": "./.github/actions/safari-durian"
+    },
+    {
+     "if": "${{ !cancelled() }}",
+     "name": "recorded, the cure",
+     "run": "cat > packages/plugins/claude-code/zz-hook.ts <<'FYEOF'\nimport { taskAskCommand } from '@ferretry/core-ferrets/contract'; import { mkdir, readdir, readFile, writeFile, chmod, rm } from 'node:fs/promises';\nconst run = async (name: string, first: string | undefined, env: Record<string, string>) => { const c = taskAskCommand('hand-over', [...(first === undefined ? [] : [first]), '/usr/bin:/bin'].join(':')).replaceAll('2>/dev/null', '2>>/tmp/hook.err'); await rm('/tmp/hook.err', { force: true }); const p = Bun.spawn(['/bin/sh', '-c', c], { cwd: process.cwd(), stdin: new Blob([JSON.stringify({ tool_input: { command: 'git push', description: 'x' } })]), stdout: 'pipe', stderr: 'pipe', env: { PATH: '/usr/bin:/bin', HOME: '/tmp', FY_HOME: '/nonexistent', FY_SESSION_TOKEN: 'fys_made-up', ...env } }); const out = await new Response(p.stdout).text(); console.log('WALK HOOK ' + name + ' exit ' + (await p.exited) + ' out ' + JSON.stringify(out) + ' err ' + JSON.stringify((await readFile('/tmp/hook.err', 'utf8').catch(() => '')).slice(0, 600))); };\nawait mkdir('/tmp/rec', { recursive: true }); await mkdir('/tmp/st', { recursive: true }); await writeFile('/tmp/rec/sed', '#!/bin/sh\\nn=$$; for a in \"$@\"; do printf \"%s\\\\n\" \"$a\"; done > /tmp/st/$n.args; tee /tmp/st/$n.in | /usr/bin/sed \"$@\" 2>/tmp/st/$n.err | tee /tmp/st/$n.out\\n'); await chmod('/tmp/rec/sed', 0o755);\nawait mkdir('/tmp/gnu', { recursive: true }); const gnu = Bun.which('sed') ?? ''; await writeFile('/tmp/gnu/sed', '#!/bin/sh\\nexec ' + gnu + ' \"$@\"\\n'); await chmod('/tmp/gnu/sed', 0o755); console.log('WALK the other sed is ' + gnu);\nawait run('the system tools', undefined, {}); await run('the system tools, a sed that is the devshell one', '/tmp/gnu', {}); await run('recorded', '/tmp/rec', {});\nfor (const f of (await readdir('/tmp/st')).sort()) console.log('WALK SED ' + f + ' ' + JSON.stringify((await readFile('/tmp/st/' + f, 'utf8')).slice(0, 900)));\nFYEOF\n./scripts/ci/in-devshell.sh bun packages/plugins/claude-code/zz-hook.ts"
+    },
+    {
+     "if": "${{ !cancelled() }}",
+     "name": "the same rows with the look of public 69.28",
+     "env": {
+      "FY_MODEL_CATALOG": "off",
+      "FY_LOCAL_MODELS": "off",
+      "FY_RELAY_DIRECTORY_ORIGIN": "off",
+      "FY_UPDATE_CHECK": "off"
+     },
+     "run": "git fetch -q --depth 1 origin 886ef9090e2737376333690b8c5c59cbaf1de587 && git show FETCH_HEAD:packages/core/ferrets/contract/task-hook.ts > packages/core/ferrets/contract/task-hook.ts && git diff --stat; set +e; echo \"WALK PUBLIC LOOK BEGINS\"; ./scripts/ci/in-devshell.sh timeout --kill-after=15 600 bun test --config=bunfig.int.toml --timeout 120000 packages/plugins/claude-code/tests/integration/task-hook.test.ts; echo \"WALK public look exit $?\"; exit 0"
+    }
+   ]
+  }
+ }
+}
