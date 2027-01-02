@@ -67,6 +67,8 @@ export const EMPTY_LIST: AskList = NOTHING;
 export const ACTIVE_MS = 60_000;
 /** How long a list nobody shows is held before it is forgotten. */
 export const FORGET_MS = 300_000;
+/** Longer than any read is out: after it an answer the machine took is forgotten here. */
+const LATE_MS = 600_000;
 /** The most lists nobody shows that a change re-reads (the most recently used). */
 export const MAX_UNRETAINED_REFRESHED = 4;
 
@@ -92,6 +94,9 @@ export class AskStore {
   readonly #queries = new Map<string, { readonly daemon: DaemonId; readonly query: AskQuery }>();
   /** The ids the owner answered here and the machine has not yet confirmed: hidden from every list meanwhile. */
   readonly #settled = new Map<DaemonId, Set<string>>();
+  /** When the machine took each of them: a read that was SENT before may still hold the item, however late it lands. */
+  readonly #taken = new Map<DaemonId, Map<string, number>>();
+  #lastTaken = Number.NEGATIVE_INFINITY;
   /** How many screens show each list now, and when each list was last used (epoch ms). */
   readonly #retained = new Map<string, number>();
   readonly #usedAt = new Map<string, number>();
@@ -150,7 +155,7 @@ export class AskStore {
     this.#queries.set(key, { daemon, query });
     this.#paint(daemon, client, query, generation);
     this.#set(key, { ...this.list(daemon, query), reading: true });
-    const leftAt = this.now();
+    const leftAt = this.#leaves();
     this.#sentAt.set(key, leftAt);
     const promise = readAskPage(client, query)
       .then(
@@ -200,7 +205,7 @@ export class AskStore {
   /** `reset`: read page one again, once, without trusting the answer to be a delta. */
   async #reread(daemon: DaemonId, client: AgendaCall, query: AskQuery, generation: number): Promise<void> {
     const key = keyOf(daemon, query);
-    const leftAt = this.now();
+    const leftAt = this.#leaves();
     const { page } = await readAskPage(client, query);
     if (!this.#current(daemon, generation)) return;
     this.#set(key, {
@@ -241,7 +246,7 @@ export class AskStore {
           if (!before.held) await read;
           return;
         }
-        const leftAt = this.now();
+        const leftAt = this.#leaves();
         try {
           let rows: readonly AskRow[] = [];
           let page = (await readAskPage(client, query)).page;
@@ -312,7 +317,7 @@ export class AskStore {
     const generation = this.#generations.get(daemon) ?? 0;
     this.#set(key, { ...now, reading: true });
     const cursor = now.next;
-    const leftAt = this.now();
+    const leftAt = this.#leaves();
     const reading = readAskPage(client, { ...query, cursor }).then(({ page }) => {
       if (!this.#current(daemon, generation)) return;
       const latest = this.list(daemon, query);
@@ -368,14 +373,21 @@ export class AskStore {
     this.#filter(daemon, row => row.id !== id);
   }
 
-  /** The machine confirmed the answer: the ask stays hidden only until the next live read says so itself. */
+  /** The machine confirmed the answer: a read that is sent from now on says itself whether the ask is open; an older one never brings it back. */
   confirm(daemon: DaemonId, id: string): void {
     this.#settled.get(daemon)?.delete(id);
+    const at = this.now();
+    const taken = this.#taken.get(daemon) ?? new Map<string, number>();
+    for (const [each, when] of taken) if (at - when > LATE_MS) taken.delete(each);
+    taken.set(id, at);
+    this.#taken.set(daemon, taken);
+    this.#lastTaken = at;
   }
 
   /** The answer was refused: the ask shows again where it was. */
   restore(daemon: DaemonId, id: string, row: AskRow): void {
     this.#settled.get(daemon)?.delete(id);
+    this.#taken.get(daemon)?.delete(id);
     for (const [key, list] of this.#lists) {
       if (!key.startsWith(`${daemon}|`) || list.rows.some(existing => existing.id === id)) continue;
       this.#set(key, { ...list, rows: [row, ...list.rows] });
@@ -396,6 +408,7 @@ export class AskStore {
   clearDaemon(daemon: DaemonId): void {
     this.#generations.set(daemon, (this.#generations.get(daemon) ?? 0) + 1);
     this.#settled.delete(daemon);
+    this.#taken.delete(daemon);
     let changed = false;
     for (const key of [...this.#lists.keys()]) {
       if (!key.startsWith(`${daemon}|`)) continue;
@@ -408,6 +421,11 @@ export class AskStore {
       changed = true;
     }
     if (changed) this.#notify();
+  }
+
+  /** When a read leaves: always later than the last answer the machine took, though both are in one millisecond. */
+  #leaves(): number {
+    return Math.max(this.now(), this.#lastTaken + 1);
   }
 
   /** A read that left later has already answered this list: this older one lands nowhere (it only stops saying "reading"). */
@@ -425,7 +443,10 @@ export class AskStore {
   /** The rows of a read that was sent at `sentAt`, without the ones answered here and the ones put aside. */
   #visible(daemon: DaemonId, rows: readonly AskRow[], sentAt: number): readonly AskRow[] {
     const settled = this.#settled.get(daemon);
-    const shown = settled === undefined || settled.size === 0 ? rows : rows.filter(row => !settled.has(row.id));
+    const taken = this.#taken.get(daemon);
+    const shown = rows.filter(
+      row => settled?.has(row.id) !== true && (taken?.get(row.id) ?? Number.NEGATIVE_INFINITY) < sentAt,
+    );
     return this.aside.some(daemon, sentAt) ? shown.filter(row => !this.aside.hides(daemon, row, sentAt)) : shown;
   }
 
