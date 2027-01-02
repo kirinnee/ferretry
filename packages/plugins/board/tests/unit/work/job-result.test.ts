@@ -363,6 +363,8 @@ const rig = (task: Task | undefined = job()) => {
     unread: [] as Task[],
     over: [] as string[],
     ...{ hears: new Set<string>(), above: {} as Record<string, readonly string[]> },
+    /** Who hears news of a ferret's work when that is not the ferret itself (its interactive lead); an entry with no ferret is nobody. */
+    hearer: {} as Record<string, string | undefined>,
     names: { nova: 'Nova', lumen: 'Lumen' } as Record<string, string>,
     warned: [] as string[],
     fails: false,
@@ -469,7 +471,7 @@ const itsItem = (over: Partial<OwnItem> = {}): OwnItem => ({
   ...over,
 });
 
-describe('a result nobody told: the ferret, then one above it, then the task, and never an item of the Board', () => {
+describe('a result nobody told: the one ferret that hears it, then the task, and never an item of the Board', () => {
   /** Nova runs, or may be started; Lumen is above it. */
   const reachable = (task?: Task) => {
     const it = rig(task);
@@ -490,9 +492,9 @@ describe('a result nobody told: the ferret, then one above it, then the task, an
     );
     should(world.left).eql([]);
   });
-  it('should send its lead to the task when the ferret wrote nothing at its end', async () => {
+  it('should tell its interactive lead, and nobody else, when the ferret wrote nothing at its end', async () => {
     const { world, service, sent } = reachable();
-    world.hears.delete('nova');
+    world.hearer['nova'] = 'lumen';
     world.lastWords = '';
     await ended(world, service);
     should(sent.map(each => each.to)).eql(['lumen']);
@@ -504,7 +506,7 @@ describe('a result nobody told: the ferret, then one above it, then the task, an
       ...job(),
       work: { ...job().work, kind: 'find-out', answer },
     } as unknown as Task);
-    world.hears.delete('nova');
+    world.hearer['nova'] = 'lumen';
     await ended(world, service);
     should(sent[0]?.text).endWith("Nova's last words: The tent is dry.");
     world.now += TEN;
@@ -512,23 +514,16 @@ describe('a result nobody told: the ferret, then one above it, then the task, an
     should(world.left[0]?.toRead).containEql('The tent is dry.');
     should(world.left[0]?.toRead).not.containEql('The word is right now.');
   });
-  it('should ask its lead after ten minutes, with whose work it is and its last words, and put it on the task ten minutes later', async () => {
+  it('should put it on the task when its ferret did nothing in ten minutes, and ask nobody above it', async () => {
     const { world, service, sent } = reachable();
     await ended(world, service);
     world.now += TEN - 1_000;
     await service.tidy();
-    should(sent).have.length(1);
+    should([sent.length, world.left]).eql([1, []]);
     world.now += 2_000;
     await service.tidy();
-    should(sent[1]?.to).equal('lumen');
-    should(sent[1]?.text).equal(
-      "Nova finished &F1 (Fix the typing mistake), which the owner asked for, and no item tells the owner. Put the result on an item of yours that names &F1, as you would for anything the owner should read. Nova's last words: The word is right now.",
-    );
-    should(world.left).eql([]);
-    world.now += TEN;
     await service.tidy();
-    await service.tidy();
-    should(sent).have.length(2);
+    should(sent.map(each => each.to)).eql(['nova']);
     should(world.left).eql([
       {
         line: 'Nova finished it, and no ferret told you the result.',
@@ -553,14 +548,13 @@ describe('a result nobody told: the ferret, then one above it, then the task, an
       [itsItem({ by: 'lumen', at: T(20) }), 0],
       [itsItem({ by: 'lumen', at: T(20), tasks: [] }), 1],
     ] as const) {
-      const { world, service } = reachable();
+      const { world, service, sent } = reachable();
       await ended(world, service);
-      world.now += TEN;
-      await service.tidy();
       world.ownOf = { lumen: [item] };
       world.now += TEN;
       await service.tidy();
       should(world.left).have.length(left);
+      should(sent.map(each => each.to)).eql(['nova']);
     }
   });
   it('should take a Got it of its lead for the result only when it was written since the job was finished, also when it names the task', async () => {
@@ -591,11 +585,16 @@ describe('a result nobody told: the ferret, then one above it, then the task, an
       should(sent).have.length(told);
     }
   });
-  it('should ask the lead at once when the ferret cannot hear, and nobody but the task when there is none', async () => {
+  it('should put it on the task at once when its one hearer cannot hear: nobody above it is asked in its place', async () => {
     const { world, service, sent } = reachable();
     world.hears.delete('nova');
     await ended(world, service);
-    should(sent.map(each => each.to)).eql(['lumen']);
+    should([sent, world.left.length]).eql([[], 1]);
+    // The rule names nobody for it (a ferret with no interactive lead and no lead at all): the same.
+    const unheard = reachable();
+    unheard.world.hearer['nova'] = undefined;
+    await ended(unheard.world, unheard.service);
+    should([unheard.sent, unheard.world.left.length]).eql([[], 1]);
     const alone = rig();
     alone.service.moved(ID);
     await ended(alone.world, alone.service);
@@ -610,14 +609,15 @@ describe('a result nobody told: the ferret, then one above it, then the task, an
     world.now += TEN;
     await make().tidy();
     await make().tidy();
-    should(sent.map(each => each.to)).eql(['nova', 'lumen']);
+    should(sent.map(each => each.to)).eql(['nova']);
+    should(world.left).have.length(1);
     // The computer was off over the night: what was on its way arrives, and what he read since is not put there again.
     world.now += 14 * 60 * 60_000;
     await make().tidy();
     should(world.left).have.length(1);
     await make().tidy();
     should(world.left).have.length(1);
-    should(sent).have.length(2);
+    should(sent).have.length(1);
   });
   it('should say one message for all the results of one ferret', async () => {
     const { world, service, sent } = reachable();
@@ -628,10 +628,10 @@ describe('a result nobody told: the ferret, then one above it, then the task, an
     should(sent).have.length(1);
     should(sent[0]?.text).startWith('There is more than one thing to look at:\n- &F1 is finished');
     should(sent[0]?.text).containEql('\n- &F2 is finished');
+    // Each of the two stands on its own task when its ferret did nothing, and nobody above it is told of either.
     world.now += TEN;
     await service.tidy();
-    should(sent).have.length(2);
-    should(sent[1]?.text.match(/Nova finished/gu)).have.length(2);
+    should([sent.length, world.left.length]).eql([1, 2]);
   });
   it('should stop when the task is dropped, or at work again, meanwhile', async () => {
     for (const now of [
@@ -1115,7 +1115,7 @@ describe('when the result of a job is looked for', () => {
     should(world.left).have.length(1);
     should(world.scans).equal(3);
   });
-  it('should bring what the owner wrote to its ferret, else to one above it, else keep it whole on the task', async () => {
+  it('should bring what the owner wrote to its ferret, else to its interactive lead when that hears for it, else keep it whole on the task', async () => {
     const heard = { answerId: 'a1', at: T(3) };
     const { world, service, sent } = rig();
     world.hears.add('nova');
@@ -1127,7 +1127,7 @@ describe('when the result of a job is looked for', () => {
     should(sent).have.length(1);
 
     const lead = rig();
-    lead.world.above['nova'] = ['lumen'];
+    lead.world.hearer['nova'] = 'lumen';
     lead.world.hears.add('lumen');
     await lead.service.wrote(ID, 'the other word is still wrong', heard);
     should(lead.sent.map(each => each.to)).eql(['lumen']);
