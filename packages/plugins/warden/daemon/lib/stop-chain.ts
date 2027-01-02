@@ -1,65 +1,31 @@
 /**
- * NO LOGIN HAS ROOM: ONE FERRET HEARS IT, ONCE (the rule of `@ferretry/core-ferrets/contract/who-hears`).
+ * NO LOGIN HAS ROOM: EVERYBODY IN THE CHAIN HEARS IT ONCE (owner, 2026-12-25 8:28 AM PST: "bubble up to the top level, notifying
+ * everyone in the chain").
  *
- * A stop that carries a chain key (`tellLeads`) tells ONE ferret above the stopped one a single passive line, "for your information,
- * no answer needed", at the look it first sees the stop: the first ferret above that a person drives, else the nearest lead that is
- * still there, else nobody. It never goes on to a second ferret after a quiet while. The ferret that is asked the stop's real question
- * by the ladder is never told this line too (one event, one line for each ferret), so when it is the hearer, nothing more is sent.
- * Ferrets of one episode share the chain key, so ten children of one login are ONE line for the hearer, with the count named, and the
- * line is not sent again for nothing: not at the next look, not after a restart, not because a number changed. The line's send id
- * is made from the hearer and the chain key alone, so the mailbox's own receipt says "told once" after a restart too, and the service
- * keeps no file of it.
+ * A stop that carries a chain key (`tellLeads`) tells every live AUTONOMOUS lead above the first parent ONE passive line, "for your
+ * information, no answer needed", at the look it first sees the stop. The parent is not one of them: it is asked the stop's real
+ * question by the ladder, and the ferret a person drives is not one of them either (the owner is the end of the chain and nothing
+ * is ever typed into their chat). Ferrets of one episode share the chain key, so ten children of one login are ONE line for each
+ * lead, with the count named, and the line is sent again for nothing: not at the next look, not after a restart, not because a
+ * number changed. The line's send id is made from the lead and the chain key alone, so the mailbox's own receipt says "told once"
+ * after a restart too, and the service keeps no file of it.
  *
  * Pure: the line and the fleet arrive through the arguments.
  */
 import { createHash } from 'node:crypto';
-import { whoHears, type HearerReader } from '@ferretry/core-ferrets/contract/who-hears';
 import { clipAtWord } from './protocol.ts';
 import type { ParentLine, ParentLook } from './stop-points.ts';
-import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
-/**
- * What `whoHears` reads of a ferret, from the same records `lead.ts` reads for a lead (`config.parent`, `config.mode`, the status): a
- * ferret that is not in the records does not exist, and one that ended, or whose login ended (it cannot take a passive line), is not there.
- * `lead` is the lead a plugin named for the stop: the first ferret's line begins there, as the ladder's own line does.
- */
-export function hearerReader(
-  fleet: ReadonlyMap<string, WardenSessionView>,
-  stopped: { readonly id: string; readonly lead?: string },
-): HearerReader {
-  return async ferret => {
-    const view = fleet.get(ferret);
-    if (view === undefined) return undefined;
-    // The stopped ferret is never its own hearer, a person driving it or not: the line is about what stands ABOVE it.
-    const itself = ferret === stopped.id;
-    const parent = itself ? (stopped.lead ?? view.config.parent) : view.config.parent;
-    return {
-      ...(parent === undefined ? {} : { parent }),
-      mode: itself ? 'auto' : view.config.mode,
-      ended: isTerminalStatus(view.state.status) || view.state.status === 'login_ended',
-    };
-  };
+/** The leads that hear the line: ready, autonomous, above the parent that is asked first. Nobody ready: nobody. */
+export function chainRecipients(line: ParentLine): readonly ParentLook[] {
+  const first = line.parents.findIndex(parent => parent.state === 'ready');
+  if (first < 0) return [];
+  return line.parents.slice(first + 1).filter(parent => parent.state === 'ready' && parent.person !== true);
 }
 
 /** The first parent that is asked (its name, for the line), or none. */
 export function chainAsked(line: ParentLine): ParentLook | undefined {
   return line.parents.find(parent => parent.state === 'ready');
-}
-
-/**
- * The ONE lead that hears the line, or nobody: `whoHears` from the stop's first ferret, and never the ferret that is asked first (it has
- * the real question). Nobody ready to be asked: nobody (the owner's item says it). `undefined`: nobody is above, or the only one above is
- * the one asked.
- */
-export async function chainHearer(
-  first: { readonly id: string; readonly lead?: string },
-  line: ParentLine,
-  fleet: ReadonlyMap<string, WardenSessionView>,
-): Promise<string | undefined> {
-  const asked = chainAsked(line);
-  if (asked === undefined) return undefined;
-  const { hearer } = await whoHears(first.id, hearerReader(fleet, first));
-  return hearer === asked.id ? undefined : hearer;
 }
 
 /** One line per lead and chain key: the same lead and key is the same send, whatever else changed. */
