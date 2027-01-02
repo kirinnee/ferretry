@@ -15,6 +15,7 @@ import { canAskAnew } from '../../contract/v2/asked-anew.ts';
 import type { AskRow } from '../../contract/v2/find.ts';
 import { isHarnessPromptKey } from '../../contract/v2/harness-prompt.ts';
 import { clipText } from '../../contract/v2/text.ts';
+import { chatOfSql, inChatSql } from './chats/statements.ts';
 import type { Plan } from './store/queries.ts';
 import type { AskDb } from './store/rows.ts';
 import { stoppedSinceSql } from './stopped.ts';
@@ -31,10 +32,10 @@ const isTheirs = (column: string): string => `(${column} = 'host' OR ${column} L
 const WORDED_AT = (id: string, raised: string): string =>
   `coalesce((SELECT v.at FROM ask_versions v WHERE v.ask_id = ${id} ORDER BY v.v DESC LIMIT 1), ${raised})`;
 
-/** Whether the item itself says, since that time, that its answer is not with its ferret, and nothing later says that it is. */
-const notWithItSql = (ask: string, at: string): string =>
+/** Whether the item itself says, since that time, that its answer is not with its ferret (by one of these lines), and nothing later says that it is. */
+const notWithItSql = (ask: string, at: string, lines: readonly string[] = [GONE_FIXED, LOST_FIXED, WAITS_FIXED]): string =>
   `EXISTS (SELECT 1 FROM ask_messages l WHERE l.ask_id = ${ask}.id AND l.who = 'asks' AND l.at >= ${at}
-      AND (${[GONE_FIXED, LOST_FIXED, WAITS_FIXED].map(line => `l.text LIKE '%${line}%'`).join(' OR ')})
+      AND (${lines.map(line => `l.text LIKE '%${line}%'`).join(' OR ')})
       AND NOT EXISTS (SELECT 1 FROM ask_messages n WHERE n.ask_id = l.ask_id AND n.seq > l.seq AND n.who = 'asks' AND n.text LIKE '%${ARRIVED_FIXED}%'))`;
 
 /** When the owner replied, over a row of `asks` (`ask`: its name in the query); NULL where the item is not with a ferret after a reply. */
@@ -64,16 +65,19 @@ export const askedAnew = (id: number): Statement => ({
 const NOT_ARRIVED_SQL = `(EXISTS (SELECT 1 FROM outbox w WHERE w.effect_id > 'more:A' || asks.id || '/' AND w.effect_id < 'more:A' || asks.id || '0')
     OR EXISTS (SELECT 1 FROM outbox w WHERE w.effect_id = 'deliver:' || (SELECT t.answer_id FROM ask_acts t WHERE t.ask_id = asks.id ORDER BY t.seq DESC LIMIT 1)))`;
 
-/** The ferret a row of `asks` names ({@link readerOf}, but for the chat it stands in). */
-const READER_SQL = "coalesce(asks.from_ferret, CASE asks.about_kind WHEN 'ferret' THEN asks.about_ref END)";
+/** The ferret that reads what is typed on a row of `asks` ({@link readerOf}). */
+const READER_SQL = `coalesce(asks.from_ferret, CASE asks.about_kind WHEN 'ferret' THEN asks.about_ref END, ${chatOfSql('asks.id')})`;
 
-/** What a read needs to say it; each part is a lookup by key. */
+/**
+ * What a read needs to say it; each part is a lookup by key. An open item stands stopped when its ferret was stopped after the reply, and when that was stopped
+ * already and could not be started for it: its line says then that the answer waits.
+ */
 export const REPLY_COLUMNS = `${replyAtSql('asks')} AS reply_at, ${NOT_ARRIVED_SQL} AS reply_waits,
-  (state = 'open' AND ${stoppedSinceSql(READER_SQL, replyAtSql('asks'))}) AS reply_stopped`;
+  (state = 'open' AND (${stoppedSinceSql(READER_SQL, replyAtSql('asks'))} OR ${notWithItSql('asks', replyAtSql('asks'), [WAITS_FIXED])})) AS reply_stopped`;
 
 /** The items they replied on that count as with it, whether it stands stopped or not, newest first: what a stop or a start of it changes on a list. */
 export const planWithFerret = (ferret: string): Plan => ({
-  sql: `SELECT id FROM asks WHERE id IN (SELECT id FROM asks WHERE from_ferret = ?1 UNION SELECT id FROM asks WHERE about_kind = 'ferret' AND about_ref = ?1)
+  sql: `SELECT id FROM asks WHERE id IN (SELECT id FROM asks WHERE from_ferret = ?1 UNION SELECT id FROM asks WHERE about_kind = 'ferret' AND about_ref = ?1 UNION ${inChatSql('?1')})
           AND +state IN ('open', 'answered') AND ${READER_SQL} = ?1 AND ${replyAtSql('asks', false)} IS NOT NULL ORDER BY raised_at DESC, id DESC LIMIT 200`,
   params: [ferret],
 });
@@ -107,8 +111,10 @@ export const readerOf = (
 export function replyOf(row: ReplyFacts & Parameters<typeof readerOf>[0]): Pick<AskRow, 'reply'> {
   const ferret = readerOf(row);
   if (row.reply_at == null || ferret === undefined) return {};
-  const state = row.reply_stopped === 1 ? 'stopped' : row.reply_waits === 1 ? 'awaiting' : 'working';
-  return { reply: { ferret, state, at: row.reply_at } };
+  const waits = row.reply_waits === 1;
+  if (row.reply_stopped === 1)
+    return { reply: { ferret, state: 'stopped', at: row.reply_at, ...(waits ? { waits } : {}) } };
+  return { reply: { ferret, state: waits ? 'awaiting' : 'working', at: row.reply_at } };
 }
 
 /** The most letters one message of an item holds. */

@@ -20,8 +20,10 @@ const digits = (ask: string): string => `printf('%012d', ${ask})`;
 const under = (name: string, head: string): string =>
   `c.raiser = '${name}' AND c.raise_key > ${head} || '/' AND c.raise_key < ${head} || '0'`;
 
-/** The asks that stand in the chat of one ferret; it takes the ferret twice. */
-export const IN_CHAT_SQL = `SELECT c.ask_id FROM raise_keys c WHERE ${under(CHAT, '?')}`;
+/** The asks that stand in the chat of one ferret. */
+export const inChatSql = (ferret: string): string => `SELECT c.ask_id FROM raise_keys c WHERE ${under(CHAT, ferret)}`;
+/** The same for a query that numbers no parameter; it takes the ferret twice. */
+export const IN_CHAT_SQL = inChatSql('?');
 
 /** The ferret in whose chat an ask stands, or NULL. One lookup of the primary key a row. */
 export const chatOfSql = (ask: string): string =>
@@ -32,11 +34,11 @@ export const planChatOf = (ask: number): Plan => ({ sql: `SELECT ${chatOfSql('?1
 
 /**
  * The open asks the program raised about a task, those in no chat first, then the newest, with the ferret whose chat has each. A notice only tells: it would
- * stand in the chat, and keep its ferret from the archive, for good.
+ * stand in the chat, and keep its ferret from the archive, for good. One that is with its ferret after words of the owner stays there: they went to that one.
  */
 export const planTaskAsks: Plan = {
   sql: `SELECT id, about_ref AS task, ${chatOfSql('asks.id')} AS ferret FROM asks
-          WHERE state = 'open' AND about_kind = 'task' AND raised_by = 'daemon' AND from_ferret IS NULL AND kind NOT IN ('notice', 'topic')
+          WHERE state = 'open' AND about_kind = 'task' AND raised_by = 'daemon' AND from_ferret IS NULL AND kind NOT IN ('notice', 'topic') AND waiting <> 'ferret'
           ORDER BY ferret IS NOT NULL, id DESC LIMIT 100`,
   params: [],
 };

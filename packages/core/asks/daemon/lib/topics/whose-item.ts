@@ -15,11 +15,14 @@ export interface WhoseItemDeps {
   readonly sessions: { has(ferret: string): Promise<boolean> };
 }
 
-/** The open items the program raised about ONE task, those that name no ferret first, then the newest, with the ferret each is about. A Request is no item. */
+/**
+ * The open items the program raised about ONE task, those that name no ferret first, then the newest, with the ferret each is about. A Request is no item, and
+ * one that is with its ferret after words of the owner stays there: the words went to that ferret, and no other has read them.
+ */
 export const planProgramsItems: Plan = {
   sql: `SELECT asks.id AS id, asks.about_ref AS ferret, json_extract(o.body_json, '$.links.tasks[0]') AS task
           FROM asks JOIN ask_objects o ON o.ask_id = asks.id
-          WHERE asks.state = 'open' AND asks.kind = 'agenda' AND asks.raised_by = 'daemon' AND asks.from_ferret IS NULL
+          WHERE asks.state = 'open' AND asks.kind = 'agenda' AND asks.raised_by = 'daemon' AND asks.from_ferret IS NULL AND asks.waiting <> 'ferret'
             AND asks.about_kind IN ('machine', 'ferret') AND NOT ${REQUEST_ROW_SQL}
             AND CASE WHEN json_valid(o.body_json) THEN json_array_length(o.body_json, '$.links.tasks') END = 1
           ORDER BY asks.about_kind = 'ferret', asks.id DESC LIMIT 100`,

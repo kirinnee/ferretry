@@ -120,12 +120,13 @@ export const AskRowSchema = z.strictObject({
   /**
    * Present exactly while the owner has replied (a press or words) and the ferret put nothing new on the item since: it is with that ferret, on no list of
    * what waits for the owner. `awaiting`: the reply has not arrived; `working`: a turn of the ferret holds it; `stopped`: the ferret was stopped or archived
-   * since, and the item is still open (an answered one has no `reply` then). An open item keeps its buttons meanwhile.
+   * since, or was already and could not be started, and the item is still open (an answered one has no `reply` then); with `waits` the reply has not reached it. An open item keeps its buttons meanwhile.
    */
   reply: z
     .strictObject({
       ferret: z.string().min(1).max(128),
       state: z.enum(['awaiting', 'working', 'stopped']),
+      waits: z.literal(true).optional(),
       at: z.string(),
     })
     .optional(),

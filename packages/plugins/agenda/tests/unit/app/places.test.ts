@@ -21,6 +21,7 @@ import {
 } from '../../../app/lib/places.ts';
 import { RAISERS_THAT_ACT } from '../../../app/lib/answer-acts.ts';
 import { needsYouCount } from '../../../app/lib/group-asks.ts';
+import type { AskRow } from '../../../contract/index.ts';
 import { row } from '../../support/app/ask-world.ts';
 
 const ids = (rows: readonly { readonly id: string }[]): string[] => rows.map(each => each.id);
@@ -44,6 +45,48 @@ describe('where a notice stands', () => {
     expect(inPlaceAnswer(notice(1, 'counts'))?.label).toBe('Got it');
     expect(inPlaceAnswer(notice(4, 'old'))?.label).toBe('Got it');
     expect(inPlaceAnswer(notice(2, 'told'))).toBeUndefined();
+  });
+});
+
+describe('every item stands in one list, or is with a ferret that runs', () => {
+  const states = ['open', 'answered', 'dismissed'] as const;
+  const waits = ['owner', 'snoozed', 'ferret'] as const;
+  const replies = [undefined, 'awaiting', 'working', 'stopped'] as const;
+  const kinds: readonly Partial<AskRow>[] = [
+    { type: 'agenda' },
+    { type: 'choice', raisedBy: 'daemon', raiser: 'git-accounts' },
+    { type: 'notice', noticeAs: 'counts' },
+    { type: 'notice', noticeAs: 'told' },
+    { type: 'permission', request: 'own' },
+  ];
+  const cases = kinds.flatMap(kind =>
+    states.flatMap(state => waits.flatMap(waiting => replies.map(reply => ({ kind, state, waiting, reply })))),
+  );
+
+  it.each(cases)('$kind, $state, waiting: $waiting, reply: $reply', ({ kind, state, waiting, reply }) => {
+    // What the machine never says: an answered item has a reply only while its ferret runs, and a question of its own goes to a ferret only by words.
+    if (state !== 'open' && (waiting !== 'owner' || reply === 'stopped')) return;
+    if (state === 'open' && waiting === 'owner' && reply !== undefined) return;
+    if (waiting === 'ferret' && reply === undefined && kind.request !== undefined) return;
+    const one = row(1, {
+      ...kind,
+      state,
+      waiting,
+      ...(waiting === 'snoozed' ? { snoozedUntil: '2026-12-20T10:00:00.000Z' } : {}),
+      ...(reply === undefined ? {} : { reply: { ferret: 'ferret-1', state: reply, at: '2026-12-09T10:00:00.000Z' } }),
+    });
+    const open = state === 'open' ? [one] : [];
+    const lists = {
+      needs: [...inboxRows(open, 'needs'), ...requestsOf(open)],
+      updates: inboxRows(open, 'updates'),
+      later: [...inboxRows(open, 'later'), ...parkedRequestsOf(open)],
+      done: doneOf(state === 'open' ? [] : [one], open),
+    };
+    const found = Object.entries(lists).flatMap(([name, rows]) => rows.map(() => name));
+    if (waiting === 'snoozed') expect(found).toEqual(['later']);
+    else if (reply === 'awaiting' || reply === 'working') expect(found).toEqual([]);
+    else if (state !== 'open' || reply === 'stopped') expect(found).toEqual(['done']);
+    else expect(found).toHaveLength(1);
   });
 });
 
