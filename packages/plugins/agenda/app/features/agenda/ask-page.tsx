@@ -48,6 +48,10 @@ import {
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
 import { TOPICS_OFF_LINE, useTopicsOff } from '../../hooks/use-topics-off.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
+import { useOpenInChat } from '../../hooks/use-open-in-chat.ts';
+import { useReplyOn } from '../../hooks/use-with-ferret.ts';
+import { asReadHere } from '../../lib/reply-item.ts';
+import { ferretReads, inDialog, repliedWords, staysWords } from '../../lib/with-ferret.ts';
 import { useSuccessor } from '../../hooks/use-successor.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
 import { ASKED_ANEW, useAskedAnew } from '../../hooks/use-asked-anew.ts';
@@ -75,13 +79,19 @@ import {
   boardOf,
   choicePressed,
   descriptionTextTarget,
-  FORM_ANSWER_LIMIT,
   formAnswer,
   isMachineAsk,
   notNeededBody,
 } from '../../lib/ask-answer.ts';
 import { openNumberFacts } from '../../lib/number-facts.ts';
-import { answerEnd, answerTone, askReference, saysHeavy, topicReference } from '@ferretry/core-asks/contract/v2';
+import {
+  answerEnd,
+  answerTone,
+  askReference,
+  MORE_LIMIT,
+  saysHeavy,
+  topicReference,
+} from '@ferretry/core-asks/contract/v2';
 import { isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { backAt } from '../../lib/later-times.ts';
 import { yesWords } from '../../lib/yes-end.ts';
@@ -185,6 +195,7 @@ import { NoticeWays } from './item/notice-ways.tsx';
 import { ItemOverview } from './item/item-overview.tsx';
 import { NOW_TAB, TODO_TAB } from './item/item-parts.tsx';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
+import { OpenInChat } from './item/open-in-chat.tsx';
 import { AskSection } from './ask-section.tsx';
 import { MergeCardsHere } from './merge-cards-here.tsx';
 import { yesSays } from '../../lib/yes-says.ts';
@@ -225,6 +236,8 @@ export interface AskPageProps {
   readonly onSkip?: (() => void) | undefined;
   /** What the X is called: where it goes ("Back to the chat"). */
   readonly closeLabel?: string;
+  /** Opened from the chat of its own ferret. */
+  readonly fromItsChat?: boolean;
   /**
    * Where the page of a REQUEST goes, after its answer and by its X, and what that X is called. A Request is no agenda item (Kirin, 2026-12-25:
    * "make sure requests and agendas are two different things"), so its page never goes on to an item of the Agenda or to its list.
@@ -339,6 +352,7 @@ export function AskPage({
   onAnswering: goOn,
   onSkip,
   closeLabel: listLabel = 'Back to the agenda',
+  fromItsChat = false,
   ofRequest,
   onItem,
   onTopic,
@@ -347,6 +361,7 @@ export function AskPage({
   const { row, read, reload } = useAsk(runtime, id);
   const links = useAgendaLinks();
   const overOwnChat = useOverlayOwnChat();
+  const openInChat = useOpenInChat(runtime.connection.daemonId);
   // The Enter that opened this item, or answered the one before it, sends nothing here.
   const pauseEnter = useEnterPause(id, true);
   const names = useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot);
@@ -395,6 +410,7 @@ export function AskPage({
   const shown = read.kind === 'ready' ? read.ask : undefined;
   useSeenPage(runtime, shown);
   const subject = shown ?? row;
+  const replyOn = useReplyOn(runtime, subject);
   /** A waiting `gh pr merge`: Merge is pressed on its card, and a Yes beside it would be asked twice. */
   const mayAnswer = useMayAnswer();
   const mergeQuestion = useMergeQuestion(daemon, shown, subject?.state === 'open' && mayAnswer);
@@ -467,6 +483,7 @@ export function AskPage({
     here,
     act: giveAct,
     reply: giveReply,
+    write: giveWrite,
     stayed,
     more: giveMore,
   } = useGiveAnswer({
@@ -757,7 +774,8 @@ export function AskPage({
   ];
   /** The words went with the answer: they leave the message box, unless something else was typed meanwhile. */
   const emptyBox = (said: string): void => {
-    if (text.trim() === '') emptyBoxOf(composer(), takesFiles, said);
+    // Words that go with the item to its ferret take the files too, also where an answer does not (`writeOn`).
+    if (text.trim() === '') emptyBoxOf(composer(), takesFiles || boxWords(composer(), true) === said, said);
   };
   // It arrived while this page was open on it: what the item says now is read at once.
   const wasAway = useRef(away);
@@ -1029,6 +1047,11 @@ export function AskPage({
         : `Sent${subject.raisedBy === 'agent' && who !== undefined ? ` to ${who}` : ''}.`;
   // In a sheet that is not over THIS ferret's own chat (another ferret's chat, another page, a cold link) the head names the ferret.
   // Where the message box is drawn it says so itself ("Reply to <name>..."): said once.
+  /** Opened from that very chat, the X leads there and no press more is needed. */
+  const toChat =
+    fromItsChat || ferret === undefined || shown === undefined || subject.type === 'topic'
+      ? undefined
+      : (): void => openInChat(shown, ferret);
   const namesFerret =
     !(drawsComposer && usable !== false) &&
     overOwnChat !== undefined &&
@@ -1089,6 +1112,20 @@ export function AskPage({
   const itemAnswers = answeredInParts(readyRound);
   /** A form that asks ONE question with options is answered by the press on one, like every other question (`lib/one-question.ts`). */
   const one = open && !itemAnswers ? oneQuestion(readyRound) : undefined;
+  /**
+   * Words here press nothing (a yes waits, or only a press counts) and the ferret can read them: they go to it with the item, by the item's own door, and the
+   * item is with the ferret from then on (`lib/with-ferret.ts`). Its buttons stay.
+   */
+  const writes =
+    open &&
+    mayAnswer &&
+    shown !== undefined &&
+    ferret !== undefined &&
+    ferretReads(shown) &&
+    (!agenda || readyRound !== undefined) &&
+    !wordsAnswer &&
+    (inWords === undefined || questionOnly) &&
+    olderForm.state !== 'ready';
   /** The answer the message box gives now, for the words that answer needs. */
   const wantedNow = open && mayAnswer && wanted !== null && wanted.at === askedAt ? wanted : undefined;
   /** What the owner ALLOWS with a press (a permission, a Request's yes) is never behind "More" while the press is in sight. */
@@ -1467,7 +1504,7 @@ export function AskPage({
       {/* That words are an answer too is said by the message box itself: no line repeats it. */}
       {questionOnly && !ownBox && sendable ? (
         <p className="fy-ask-page__line" data-ask-asking="" role="status">
-          Send asks your question; this stays open.
+          Send asks your question. It is no answer yet.
         </p>
       ) : null}
       {wantedNow === undefined || !canType ? null : (
@@ -1582,9 +1619,21 @@ export function AskPage({
     if (held !== undefined) throw new Error(held);
     const said = words();
     if (said === '') throw new Error('Write something first.');
-    const over = tooLong(said);
+    const over = tooLong(said, MORE_LIMIT);
     if (over !== undefined) throw new Error(over);
     giveMore(said);
+  };
+  /** Send on an open item that words do not answer ({@link writes}), and words that are too long to be its answer. */
+  const writeOn = (): void => {
+    if (shown === undefined || ferret === undefined) return;
+    if (giving.current || !sendable) throw new Error('Your answer is on its way.');
+    const held = heldBack();
+    if (held !== undefined) throw new Error(held);
+    const said = text.trim() !== '' ? text.trim() : boxWords(composer(), true);
+    if (said === '') throw new Error('Write something first.');
+    const over = tooLong(said, MORE_LIMIT);
+    if (over !== undefined) throw new Error(over);
+    void giveWrite(asReadHere(ferret, shown, readyRound), { said, taken: () => setHint(null) });
   };
   /** Send of the message box while it answers what was pressed ({@link askInBox}). */
   const giveWanted = (now: Wanted): void => {
@@ -1625,8 +1674,8 @@ export function AskPage({
               }),
           ...(answerable ? { answersGoTo } : {}),
           ...(wantedNow === undefined &&
-          (stayed !== null || (wordsAnswer && filled === undefined && olderForm.state !== 'ready'))
-            ? { most: FORM_ANSWER_LIMIT }
+          (stayed !== null || ((wordsAnswer || writes) && (filled === undefined || asksInWordsBeside)))
+            ? { most: MORE_LIMIT }
             : asksInWordsBeside
               ? { most: 0 }
               : {}),
@@ -1635,8 +1684,17 @@ export function AskPage({
           tasks: tasksOfItem(readyRound ?? shown, planOn?.plan.task),
           ...(open && planOn !== undefined ? { yes: true as const } : {}),
           onReplied: () => {
-            // A message answers nothing, so the page stays where it is, with its buttons.
-            setHint(`Your words are in the chat.${open ? ' This stays open until you answer it.' : ''}`);
+            // Longer than an item holds, so they went as a plain message: for him it is a reply like any other, and the page goes on.
+            if (writes && deck === undefined) (onAnswering?.() ?? onBack)();
+            // Only a press frees a ferret that stands in a dialog, and a device that may not answer moves nothing: there the page stays.
+            else
+              setHint(
+                !open
+                  ? 'Your words are in the chat.'
+                  : shown !== undefined && mayAnswer && inDialog(shown)
+                    ? staysWords(who)
+                    : 'Your words are in the chat. This stays open until you answer it.',
+              );
           },
           // Send is the answer until the ask is closed: while one is on its way, or sent, another press is never a second message.
           // Before the whole ask is read nobody knows whether Send answers it: it waits, rather than go out as the wrong one.
@@ -1664,52 +1722,58 @@ export function AskPage({
               ? { answerForm: () => giveWanted(wantedNow) }
               : stayed !== null && answersGoTo === 'ferret'
                 ? { answerForm: sendMore }
-                : (inWords !== undefined ||
-                      wordsAnswer ||
-                      roundUnread ||
-                      olderForm.state === 'ready' ||
-                      filled !== undefined ||
-                      (open && shown === undefined)) &&
-                    !questionOnly
-                  ? {
-                      answerForm: () => {
-                        if (
-                          inWords === undefined &&
-                          !wordsAnswer &&
-                          olderForm.state !== 'ready' &&
-                          filled === undefined
-                        )
-                          throw new Error(
-                            read.kind === 'failed' || round.kind === 'failed'
-                              ? 'What is asked could not be read. Press Try again above first.'
-                              : 'Still reading what is asked. Try again in a moment.',
-                          );
-                        if (tabs.state === 'reading')
-                          throw new Error('Still reading the ferret’s notes. Try again in a moment.');
-                        if (!mayAnswer) throw new Error(MAY_NOT_ANSWER);
-                        if (giving.current || !sendable) throw new Error('Your answer is on its way.');
-                        const held = heldBack();
-                        if (held !== undefined) throw new Error(held);
-                        const said = words();
-                        if (olderForm.state === 'ready') {
-                          if (filled === undefined && said === '')
-                            throw new Error('Fill in a field or write something first.');
-                          const refused = sendOlderForm(
-                            filled?.type === 'form' ? filled : { type: 'form', values: {} },
-                          );
-                          if (refused !== undefined) throw new Error(refused);
-                          return;
-                        }
-                        if (said === '' && filled === undefined) throw new Error('Write your answer first.');
-                        const over = tooLong(said);
-                        if (over !== undefined) throw new Error(over);
-                        if (inWords !== undefined)
-                          void give(inWords.key, inWords.body(said), said, { sent: 'words', to: who });
-                        else if (readyRound !== undefined)
-                          void choose(readyRound, filled ?? { type: 'words', text: said });
-                      },
-                    }
-                  : {}),
+                : writes && (filled === undefined || (asksInWordsBeside && words() !== ''))
+                  ? { answerForm: writeOn }
+                  : (inWords !== undefined ||
+                        wordsAnswer ||
+                        roundUnread ||
+                        olderForm.state === 'ready' ||
+                        filled !== undefined ||
+                        (open && shown === undefined)) &&
+                      !questionOnly
+                    ? {
+                        answerForm: () => {
+                          if (
+                            inWords === undefined &&
+                            !wordsAnswer &&
+                            olderForm.state !== 'ready' &&
+                            filled === undefined
+                          )
+                            throw new Error(
+                              read.kind === 'failed' || round.kind === 'failed'
+                                ? 'What is asked could not be read. Press Try again above first.'
+                                : 'Still reading what is asked. Try again in a moment.',
+                            );
+                          if (tabs.state === 'reading')
+                            throw new Error('Still reading the ferret’s notes. Try again in a moment.');
+                          if (!mayAnswer) throw new Error(MAY_NOT_ANSWER);
+                          if (giving.current || !sendable) throw new Error('Your answer is on its way.');
+                          const held = heldBack();
+                          if (held !== undefined) throw new Error(held);
+                          const said = words();
+                          if (olderForm.state === 'ready') {
+                            if (filled === undefined && said === '')
+                              throw new Error('Fill in a field or write something first.');
+                            const refused = sendOlderForm(
+                              filled?.type === 'form' ? filled : { type: 'form', values: {} },
+                            );
+                            if (refused !== undefined) throw new Error(refused);
+                            return;
+                          }
+                          if (said === '' && filled === undefined) throw new Error('Write your answer first.');
+                          const over = tooLong(said);
+                          if (over !== undefined && filled === undefined && shown !== undefined && ferretReads(shown)) {
+                            writeOn();
+                            return;
+                          }
+                          if (over !== undefined) throw new Error(over);
+                          if (inWords !== undefined)
+                            void give(inWords.key, inWords.body(said), said, { sent: 'words', to: who });
+                          else if (readyRound !== undefined)
+                            void choose(readyRound, filled ?? { type: 'words', text: said });
+                        },
+                      }
+                    : {}),
         };
 
   /**
@@ -2017,11 +2081,17 @@ export function AskPage({
         <div className="fy-ask-state">
           {/* On a phone the number stands here when the line says something else too; else beside the title (ask-page.css). */}
           <ItemNumber className="fy-ask-state__number" kind={number.kind} text={number.text} />
-          {namesFerret && who !== undefined && !beginsWithName(title, who) ? (
+          {(namesFerret || toChat !== undefined) && who !== undefined && !beginsWithName(title, who) ? (
             <p className="fy-ask-page__meta" data-ask-ferret="">
               {who}
             </p>
           ) : null}
+          {toChat === undefined ? null : <OpenInChat onOpen={toChat} />}
+          {replyOn === undefined ? null : (
+            <p className="fy-ask-page__meta" data-ask-replied={replyOn.state} role="status">
+              {repliedWords(replyOn, ferretLabel(names, replyOn.ferret))}
+            </p>
+          )}
           {/* An item that gave way to a new one says why even where the owner's card above already says "Closed" (a card with its own part). */}
           {!open && (!yours || approvedStays !== null || closedLine(subject) !== closedWord(subject)) ? (
             <p className="fy-ask-page__meta" data-ask-closed="">

@@ -189,7 +189,7 @@ const findQueryOf = (call: CallContext): AskFindQuery => {
     const value = text(name);
     if (value !== undefined) query[name] = value.split(',');
   }
-  for (const name of ['in', 'key', 'requests', 'search', 'sort', 'cursor'] as const) {
+  for (const name of ['in', 'key', 'requests', 'reply', 'search', 'sort', 'cursor'] as const) {
     const value = text(name);
     if (value !== undefined) query[name] = value;
   }

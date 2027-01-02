@@ -14,7 +14,7 @@ import {
   sortPreferencesStore,
 } from '../../../../app/lib/sort-preferences.ts';
 import type { AskDeckSeam, DeckFact } from '../../../../app/features/deck/deck-seam.ts';
-import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
+import { click, keepsNothing, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full, row } from '../../../support/app/ask-world.ts';
 import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
@@ -72,6 +72,7 @@ const seamOf = () => {
 /** A device that keeps nothing: an answer waits for the machine, and the test lets it go. */
 const slow = (table: ReturnType<typeof tableOf>) => {
   const gate: { release: (outcome: 'sent' | 'maybe') => void } = { release: () => undefined };
+  keepsNothing(table);
   table.runtime.answers.post = async () => ({
     kept: false,
     outcome: new Promise(resolve => {
@@ -476,6 +477,7 @@ describe('the deck', () => {
 
   it('where this device keeps nothing a refused answer keeps the card, and Skip works once the lock is open', async () => {
     const table = worldOf(choice(1), choice(2));
+    keepsNothing(table);
     table.runtime.answers.post = async () => ({ kept: false, outcome: Promise.reject(new Error('It moved.')) });
     const root = await open(table);
     await settle();

@@ -184,6 +184,32 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* "<Ferret> · Open in chat": a word in the line, a whole finger high. */
+.fy-ask-state__chat {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fy-ask-state__chat::after {
+  position: absolute;
+  inset: -0.75rem -0.5rem;
+  content: '';
+}
+.fy-ask-page__meta + .fy-ask-state__chat {
+  margin-inline-start: calc(var(--gap-sm) - var(--gap-md));
+}
+.fy-ask-page__meta + .fy-ask-state__chat::before {
+  display: inline-block;
+  padding-inline-end: var(--gap-sm);
+  content: '·' / '';
+}
 .fy-ask-parts {
   display: flex;
   flex-direction: column;

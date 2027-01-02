@@ -5,12 +5,14 @@
  */
 
 import {
+  aboutItemText,
   deviceGiver,
   itemOfAsk,
   itemOfRound,
   type ItemAct,
   moreSendId,
   moreText,
+  type ReplyItem,
   toldFerret,
   toldOfAct,
   toldOfReply,
@@ -83,6 +85,15 @@ export const toldOfItemAct =
     const asks = asksOf(item, round);
     return toldOfAct({ id, title, kind: type, raisedBy, from, asks }, act, deviceGiver(deviceId), requestId);
   };
+
+/** What words on an open item tell its ferret that press none of its buttons: the item as it was read goes with them. */
+export const toldOfWords =
+  (ferret: string, asks: ReplyItem, words: string) =>
+  (requestId: string): ToldReply => ({
+    id: moreSendId(asks.id, requestId),
+    ferret,
+    text: aboutItemText(asks, words, { needsPress: true }),
+  });
 
 /** What one more line on an answered item tells its ferret, under the id of the request it travels as. */
 export const toldOfMore =

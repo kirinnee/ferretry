@@ -17,17 +17,29 @@
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { harnessCardShowsAsk } from '@ferretry/core-asks/contract/v2';
 import { Inbox } from 'lucide-react';
-import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { createPortal } from 'react-dom';
 import type { AskRow } from '../../contract/index.ts';
 import { AgendaDrawer } from '../features/agenda/agenda-drawer.tsx';
 import { AnsweredInChat } from '../components/answered-line.tsx';
 import { ChatAnswers, type ItemAtBox } from '../features/agenda/chat-answers.tsx';
+import { ChatSubject } from '../features/agenda/chat-subject.tsx';
 import { FerretEnd } from '../features/agenda/ferret-end.tsx';
 import { useAskList } from '../hooks/use-ask-list.ts';
 import { useFirstItem } from '../hooks/use-first-item.ts';
 import { useItemComes } from '../hooks/use-item-comes.ts';
+import { useFerretList } from '../hooks/use-with-ferret.ts';
 import { useAgendaLinks } from '../lib/agenda-links.ts';
+import { chatSubject } from '../lib/chat-subject.ts';
 import { closedItems } from '../lib/closed-items.ts';
 import { ferretOrder } from '../lib/ferret-order.ts';
 import { openedByItself } from '../lib/first-item.ts';
@@ -89,7 +101,8 @@ function AgendaLine({
   // number would, so it does not count that wait a second time; the Inbox and the Agenda tab keep it. A card that is not
   // shown (its plugin off or blocked, the prompt unreadable) leaves the wait counted: the number is then the owner's only notice.
   const cards = useHarnessPromptCards(ferret);
-  const rows = list.rows.filter(
+  const mine = useFerretList(runtime, ferret, list, open);
+  const rows = mine.filter(
     row => !harnessCardShowsAsk({ kind: row.harnessPromptKind, id: row.harnessPromptId }, cards),
   );
   const groups = groupAsks(rows);
@@ -120,7 +133,20 @@ function AgendaLine({
     window.location.pathname === links.chat(daemon, ferret) &&
     window.location.search === '' &&
     window.location.hash === '';
+  const about = useSyncExternalStore(chatSubject.subscribe, chatSubject.now, chatSubject.now);
+  const subject = !inItem && about?.daemon === daemon && about.ferret === ferret ? about.row : undefined;
+  // Left for another page: what he writes here later is about nothing any more. An item or the Inbox over this chat is no leaving.
+  useEffect(
+    () => () => {
+      const { pathname } = window.location;
+      const mine = chatSubject.now();
+      if (!inItem && mine?.daemon === daemon && mine.ferret === ferret && pathname !== links.chat(daemon, ferret))
+        if (!pathname.includes('/agenda')) chatSubject.drop();
+    },
+    [daemon, ferret, inItem, links],
+  );
   const openItem = (row: AskRow, board = boardOf(row)): void => {
+    chatSubject.drop();
     // From here on it is one he saw open, however soon he closes it.
     closedItems.note(daemon, row, undefined);
     openAgenda({ daemon, ferret: board, ask: row.id, alone: true });
@@ -145,7 +171,7 @@ function AgendaLine({
   // One that does not need him any more (answered, put off) is a new one when it does again.
   const resting = settled
     ? rows
-        .filter(row => row.waiting !== 'owner')
+        .filter(row => row.waiting !== 'owner' || row.reply !== undefined)
         .map(row => row.id)
         .join(' ')
     : '';
@@ -246,17 +272,30 @@ function AgendaLine({
                 runtime={runtime}
                 standing={standing}
               />
-              <ChatAnswers
-                ferret={ferret}
-                itemAtBox={itemAtBox}
-                onOpen={openItem}
-                // Every row counts here, also one whose own card stands in this chat: two waits never show the answers of one.
-                // A list this device only held, or one cut short, does not know that it is the only one.
-                alone={read && !list.held && !cut && waitingItems(list.rows).length === 1}
-                onStand={setStanding}
-                rows={waitingItems(list.rows)}
-                runtime={runtime}
-              />
+              {subject === undefined ? null : (
+                <ChatSubject
+                  ferret={ferret}
+                  itemAtBox={itemAtBox}
+                  key={subject.id}
+                  onOpen={openItem}
+                  row={subject}
+                  runtime={runtime}
+                />
+              )}
+              {/* One item at the box at a time: the one he took with him. */}
+              {subject !== undefined ? null : (
+                <ChatAnswers
+                  ferret={ferret}
+                  itemAtBox={itemAtBox}
+                  onOpen={openItem}
+                  // Every row counts here, also one whose own card stands in this chat: two waits never show the answers of one.
+                  // A list this device only held, or one cut short, does not know that it is the only one.
+                  alone={read && !list.held && !cut && waitingItems(list.rows).length === 1}
+                  onStand={setStanding}
+                  rows={waitingItems(list.rows)}
+                  runtime={runtime}
+                />
+              )}
             </>,
             answersPlace,
           )}
@@ -288,7 +327,10 @@ function AgendaLine({
             >
               <Inbox aria-hidden="true" className="fy-agenda-number__icon" size={16} />
               {badge === undefined ? (
-                <span className="fy-agenda-number__n">{lead.number}</span>
+                // What is with the ferret is no number: the way to its list stays, and the spoken name says it.
+                lead.id === 'waiting' ? null : (
+                  <span className="fy-agenda-number__n">{lead.number}</span>
+                )
               ) : (
                 <span aria-hidden="true" className="fy-agenda-number__badge" data-agenda-badge="">
                   {badge}

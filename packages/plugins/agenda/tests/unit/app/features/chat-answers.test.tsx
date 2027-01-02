@@ -801,8 +801,12 @@ describe('what is typed in the chat’s box', () => {
     };
     return { world, root, told, send, type, settle };
   };
-  /** Whether these words are taken for the answer of the item, which then sleeps; else they go with it and it stays open. */
   const takes = (told: readonly AtBox[], words: string): boolean => told.at(-1)?.answer?.takes(words) === true;
+  const DOOR = 'POST /v1/agendas/:id/answer';
+  /** The words are the answer of the item. */
+  const asAnswer = (text: string, etag = 'etag-1') => [{ route: DOOR, body: { etag, reply: { type: 'words', text } } }];
+  /** They press nothing: its buttons stay, the item goes with them, and its ferret has the turn. */
+  const withItem = (more: string, etag = 'etag-1') => [{ route: DOOR, body: { more, etag } }];
   const agenda = (n: number, over: Over = {}) => question(n, { type: 'agenda', options: undefined, ...over });
   const CHOICES = [
     { id: 'tonight', label: 'Tonight' },
@@ -818,7 +822,7 @@ describe('what is typed in the chat’s box', () => {
     });
     expect(() => told.at(-1)?.answer?.send(), 'nothing to send').toThrow('Write your answer first.');
     await type('Neither, please');
-    expect([takes(told, 'Neither, please'), takes(told, 'x'.repeat(2_049))]).toEqual([true, false]);
+    expect([takes(told, 'Neither, please'), takes(told, 'x'.repeat(16_001))]).toEqual([true, false]);
     await send();
     expect(world.sent).toEqual([
       {
@@ -830,47 +834,64 @@ describe('what is typed in the chat’s box', () => {
     expect(told.at(-1), 'gone at the send: the box is the chat’s again').toBeUndefined();
   });
 
-  it('goes with the item and answers nothing when it was begun before the item came, and no line stands over the box', async () => {
+  it('begun before the item came it goes with the item and presses nothing: the question leaves the box, and no line stands over it', async () => {
     const state = { draft: 'yes, do it' };
-    const { root, told, type } = await over(state, [agenda(2)]);
+    const { world, root, told, type, send } = await over(state, [agenda(2)]);
     expect(told.at(-1)?.about).toMatchObject([{ item: { id: 'A2', questions: [{ choices: CHOICES }] } }]);
-    expect(takes(told, 'yes, do it')).toBe(false);
+    // Its first word was mended: they are still the words from before.
     await type('Do it, yes');
-    expect(takes(told, 'Do it, yes'), 'its first word was mended: they are still the words from before').toBe(false);
     expect(root.textContent).not.toMatch(/arrow|goes with|to the chat/iu);
-    // The box was empty in between, and he writes under the item.
-    await type('');
-    await type('Monday');
-    expect(takes(told, 'Monday')).toBe(true);
+    await send();
+    expect(world.sent).toEqual(withItem('Do it, yes'));
+    expect(state.draft).toBe('');
+    expect(told.at(-1), 'it is with the ferret now').toBeUndefined();
+    expect(strip(root)).toBeNull();
   });
 
-  it('answers nothing when nobody knows when it was begun: words from another device, or a box that came after the item', async () => {
-    const state: { draft: string; begun?: number } = { draft: '' };
-    const { told } = await over(state, [agenda(2)]);
-    state.draft = 'yes, do it';
-    await spin();
-    expect(takes(told, 'yes, do it'), 'another device wrote it').toBe(false);
-    release?.();
-    release = undefined;
-    expect(takes(told, 'yes, do it'), 'no box').toBe(false);
-    boxOf({ draft: 'yes, do it' });
-    expect(takes(told, 'yes, do it'), 'a box that came later, with words in it').toBe(false);
-    expect(told.at(-1)?.about, 'they still go with the item').toMatchObject([{ item: { id: 'A2' } }]);
+  it('is the answer again when the box was empty in between', async () => {
+    const { world, type, send } = await over({ draft: 'yes, do it' }, [agenda(2)]);
+    await type('');
+    await type('Monday');
+    await send();
+    expect(world.sent).toEqual(asAnswer('Monday'));
   });
 
-  it('goes with the item and answers nothing when its question changed under the words', async () => {
-    const state = { draft: '' };
-    const { world, told, type } = await over(state, [agenda(3)]);
-    await type('Monday');
-    expect(takes(told, 'Monday')).toBe(true);
-    clock.advance(1);
-    world.table.world.daemon.agendas.A3 = roundOf({ id: 'A3', etag: 'etag-2' }, { recommended: 'tonight' });
-    world.list(agenda(3, { title: 'Both days?', version: 5 }));
-    await spin();
-    expect(takes(told, 'Monday')).toBe(false);
-    await type('');
-    await type('Both');
-    expect(takes(told, 'Both')).toBe(true);
+  it('presses nothing when nobody knows when it was begun: words from another device, or a box that came after the item', async () => {
+    for (const late of [false, true]) {
+      const state: { draft: string; begun?: number } = { draft: '' };
+      const { world, send } = await over(state, [agenda(2)]);
+      if (late) {
+        release?.();
+        release = undefined;
+        boxOf({ draft: 'yes, do it' });
+      } else state.draft = 'yes, do it';
+      await spin();
+      await send();
+      expect(world.sent, late ? 'a box that came later' : 'another device wrote it').toEqual(withItem('yes, do it'));
+      await mounted?.unmount();
+      release?.();
+      release = undefined;
+    }
+  });
+
+  it('presses nothing when its question changed under the words; words begun under the new one answer that', async () => {
+    for (const anew of [false, true]) {
+      const { world, type, send } = await over({ draft: '' }, [agenda(3)]);
+      await type('Monday');
+      clock.advance(1);
+      world.table.world.daemon.agendas.A3 = roundOf({ id: 'A3', etag: 'etag-2' }, { recommended: 'tonight' });
+      world.list(agenda(3, { title: 'Both days?', version: 5 }));
+      await spin();
+      if (anew) {
+        await type('');
+        await type('Both');
+      }
+      await send();
+      expect(world.sent).toEqual(anew ? asAnswer('Both', 'etag-2') : withItem('Monday', 'etag-2'));
+      await mounted?.unmount();
+      release?.();
+      release = undefined;
+    }
   });
 
   const formRound = {
@@ -916,30 +937,30 @@ describe('what is typed in the chat’s box', () => {
     ['an answer buys', agenda(1), roundOf({}, { options: [{ id: 'buy', label: 'Buy it' }] })],
   ];
   for (const [name, ask, round] of HEAVY)
-    it(`goes with the item and answers nothing by itself where ${name}: it stays open, and the ferret reads what was meant`, async () => {
-      const { told } = await over({ draft: '' }, [ask], { A1: round });
-      expect(told.at(-1)?.answer).toBeUndefined();
+    it(`goes with the item and presses nothing where ${name}: its buttons stay, and the ferret reads what was meant`, async () => {
+      const { world, told, type, send } = await over({ draft: '' }, [ask], { A1: round });
       expect(told.at(-1)?.about).toHaveLength(1);
-      expect(told.at(-1)?.about[0].needsPress, 'no right: the ferret may act on clear words').toBeUndefined();
+      await type('yes');
+      await send();
+      expect(world.sent).toEqual(withItem('yes'));
     });
 
-  it('words begun while two waited answer nothing when one of them is left; new ones do', async () => {
-    const { world, told, type, settle } = await over({ draft: '' }, [agenda(1), agenda(2)]);
+  it('words begun while two waited press nothing when one of them is left: written for which one?', async () => {
+    const { world, told, type, settle, send } = await over({ draft: '' }, [agenda(1), agenda(2)]);
     await type('red');
     clock.advance(1);
     world.list(agenda(2));
     await settle();
     expect(told.at(-1)?.about).toMatchObject([{ item: { id: 'A2' } }]);
-    expect(takes(told, 'red'), 'written while others waited: for which one?').toBe(false);
-    await type('');
-    await type('Monday');
-    expect(takes(told, 'Monday')).toBe(true);
+    await send();
+    expect(world.sent).toEqual(withItem('red'));
   });
 
-  it('goes as words about an older kind of question, which takes a press', async () => {
-    const { told } = await over({ draft: 'yes' }, [question(1)]);
-    expect(told.at(-1)?.answer).toBeUndefined();
-    expect(told.at(-1)?.about).toMatchObject([{ item: { id: 'A1' } }]);
+  it('goes with an older kind of question, which takes a press, under the version he read', async () => {
+    const ask = question(1);
+    const { world, send } = await over({ draft: 'yes' }, [ask]);
+    await send();
+    expect(world.sent).toEqual(withItem('yes', `A1.v${ask.version}`));
   });
 
   it('is told once for a list that says the same again: the box is not drawn over and over', async () => {

@@ -7,7 +7,7 @@
  *   its after them. A notice is one unless the machine says that it only tells or was there before notices counted (`noticeAs`).
  * - **New answers**: an agenda item the owner answered and its ferret has written on since (open, not on the owner's turn). It asks for
  *   nothing, so it never counts as "needs you".
- * - **Waiting on a ferret**: an ask of the older kinds resting on its ferret's turn ("Need more info").
+ * - **With the ferret**: what the owner replied to and its ferret has put nothing new on (`with-ferret.ts`), whatever else the row says.
  * - **Later**: an ask the owner put off (nobody's turn until it returns).
  * - **For your information**: a notice that asks for nothing. One the owner has seen stands in no open list: Done holds it.
  *
@@ -23,7 +23,7 @@ export type GroupId = (typeof GROUP_IDS)[number];
 const GROUP_TITLES: Readonly<Record<GroupId, string>> = {
   'needs-you': 'Needs you',
   answers: 'New answers',
-  waiting: 'Waiting on a ferret',
+  waiting: 'With the ferret',
   later: 'Later',
   info: 'For your information',
 };
@@ -35,12 +35,13 @@ export interface AskGroup {
 }
 
 /** An agenda item the owner answered, open again only because its ferret wrote something on it. */
-export const hasNewAnswer = (row: Pick<AskRow, 'type' | 'waiting'>): boolean =>
-  row.type === 'agenda' && row.waiting === 'ferret';
+export const hasNewAnswer = (row: Pick<AskRow, 'type' | 'waiting' | 'reply'>): boolean =>
+  row.type === 'agenda' && row.waiting === 'ferret' && row.reply === undefined;
 
 /** The group one open row belongs to; none for a topic, which asks for nothing. */
-export const groupOf = (row: Pick<AskRow, 'type' | 'waiting' | 'noticeAs'>): GroupId | undefined => {
+export const groupOf = (row: Pick<AskRow, 'type' | 'waiting' | 'noticeAs' | 'reply'>): GroupId | undefined => {
   if (row.type === 'topic' || row.noticeAs === 'seen') return undefined;
+  if (row.reply !== undefined) return 'waiting';
   // One that waits on its ferret is the result of an item he had answered: it is there to be read.
   if (row.type === 'notice' && (row.noticeAs !== 'counts' || row.waiting === 'ferret')) return 'info';
   if (row.waiting === 'owner') return 'needs-you';
@@ -61,7 +62,7 @@ export const questionsFirst = (rows: readonly AskRow[]): readonly AskRow[] => [
 export const groupAsks = (rows: readonly AskRow[]): readonly AskGroup[] => {
   const by: Record<GroupId, AskRow[]> = { 'needs-you': [], answers: [], waiting: [], later: [], info: [] };
   for (const row of rows) {
-    const group = row.state === 'open' ? groupOf(row) : undefined;
+    const group = row.state === 'open' || row.reply !== undefined ? groupOf(row) : undefined;
     if (group !== undefined) by[group].push(row);
   }
   return GROUP_IDS.filter(id => by[id].length > 0).map(id => ({

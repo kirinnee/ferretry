@@ -35,7 +35,8 @@ import { HeldAnswers } from './held-answers.ts';
  */
 export interface AgendaOutboxRequest {
   /** `more`: one more line on an item that was answered a moment ago. It is no answer, and goes after the answer. */
-  readonly route: 'act' | 'round' | 'more';
+  /** `words`: words on an item that is open and that they do not answer: from then on it is with its ferret, and its buttons stay. */
+  readonly route: 'act' | 'round' | 'more' | 'words';
   /** The body of the act. Plain JSON, so it survives IndexedDB and a reload. */
   readonly body: unknown;
 }
@@ -410,6 +411,7 @@ export class AgendaOutbox {
   #snapshot: readonly AgendaOutboxStanding[] = [];
   #seq = 0;
   #loaded: Promise<void> | null = null;
+  #stores = false;
   #stopped = false;
 
   constructor(options: AgendaOutboxOptions) {
@@ -451,11 +453,20 @@ export class AgendaOutbox {
         for (const entry of stored) {
           this.#adopt(entry);
         }
+        this.#stores = this.#backend.durable !== false;
         this.#publish();
       },
       () => undefined,
     );
     return this.#loaded;
+  }
+
+  /**
+   * Whether this device is known to keep what it is given: its store was read, and has refused nothing. A screen then goes on in the very press and the row is
+   * written behind it; only where that is not known it waits to hear (`kept`).
+   */
+  get stores(): boolean {
+    return this.#stores;
   }
 
   /** A row from the store becomes an entry of this page, already stored. */
@@ -552,6 +563,7 @@ export class AgendaOutbox {
       if (this.#backend.durable === false) commit = 'memory-only';
     } catch {
       // Not stored (no IndexedDB, private window): it still goes out from this tab, but no card promises it survives.
+      this.#stores = false;
       commit = 'memory-only';
     }
     if (this.#entries.has(entry.id)) {

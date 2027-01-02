@@ -38,6 +38,8 @@ export interface AskQuery {
   readonly in?: string;
   /** `only` the owner's Requests, or `none` of them; absent: both. */
   readonly requests?: 'only' | 'none';
+  /** Only what is with its ferret since the owner replied. */
+  readonly reply?: 'only';
   readonly sort?: '-at' | 'at' | '-urgency';
   readonly limit?: number;
   readonly cursor?: string;
@@ -80,6 +82,16 @@ export const ferretQuery = (ferret: string): AskQuery => ({
   limit: AGENDA_FIRST_PAGE,
 });
 
+/** What is with this ferret since the owner replied: answered ones, and those whose buttons are still there. Read only for this ferret's own list. */
+export const withFerretQuery = (ferret: string): AskQuery => ({
+  state: ['open', 'answered'],
+  type: ITEM_KINDS,
+  in: `ferret:${ferret}`,
+  reply: 'only',
+  sort: '-at',
+  limit: AGENDA_FIRST_PAGE,
+});
+
 /** One ferret's open Requests: read only when its chat is about to say that nothing more waits. */
 export const ferretRequestsQuery = (ferret: string): AskQuery => ({
   state: ['open'],
@@ -95,6 +107,7 @@ const queryStringOf = (query: AskQuery): Readonly<Record<string, string>> => {
   if (query.cursor !== undefined) out.cursor = query.cursor;
   if (query.in !== undefined) out.in = query.in;
   if (query.limit !== undefined) out.limit = String(query.limit);
+  if (query.reply !== undefined) out.reply = query.reply;
   if (query.requests !== undefined) out.requests = query.requests;
   if (query.sort !== undefined) out.sort = query.sort;
   if (query.state !== undefined) out.state = query.state.join(',');

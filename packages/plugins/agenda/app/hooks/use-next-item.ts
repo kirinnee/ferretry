@@ -3,10 +3,9 @@
  * and the way to ask for it at the very press, before the answered item leaves the list.
  */
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect } from 'react';
 import type { AskRow } from '../../contract/index.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
-import { boardOf } from '../lib/ask-answer.ts';
 import { plainTitle } from '../lib/ask-view.ts';
 import { nextItem } from '../lib/next-item.ts';
 import { OPEN_QUERY } from '../lib/places.ts';
@@ -23,32 +22,24 @@ export interface Onward {
 export const onwardTo = (row: Pick<AskRow, 'title'> | undefined, go: () => void): Onward =>
   Object.assign(() => go(), { title: row === undefined ? undefined : plainTitle(row.title) });
 
+/** Opened from the Inbox: the next one in the Inbox's own order, whoever asks it. */
+export const EVERY_FERRET = { all: true } as const;
+
 /**
- * The next item is of ONE ferret: `ferret` (the chat the item was opened from), else the ferret of the item just answered, wherever it was opened from
- * (the owner, 2026-12-26: "clicking enter should NOT go to another agenda of another ferret, unless ... quick answer"). Only Answer quickly crosses ferrets.
+ * The next item is one of the list this one was opened from: of ONE ferret where that is a ferret's chat (or a page over it), of EVERY ferret where it is the
+ * Inbox. Named by every caller, so a door that forgets it does not compile.
  */
 export function useNextItem(
   runtime: AgendaRuntime,
   current: string,
-  ferret?: string,
+  from: string | typeof EVERY_FERRET,
   /** What he skipped on this way, asked at the press too. */
   skipped?: () => ReadonlySet<string>,
 ): () => AskRow | undefined {
   const { list } = useAskList(runtime, OPEN_QUERY, { names: false });
   const daemon = runtime.connection.daemonId;
-  const own = list.rows.find(row => row.id === current);
-  // Remembered once seen: a yes on a card closes the item, which then leaves the open list before the next one is asked for.
-  const seen = useRef<{ readonly id: string; readonly ferret: string } | null>(null);
-  if (own !== undefined) seen.current = { id: current, ferret: boardOf(own) };
-  // Nobody known = no next item (the page goes back), never one of another ferret.
-  const scope = ferret ?? (seen.current?.id === current ? seen.current.ferret : undefined);
   const refusals = runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon);
-  const following =
-    current === ''
-      ? undefined
-      : scope === undefined
-        ? undefined
-        : nextItem(list.rows, current, refusals, scope, skipped?.());
+  const following = current === '' ? undefined : nextItem(list.rows, current, refusals, from, skipped?.());
   const id = following?.id;
   const agenda = following?.type === 'agenda';
   const version = following?.at;
@@ -58,15 +49,13 @@ export function useNextItem(
   }, [runtime, id, agenda, version]);
   return useCallback(
     () =>
-      scope === undefined
-        ? undefined
-        : nextItem(
-            runtime.store.list(daemon, OPEN_QUERY).rows,
-            current,
-            runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon),
-            scope,
-            skipped?.(),
-          ),
-    [runtime, daemon, current, scope, skipped],
+      nextItem(
+        runtime.store.list(daemon, OPEN_QUERY).rows,
+        current,
+        runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon),
+        from,
+        skipped?.(),
+      ),
+    [runtime, daemon, current, from, skipped],
   );
 }
