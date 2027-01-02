@@ -428,7 +428,7 @@ describe('the warden moving a ferret whose login hit its limit', () => {
 
   it('should commit No while the lead inbox is stalled, then hand only No to its next lead after restart', async () => {
     const w = world({ held: false, lead: true });
-    w.ferrets.add({ id: ferretId('top'), mode: top, state: 'working' });
+    w.ferrets.add({ id: ferretId('top'), mode: 'auto', state: 'working' });
     const boss = await w.ferrets.get(ferretId('boss'));
     if (boss === undefined) throw new Error('missing boss');
     w.ferrets.add({ ...boss, parent: ferretId('top') });
