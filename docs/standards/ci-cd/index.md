@@ -655,7 +655,8 @@ keeps its unmasked result inside the advisory Realworld workflow.
   policy: advisory on a pull request, required and re-queued on `main` and a release tag, and the job inventory stays
   `smoke-darwin.yaml` with three attempts (`scripts/validate/macos-policy.sh` holds the action, the three files and
   the one-per-step shape). A test that ran and failed is red, never retried. The last step is the daemon units of the asks store: on a Mac bun takes the
-  system's own SQLite, older than the one it brings on Linux, and a statement the older one cannot read is refused whole.
+  system's own SQLite, older than the one it brings on Linux, and a statement the older one cannot read is refused whole. With `vars.MACOS_SMOKE=skip` none of this runs; what
+  holds then is the older SQLite of the test tiers ([testing](../testing/index.md)).
 - **A smoke that ran and failed is never retried**, on a pull request or off one: the flake rule below
   (fix the root, never retry) still holds. `scripts/ci/macos-smoke-verdict.sh` judges the attempts: any pass is green; any failure that ran is
   red; no attempt having run is `macOS runner not available; advisory on PRs` (green, warning) on a pull request and
