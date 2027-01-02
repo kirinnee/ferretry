@@ -74,6 +74,8 @@ export interface LoginChoice {
   readonly mostRoom?: true;
   /** The login the ferret came from, when a move landed and then failed: "put it back" is a pick of it, and stands where "Leave it here" would leave a dead ferret. */
   readonly back?: true;
+  /** On the "put it back" line: that login is full until it resets, so the ferret cannot go back yet: it is said in the card, and is no pick. */
+  readonly full?: true;
   /** On the "put it back" line: the ferret stands on a login whose program LIVES (it was only not handed its turn): nothing is struck off. */
   readonly standsAlive?: true;
 }
@@ -255,10 +257,18 @@ export function proposalWords(
           ]
         : [
             ...(ranOut === undefined || failedFirst !== undefined ? [] : [ranOut]),
-            proposal.trigger === 'verdict'
-              ? 'This proposed move needs your approval, even between logins marked allowed.'
-              : askedLine(reading, why),
+            // The card after a failure says what is true in its first line; why the question BEFORE it was asked (a number that was too old, a switch) is not its reason.
+            ...(failedFirst !== undefined
+              ? []
+              : [
+                  proposal.trigger === 'verdict'
+                    ? 'This proposed move needs your approval, even between logins marked allowed.'
+                    : askedLine(reading, why),
+                ]),
             ...takenOutLine,
+            ...(logins ?? [])
+              .filter(login => login.back === true && login.full === true)
+              .map(login => `${login.wrapper} is ${login.room}, so the ferret cannot go back there yet.`),
             ...leftOut,
           ],
     recommendation:
@@ -266,13 +276,13 @@ export function proposalWords(
         ? `Approve, so ${who} carries on from where it stopped on ${clipAtWord(proposal.to, 60)}.`
         : logins?.some(login => login.best === true) === true
           ? `Move it to ${clipAtWord(proposal.to, 60)}.`
-          : logins?.some(login => login.back === true) === true
+          : logins?.some(login => login.back === true && login.full !== true) === true
             ? 'Pick a login, put it back, or leave it.'
             : `Pick a login, or leave it here.`,
     howToResolve:
       options === undefined
         ? `Approve to move it now. Reject to leave it on ${clipAtWord(limit, 60)}.`
-        : logins?.some(login => login.back === true) === true
+        : logins?.some(login => login.back === true && login.full !== true) === true
           ? 'Pick a login to move it now, put it back on the login it came from, or leave it where it stands.'
           : `Pick a login to move it now, or "${LEAVE_HERE}" to keep it on ${clipAtWord(limit, 60)}.`,
   };
@@ -318,7 +328,8 @@ const optionsOf = (
 ): { readonly options: NonNullable<MoveProposalWords['options']>; readonly leftOut: number } | undefined => {
   if (logins === undefined || logins.length === 0) return undefined;
   const best = logins.find(login => login.best === true);
-  const backs = logins.filter(login => login.back === true);
+  const allBacks = logins.filter(login => login.back === true);
+  const backs = allBacks.filter(login => login.full !== true);
   const main = logins.filter(login => login.back !== true);
   // Asks takes twelve lines at most: the fixed ones (the switch for the others, "Leave it here" or "put it back") come first, the logins fill the rest, the best first.
   const fixed = (best === undefined || others < 1 ? 0 : 1) + backs.length + 1;
@@ -348,8 +359,8 @@ const optionsOf = (
     {
       label: LEAVE_HERE,
       description:
-        backs.length > 0 && stands !== undefined
-          ? backs.some(login => login.standsAlive === true)
+        allBacks.length > 0 && stands !== undefined
+          ? allBacks.some(login => login.standsAlive === true)
             ? `It stays on ${stands.slice(0, 100)}; a word to it lets it go on.`
             : `It stays on ${stands.slice(0, 100)}, which did not start (just failed).`
           : `It stays on ${from.slice(0, 120)}.`,
