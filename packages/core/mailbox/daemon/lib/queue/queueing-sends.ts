@@ -1,4 +1,10 @@
-import type { InteractionMode, QueueAuthor, SendResult, SendSenderKind } from '../../../contract/index.ts';
+import {
+  type InteractionMode,
+  isAutomatic,
+  type QueueAuthor,
+  type SendResult,
+  type SendSenderKind,
+} from '../../../contract/index.ts';
 import type { SessionId } from '../../../contract/index.ts';
 import type { SendMessageRequest } from '../delivery/service.ts';
 import { SendRefused } from '../../../contract/index.ts';
@@ -67,7 +73,10 @@ export class QueueingSends {
     if (target === undefined) throw new SendRefused(`session ${request.id} does not exist`);
     const sender: SendSenderKind =
       request.origin === 'daemon' ? 'daemon' : request.senderReference !== undefined ? 'agent' : this.kind;
-    const by = request.retryOf === undefined ? this.authorOf(sender) : (request.by ?? this.authorOf(sender));
+    const by =
+      request.retryOf === undefined && !isAutomatic(request.by)
+        ? this.authorOf(sender)
+        : (request.by ?? this.authorOf(sender));
     // The direct path has no queue item to say who sent it, so it carries the sender itself: otherwise the
     // record reads as the owner's own words.
     if (boardOnly({ sender }, target.mode)) return await this.ports.direct.send({ ...request, origin: 'daemon', by });

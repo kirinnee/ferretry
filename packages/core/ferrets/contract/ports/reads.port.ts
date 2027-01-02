@@ -1,5 +1,6 @@
-import type { FerretId } from '@ferretry/kernel/contract';
+import type { CallContext, FerretId } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
+import type { ScriptName } from '../automatic-message.ts';
 import type { FerretCausesRead } from '../causes.ts';
 import type { FerretState, FerretSummary, HarnessKey, LoginKindKey, PackId } from '../ids.ts';
 import type { ConversationImport, HarnessFacts, PackedConversation, SitrepLine } from '../kinds.ts';
@@ -191,6 +192,11 @@ export interface ReadsApi {
    * worktree was made on. `undefined` for an unknown ferret or a work folder that fails {@link workFolder}'s checks.
    */
   workBranch?(ferret: FerretId): Promise<FerretWorkBranch | undefined>;
+  /**
+   * Whose script made a call that no ferret's own credential made (additive, read only): a ferret's, by its name, nobody's that is known (`{}`), or
+   * `undefined` for a person who typed it. A label that proves nothing: it only ever takes the owner's name off a message.
+   */
+  scriptBehind?(call: CallContext): Promise<ScriptName | undefined>;
   /**
    * Why a ferret was started, stopped and revived, newest last: the latest few lines of its cause record (additive, read
    * only; what `GET /v1/ferrets/:ferretId/causes` answers). Each line carries the machine's boot id from when it was written,
