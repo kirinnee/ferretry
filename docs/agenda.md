@@ -379,6 +379,12 @@ the new ask there.
 - **Two decisions** with different backgrounds belong in two agendas; dependent ones share one. The ferret decides that: a file asks
   one thing, in the last paragraph of `now`, and nothing guesses at its words.
 
+**From a ferret's terminal it is the ferret's.** An item, a note or a topic that is written, changed, joined, listed or marked done in a terminal the ferret
+opened (or a person handed over), in its job or in a command Ferretry runs for it, is that ferret's, with every rule of its own calls: a helper raises nothing
+there either. What a person types in a terminal they opened or took over is theirs. Where nobody can say whose terminal it is, nothing is written and the
+answer says what to do ([pack-mode.md](pack-mode.md#a-start-typed-in-a-terminal)). An answer typed there is taken as from any shell. A terminal opened before the
+update that brought its name has none: what is written there is a person's.
+
 **What the daemon raises on a ferret's behalf.** An input request (`terminal_request_input`,
 `browser_request_input`) raises its own form item, because the form is what the owner answers. When the agent's
 prompt strongly matches an open agenda of the same ferret, the item links to it ("Part of: <title>" → `^A3`), so it
@@ -879,6 +885,11 @@ list, `snoozePicks`, for both; Custom… asks for the time on a sheet); on the c
 Both are the owner's alone, and set the same time a Later in the app sets.
 What these commands, `done` and `dismiss` say last, and `fy agenda ls` first, is how many items of that ferret stand open and how many are put off, counted over the rows the
 Agenda lists (`GET /v1/ferrets/:ferretId/agenda?count=open`); a notice that only tells is in neither number. A number that cannot be read is left out.
+
+**An item or topic that names no ferret gets one** (`topics/orphans.ts`, once a minute, with no new version and no buzz): an older build took what was typed in a
+ferret's terminal for a person's, and its answer reached nobody. An item goes to the lead of its topic, else to the ferret of the one task it names; a topic goes to the
+ferret whose items are linked to it, when that is one ferret. At the start of the daemon the ones the owner answered in the last 14 days and nobody finished get theirs too.
+From then on it is that ferret's: it may write and finish it, and an answer reaches it. Where nobody is sure it stays as it is. Never a Request, never a question of the program.
 Every time the app shows (until when an item sleeps, its history, an answer) is on the reader's own clock with the zone named, the same clock a
 Later is picked on (`viewer-time.ts` in the app). The page of an item that sleeps has **Bring back now**, as the menu of its row does.
 
