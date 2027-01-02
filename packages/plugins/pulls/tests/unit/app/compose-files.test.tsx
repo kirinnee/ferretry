@@ -13,8 +13,8 @@ const ADDRESS: PullAddress = {
 };
 const PULL = { updatedAt: '2026-11-01T10:00:00Z', headSha: 'b'.repeat(40) } as PullDetail;
 const PATCH = ['@@ -10,4 +10,4 @@', ' keep', '-old line', '+new line', ' tail'].join('\n');
-/** Longer than the part of a file that is drawn at first. */
-const LONG = ['@@ -0,0 +1,4000 @@', ...Array.from({ length: 4000 }, (_, index) => `+row ${String(index + 1)}`)].join(
+/** Longer than what is drawn of a file at first and after one "Show more", and no longer: every line up to the asked one is drawn. */
+const LONG = ['@@ -0,0 +1,500 @@', ...Array.from({ length: 500 }, (_, index) => `+row ${String(index + 1)}`)].join(
   '\n',
 );
 const comment = (id: string, body: string) => ({
@@ -43,7 +43,7 @@ function scene(threads: readonly ReviewThread[], at?: ThingPlace) {
         return {
           files: [
             { path: 'src/a.ts', status: 'modified', additions: 1, deletions: 1, patch: PATCH },
-            { path: 'src/long.ts', status: 'modified', additions: 4000, deletions: 0, patch: LONG },
+            { path: 'src/long.ts', status: 'modified', additions: 500, deletions: 0, patch: LONG },
           ],
           truncated: false,
           unreadable: 0,
@@ -115,7 +115,7 @@ describe('the Files tab with threads and a way to reply', () => {
   });
 
   it('a link to lines far down a long file, or to a comment on one, draws the file as far as them', async () => {
-    const line = '[data-diff-path="src/long.ts"][data-diff-number="3900"]';
+    const line = '[data-diff-path="src/long.ts"][data-diff-number="450"]';
     const plain = await mount(scene([]).view);
     await settleUntil(
       () => plain.container.querySelector('[data-diff-file="src/a.ts"]') !== null,
@@ -125,8 +125,8 @@ describe('the Files tab with threads and a way to reply', () => {
     expect(plain.container.querySelector(line)).toBeNull();
     await plain.unmount();
     for (const [threads, at] of [
-      [[], { path: 'src/long.ts', line: 3890, endLine: 3900 }],
-      [[thread('T9', { path: 'src/long.ts', line: 3900 })], { comment: 'discussion_T9c' }],
+      [[], { path: 'src/long.ts', line: 440, endLine: 450 }],
+      [[thread('T9', { path: 'src/long.ts', line: 450 })], { comment: 'discussion_T9c' }],
     ] as const) {
       const mounted = await mount(scene(threads, at).view);
       await settleUntil(() => mounted.container.querySelector(line) !== null, 'the line', interact);
