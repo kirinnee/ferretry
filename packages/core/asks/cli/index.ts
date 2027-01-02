@@ -3,7 +3,7 @@ import { milliseconds } from '@ferretry/std';
 import { readConfigText } from '@ferretry/std/yaml';
 import { z } from 'zod';
 import manifest from '../manifest.ts';
-import { AskIdSchema, MAX_OBJECT_FILE_BYTES, stripAskReferenceSigil } from '../contract/v2/index.ts';
+import { AskIdSchema, MAX_OBJECT_FILE_BYTES, nextStepTeller, stripAskReferenceSigil } from '../contract/v2/index.ts';
 import { ANSWER_ON_ITEM, callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
 import { AsksController } from './lib/controller.ts';
 import { agendaAll, ALL_BUDGET_MS, ALL_GRACE_MS } from './lib/all.ts';
@@ -59,6 +59,7 @@ export default implementCli(manifest, {
         if (readOnce === undefined) throw new Error(`${path} cannot be read here`);
         return await readOnce(path);
       },
+      stillOpen: nextStepTeller(text(ctx.env?.FY_SESSION_ID), ctx.pluginOff?.bind(ctx), line => io.out(`${line}\n`)),
     };
     const sentence =
       <Controller>(make: () => Controller) =>

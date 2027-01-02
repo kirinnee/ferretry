@@ -487,6 +487,7 @@ export default implementDaemon(manifest, {
             return { links, next: page.next };
           },
           standingItems: ferret => v2.standingItems(ferret),
+          heldWork: ferret => topics.heldWork(ferret),
           decisionOf: ref =>
             decisionOf(
               { readAgenda: id => topics.readAgenda(id, { existing: false }), ferretsOf: context.ferretsOf },

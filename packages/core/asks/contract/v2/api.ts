@@ -104,6 +104,38 @@ export interface ItemFact {
   };
 }
 
+/** One item a ferret raised that still needs it: open, or answered by the owner and not closed with a result yet. */
+export interface HeldItem {
+  readonly id: AskId;
+  readonly title: string;
+  readonly state: 'open' | 'answered';
+  /** Whom it waits for, as a row says it (`owner`, `ferret`, `snoozed`, …). */
+  readonly waiting: string;
+  /** When it was raised (open), or when the owner answered it. */
+  readonly at: string;
+}
+
+/** One open topic a ferret raised or leads, as a row: no document is read for it. */
+export interface HeldTopic {
+  readonly id: AskId;
+  readonly title: string;
+  /** When it last changed: its own write, or a write or the end of an item on it. */
+  readonly updatedAt: string;
+  /** How many open items stand on it, other ferrets' too. */
+  readonly openItems: number;
+}
+
+/** Everything a ferret holds in Asks, in one bounded read of rows. */
+export interface HeldWork {
+  readonly items: readonly HeldItem[];
+  /** Its questions that are asked on another ferret's open item, and whose that is. */
+  readonly standing: readonly { readonly id: AskId; readonly title: string; readonly of: string }[];
+  /** Absent while topics are off. */
+  readonly topics?: readonly HeldTopic[];
+  /** There are more topics than one read lists. */
+  readonly moreTopics?: true;
+}
+
 /**
  * AsksApi v2 (PLAN §1, §2.1, §4): one agenda per machine, machine-wide `A<n>` ids, Find-shaped reads, and exactly-once
  * mutations. Every mutation takes a request id; the same id from the same caller with the same payload returns the first
@@ -247,6 +279,10 @@ export interface AsksApiV2 {
    * any more, and nothing starts it. `false`: it does not stand with one, or was answered in that moment. ONLY the Agenda plugin's view has this.
    */
   endStanding?(ref: AskRef): Promise<boolean>;
+  /**
+   * What a ferret holds open, as rows (the map it reads after a compaction). Read-only, and no document is opened. Absent on a build with no topics.
+   */
+  heldWork?(ferret: string): Promise<HeldWork>;
   /** Whether work waits on this ask: an open item of a plugin's in which the owner decides about a task. `undefined` for every other ask, one that is seen on a ferret's item only too. */
   decisionOf?(ref: AskRef): Promise<OwnerDecision | undefined>;
   /**

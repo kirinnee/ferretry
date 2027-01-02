@@ -18,6 +18,7 @@
 
 import {
   type CompactionExtras,
+  type CompactionList,
   type ContextLoss,
   COMPACTION_FOLDER_PLACEHOLDER,
   COMPACTION_KEEP_LINES,
@@ -25,6 +26,7 @@ import {
   COMPACTION_SESSION_PLACEHOLDER,
   FERRET_SESSIONS_FOLDER,
   compactionKeepLines,
+  compactionListOf,
   compactionPageTemplate,
   compactionReabsorbTemplate,
 } from '@ferretry/core-ferrets/contract';
@@ -85,6 +87,13 @@ export const CLAUDE_KEEP_COMMAND = print(CLAUDE_KEEP_LINES);
 const PAGE_WAIT_SECONDS = 4;
 
 /**
+ * Shell words that put what `command` prints into `$page`, empty when it fails or is not done in {@link PAGE_WAIT_SECONDS}. No `timeout` program is
+ * needed (a Mac has none): the command runs in the background and a second background job stops it.
+ */
+const pageOf = (command: string): string =>
+  `page=""; out="$(mktemp 2>/dev/null)"; if [ -n "$out" ]; then ${command} >"$out" 2>/dev/null & job=$!; ( trap 'kill $nap; exit' TERM; sleep ${PAGE_WAIT_SECONDS} & nap=$!; wait $nap && kill $job ) >/dev/null 2>&1 & dog=$!; if wait $job; then page="$(cat "$out")"; fi; kill $dog >/dev/null 2>&1; rm -f "$out"; fi`;
+
+/**
  * The text after a compaction. While the agenda is on, Ferretry can print the ferret's topics and items: it asks `fy agenda all`, and prints
  * the re-read lines around the page. A page that is empty, an `fy` that fails or does not answer in
  * {@link PAGE_WAIT_SECONDS} prints today's sentence instead ({@link compactionReabsorbTemplate}). The hook always exits 0, so it
@@ -96,11 +105,37 @@ const reabsorbCommand = (extras?: readonly CompactionExtras[], cause: ContextLos
   if (page === undefined) return sentence;
   const [head, tail] = [spell(page.before), spell(page.after)];
   return [
-    // No `timeout` program is needed (a Mac has none): the command runs in the background and a second background job stops it.
-    `page=""; out="$(mktemp 2>/dev/null)"; if [ -n "$out" ]; then fy agenda all >"$out" 2>/dev/null & job=$!; ( trap 'kill $nap; exit' TERM; sleep ${PAGE_WAIT_SECONDS} & nap=$!; wait $nap && kill $job ) >/dev/null 2>&1 & dog=$!; if wait $job; then page="$(cat "$out")"; fi; kill $dog >/dev/null 2>&1; rm -f "$out"; fi`,
+    pageOf('fy agenda all'),
     `if [ -n "$page" ]; then printf '${head.format}\\n' ${head.args}; printf '%s\\n' "$page"; printf '${tail.format}\\n' ${tail.args}; exit 0; fi`,
     sentence,
   ].join('; ');
+};
+
+/**
+ * The one list of everything the ferret holds, one hook command a part. Claude Code runs the commands of one hook side by side and hands on at most 10,000
+ * characters of each, so a long list comes in parts. A command with no part prints nothing. Where the list cannot be had (the daemon is down, an older
+ * `fy`), the first command prints today's sentence, so a ferret is never left with nothing. Every one always exits 0.
+ */
+const listCommands = (
+  list: CompactionList,
+  extras: readonly CompactionExtras[] | undefined,
+  cause: ContextLoss,
+): readonly string[] => {
+  const opening = spell([list.opening[cause]]);
+  return list.commands.map((command, at) =>
+    [
+      pageOf(command),
+      `if [ -n "$page" ]; then ${at === 0 ? `printf '${opening.format}\\n' ${opening.args}; ` : ''}printf '%s\\n' "$page"; exit 0; fi`,
+      at === 0 ? print(compactionReabsorbTemplate(extras, cause)) : 'exit 0',
+    ].join('; '),
+  );
+};
+
+/** The commands of the re-read hook: those of the one list where this launch has it, else the one that prints what to read again. */
+const reabsorbHooks = (extras: readonly CompactionExtras[] | undefined, cause: ContextLoss) => {
+  const list = compactionListOf(extras);
+  const commands = list === undefined ? [reabsorbCommand(extras, cause)] : listCommands(list, extras, cause);
+  return commands.map(command => ({ type: 'command', command }));
 };
 
 /** The re-read hook with nothing added. */
@@ -111,23 +146,18 @@ export const CLAUDE_CLEAR_COMMAND = reabsorbCommand(undefined, 'clear');
 
 /**
  * The two hooks for ONE launch: the payloads carry what each plugin adds (Board's task, the agenda's items); with none they name no plugin, and
- * without the agenda no page is asked for.
+ * without the agenda no page is asked for. Where a plugin adds one list of everything, its words stand in place of all of them.
  */
 export const claudeCompactionHooks = (extras?: readonly CompactionExtras[]) => ({
   PreCompact: [{ hooks: [{ type: 'command', command: print(compactionKeepLines(extras)) }] }],
   SessionStart: [
     {
       matcher: CLAUDE_COMPACT_MATCHER,
-      hooks: [
-        {
-          type: 'command',
-          command: reabsorbCommand(extras),
-        },
-      ],
+      hooks: reabsorbHooks(extras, 'compact'),
     },
     {
       matcher: CLAUDE_CLEAR_MATCHER,
-      hooks: [{ type: 'command', command: reabsorbCommand(extras, 'clear') }],
+      hooks: reabsorbHooks(extras, 'clear'),
     },
   ],
 });
