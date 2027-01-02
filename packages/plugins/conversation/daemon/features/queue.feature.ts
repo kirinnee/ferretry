@@ -22,7 +22,7 @@ import {
 import type { ConversationApi } from '../../contract/index.ts';
 import { channelSenderName } from '../channel/index.ts';
 import { askDeliveryOf } from '../delivery/adapters/ask-delivery.ts';
-import { EntriesSendEvidence, evidenceName, StateSendChannel, StateSendLedger } from '../delivery/adapters/index.ts';
+import { EntriesSendEvidence, evidenceName, OwedLogs, StateSendChannel, StateSendLedger } from '../delivery/adapters/index.ts';
 import { sentDraftClearer } from '../drafts/lib/mounts/shared-drafts.ts';
 import { StateQueueStore } from '../queue/adapters/index.ts';
 import { tryParseSessionId } from '../seams/ferret-id.ts';
@@ -60,6 +60,7 @@ export default {
     };
     const ledger = new StateSendLedger(kernel.state, clock);
     const channel = new StateSendChannel(kernel.state);
+    const owedLogs = new OwedLogs(kernel.state);
 
     const turnsOf = async (ferret: ReturnType<typeof parseSessionId>) =>
       await ferrets.turns?.(ferret).catch(() => undefined);
@@ -92,6 +93,7 @@ export default {
       | 'retractedDraft'
       | 'deliveryLook'
       | 'passiveRead'
+      | 'owedReplies'
     > = {
       send: async (ferret, caller, request) => await mailbox.send(ferret, caller, request),
       ownerWords: async (ferret, options) => {
@@ -116,6 +118,7 @@ export default {
       retractedDraft: async ferret => await mailbox.retractedDraft?.(ferret),
       deliveryLook: async ferret => await mailbox.deliveryLook?.(ferret),
       passiveRead: async (ferret, sendId) => (await mailbox.passiveRead?.(ferret, sendId)) ?? 'absent',
+      owedReplies: async (ferret, done) => await owedLogs.owed(ferret, done),
       composer: async (ferret, action, draft) => await mailbox.composer(ferret, action, draft),
     };
 

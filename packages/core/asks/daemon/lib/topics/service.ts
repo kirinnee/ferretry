@@ -68,6 +68,10 @@ export class TopicsService {
     return ownAgendaParts.ownAgendas(this.#ctx, ...args);
   }
 
+  heldWork(...args: Rest<typeof ownAgendaParts.heldWork>) {
+    return ownAgendaParts.heldWork(this.#ctx, ...args);
+  }
+
   ownTopics(...args: Rest<typeof ownAgendaParts.ownTopics>) {
     return ownAgendaParts.ownTopics(this.#ctx, ...args);
   }

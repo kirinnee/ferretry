@@ -791,6 +791,22 @@
         "react-dom": "^19.0.0",
       },
     },
+    "packages/plugins/map": {
+      "name": "@ferretry/plugin-map",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-asks": "workspace:*",
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-board": "workspace:*",
+        "@ferretry/plugin-conversation": "workspace:*",
+        "@ferretry/plugin-pulls": "workspace:*",
+        "@ferretry/plugin-terminals": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+    },
     "packages/plugins/mcp": {
       "name": "@ferretry/plugin-mcp",
       "version": "5.0.0",
@@ -1638,6 +1654,8 @@
     "@ferretry/plugin-logins": ["@ferretry/plugin-logins@workspace:packages/plugins/logins"],
 
     "@ferretry/plugin-loops": ["@ferretry/plugin-loops@workspace:packages/plugins/loops"],
+
+    "@ferretry/plugin-map": ["@ferretry/plugin-map@workspace:packages/plugins/map"],
 
     "@ferretry/plugin-mcp": ["@ferretry/plugin-mcp@workspace:packages/plugins/mcp"],
 

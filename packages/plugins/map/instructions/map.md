@@ -1,0 +1,1 @@
+- Leaving a topic or a task open? `fy map next T12 "<next step>"`: after a compaction that line is what you still know of it.
