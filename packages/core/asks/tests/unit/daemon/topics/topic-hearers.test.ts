@@ -42,6 +42,8 @@ let topics: TopicsService;
 let now = START;
 let facts: Record<string, Facts> = fresh();
 let told: Told[] = [];
+/** A ferret whose facts cannot be read right now. */
+let unreadable: string | undefined;
 const clock = {
   now: () => {
     now += 1000;
@@ -63,7 +65,10 @@ beforeAll(async () => {
       return false;
     },
     nameOf: async ferret => `Name-${ferret}`,
-    ferretFacts: async ferret => facts[ferret],
+    ferretFacts: async ferret => {
+      if (ferret === unreadable) throw new Error('that ferret cannot be read');
+      return facts[ferret];
+    },
     projectOf: async ferret => facts[ferret]?.project,
     tell: async (ferret, text, sendId) => void told.push({ ferret, text, sendId }),
   });
@@ -72,6 +77,7 @@ beforeEach(() => {
   now = START;
   facts = fresh();
   told = [];
+  unreadable = undefined;
 });
 afterAll(async () => await rig.dispose());
 
@@ -123,6 +129,15 @@ describe('the news that a topic was closed', () => {
   test('the lead that closes its helper’s topic itself is not told of its own act, and the helper is not told either', async () => {
     await topics.closeTopic('ada', await topicOf('cy'), 'tidy');
     await topics.closeTopic('ada', await topicOf('ada'), 'tidy');
+    expect(told).toEqual([]);
+  });
+});
+
+describe('a rule that cannot be read', () => {
+  test('never undoes what was done: the topic is closed all the same, and nobody is told', async () => {
+    const mine = await topicOf('cy');
+    unreadable = 'ada';
+    expect(await topics.closeTopic('host', mine, 'done')).toEqual({ closed: true });
     expect(told).toEqual([]);
   });
 });

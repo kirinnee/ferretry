@@ -33,6 +33,8 @@ const FERRETS: Record<string, Facts> = {
 };
 
 let rig: AsksRig;
+/** While true, a line to a ferret cannot be sent. */
+let failTell = false;
 let topics: TopicsService;
 let tick = 0;
 let told: Told[] = [];
@@ -54,11 +56,15 @@ beforeAll(async () => {
     nameOf: async ferret => `Name-${ferret}`,
     projectOf: async ferret => FERRETS[ferret]?.project,
     ferretFacts: async ferret => FERRETS[ferret],
-    tell: async (ferret, text, sendId) => void told.push({ ferret, text, sendId }),
+    tell: async (ferret, text, sendId) => {
+      if (failTell) throw new Error('the message could not be sent');
+      told.push({ ferret, text, sendId });
+    },
   });
 });
 beforeEach(() => {
   told = [];
+  failTell = false;
 });
 afterAll(async () => await rig.dispose());
 // A ferret may have only so many open items at once: those of a test that is over make room.
@@ -224,5 +230,15 @@ describe('an answered item of one ferret goes into the item of another, and it c
     tick += 1;
     await topics.addWords('asks', theirs, `one more thing ${signs()}`, meta('device:phone'));
     expect(told).toEqual([]);
+  });
+});
+
+describe('a line that cannot be sent', () => {
+  test('never undoes what was done: the item is closed by its lead all the same, and nobody was told', async () => {
+    const mine = await waiting('cy');
+    failTell = true;
+    expect(await topics.closeItem('ada', mine, { why: 'not needed' })).toBeDefined();
+    expect(told).toEqual([]);
+    expect((await rig.store().ask(Number(mine.slice(1))))?.state).not.toBe('open');
   });
 });
