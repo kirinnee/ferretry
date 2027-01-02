@@ -519,8 +519,9 @@ went out, none failed and nothing was left; with no match it is silent and 1, li
 **How they come first.** Three small `sh` files (`pkill`, `killall`, and `fy`: see below; and where a real direnv is installed a fourth, `direnv`: [project-tools.md](project-tools.md)) in one folder inside the state home (`state/agent-homes/own-kill`, never on the daemon's
 own `PATH`), written by Ferrets at boot (so a daemon restarted from inside a ferret has a fresh number in them) and at a launch when
 their text changed or a file is gone, and put first on every pane's `PATH` by a launch part. For
-Claude a `SessionStart` hook also appends two shell functions (`function pkill { …; }`, written that way because an alias of
-the person's breaks the other form) to the environment file Claude names (`CLAUDE_ENV_FILE`), and two small functions.
+Claude a `SessionStart` hook also writes two shell functions (`function pkill { …; }`, written that way because an alias of
+the person's breaks the other form) into the environment file Claude names (`CLAUDE_ENV_FILE`; always one copy:
+[launch-settings.md](launch-settings.md#claudes-start-files-hold-one-copy-of-our-parts)), and two small functions.
 `_fy_own_front` puts our folder first on `PATH` when it is not first and remembers what `PATH` was and what it made of it: called
 once, and under zsh added LAST to `chpwd_functions`, so it runs again at every `cd` inside a command. `_fy_own_back` is added
 FIRST: when `PATH` is still exactly what `_fy_own_front` made, it gives the old one back, so the person's functions (a direnv helper)
