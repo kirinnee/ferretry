@@ -786,6 +786,7 @@ describe('an answer that stands only in the chat', () => {
       documents?: NudgeTurnDocument[];
       topicsLive?: () => boolean;
       working?: boolean;
+      replied?: (ferret: string) => Promise<readonly string[]>;
     } = {},
   ): Promise<{ sent: string[]; mark: NudgeMark | undefined }> => {
     const sent: string[] = [];
@@ -795,6 +796,7 @@ describe('an answer that stands only in the chat', () => {
         enabled: () => true,
         working: async () => over.working === true,
         ...(over.topicsLive === undefined ? {} : { topicsLive: over.topicsLive }),
+        ...(over.replied === undefined ? {} : { replied: over.replied }),
         subject: async () => over.subject ?? subject,
         tail: async () => over.events ?? [said('user', QUESTION), said('assistant', ANSWER)],
         sends: async () => over.sends ?? [ownerSend(QUESTION)],
@@ -1168,6 +1170,42 @@ describe('an answer that stands only in the chat', () => {
   test('says nothing without agenda mode, and nothing for a helper', async () => {
     expect((await run({ subject: { ...subject, agenda: false } })).sent).toEqual([]);
     expect((await run({ subject: { ...subject, parent: true } })).sent).toEqual([]);
+  });
+
+  describe('the turn that got the owner’s answer ended, and nothing is on the item', () => {
+    const PRESSED = 'The owner answered ^A5 (Which colour?): chose\nWhite';
+    const ended = {
+      events: [said('user', PRESSED), said('assistant', 'I paint it white now.')],
+      // Asks types it, so the ledger names nobody.
+      sends: [{ ...ownerSend(PRESSED), owner: false }],
+    };
+    const still = (...ids: string[]) => ({ replied: async () => ids });
+
+    test('the ferret is told once, with the number, and a helper is too', async () => {
+      for (const who of [subject, { ...subject, parent: true }]) {
+        const first = await run({ ...ended, ...still('A5', 'A9'), subject: who });
+        expect(first.sent).toHaveLength(1);
+        expect(first.sent[0]).toContain('The owner replied on ^A5, and nothing is on it since');
+        expect(first.sent[0]).toContain('fy agenda done A5 --result');
+        expect(first.sent[0]).not.toContain('A9');
+        expect((await run({ ...ended, ...still('A5'), subject: who, mark: first.mark })).sent).toEqual([]);
+      }
+    });
+    test('nothing is said when it wrote on the item, when the answer was about another, or with the agenda off', async () => {
+      expect((await run({ ...ended, ...still() })).sent).toEqual([]);
+      expect((await run({ ...ended, ...still('A9') })).sent).toEqual([]);
+      expect((await run({ ...ended, ...still('A5'), subject: { ...subject, agenda: false } })).sent).toEqual([]);
+    });
+    test('what its reply asks of the owner stands under it, in the one message', async () => {
+      const events = [
+        said('user', PRESSED),
+        said('assistant', 'Painted.\n\nNext steps:\n- You: open the gate at noon.'),
+      ];
+      const { sent } = await run({ ...ended, events, ...still('A5') });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toContain('^A5');
+      expect(sent[0]).toContain('open the gate at noon');
+    });
   });
 
   test('is capped at one until a message that is not Agenda’s reaches the ferret again', async () => {

@@ -24,6 +24,9 @@ import { readDocument } from '../document.ts';
 import { withoutDeleted } from './deleting.ts';
 import { actsRead, shownRead, withActTabs } from '../hung/reads.ts';
 import { type HeldDb, planHeld, planInner, planItemOf, planShown, type ShownDb } from '../hung/statements.ts';
+import { planChatOf } from '../chats/statements.ts';
+import { planItemFacts } from '../../find/plans.ts';
+import { type ReplyFacts, replyOf } from '../replies.ts';
 import { planAskRow } from '../store/queries.ts';
 import { type AskDb, idText, waitingOf } from '../store/rows.ts';
 import {
@@ -139,6 +142,14 @@ const isRequest = (row: AskDb, object: ObjectDb): boolean =>
   object.request_json !== null ||
   requestMark({ type: 'agenda', raisedBy: row.raised_by, raiser: row.raiser, raiseKey: row.raise_key }) !== undefined;
 
+/** Whether it is with its ferret after a reply of theirs. */
+const replyOn = async (ctx: TopicsContext, row: AskDb): Promise<Pick<AgendaRead, 'reply'>> =>
+  replyOf({
+    ...row,
+    ...(await ctx.deps.store.one<ReplyFacts>(planItemFacts(row.id))),
+    chat: (await ctx.deps.store.one<{ ferret: string | null }>(planChatOf(row.id)))?.ferret ?? null,
+  });
+
 /**
  * An agenda: its words, thread and links, and the current action. An old ask reads as an agenda too (its own topic).
  *
@@ -154,7 +165,9 @@ export async function readAgenda(
   if (snapshot === undefined) return undefined;
   const { row } = snapshot;
   if (row.kind !== 'agenda')
-    return options.existing && row.kind !== 'topic' ? existingAgenda(row, ctx.deps.clock.now()) : undefined;
+    return options.existing && row.kind !== 'topic'
+      ? { ...existingAgenda(row, ctx.deps.clock.now()), ...(await replyOn(ctx, row)) }
+      : undefined;
   const object = snapshot.object as ObjectDb;
   if (options.inChat === true && isRequest(row, object)) {
     // The program's own is listed nowhere there, so it reads as an id that is not there; but the merge, push, GitHub-command and tool questions
@@ -179,6 +192,7 @@ export async function readAgenda(
     ...snapshot.previous,
     state: row.state,
     waiting: waitingOf(row, ctx.deps.clock.now()),
+    ...(await replyOn(ctx, row)),
     // A reply to the current round is being applied by its raiser: the agenda takes no whole write until it is recorded.
     ...(object.answering === null ? {} : { answering: true as const }),
     ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),

@@ -40,6 +40,8 @@ interface Own {
   topic?: string;
   /** He answered it and the ferret has not closed it (his words are `said`). */
   answered?: { said: string };
+  /** What he wrote on it while it stays open. */
+  said?: string;
   request?: boolean;
   /** The topic is another ferret's. */
   onTheirs?: boolean;
@@ -223,7 +225,7 @@ describe('fy agenda all', () => {
     const { client } = world(SIX);
     const page = await agendaAll(client, options());
     expect(page).toContain('6 open topics, 8 open items on them, 1 answered by him and waiting on YOU');
-    expect(page).toMatch(/A107 {2}\[choice\] {2}ANSWERED by him, your turn/u);
+    expect(page).toMatch(/A107 {2}\[choice\] {2}the owner replied, your turn/u);
     expect(page).toContain('his answer: choose "keep" "but only for a week"');
     expect(page).toContain('A110');
     expect(page).toContain('first page: On track.');
@@ -637,7 +639,7 @@ describe('what the daemon really gives, and what is left out', () => {
       options(),
     );
     expect(page).toContain('A699');
-    expect((page.match(/ANSWERED by him, your turn/gu) ?? []).length).toBe(4);
+    expect((page.match(/the owner replied, your turn/gu) ?? []).length).toBe(4);
     expect(page).toContain('…and 4 more answered by him, not listed: fy topic items T400 --state answered');
     expect(page).toContain('Done with an answered item? `fy agenda done <id> --result "<what came out>"`.');
     expect(page).not.toContain('fy topic agenda put');
@@ -702,7 +704,7 @@ describe('what the daemon really gives, and what is left out', () => {
     const page = await agendaAll(slow, options({ signal }));
     expect(page).toContain('6 open topics');
     expect(page).not.toContain('open topics read');
-    expect(page).toMatch(/A107 {2}\[choice\] {2}ANSWERED by him, your turn/u);
+    expect(page).toMatch(/A107 {2}\[choice\] {2}the owner replied, your turn/u);
     expect(page).toContain('his answer: choose "keep" "but only for a week"');
     expect(page).toContain('A111');
     expect(page).toContain('1 item shown by title only');
@@ -712,7 +714,7 @@ describe('what the daemon really gives, and what is left out', () => {
     const { slow, signal } = hanging(route => route === 'GET /v1/agendas/:id');
     const page = await agendaAll(slow, options({ signal }));
     expect(page).toContain('6 open topics');
-    expect(page).toMatch(/A107 {2}\[choice\] {2}ANSWERED by him, your turn/u);
+    expect(page).toMatch(/A107 {2}\[choice\] {2}the owner replied, your turn/u);
     const listed = (page.match(/^ {4}A\d+ {2}\[/gmu) ?? []).length;
     expect(listed).toBe(9);
     expect(page).toContain('9 items shown by title only');
@@ -1307,6 +1309,14 @@ describe('items that no topic holds (topics off, or an item that stands on none)
     expect(on).toContain('1 open item on no topic');
   });
 
+  test('an open item the owner wrote on says that they replied, with their words, and is the ferret’s turn', async () => {
+    const own = [{ id: 'A503', title: 'Which tin?', waiting: 'ferret', said: 'The one in the shed.' }];
+    for (const page of [await run(SIX, { own }), await run([], { topicsOff: true, own })]) {
+      expect(page).toContain('A503  Which tin?  · the owner replied, your turn');
+      expect(page).toContain('he wrote: "The one in the shed."');
+    }
+  });
+
   test('says how the agenda switch stands now, under its first line; an older daemon says nothing of it', async () => {
     const second = async (agendaMode?: string) =>
       (await run(SIX, agendaMode === undefined ? {} : { agendaMode })).split('\n')[1];
@@ -1407,7 +1417,7 @@ describe('the verb', () => {
     } as PluginClient);
     expect(await go()).toBe(0);
     expect(err).toEqual([]);
-    expect(out.join('')).toContain('ANSWERED by him, your turn');
+    expect(out.join('')).toContain('the owner replied, your turn');
   });
 
   test('a daemon that never answers is given up on at the deadline: exit 1, and the reads are aborted', async () => {

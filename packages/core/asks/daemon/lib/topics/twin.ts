@@ -6,8 +6,9 @@
  * ONE YES MUST NEVER STAND FOR TWO THINGS: the same is all a person reads and can press ({@link shownOf}), on the same topic. What differs in one word, one
  * answer, one tab or one link is another question: it is made, and the ferret is told of the one it looks like.
  */
-import { type AskId, askReference, etagOf } from '../../../contract/v2/index.ts';
-import { askedAlready, askedSentence, type NearNew, openTwin } from '../near.ts';
+import { type AgendaRound, type AnswerInput, type AskId, askReference, etagOf } from '../../../contract/v2/index.ts';
+import { decidedLine } from '../finished.ts';
+import { askedAlready, askedSentence, type NearNew, nearlySame, openTwin } from '../near.ts';
 import type { TopicsContext } from './context.ts';
 import { JOINED_TAB } from './joined-words.ts';
 import { joinItems, type Side, sideOf } from './joining-items.ts';
@@ -94,7 +95,8 @@ export async function refusedAsAsked(
   write: Pick<NewObjectWrite, 'premise' | 'context' | 'document'>,
 ): Promise<string | undefined> {
   const mine: Words = { why: write.premise, context: write.context, document: write.document as StoredAgenda };
-  for (const item of askedAlready(asked, await nearOpen(ctx, by))) {
+  const open = await nearOpen(ctx, by);
+  for (const item of askedAlready(asked, open)) {
     const id = numberOf(item.id as AskId);
     const side = await sideOf(ctx, id);
     // Two words can be the ones they answered: what stands there now (an answer just given is filed only when something is written after it, and what they
@@ -108,9 +110,49 @@ export async function refusedAsAsked(
         ? restOf(mine, true) === restOf(then, true)
         : oneSpace(mine.why) === oneSpace(then.why) && restOf(mine) === restOf(then),
     );
-    if (same) return askedSentence(item);
+    if (same) return askedSentence(item, 'fy', await theirWords(ctx, side, answeredRound(side)));
+  }
+  const action = mine.document.rounds.at(-1)?.action;
+  for (const item of open) {
+    // The very same question with one word changed, and the same answers to press: their answer is told, and nothing is made.
+    if (asked.tells === true || item.answered !== true || item.putAway === true || !nearlySame(asked, item)) continue;
+    const side = await sideOf(ctx, numberOf(item.id as AskId));
+    const round = answeredRound(side);
+    if (action === undefined || pressedOf(action) !== pressedOf(round.action)) continue;
+    return askedSentence(item, 'fy', await theirWords(ctx, side, round));
   }
   return undefined;
+}
+
+/** The round they replied to: the last one of an answered item, else the last that has an answer, else the one that stands there with their words on it. */
+const answeredRound = ({ row, stored: { rounds } }: Side): AgendaRound =>
+  (row.state === 'answered' ? rounds.at(-1) : rounds[(lastAnswered(rounds) || rounds.length) - 1]) as AgendaRound;
+
+/** The answers a round has to press, whatever their order and ids: a round with none is no question to compare. */
+const pressedOf = (action: AgendaRound['action']): string | symbol =>
+  action.type === 'choice' || action.type === 'form'
+    ? JSON.stringify([
+        action.type,
+        (action.type === 'choice' ? action.options : action.fields)
+          .map(each => oneSpace(each.label).toLowerCase())
+          .toSorted(),
+      ])
+    : Symbol(action.type);
+
+/** What the owner said there: their answer, else the words they wrote on it while it stayed open. */
+async function theirWords(ctx: TopicsContext, { row }: Side, round: AgendaRound): Promise<string | undefined> {
+  const answer = row.answer_json === null ? round.reply?.answer : (JSON.parse(row.answer_json) as AnswerInput);
+  const { action } = round;
+  if (answer?.text !== undefined && answer.choice === undefined) return answer.text;
+  if (answer !== undefined)
+    return decidedLine(answer as never, id =>
+      action.type === 'choice' ? action.options.find(option => option.id === id)?.label : undefined,
+    );
+  const written = await ctx.deps.store.one<{ text: string }>({
+    sql: "SELECT text FROM ask_messages WHERE ask_id = ? AND (who = 'host' OR who LIKE 'device:%') ORDER BY seq DESC LIMIT 1",
+    params: [row.id],
+  });
+  return written?.text;
 }
 
 /** The pick a person reads over the answers, and its reason. */
