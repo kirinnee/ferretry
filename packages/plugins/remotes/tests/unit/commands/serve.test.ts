@@ -355,6 +355,7 @@ describe('the worker’s end of the commands', () => {
   });
 
   const PRINTED = 1_600_000;
+  const OTHER_PRESS = 'press00000000009';
   const printed = (frames: readonly CommandWorkerFrame[]): number =>
     frames.reduce((sum, frame) => sum + (frame.t === 'out' ? Buffer.from(frame.b64, 'base64').length : 0), 0);
 
@@ -371,6 +372,24 @@ describe('the worker’s end of the commands', () => {
     for (let second = 0; second < 3; second += 1) await pass(1_000);
     expect(printed(link.heard)).toBe(PRINTED);
     expect(link.heard.at(-1)).toMatchObject({ t: 'ended', code: 0, dropped: 0 });
+  });
+
+  test('over a slow link little of what was printed stands before an answer', async () => {
+    const { link, started, pass } = await allowed();
+    link.tell(runFrame());
+    await settle();
+    link.hold(true);
+    started[0]?.say(1, new Uint8Array(PRINTED));
+    for (let second = 0; second < 3; second += 1) await pass(1_000);
+    link.tell({ t: 'number', press: OTHER_PRESS });
+    await settle();
+    link.hold(false);
+    await settle();
+    const at = link.heard.findIndex(frame => 'press' in frame && frame.press === OTHER_PRESS);
+    expect(at).toBeGreaterThan(0);
+    const before = printed(link.heard.slice(0, at));
+    expect(before).toBeGreaterThan(0);
+    expect(before).toBeLessThan(300_000);
   });
 
   test.each([

@@ -389,6 +389,7 @@
         "packages/cli/tests/integration/start-in-a-command-real-daemon.test.ts",
         "packages/cli/tests/integration/start-in-a-terminal-real-daemon.test.ts",
         "packages/cli/tests/integration/worker-commands-real-daemon.test.ts",
+        "packages/cli/tests/integration/worker-phone-gone-real-daemon.test.ts",
         "packages/cli/tests/integration/worker-terminals-end-real-daemon.test.ts",
         "packages/cli/tests/integration/worker-terminals-real-daemon.test.ts",
         "packages/plugins/chatgpt-signin/",
