@@ -1257,12 +1257,12 @@ empty, and a second message was typed behind it. When Claude Code woke, both sto
 send's text, so nobody pressed Enter and everything behind it waited for a person (Claude Code 2.1.327), or it went in as one
 line and the second message stayed `unconfirmed` although it had arrived (2.1.353).
 
-- **Nothing is typed behind a message that was typed and never shown** (`stillUnshown`). Every road that types into a live ferret tells of such a
-  message (`noteUnshown`), a first send too, and every road asks before it types. The queue holds the next one as `draft` with
+- **Nothing is typed behind a message that was typed and never shown** (`stillUnshown`). A send and a retry tell of such a
+  message (`noteUnshown`) and ask before they type; messages kept over a stop are typed into a new pane and do not ask. The queue holds the next one as `draft` with
   `waitBehind`; a notice that goes past the queue is kept and typed later; a retry is refused. A message that was seen in the box, or
   a command whose screen stands over it, is not one of these. The hold ends when that send is proven, cancelled or typed again,
   when the box shows any text, when the pane is gone, and at the latest `unshownHoldMs` (2 minutes) after the typing: a message
-  that was really lost must not stop the others. It is kept in memory, so a daemon restart forgets it.
+  that was really lost must not stop the others. After a restart it is found again from the newest row that was typed (`recallUnshown`).
 - **A box that is exactly our own messages in a row is ours** (`strandedRow`). Two or more unsettled sends, typed one right after
   the other, whose words are the whole box, get one verified Enter under every condition of a single one, counted on each of them.
   Anything before, between or after them makes it a person's, and so does a command among them: as part of a line it would not run. A clipped box or a paste's placeholder proves no row.
