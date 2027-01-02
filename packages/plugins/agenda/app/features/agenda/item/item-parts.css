@@ -6,6 +6,22 @@
   gap: var(--gap-md);
   min-width: 0;
 }
+/* The row of tabs, or the name of the one tab, and at its end "Full screen" as an icon: the button has no row of its own. The tabs slide beside it. */
+.fy-item__top {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.fy-item__top > :is(.kt-page-tabs, .fy-ask-part__label) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* The line under the tabs runs on under the button. */
+.kt-page-tabs + .fy-item__full-bar {
+  flex: none;
+  align-self: stretch;
+  border-bottom: var(--stroke) solid var(--border-soft);
+}
 /* FULL SCREEN for a document: the head, the cards and the tabs give way; one slim bar, the text, the answers and the message box stay. */
 .fy-item__full-bar {
   display: flex;
@@ -63,8 +79,18 @@
   min-height: 2.75rem;
   min-width: 2.75rem;
 }
-.fy-item[data-reading-full] > :not(.fy-item__panel) {
+/* As high as the tabs, which do not grow with a big text size: one line under all of them, and the row no higher than without it. */
+.kt-page-tabs + .fy-item__full-bar .fy-item__full-button {
+  height: 44px;
+  min-height: 44px;
+}
+.fy-item[data-reading-full] > :not(.fy-item__panel, .fy-item__top),
+.fy-item[data-reading-full] > .fy-item__top > :not(.fy-item__full-bar) {
   display: none;
+}
+/* No box of its own there: its bar sticks as long as the text is, not as long as the row was. */
+.fy-item[data-reading-full] > .fy-item__top {
+  display: contents;
 }
 .fy-item[data-reading-full] .fy-item__full-bar {
   position: sticky;
@@ -91,7 +117,7 @@
   --fy-head-over: 44px !important;
 }
 /* The text stays no wider than is good to read, in the middle, with the answers and the message box under it. */
-.fy-item[data-reading-full] .fy-item__panel,
+.fy-item[data-reading-full] :is(.fy-item__panel, .fy-item__top > .fy-item__full-bar),
 .fy-ask-page:has([data-reading-full]) :is(.fy-ask-reply, .fy-ask-foot) {
   width: 100%;
   max-width: min(var(--ask-measure), 46rem);
