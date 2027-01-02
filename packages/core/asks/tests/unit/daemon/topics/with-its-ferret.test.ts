@@ -7,12 +7,14 @@ import type { Instant } from '@ferretry/std';
 import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import {
   AgendaMoreSchema,
+  AskFerretGoneError,
   AskNotTypedError,
   type AskId,
   type AskRow,
   MORE_LIMIT,
 } from '../../../../contract/v2/index.ts';
 import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
+import { FOR_GOOD } from '../../../../daemon/lib/stopped.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -392,5 +394,191 @@ describe('it does not come back by itself', () => {
     );
     expect(await needsThem()).toEqual([question as AskId]);
     expect((await rowOf(id))?.reply).toMatchObject({ ferret: WREN });
+  });
+});
+
+describe('a yes that a command waits for', () => {
+  const program = () => rig.service().view('git-accounts');
+  const raise = async (over: object = {}): Promise<AskId> =>
+    await program().raise(
+      {
+        kind: 'choice',
+        options: [{ label: 'Allow once' }, { label: 'No' }],
+        title: 'Wren wants to merge pull request 12',
+        why: 'All is green.',
+        raisedBy: 'daemon',
+        about: { kind: 'ferret', ref: WREN },
+        urgency: 2,
+        ...over,
+      } as never,
+      { requestId: crypto.randomUUID(), raiseKey: `git-accounts.gh:${crypto.randomUUID()}:1` } as never,
+    );
+
+  test('words leave it with the ferret; asked anew it is theirs again, once, with what they wrote', async () => {
+    const id = await raise();
+    expect(await program().askedAgain?.(id)).toBe(false);
+    expect((await rig.service().show(id))?.wrote).toBeUndefined();
+    later();
+    await write(id, 'Did you look at it on a phone?');
+    await deliver();
+    later(DAY);
+    expect(await needsThem()).toEqual([]);
+    expect((await rowOf(id))?.reply).toMatchObject({ ferret: WREN, state: 'working' });
+    const before = await rig.service().show(id);
+    expect(before?.wrote).toBeUndefined();
+
+    expect(await program().askedAgain?.(id)).toBe(true);
+    expect(await needsThem()).toEqual([id]);
+    expect(await withFerret()).toEqual([]);
+    const back = await rig.service().show(id);
+    expect(back).toMatchObject({ state: 'open', version: before?.version, wrote: 'Did you look at it on a phone?' });
+    expect(back?.reply).toBeUndefined();
+    expect(await program().askedAgain?.(id)).toBe(false);
+
+    later();
+    await write(id, 'And on a tablet?');
+    expect(await needsThem()).toEqual([]);
+    expect(await program().askedAgain?.(id)).toBe(true);
+    expect((await rig.service().show(id))?.wrote).toBe('And on a tablet?');
+  });
+
+  test('only who raised it brings it back, and nothing that is over or unknown', async () => {
+    const id = await raise();
+    later();
+    await write(id, 'Wait a moment.');
+    expect(await rig.service().view('board').askedAgain?.(id)).toBe(false);
+    expect(await needsThem()).toEqual([]);
+    await program().close(id, { reason: 'withdrawn' } as never, meta() as never);
+    expect(await program().askedAgain?.(id)).toBe(false);
+    expect(await program().askedAgain?.('A999' as AskId)).toBe(false);
+  });
+});
+
+describe('a reply that did not arrive is no reply', () => {
+  /** The ferret is gone, or what was typed is never confirmed: looked at until the row is ended. */
+  const giveUp = async (kind: 'gone' | 'lost'): Promise<void> => {
+    const drainer = new OutboxDrainer({
+      store: rig.store(),
+      nowMs: () => clock,
+      warn: () => undefined,
+      gone: async ({ effectId }) => await rig.service().answerNeverArrived(effectId, 'Wren'),
+      lost: async ({ effectId }) => await rig.service().answerNotConfirmed(effectId, 'Wren'),
+      delivery: () => ({
+        send: async () => {
+          if (kind === 'gone') throw new AskFerretGoneError('session not found');
+        },
+        ...(kind === 'lost' ? { receipt: async () => ({ state: 'failed', reason: 'timed_out' }) as never } : {}),
+      }),
+    });
+    for (let look = 0; look < 8; look += 1) {
+      later(10 * MINUTE);
+      await drainer.drain();
+    }
+  };
+  const LINES = { gone: 'is gone, so your answer did not arrive', lost: 'may not have your answer' } as const;
+
+  for (const kind of ['gone', 'lost'] as const) {
+    test(`${kind}: an item they answered is over, and says so`, async () => {
+      const id = await make(COLOUR);
+      later();
+      await press(id, 'white');
+      expect(await withFerret()).toEqual([id]);
+      await giveUp(kind);
+      expect(await rowOf(id)).toMatchObject({ state: 'answered' });
+      expect((await rowOf(id))?.reply).toBeUndefined();
+      expect(await withFerret()).toEqual([]);
+      expect((await rig.service().show(id))?.delivery).toContain(LINES[kind]);
+    });
+    test(`${kind}: an open item they wrote on is theirs again, and says so`, async () => {
+      const id = await make(COLOUR);
+      later();
+      await write(id, 'Is the white one washable?');
+      expect(await needsThem()).toEqual([]);
+      await giveUp(kind);
+      expect(await needsThem()).toEqual([id]);
+      expect((await rowOf(id))?.reply).toBeUndefined();
+      const shown = await rig.service().show(id);
+      expect(shown?.delivery).toContain(LINES[kind]);
+      // Its own page has the talk; only a question of the program's shows their words by themselves.
+      expect(shown?.wrote).toBeUndefined();
+    });
+  }
+
+  test('words that are still on their way keep the item with its ferret when earlier ones were given up', async () => {
+    const id = await make(COLOUR);
+    later();
+    await write(id, 'Is the white one washable?', 'one');
+    later();
+    await write(id, 'And the green one?', 'two');
+    await rig.service().answerNotConfirmed(`more:${id}/one`, 'Wren');
+    expect(await needsThem()).toEqual([]);
+    await giveUp('gone');
+    expect(await needsThem()).toEqual([id]);
+    expect((await rig.service().show(id))?.delivery).toContain(LINES.gone);
+  });
+
+  test('an answer that waits for a stopped ferret is over until that has it', async () => {
+    const id = await make(COLOUR);
+    later();
+    await press(id, 'white');
+    const [effect] = await rig.store().rows<{ id: string }>({
+      sql: "SELECT effect_id AS id FROM outbox WHERE effect_id LIKE 'deliver:%' LIMIT 1",
+      params: [],
+    });
+    later();
+    await rig.service().answerWaits(effect?.id as string, 'Wren');
+    expect((await rowOf(id))?.reply).toBeUndefined();
+    later();
+    await rig.service().answerArrived(effect?.id as string, 'Wren');
+    expect((await rowOf(id))?.reply).toMatchObject({ ferret: WREN });
+  });
+});
+
+describe('a ferret that stands stopped works on nothing', () => {
+  test('what they answered is over while it is stopped, with it again once it runs, and a later answer is on its way', async () => {
+    const before = await make(COLOUR);
+    const after = await make(COLOUR, { title: 'Which colour for the shed?', need: 'Pick a colour for the shed.' });
+    later();
+    await press(before, 'white');
+    await deliver();
+    expect(await withFerret()).toEqual([before]);
+    expect(await rig.service().ferretsReplied()).toEqual([WREN]);
+
+    later();
+    const stopped = now();
+    rig.published.changed.length = 0;
+    await rig.service().ferretStands(WREN, stopped);
+    expect(rig.published.changed).toEqual([{ ask: before }]);
+    expect((await rowOf(before))?.reply).toBeUndefined();
+    expect((await rig.service().show(before))?.reply).toBeUndefined();
+    expect((await read(before))?.reply).toBeUndefined();
+    expect(await withFerret()).toEqual([]);
+    expect(await rig.service().ferretsReplied()).toEqual([WREN]);
+    // Said again it changes nothing.
+    await rig.service().ferretStands(WREN, stopped);
+    expect(rig.published.changed).toHaveLength(1);
+
+    later();
+    await press(after, 'white');
+    expect((await rowOf(after))?.reply?.state).toBe('awaiting');
+    expect(await withFerret()).toEqual([after]);
+
+    await rig.service().ferretStands(WREN, undefined);
+    expect([...(await withFerret())].sort()).toEqual([before, after].sort());
+    // Archived: no later answer counts.
+    await rig.service().ferretStands(WREN, FOR_GOOD);
+    expect(await withFerret()).toEqual([]);
+  });
+
+  test('a list that reads only what changed hears of a stop, and a ferret that holds no answer writes nothing', async () => {
+    const id = await make(COLOUR);
+    await rig.service().ferretStands(WREN, now());
+    expect(await rig.service().ferretsReplied()).toEqual([]);
+    later();
+    await press(id, 'white');
+    const { version } = await rig.service().find('agenda', { state: ['answered'] });
+    await rig.service().ferretStands(WREN, FOR_GOOD);
+    const delta = await rig.service().find('agenda', { state: ['answered'], since: version } as never);
+    expect(delta.rows.map(row => [row.id, row.reply])).toEqual([[id, undefined]]);
   });
 });

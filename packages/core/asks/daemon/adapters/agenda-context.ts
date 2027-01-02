@@ -2,6 +2,7 @@ import type { AgendaBoardContext, AgendaContextSession, AgendaFerretsContext } f
 import { MACHINE_AGENDA_ID } from '../../contract/snapshot/agenda.ts';
 import type { Lineage, SubFerretDirectory } from '../lib/sub-ferret/index.ts';
 import type { RaiserLook } from '../lib/background-raise.ts';
+import { FOR_GOOD } from '../lib/stopped.ts';
 import type { FerretReach } from '../lib/routes/visibility.ts';
 import type { TypedIn } from '../lib/routes/typed-calls.ts';
 
@@ -22,6 +23,11 @@ export interface BoundAgendaContext {
   readonly subFerrets: SubFerretDirectory;
   /** Whether a ferret works in the background and whether it still runs; `undefined` for one nobody knows, a rejection when it cannot be read. */
   readonly look: (ferret: string) => Promise<RaiserLook | undefined>;
+  /**
+   * Since when a ferret is stopped; {@link FOR_GOOD} for one that is there no more, `undefined` for one that is not stopped (it sleeps, restarts, works) or
+   * that cannot be read. A rejection while nobody can say.
+   */
+  readonly stoppedAt: (ferret: string) => Promise<string | undefined>;
   /** The task a ferret works on: an ask that names none belongs to it. */
   readonly focus: { focusOf(ferret: string): Promise<{ readonly id: string } | null> };
   /** The project a ferret works in; `undefined` for none, for one nobody knows and for one nobody can say (see `projectKnown`). */
@@ -139,6 +145,13 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
       return session === undefined
         ? undefined
         : { background: session.background === true, live: session.live !== false };
+    },
+    stoppedAt: async id => {
+      const found = ferrets();
+      if (found === undefined) throw new Error('the ferrets cannot be read');
+      const session = await found.get(id);
+      if (session === undefined) return (await found.has(id)) ? undefined : FOR_GOOD;
+      return session.stoppedAt === undefined ? undefined : new Date(session.stoppedAt).toISOString();
     },
     facts: async id => {
       try {
