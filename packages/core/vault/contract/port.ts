@@ -43,6 +43,8 @@ export interface PageActNote {
 
 /** What a secure copy runs: no shell, an allowlisted environment, a timeout and a byte cap (`VaultApi.captureCommand`). */
 export interface SecureCopyCommand {
+  /** The ferret it runs for: a start inside it is that ferret's. */
+  readonly ferret: FerretId;
   readonly command: readonly string[];
   readonly cwd: string;
   readonly timeoutMs: number;

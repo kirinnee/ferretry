@@ -141,7 +141,7 @@ Daemon side (`JobService`): `listAttachments(ferret)`, `detachAll(ferret, job?)`
 
 The job routes sit on the same `terminal` capability as terminals ([grants](./grants.md)). A **ferret** acts only on its own jobs (a path
 naming another ferret is `403`); a person acts for any ferret subject to their device's grants. Jobs started by a ferret are placed
-in the ferret's limits scope like a terminal an agent opened.
+in the ferret's limits scope like a terminal an agent opened, one started with `fy job run` in a ferret's terminal too.
 
 ## How agents are told
 

@@ -6,7 +6,13 @@ import {
   type FerretSummary,
   type Runner,
 } from '@ferretry/core-ferrets/contract';
-import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import {
+  deviceStanding,
+  ferretStanding,
+  ownerStanding,
+  StandInAdmission,
+  wardenStanding,
+} from '@ferretry/core-gate/contract/testing';
 import type {
   InputRaise,
   InputRequestId,
@@ -194,7 +200,7 @@ export interface Half {
   /** The phone approvals the half asked the Vault to raise. */
   readonly approvals: { ferret: string; ask: PhoneApprovalAsk }[];
   /** Who the next call is: the ferret (its own token) or the owner. */
-  as(caller: 'ferret' | 'owner'): void;
+  as(caller: keyof typeof STANDINGS): void;
   /** The `input.targets:terminal` adapter the half provides. */
   inputTarget(): InputTargetAdapter;
   /** The `reference.catalog:%terminal` provider the half takes (Conversation's references route asks it when Conversation is on). */
@@ -214,6 +220,14 @@ export interface HalfHost {
   readonly agentControl?: AgentControlReader | null;
 }
 
+/** Who may be behind a call of the half. */
+const STANDINGS = {
+  ferret: () => ferretStanding(FERRET),
+  owner: () => ownerStanding(),
+  phone: () => deviceStanding('dev_a'),
+  warden: () => wardenStanding(FERRET),
+};
+
 export async function terminalsHalf(
   overrides: Partial<TerminalsOverrides> = {},
   known: readonly FerretSummary[] = [ferretSummary()],
@@ -224,7 +238,7 @@ export async function terminalsHalf(
   const redaction = new FakeRedaction(new Map([['GITHUB_TOKEN' as SecretName, SECRET]]));
   const raised: { ferret: string; raise: InputRaise }[] = [];
   const approvals: { ferret: string; ask: PhoneApprovalAsk }[] = [];
-  let caller: 'ferret' | 'owner' = 'ferret';
+  let caller: keyof typeof STANDINGS = 'ferret';
   let built: ReturnType<typeof buildTerminals> | undefined;
   const plugin = implementDaemon(manifest, {
     build: ctx =>
@@ -244,7 +258,7 @@ export async function terminalsHalf(
     plugins: [plugin],
     fakes: { ferrets: fakeFerrets(known), vault: fakeVault(raised, approvals) },
     uses: kernelHost.agentControl === null ? {} : { agentControl: kernelHost.agentControl ?? ALL_ON },
-    gate: new StandInAdmission(() => (caller === 'ferret' ? ferretStanding(FERRET) : ownerStanding())),
+    gate: new StandInAdmission(() => STANDINGS[caller]()),
     holds: holds.holds,
     redaction,
   });

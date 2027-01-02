@@ -111,7 +111,10 @@ describe('the checkpoint command runner', () => {
     });
     // it ran in a checkout of the commit under the lead's own work root, and the checkout was removed afterwards
     expect(String(r.calls[0]?.options.cwd)).toMatch(/^\/work\/lead\/\.fy-round-check-aaaaaaaaaaaa-[0-9a-f]{8}$/u);
-    expect(gitCalls.at(-2)?.args).toEqual(['worktree', 'add', '--detach', r.calls[0]?.options.cwd as string, SHA]);
+    expect(gitCalls.at(-2)?.args).toEqual([
+      ...['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'],
+      ...['worktree', 'add', '--detach', r.calls[0]?.options.cwd as string, SHA],
+    ]);
     expect(gitCalls.at(-1)?.args).toEqual(['worktree', 'remove', '--force', r.calls[0]?.options.cwd as string]);
   });
 

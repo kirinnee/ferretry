@@ -61,6 +61,13 @@ describe('use without read', () => {
       secretVariables: [],
     });
     should(held.map(env => env.FY_TERMINAL)).deepEqual(['its/kai-1', undefined, undefined]);
+
+    // Typed in a terminal: that one's name, never over a ferret's own, and nothing that is no name.
+    held.length = 0;
+    await uses.run(asked, {}, undefined, undefined, 'its/f1/t1');
+    await uses.run(request(), { ferret: 'kai-1' }, undefined, undefined, 'its/f1/t1');
+    await uses.run(request(), {}, undefined, undefined, 'no name; at all');
+    should(held.map(env => env.FY_TERMINAL)).deepEqual(['its/f1/t1', 'its/kai-1', undefined]);
   });
 
   it('S10 I102 I126 masks an original cut prefix before a contained typed value rewrites it', async () => {
