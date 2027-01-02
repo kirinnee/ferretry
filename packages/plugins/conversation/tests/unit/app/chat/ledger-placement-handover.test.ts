@@ -63,6 +63,25 @@ describe('a note of Ferretry’s that goes with the next message', () => {
   });
 });
 
+describe('a wait that ran out', () => {
+  const message = 'The wait you declared has elapsed (the paint to dry). Re-check the condition and continue the task.';
+  const by = { kind: 'ferretry', feature: 'Monitor' } as const;
+  const told = (extra: Partial<LedgerSendRecord>) => send({ message, fate: 'delivered', fateAt: iso(1_000), ...extra });
+  const drawn = (text: string, record: LedgerSendRecord) =>
+    placeLedgerRows(conversationEntries([timedRow(1, 'user', text, iso(1_000))]), [record], T0 + 2_000);
+
+  test('stands once: the line it has in the conversation is its send', () => {
+    for (const record of [told({ by }), told({ senderKind: 'daemon' })])
+      expect(shape(drawn(withItsLine(by, message), record))).toEqual([
+        { id: sendRowId('send-1'), kind: 'system', send: 'send-1' },
+      ]);
+  });
+
+  test('a person who sends the same words keeps a row of their own', () => {
+    expect(shape(drawn(message, told({ by: { kind: 'owner' }, senderKind: 'human' })))).toHaveLength(2);
+  });
+});
+
 describe('a notice of Ferretry’s that has landed', () => {
   const message = '[ferretry] The owner said no to “run gh pr comment”.';
   const notice = send({ sendId: 'tell:kernel:kernel.bypass:A5:no', message });
