@@ -716,6 +716,23 @@ served records `account-default`; a refused move puts the record back with the r
 a handover freezes the provenance with the resolved model in its plan, so a fork that named no model stays
 `account-default` however the binder re-plans it.
 
+## Claude's start files hold one copy of our parts
+
+Two of Ferretry's `SessionStart` hooks write shell text into the file Claude names for them (`CLAUDE_ENV_FILE`, in
+`session-env/<conversation>/`): our own `pkill`, `killall` and `kill` ([ferret-limits.md](ferret-limits.md)) and a project's own tools
+([project-tools.md](project-tools.md)). Claude reads all these files as one text at its first command after a start, keeps it until it
+ends, and hands it to the shell of every command as **one argument**. Linux takes 128 KiB in one argument: with more, no command of that
+conversation starts ("the command line plus environment exceed the OS exec argument limit").
+
+- **Claude 2.1.353 and later empty the file before each run of a hook; older ones do not** (seen with 2.1.317 and 2.1.327). There a hook
+  that only appends makes it longer at every start and every compaction.
+- **A hook replaces its part.** It stands between `: ferretry own-kill begin` and `: ferretry own-kill end` (or `project-tools`). What
+  stood there goes, what anybody else wrote in that file stays, and the new text is moved over the old file in one step.
+- **Before every resume the daemon takes our parts out** of that conversation's files, and the hooks of that start write them once.
+  Only whole parts that are ours word for word go, those of earlier versions too. That reaches a ferret whose running hooks are older.
+- **A Claude that runs is not changed by this, and need not be.** It holds the text it read at its start, so a compaction does not
+  break it and a smaller file does not free it. A ferret that is refused already is free after its next start (Restart CLI).
+
 ## A Claude ferret's own hooks report its state
 
 Claude's own hooks are the exact signal for the moments a pane can only be guessed at: the turn is done, a permission
