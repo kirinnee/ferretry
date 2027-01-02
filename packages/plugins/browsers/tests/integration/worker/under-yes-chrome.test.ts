@@ -50,9 +50,12 @@ beforeAll(async () => {
         ? new Response('numbers', { headers: { 'content-disposition': 'attachment; filename=report.csv' } })
         : new URL(request.url).pathname === '/popups'
           ? new Response(POPUPS, { headers: { 'content-type': 'text/html' } })
-          : new Response('<title>wiki</title><p id="c">the wiki</p><input id="q"><a id="get" href="/report">get</a>', {
-              headers: { 'content-type': 'text/html' },
-            }),
+          : new Response(
+              '<title>wiki</title><p id="c">the wiki</p><input id="q"><input id="f" type="file"><a id="get" href="/report">get</a>',
+              {
+                headers: { 'content-type': 'text/html' },
+              },
+            ),
   });
   run = spawn(process.execPath, [PROGRAM, '--host', 'under-a-yes'], {
     stdio: ['pipe', 'pipe', 'inherit', 'pipe'],
@@ -118,7 +121,9 @@ test('it says which list it holds before anything else, and is open only once a 
 });
 
 test('a ferret works with it as with any page', async () => {
-  const pageId = await open();
+  // An empty one first, as a person opens a tab, and then an address in it.
+  const pageId = (await ask('newPage')).result?.actedPageId ?? '';
+  expect((await ask('navigate', { pageId, url: site.url.href })).ok).toBe(true);
   const box = { kind: 'selector', selector: '#q' };
   expect((await ask('read', { pageId, target: { kind: 'selector', selector: '#c' } })).result?.text).toContain(
     'the wiki',
@@ -138,9 +143,13 @@ test('what is not for a page under a yes is refused there', async () => {
     ['newPage', { url, incognito: true }, 'ordinary one'],
     ['newPage', { url, secureContext: 'x' }, 'ordinary one'],
     ['newPage', { url: 'file:///etc/passwd' }, 'web addresses only'],
+    ['navigate', { pageId, url: 'file:///etc/passwd' }, 'web addresses only'],
+    ['navigate', { pageId, url: 'chrome://version' }, 'web addresses only'],
+    ['pdf', { pageId }, 'PDFs'],
+    ['download', { pageId }, 'Downloads'],
     [
       'upload',
-      { pageId, target: { kind: 'selector', selector: '#q' }, paths: ['/etc/passwd'], mode: 'input' },
+      { pageId, target: { kind: 'selector', selector: '#f' }, paths: ['/etc/passwd'], mode: 'input' },
       'uploads',
     ],
     ['copyRead', { pageId, target: { kind: 'selector', selector: '#c' }, part: 'text' }, 'Nothing that is saved'],
@@ -155,6 +164,14 @@ test('what is not for a page under a yes is refused there', async () => {
     const said = await ask(method, params);
     expect([method, said.ok, said.error]).toEqual([method, false, expect.stringContaining(words)]);
   }
+  // Still the page it was, it holds no file, and it does not bring itself to one.
+  const box = { kind: 'selector', selector: '#c' };
+  expect((await ask('read', { pageId, target: box })).result?.text).toContain('the wiki');
+  expect(await worked(pageId, '() => document.querySelector("#f").files.length')).toBe('0');
+  await worked(pageId, '() => { location.href = "file:///etc/passwd"; }');
+  await Bun.sleep(300);
+  const now = (await ask('location', { pageId })).result?.pages?.find(each => each.id === pageId);
+  expect(now?.url).toStartWith('http://');
 });
 
 test('a page may open an empty one, fill it or send it to the web; to that disk it does not come', async () => {

@@ -13,7 +13,10 @@ import { runFrame, yesFrame } from '../support/command-worker.ts';
 import { pipePair } from '../support/pipe-pair.ts';
 import { until } from '../support/real-worker.ts';
 
-/** WHAT AN END ENDS, with real processes: all of what it is the end of, nothing that was started after it, and no number kept for later. */
+/**
+ * WHAT AN END ENDS, with real processes: all of what it is the end of, nothing that was started after it, and no number kept for later. The rows run
+ * beside each other, for most of each is the wait for a hard end: every row has a worker and a mark of its own, and nothing is shared.
+ */
 setDefaultTimeout(30_000);
 
 const KEY: YesKey = { algorithm: -7, spki: 'key', origin: 'https://app.example' };
@@ -22,7 +25,11 @@ const GOES = ['sleep', '60'];
 const STAYS = ['sh', '-c', 'trap "" TERM; echo up; while :; do sleep 0.2; done'];
 const NEXT = ['sh', '-c', 'sleep 1; echo done'];
 
-function worker(own: string) {
+let round = 0;
+
+function worker(name: string) {
+  round += 1;
+  const own = `${name}${round}x${process.pid}`;
   const held = new Set<number>();
   const seen: number[] = [];
   const clock = { ahead: 0 };
@@ -47,7 +54,7 @@ function worker(own: string) {
       keeper,
     ),
     owner: { run: async () => ({ ok: true, key: KEY, allows: ['run'] }), stillKnown: () => true } as never,
-    own: `${own}${process.pid}`,
+    own,
     forward: () => performance.now() + clock.ahead,
     wall: Date.now,
     after: (ms, run) => {
@@ -77,7 +84,7 @@ const printed = (heard: readonly CommandWorkerFrame[], ch: number): string =>
     .join('');
 
 describe('the keeper holds no number of a group that is gone', () => {
-  test.each(['End', 'its time', 'the link', 'by itself'] as const)('%s', async how => {
+  test.concurrent.each(['End', 'its time', 'the link', 'by itself'] as const)('%s', async how => {
     const { server, link, held, seen, clock } = worker('held');
     const one = link();
     one.tell(yesFrame());
@@ -94,7 +101,7 @@ describe('the keeper holds no number of a group that is gone', () => {
 });
 
 describe('an end that still looks for what it ends leaves the next command alone', () => {
-  test.each([
+  test.concurrent.each([
     ['End and a new yes', GOES],
     ['End and a new yes', STAYS],
     ['a link that broke and came back', GOES],

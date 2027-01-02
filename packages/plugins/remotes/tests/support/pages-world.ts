@@ -8,15 +8,29 @@ import type { RemoteProcess, YesAllows } from '../../contract/index.ts';
 import { FERRET, realCommandWorker } from './real-command-worker.ts';
 import { until } from './real-worker.ts';
 
-const PROGRAM = fileURLToPath(new URL('../../../browsers/daemon/worker/main.ts', import.meta.url));
+const STAND_IN = fileURLToPath(new URL('./page-stand-in.ts', import.meta.url));
+/** The real one, with a real Chrome. */
+export const REAL_PROGRAM = fileURLToPath(new URL('../../../browsers/daemon/worker/main.ts', import.meta.url));
 export const ALL: readonly YesAllows[] = ['run', 'terminal', 'page'];
+/** Another picture each time, and none of them small. */
+const MOVING = `<canvas width="400" height="300"></canvas><script>
+const pen = document.querySelector('canvas').getContext('2d');
+const noise = pen.createImageData(400, 300);
+const draw = () => {
+  for (let at = 0; at < noise.data.length; at += 1) noise.data[at] = at % 4 === 3 ? 255 : Math.random() * 256;
+  pen.putImageData(noise, 0, 0);
+  requestAnimationFrame(draw);
+};
+draw();
+</script>`;
 type World = Awaited<ReturnType<typeof realCommandWorker>>;
 
 /**
- * PAGES UNDER A YES, all of it real: `fyw` as a process, the relay's own class between, the browser program, a Chrome with its sandbox on. What is
- * asked here is asked past this side's own rules, as a daemon that was taken over would. Each file that asks has a world of its own.
+ * PAGES UNDER A YES: `fyw` as a real process, the relay's own class between, and the browser program, which is a made-up one (`page-stand-in.ts`)
+ * unless a row is about Chrome itself. What is asked here is asked past this side's own rules, as a daemon that was taken over would. Each file that
+ * asks has a world of its own.
  */
-export function pagesWorld() {
+export function pagesWorld(browser = STAND_IN) {
   setDefaultTimeout(90_000);
   let world: World;
   let root = '';
@@ -81,7 +95,7 @@ export function pagesWorld() {
         | undefined;
     };
     await until('the browser says it is ready', () => lines[0]?.type === 'ready');
-    return { ask, process: process_, ended: () => ended, end: () => process_.ended };
+    return { ask, lines, site: site.url, process: process_, ended: () => ended, end: () => process_.ended };
   }
   const opened = async (ferret = FERRET) => {
     const answer = await open(ferret);
@@ -97,18 +111,21 @@ export function pagesWorld() {
     site = Bun.serve({
       port: 0,
       hostname: '127.0.0.1',
-      fetch: request =>
-        new URL(request.url).pathname === '/in'
+      fetch: request => {
+        const { pathname } = new URL(request.url);
+        if (pathname === '/moving') return new Response(MOVING, { headers: { 'content-type': 'text/html' } });
+        return pathname === '/in'
           ? new Response('<p>hello</p>', {
               headers: { 'content-type': 'text/html', 'set-cookie': 'who=guest; Path=/' },
             })
           : new Response(`<p>you are ${request.headers.get('cookie') ?? 'nobody'}</p>`, {
               headers: { 'content-type': 'text/html' },
-            }),
+            });
+      },
     });
     root = mkdtempSync(join(tmpdir(), 'fy-pages-'));
     const wrapper = join(root, 'fyd-browser-worker');
-    writeFileSync(wrapper, `#!/bin/sh\nexec ${process.execPath} ${PROGRAM} "$@"\n`, { mode: 0o755 });
+    writeFileSync(wrapper, `#!/bin/sh\nexec ${process.execPath} ${browser} "$@"\n`, { mode: 0o755 });
   });
   afterEach(async () => await world.stop());
   afterAll(async () => {

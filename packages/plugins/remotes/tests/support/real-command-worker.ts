@@ -19,6 +19,9 @@ const MAIN = fileURLToPath(new URL('../../agent/main.ts', import.meta.url));
 const PRELOAD = fileURLToPath(new URL('./relay-preload.ts', import.meta.url));
 export const FERRET = 'mabc1234-0011aabb';
 
+/** What goes over the line at once. */
+const PIECE_BYTES = 4_096;
+
 type Change = (bytes: Uint8Array) => readonly Uint8Array[];
 
 /**
@@ -98,11 +101,24 @@ export async function realCommandWorker(
   cleanups.push(() => void server.stop(true));
 
   // The line between the two. Dead, it carries nothing more either way and tells nobody, not even that a side has gone.
-  const line = { dead: false };
+  // `bytesPerSecond`: what the worker sends arrives no faster from now on.
+  const line = { dead: false, bytesPerSecond: Number.POSITIVE_INFINITY };
   const wire = createServer(near => {
     const far = connect(server.port ?? 0, '127.0.0.1');
+    let sent = Promise.resolve();
+    const fromWorker = (bytes: Uint8Array): void => {
+      sent = sent.then(async () => {
+        for (let at = 0; at < bytes.length; at += PIECE_BYTES) {
+          const piece = bytes.subarray(at, at + PIECE_BYTES);
+          if (line.bytesPerSecond !== Number.POSITIVE_INFINITY)
+            await new Promise(done => setTimeout(done, (piece.length * 1_000) / line.bytesPerSecond));
+          if (!line.dead) far.write(piece);
+        }
+      });
+    };
+    near.on('data', fromWorker);
+    far.on('data', bytes => void (line.dead || near.write(bytes)));
     for (const [from, to] of [[near, far] as const, [far, near] as const]) {
-      from.on('data', bytes => void (line.dead || to.write(bytes)));
       from.on('error', () => undefined);
       from.on('close', () => void (line.dead || to.destroy()));
     }
