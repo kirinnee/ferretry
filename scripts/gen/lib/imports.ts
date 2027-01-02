@@ -114,6 +114,8 @@ function areaOfSubpath(pkg: WorkspacePackage, subpath: string): Area {
     'contract/testing': 'contract-testing',
     // One ferret's list as its readers take it (core/asks): out of the barrel, whose shapes are the number an open page is held by.
     'contract/list-read': 'contract',
+    // Who hears of a change (core/ferrets): one pure function of the daemon's own lines, out of the barrel, whose shapes are the number an open page is held by.
+    'contract/who-hears': 'contract',
     // A second contract version beside the first (core/asks while `train/asks-v2` runs): the same areas as v1's.
     'contract/v2': 'contract',
     'contract/v2/testing': 'contract-testing',
