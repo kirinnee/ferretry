@@ -1,4 +1,10 @@
-import { implementCli, type TerminalIo, type VerbHandler, type VerbInvocation } from '@ferretry/kernel/manifest';
+import {
+  implementCli,
+  saysTerminal,
+  type TerminalIo,
+  type VerbHandler,
+  type VerbInvocation,
+} from '@ferretry/kernel/manifest';
 import { ModePatchResultSchema, ModeReadingSchema } from '@ferretry/plugin-conversation/contract';
 import manifest from '../manifest.ts';
 import { BoardController } from './lib/board-controller.ts';
@@ -90,7 +96,12 @@ export default implementCli(manifest, {
       designLine: async id => await design.line(id),
     });
     const follows = new FollowCommands(client, output);
-    const topics = new TopicsController(new ClientTopicsGateway(client), output, BINARY);
+    // What is typed in a ferret's terminal is that ferret's: the call says where it was typed, and the daemon judges.
+    const topics = new TopicsController(
+      new ClientTopicsGateway(saysTerminal(client, extras.env?.FY_TERMINAL)),
+      output,
+      BINARY,
+    );
     const { pluginOff } = extras;
     const work = new WorkController({
       gateway: new ClientWorkGateway(client),
