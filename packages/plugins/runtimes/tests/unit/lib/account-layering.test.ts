@@ -459,6 +459,63 @@ describe('resolveProfile — merging each kind (§3.4)', () => {
     );
   });
 
+  describe('what two files of a profile deny', () => {
+    const layered = (harness: 'claude' | 'codex', ...bodies: Record<string, unknown>[]) => {
+      const names = bodies.map((_, index) => `file-${index}`);
+      const file = harness === 'claude' ? 'x.json' : 'x.toml';
+      return resolved({
+        model: modelWith(
+          { settings: Object.fromEntries(names.map(name => [name, { harness, file }])) },
+          { p: { layers: names.map(name => `settings/${name}`) } },
+        ),
+        profile: 'p',
+        harness,
+        settingsBodies: Object.fromEntries(names.map((name, index) => [name, bodies[index] as never])),
+      });
+    };
+
+    it('should add up for Claude: the later list takes no guard of the earlier away, and nothing was overridden', () => {
+      const actual = layered(
+        'claude',
+        { permissions: { deny: ['Bash(rm:*)', 'Glob'], allow: ['Read'] } },
+        { theme: 'dark' },
+        { permissions: { deny: ['Glob', 'WebSearch'], allow: ['Edit'] } },
+      );
+      should(actual.settings.value).deepEqual({
+        permissions: { deny: ['Bash(rm:*)', 'Glob', 'WebSearch'], allow: ['Edit'] },
+        theme: 'dark',
+      });
+      const deny = actual.settings.leaves.filter(leaf => leaf.key === 'permissions.deny');
+      should(deny.map(leaf => [leaf.value, leaf.layer.name])).deepEqual([
+        [['Bash(rm:*)', 'Glob', 'WebSearch'], 'file-2'],
+      ]);
+      // Every other list is a complete statement, as before.
+      should(actual.conflicts.map(conflict => conflict.key)).deepEqual(['permissions.allow']);
+    });
+
+    it('should deny nothing of a file that is no longer in the profile', () => {
+      const more = { permissions: { deny: ['WebSearch'] } };
+      const guard = { permissions: { deny: ['Bash(rm:*)'] } };
+      should(layered('claude', guard, more).settings.value).deepEqual({
+        permissions: { deny: ['Bash(rm:*)', 'WebSearch'] },
+      });
+      should(layered('claude', more).settings.value).deepEqual(more);
+    });
+
+    it('should let an empty later list take nothing away, and say so where something that is no list replaces it', () => {
+      const guard = { permissions: { deny: ['Bash(rm:*)'] } };
+      should(layered('claude', guard, { permissions: { deny: [] } }).settings.value).deepEqual(guard);
+      const replaced = layered('claude', guard, { permissions: { deny: 'x' } });
+      should(replaced.conflicts.map(conflict => conflict.key)).deepEqual(['permissions.deny']);
+    });
+
+    it('should not add up for a harness that reads no such list', () => {
+      const actual = layered('codex', { permissions: { deny: ['a'] } }, { permissions: { deny: ['b'] } });
+      should(actual.settings.value).deepEqual({ permissions: { deny: ['b'] } });
+      should(actual.conflicts.map(conflict => conflict.key)).deepEqual(['permissions.deny']);
+    });
+  });
+
   it('should report a scalar replaced by a table, and a table replaced by a scalar', () => {
     // Arrange
     const model = modelWith(
