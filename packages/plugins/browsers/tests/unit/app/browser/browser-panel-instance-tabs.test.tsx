@@ -71,9 +71,13 @@ const press = async (selector: string): Promise<void> => {
   await settle();
 };
 
-const open = async (pageState: 'ready' | 'error' = 'ready', intent?: PanelIntent) => {
+const open = async (
+  pageState: 'ready' | 'error' = 'ready',
+  intent?: PanelIntent,
+  first: readonly BrowserPageSummary[] = [KIT, MINE],
+) => {
   clock ??= installManualClock(); // a test that opens two panels keeps one clock, so the real one comes back
-  let pages: readonly BrowserPageSummary[] = [KIT, MINE];
+  let pages = first;
   const closed: string[] = [];
   const { client, heard } = recordingClient((route, init) => {
     if (route === 'GET /v1/browser/state') return { state: 'stopped' };
@@ -284,6 +288,22 @@ describe('BrowserPanel instance tabs', () => {
       await closeElsewhere('p2');
       expect(ended()).toBeNull();
       expect(live()?.getAttribute('data-browser-live')).toBe('');
+      await page.unmount();
+    });
+
+    test('the last page of a worker computer that ends says so, and never that a sign-in stays or that it starts here', async () => {
+      const away = { ...KIT, id: 'on-office-box-ab12cd34-pg-1', name: 'wiki', identity: 'on-office-box' };
+      const { store, page, closeElsewhere } = await open('ready', undefined, [away]);
+      expect(store.list().map(tab => tab.label)).toEqual(['wiki, on office-box']);
+      await interact(() => store.select(key(away.id)));
+      await settle();
+      await closeElsewhere(away.id);
+      const words = ended()?.textContent ?? '';
+      expect(words).toContain('This page was on office-box and has closed there.');
+      expect(words).toContain('nothing of them is kept');
+      expect(live()?.getAttribute('data-browser-live')).toBe('hidden');
+      await press('[data-browser-ended] button');
+      expect(ended()).toBeNull();
       await page.unmount();
     });
 

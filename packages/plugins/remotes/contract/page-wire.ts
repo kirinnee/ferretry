@@ -27,6 +27,8 @@ export const PageHostFrameSchema = z.discriminatedUnion('t', [
     prefix: z.string().regex(/^[a-z0-9-]{1,80}$/u),
   }),
   z.strictObject({ t: z.literal('data'), ch: channel, text: z.string().max(CHUNK_MAX_CHARS) }),
+  /** So many characters of what that browser said have arrived: the worker sends little ahead of it, so nothing else on the link waits long. */
+  z.strictObject({ t: z.literal('took'), ch: channel, chars: z.number().int().min(1).max(CHUNK_MAX_CHARS) }),
   z.strictObject({ t: z.literal('close'), ch: channel }),
 ]);
 export type PageHostFrame = z.infer<typeof PageHostFrameSchema>;

@@ -107,8 +107,10 @@ class LinkPages {
     const live = this.#live.get(frame.ch);
     if (live === undefined) this.worker.end(LINK_CLOSES.badChannel);
     else if (frame.t === 'opened') live.answer?.();
-    else if (frame.t === 'data') live.output.enqueue(encoder.encode(frame.text));
-    else
+    else if (frame.t === 'data') {
+      live.output.enqueue(encoder.encode(frame.text));
+      if (frame.text !== '') this.#frames.send({ t: 'took', ch: frame.ch, chars: frame.text.length });
+    } else
       this.#finish(frame.ch, live, {
         code: frame.t === 'ended' ? frame.code : null,
         sentence: frame.sentence ?? 'The browser there has ended.',

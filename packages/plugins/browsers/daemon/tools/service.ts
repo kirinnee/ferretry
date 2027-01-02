@@ -185,7 +185,10 @@ export interface BrowserToolPorts {
     'status' | 'openPage' | 'actOnPage' | 'filesOnPage' | 'scriptOnPage' | 'closePage' | 'lifecycleOnPage' | 'adoptPage'
   > &
     /** Which sites a page and its frames are on now, for a listing's metadata: without it the address alone is asked. */
-    Partial<Pick<BrowserSubsystem, 'pageHosts' | 'pageLifetime'>>;
+    Partial<Pick<BrowserSubsystem, 'pageHosts' | 'pageLifetime'>> & {
+      /** The computer a page of this name was opened on, when that was not this one. */
+      stoodOn?(sessionId: string, name: string): string | undefined;
+    };
   readonly control: SurfaceControl;
   readonly kernel: Pick<KernelPorts, 'act' | 'redaction' | 'clock'>;
   readonly policy: AgentControlPolicy;
@@ -1596,11 +1599,15 @@ export class BrowserTools {
     const found = (await this.ports.browser.status(sessionId)).pages.find(
       candidate => candidate.name === key || candidate.id === key,
     );
-    if (found === undefined)
+    if (found === undefined) {
+      const computer = this.ports.browser.stoodOn?.(sessionId, key);
       throw new BrowserToolError(
         'not_found',
-        `There is no ${surfaceReference(key)} in this session. List them with browser.list, or open one with browser.open.`,
+        computer === undefined
+          ? `There is no ${surfaceReference(key)} in this session. List them with browser.list, or open one with browser.open.`
+          : `${surfaceReference(key)} stood on ${computer} and is closed, with its sign-ins there. Open it there again with fy remote open; browser.open would open it on this computer.`,
       );
+    }
     return surfaceOf(found);
   }
 

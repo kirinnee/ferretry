@@ -16,6 +16,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useBrowserControl } from '../../hooks/use-browser-control.ts';
 import { useBrowserLogin } from '../../hooks/use-browser-login.ts';
 import type { DaemonBrowserLoginStore } from '../../lib/browser-login.ts';
+import { awayComputer } from '../../../contract/away.ts';
 import { browserPageInstance } from '../../lib/browser-page-instance.ts';
 import { useBrowserPageClose } from './use-browser-page-close.tsx';
 import { browserPageForKey, useSessionBrowser } from './use-session-browser.ts';
@@ -135,15 +136,17 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
       ? undefined
       : pages.ended.find(item => item.id === endedId);
 
+  const endedOn = endedView === undefined ? undefined : awayComputer(endedView);
+
   // The page of the marked tab closed under the reader: the tab stays on it and says so. The picture of another page is shown when the
   // reader goes to that page's tab, never under this one's name.
-  const markedGone =
-    livePages.length === 0
-      ? undefined
-      : pages.ended.find(
-          item =>
-            workspace?.active() === `${PANEL}:${item.id}` && !livePages.some(candidate => candidate.id === item.id),
-        )?.id;
+  // The last page of all leaves the browser's own words, which are of this computer: not for a page that stood on another one.
+  const markedGone = pages.ended.find(
+    item =>
+      (livePages.length > 0 || awayComputer(item) !== undefined) &&
+      workspace?.active() === `${PANEL}:${item.id}` &&
+      !livePages.some(candidate => candidate.id === item.id),
+  )?.id;
   useEffect(() => {
     if (markedGone !== undefined) setEndedId(markedGone);
   }, [markedGone]);
@@ -165,7 +168,16 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
           role="status"
         >
           <strong className="text-fg">{browserPageLabel(endedView)}</strong>
-          <span>This page was closed somewhere else. It stays listed until you clear it.</span>
+          {endedOn === undefined ? (
+            <span>This page was closed somewhere else. It stays listed until you clear it.</span>
+          ) : (
+            <>
+              <span>This page was on {endedOn} and has closed there.</span>
+              <span>
+                Its sign-ins go with your yes, and nothing of them is kept. The ferret can open it again or ask again.
+              </span>
+            </>
+          )}
           <Button onClick={() => void close.requestClose(endedView)} size="sm" type="button" variant="ghost">
             Clear
           </Button>

@@ -5,8 +5,9 @@ import {
   PageHostFrameSchema,
   type PageWorkerFrame,
 } from '../../../contract/page-wire.ts';
-import { type ByteLink, chunksOf, FrameLink, NO_PAGE } from '../../../contract/index.ts';
+import { type ByteLink, FrameLink, NO_PAGE } from '../../../contract/index.ts';
 import type { CommandServer, CommandProcesses } from '../../commands/serve.ts';
+import { Outgoing } from './outgoing.ts';
 import { HOST_FLAG } from './program.ts';
 
 /**
@@ -24,6 +25,7 @@ const OLDER =
   'The browser program on that computer is older than its worker. Update Ferretry there, then start fyw there again.';
 const SLOW = 'The browser there did not open in time. Try again.';
 const NO_FOLDER = 'No folder could be made here for a browser';
+const TOO_MUCH = 'The browser there said more than this link could carry, so it was closed. Open the page again.';
 const SENTENCE_MAX = 400;
 /** How long it may take to its first line, which it says before it does anything. */
 const FIRST_LINE_WITHIN_MS = 20_000;
@@ -54,6 +56,8 @@ export interface PagePorts {
   readonly named: (folder: string) => boolean;
   readonly processes: Pick<CommandProcesses, 'end' | 'hold'>;
   readonly after: (delayMs: number, run: () => void) => () => void;
+  /** Milliseconds that only go on. */
+  readonly now: () => number;
   readonly say: (line: string) => void;
 }
 
@@ -109,6 +113,12 @@ async function opening(child: PageChild, launch: string, silent: Promise<undefin
   };
 }
 
+interface OpenPage {
+  readonly write: (text: string) => void;
+  readonly took: (chars: number) => void;
+  readonly end: () => void;
+}
+
 const launchOf = (view: { readonly width: number; readonly height: number }, prefix: string): string =>
   JSON.stringify({ view, prefix });
 
@@ -125,12 +135,13 @@ export class PageServer {
   /** Serves one link's lane. Returns what to call when the link ends. */
   serve(lane: ByteLink): () => void {
     const frames = new FrameLink<PageHostFrame, PageWorkerFrame>(lane, PageHostFrameSchema);
-    const open = new Map<number, { write: (text: string) => void; end: () => void }>();
+    const open = new Map<number, OpenPage>();
     const stop = (): void => {
       for (const one of open.values()) one.end();
     };
     frames.onFrame(frame => {
       if (frame.t === 'data') open.get(frame.ch)?.write(frame.text);
+      else if (frame.t === 'took') open.get(frame.ch)?.took(frame.chars);
       else if (frame.t === 'close') open.get(frame.ch)?.end();
       else
         void this.#open(frame, frames, open).catch(() => {
@@ -138,14 +149,17 @@ export class PageServer {
           frames.close();
         });
     });
-    frames.onEnd(stop);
+    frames.onEnd(why => {
+      if (open.size > 0) this.ports.say(`Web pages over this link ended (${why}), ${open.size} browser(s) with them.`);
+      stop();
+    });
     return () => frames.close();
   }
 
   async #open(
     frame: Extract<PageHostFrame, { t: 'open' }>,
     frames: FrameLink<PageHostFrame, PageWorkerFrame>,
-    open: Map<number, { write: (text: string) => void; end: () => void }>,
+    open: Map<number, OpenPage>,
   ): Promise<void> {
     const { ch, id, ferret, view, prefix } = frame;
     const { ports } = this;
@@ -187,13 +201,18 @@ export class PageServer {
     };
     let folder: string | undefined;
     let child: PageChild | undefined;
-    open.set(ch, { write: text => child?.write(text), end });
+    let sentence: string | undefined;
+    const outgoing = new Outgoing(
+      text => void frames.send({ t: 'data', ch, text }),
+      ports.now,
+      () => {
+        sentence = TOO_MUCH;
+        ports.say(TOO_MUCH);
+        end();
+      },
+    );
+    open.set(ch, { write: text => child?.write(text), took: chars => outgoing.took(chars), end });
     let told: PageWorkerFrame = { t: 'refused', ch, sentence: 'The browser there did not start.' };
-    /** Once its end is told the channel is nobody's: what a process that still holds the pipe writes then is read and let go. */
-    let over = false;
-    const send = (text: string): void => {
-      if (!over) for (const part of chunksOf(text)) frames.send({ t: 'data', ch, text: part });
-    };
     try {
       folder = await ports.folder().catch(error => void ports.say(`${NO_FOLDER}: ${String(error)}`));
       if (folder !== undefined && !asked && under.stands()) child = await ports.start(command, { folder, mark }, hold);
@@ -205,13 +224,16 @@ export class PageServer {
         const first = await Promise.race([this.#opened(child, launchOf(view, prefix)), stopped]);
         if (first.ok) {
           frames.send({ t: 'opened', ch });
-          send(first.rest);
+          outgoing.say(first.rest);
           const pumped = (async () => {
             for (let next = await first.more.next(); next.done !== true; next = await first.more.next())
-              send(next.value);
-          })().catch(() => undefined);
+              outgoing.say(next.value);
+          })()
+            .catch(() => undefined)
+            .then(async () => await outgoing.ended());
           const code = await Promise.race([child.exited, toldToEnd.then(() => null)]);
-          if (!asked) await pumped;
+          // Its last words go before its end is told. An end that was asked for waits for no line.
+          if (!asked) await Promise.race([pumped, toldToEnd]);
           told = { t: 'ended', ch, code };
         } else told = { t: 'refused', ch, sentence: first.sentence };
       }
@@ -221,8 +243,10 @@ export class PageServer {
       this.#standing.delete(ferret);
       open.delete(ch);
       if (left !== undefined) ports.say(left);
-      over = true;
-      frames.send(told.t === 'ended' && left !== undefined ? { ...told, sentence: left } : told);
+      // Once its end is told the channel is nobody's: what a process that still holds the pipe writes then is read and let go.
+      outgoing.stop();
+      const why = [sentence, left].filter(each => each !== undefined).join(' ');
+      frames.send(told.t === 'ended' && why !== '' ? { ...told, sentence: why } : told);
     }
   }
 

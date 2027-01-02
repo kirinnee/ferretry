@@ -14,10 +14,11 @@
  * An unread status says so rather than claiming the browser is empty.
  */
 
+import { awayComputer } from '../../../contract/away.ts';
 import type { BrowserPageSummary, BrowserStatus } from '../../../contract/wire/browser.ts';
 import { EyeOff, Globe2, Plus, UserRound, X } from 'lucide-react';
 import { DEFAULT_BROWSER_IDENTITY } from '../../../contract/index.ts';
-import { remotePageLabel } from '../../lib/remote-browser.ts';
+import { remotePageLabel, withComputer } from '../../lib/remote-browser.ts';
 /** An agent acting on a page right now, by the name a person calls it. */
 interface AgentControlDriver {
   readonly name: string;
@@ -55,7 +56,8 @@ export const groupBrowserPages = (
 };
 
 /** What a chip calls a page: the name a reference uses, else the page's own title or host. */
-export const browserPageLabel = (page: BrowserPageSummary): string => page.name ?? remotePageLabel(page);
+export const browserPageLabel = (page: BrowserPageSummary): string =>
+  withComputer(page.name ?? remotePageLabel(page), page);
 
 /**
  * Whether the list names each page's identity: once any page is in a Chrome other than the built-in one, every page says
@@ -143,7 +145,11 @@ function PageChip({
             className="fy-ws-page-badge"
             data-browser-identity={page.identity}
             data-tone="identity"
-            title={`Opened in the ${page.identity} browser identity: its own sign-ins and cookies`}
+            title={
+              awayComputer(page) === undefined
+                ? `Opened in the ${page.identity} browser identity: its own sign-ins and cookies`
+                : `On ${awayComputer(page)}, a worker computer: its own sign-ins, and they go when your yes ends`
+            }
           >
             <UserRound aria-hidden="true" size={11} />
             <span>{page.identity}</span>

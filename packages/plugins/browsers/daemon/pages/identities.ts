@@ -38,6 +38,9 @@ import {
   type BrowserSubsystem,
 } from './service.ts';
 
+/** So many names of pages on worker computers are remembered, the newest. */
+const OPENED_AWAY_MAX = 500;
+
 /** What the router needs from the composition root. */
 export interface IdentityBrowsersOptions {
   /** One identity's browser service, bound to that identity's launcher; the quota is the router's own (the caps are machine-wide). */
@@ -76,6 +79,8 @@ export class IdentityBrowsers implements BrowserSubsystem {
   private readonly last = new Map<string, string>();
   /** Where the browsers of a yes stand, by their key here (`./places.ts`). */
   private readonly places = new Map<string, BrowserPlace>();
+  /** Which computer a name was opened on last, by session and name. */
+  private readonly openedAway = new Map<string, string>();
   private readonly quota: BrowserPageQuota = {
     session: sessionId => this.sum(service => service.sessionPageCount(sessionId)),
     machine: () => this.sum(service => service.machinePageCount()),
@@ -241,8 +246,17 @@ export class IdentityBrowsers implements BrowserSubsystem {
       const key = placeKey(place.key);
       this.places.set(key, place);
       await this.mayGo(key, options.url);
-      return await this.serviceOf(key).openPage(sessionId, name, options);
+      const opened = await this.serviceOf(key).openPage(sessionId, name, options);
+      const [oldest] = this.openedAway.keys();
+      if (this.openedAway.size >= OPENED_AWAY_MAX && oldest !== undefined) this.openedAway.delete(oldest);
+      this.openedAway.set(`${sessionId} ${name}`, place.name);
+      return opened;
     });
+  }
+
+  /** The computer a page of this name was opened on last, for a ferret that asks for it once it is gone. */
+  stoodOn(sessionId: string, name: string): string | undefined {
+    return this.openedAway.get(`${sessionId} ${name}`);
   }
 
   /** Whether a ferret's page stands on another computer. */

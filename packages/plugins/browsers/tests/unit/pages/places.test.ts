@@ -58,6 +58,11 @@ describe('a browser on another computer, for one yes', () => {
     await pages.openAt(place('w1/f2'), 's2', 'wiki', WIKI);
     expect(starts).toEqual(['w1/f1', 'w1/f2']);
     expect((await pages.status('s1')).pages).toMatchObject([{ name: 'wiki', identity: 'on-office-box' }]);
+    expect([pages.stoodOn('s1', 'wiki'), pages.stoodOn('s1', 'other'), pages.stoodOn('s9', 'wiki')]).toEqual([
+      'Office Box',
+      undefined,
+      undefined,
+    ]);
     // It counts as no browser of this machine, so it takes nobody's place and is no state of ours.
     expect(pages.runningIdentities()).toEqual([]);
     expect(pages.overview().state).toBe('stopped');

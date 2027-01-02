@@ -1460,6 +1460,21 @@ describe('the browser tools — what a takeover, a hand-over and an ask outlive'
 describe('the browser tools — two ferrets on one browser profile', () => {
   const other: ToolCaller = { kind: 'agent', sessionId: 's2' };
 
+  it('leads a ferret whose page stood on a worker computer back there, and not to a page of this one', async () => {
+    const { browser, tools } = await harness();
+    Object.assign(browser, {
+      stoodOn: (_session: string, name: string) => (name === 'wiki' ? 'office-box' : undefined),
+    });
+
+    const gone = await refusal(tools.call(agent, { tool: 'browser.click', name: 'wiki', selector: 'a' }));
+    const never = await refusal(tools.call(agent, { tool: 'browser.click', name: 'docs', selector: 'a' }));
+
+    should(gone.code).equal('not_found');
+    should(gone.message).startWith('%browser:wiki stood on office-box and is closed');
+    should(gone.message).containEql('fy remote open');
+    should(never.message).containEql('There is no %browser:docs in this session');
+  });
+
   it('answers "not found" for another ferret’s page, and holds one ferret’s page for that ferret only', async () => {
     // Arrange
     const { browser, tools } = await harness();

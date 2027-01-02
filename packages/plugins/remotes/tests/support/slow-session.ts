@@ -51,10 +51,8 @@ export function slowSession(world: ReturnType<typeof commandWorker>, bytesPerSec
   });
   const lanes = new LaneMux(near.pipe, fail);
   const heard: CommandWorkerFrame[] = [];
-  const frames = new FrameLink<CommandWorkerFrame, CommandHostFrame>(
-    new LaneMux(far.pipe, fail).lane('commands'),
-    CommandWorkerFrameSchema,
-  );
+  const there = new LaneMux(far.pipe, fail);
+  const frames = new FrameLink<CommandWorkerFrame, CommandHostFrame>(there.lane('commands'), CommandWorkerFrameSchema);
   frames.onFrame(frame => heard.push(frame));
   world.server.serve(lanes.lane('commands'), near.small);
   const tick = async (): Promise<void> => {
@@ -77,6 +75,8 @@ export function slowSession(world: ReturnType<typeof commandWorker>, bytesPerSec
   return {
     heard,
     lanes,
+    /** The daemon's end of them. */
+    there,
     tell: (frame: CommandHostFrame) => frames.send(frame),
     wait: async (ms: number): Promise<void> => {
       for (let at = 0; at < ms; at += TICK_MS) await tick();

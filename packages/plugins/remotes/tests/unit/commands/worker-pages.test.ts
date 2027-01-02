@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { REST_MAX_CHARS } from '../../../agent/drivers/browser/outgoing.ts';
 import { type PageChild, type PagePorts, PageServer, pageCommand } from '../../../agent/drivers/browser/pages.ts';
 import { FrameLink } from '../../../contract/index.ts';
 import {
@@ -103,6 +104,7 @@ function world(over: Partial<PagePorts> = {}) {
         timer.live = false;
       };
     },
+    now: () => 0,
     say: line => void base.said.push(line),
     ...over,
   };
@@ -138,6 +140,11 @@ function world(over: Partial<PagePorts> = {}) {
     children[at]?.say('{"type":"ready"}\n{"event":1}\n');
     await settle();
   };
+  let took = 0;
+  const take = (chars: number): void => {
+    took += chars;
+    frames.send({ t: 'took', ch: 1, chars });
+  };
   const late = async (ms: number) => {
     for (const timer of timers.filter(each => each.live && each.ms <= ms)) timer.run();
     await settle();
@@ -159,6 +166,8 @@ function world(over: Partial<PagePorts> = {}) {
     allow,
     open,
     ready,
+    take,
+    taken: () => took,
     late,
     live: () => timers.filter(each => each.live).length,
   };
@@ -408,6 +417,33 @@ describe('every end: the processes first, then the folder, then it is told', () 
     expect(last(it.heard)).toMatchObject({ t: 'refused', sentence: expect.stringContaining('did not start') });
     expect(it.said.join()).toContain('the disk is full');
     expect([it.linkOver(), it.children, it.order]).toEqual([false, [], []]);
+  });
+
+  test('more than may ever wait closes that page alone, with its reason', async () => {
+    const it = await opened();
+    it.children[0]?.say('x'.repeat(REST_MAX_CHARS + 1));
+    await settle();
+    await settle();
+    expect(last(it.heard)).toMatchObject({ t: 'ended', sentence: expect.stringContaining('more than this link') });
+    expect([it.linkOver(), it.order]).toEqual([false, GONE]);
+    expect(it.said.join()).toContain('more than this link');
+    await it.open({ ch: 2, id: 'page0000000002' });
+    expect(it.children).toHaveLength(2);
+  });
+
+  test('what it said last arrives before its end is told, however slow the link', async () => {
+    const it = await opened();
+    const text = `${'y'.repeat(100_000)}\n`;
+    it.children[0]?.say(text);
+    it.children[0]?.exit(0);
+    for (let turn = 0; turn < 200 && last(it.heard)?.t !== 'ended'; turn += 1) {
+      const all = it.heard.flatMap(frame => (frame.t === 'data' ? [frame.text.length] : []));
+      const chars = all.reduce((sum, one) => sum + one, 0) - it.taken();
+      if (chars > 0) it.take(Math.min(chars, 8_192));
+      await settle();
+    }
+    expect(it.heard.flatMap(frame => (frame.t === 'data' ? [frame.text] : [])).join('')).toEndWith(text);
+    expect(last(it.heard)).toEqual({ t: 'ended', ch: 1, code: 0 });
   });
 
   test('a fault of ours ends the link and not the worker', async () => {

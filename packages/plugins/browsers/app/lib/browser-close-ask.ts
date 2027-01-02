@@ -8,7 +8,7 @@
  */
 import type { CloseAskRequest } from '@ferretry/app';
 import type { BrowserPageSummary } from '../../contract/wire/browser.ts';
-import { remotePageLabel } from './remote-browser.ts';
+import { remotePageLabel, withComputer } from './remote-browser.ts';
 
 /** An agent acting on a page right now, by the name a person calls it. */
 interface Driver {
@@ -23,7 +23,7 @@ export function browserPageCloseAsk(page: BrowserPageSummary, driver: Driver | n
   const who = name ?? 'A ferret';
   return {
     key: `browser:${page.id}`,
-    title: `Close ${page.name ?? remotePageLabel(page)}?`,
+    title: `Close ${withComputer(page.name ?? remotePageLabel(page), page)}?`,
     message:
       driver === null
         ? `${who} opened this page. Closing it ends what ${who} is doing there.`

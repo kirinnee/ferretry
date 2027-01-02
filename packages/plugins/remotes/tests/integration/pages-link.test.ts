@@ -205,47 +205,56 @@ test('the link lost, and the worker killed hard: the browser ends there and its 
   await gone(second);
 });
 
-/** The processes of one browser, by number and by when each began: everything of the groups in which one names its folder. */
-function processesOf(place: string): readonly { readonly pid: number; readonly began: string }[] {
-  const all = readdirSync('/proc').flatMap(name => {
-    try {
-      const pid = Number(name);
-      if (!Number.isSafeInteger(pid) || pid === process.pid) return [];
-      const stat = readFileSync(`/proc/${name}/stat`, 'latin1');
-      const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-      const named = ['cmdline', 'environ'].some(file =>
-        readFileSync(`/proc/${name}/${file}`, 'latin1').includes(place),
-      );
-      return [{ pid, group: fields[2], began: fields[19] ?? '', named }];
-    } catch {
-      return [];
-    }
-  });
-  const groups = new Set(all.filter(each => each.named).map(each => each.group));
-  return all.filter(each => groups.has(each.group)).map(({ pid, began }) => ({ pid, began }));
+interface Standing {
+  readonly pid: number;
+  readonly parent: number;
+  readonly group: number;
+  readonly began: string;
 }
-/** The keeper of this worker: what it started itself with that word. */
-const keeperOf = (worker: number): number =>
-  Number(
-    readdirSync('/proc').find(name => {
-      try {
-        const stat = readFileSync(`/proc/${name}/stat`, 'latin1');
-        const parent = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1];
-        return parent === String(worker) && readFileSync(`/proc/${name}/cmdline`, 'latin1').includes('__keep');
-      } catch {
-        return false;
-      }
-    }) ?? 0,
-  );
-const stillRuns = ({ pid, began }: { readonly pid: number; readonly began: string }): boolean => {
+const standing = (pid: number): Standing | undefined => {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, 'latin1');
     const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-    return fields[0] !== 'Z' && fields[19] === began;
+    return { pid, parent: Number(fields[1]), group: Number(fields[2]), began: fields[19] ?? '' };
   } catch {
-    return false;
+    return undefined;
   }
 };
+const saysOf = (pid: number, file: 'cmdline' | 'environ'): string => {
+  try {
+    return readFileSync(`/proc/${pid}/${file}`, 'latin1');
+  } catch {
+    return '';
+  }
+};
+/**
+ * The browser of the worker this row started, by number and by when each began: that worker's children but its keeper, and what descends from them.
+ * It goes down by the parent's number and never searches by a name, for these processes are sent a signal. The folder is a check alone.
+ */
+function browserOf(worker: number, place: string): readonly Standing[] {
+  const all = readdirSync('/proc').flatMap(name => (/^\d+$/u.test(name) ? (standing(Number(name)) ?? []) : []));
+  const below = (parent: number): readonly Standing[] =>
+    all.filter(each => each.parent === parent).flatMap(each => [each, ...below(each.pid)]);
+  const browser = all
+    .filter(each => each.parent === worker && each.pid !== keeperOf(worker))
+    .flatMap(each => [each, ...below(each.pid)]);
+  const own = standing(process.pid)?.group;
+  if (own === undefined || browser.some(each => each.pid === process.pid || each.group === own))
+    throw new Error('this is not the browser alone');
+  expect(
+    browser.some(each => saysOf(each.pid, 'environ').includes(place) || saysOf(each.pid, 'cmdline').includes(place)),
+  ).toBe(true);
+  return browser;
+}
+/** The keeper of this worker: the one of its own children that it started with that word. */
+const keeperOf = (worker: number): number =>
+  Number(
+    readdirSync('/proc').find(
+      name => standing(Number(name))?.parent === worker && saysOf(Number(name), 'cmdline').includes('__keep'),
+    ) ?? 0,
+  );
+const stillRuns = ({ pid, began }: Standing): boolean =>
+  standing(pid)?.began === began && saysOf(pid, 'cmdline') !== '';
 
 test.skipIf(process.platform !== 'linux').each(['never', 'once it is gone', 'while it still goes'])(
   'stopped with a page that does not close, and started again %s: nothing of the old one is left, and a new page stands',
@@ -254,11 +263,11 @@ test.skipIf(process.platform !== 'linux').each(['never', 'once it is gone', 'whi
     await world.allow(FERRET, 60, undefined, ALL);
     await opened();
     const [old = ''] = folders();
-    const left = processesOf(old);
-    expect(left.length).toBeGreaterThan(3);
-    // It hears no soft signal any more. These are this row's own.
-    for (const { pid } of left) process.kill(pid, 'SIGSTOP');
     const worker = world.child();
+    const left = browserOf(worker.pid ?? 0, old);
+    expect(left.length).toBeGreaterThan(3);
+    // It hears no soft signal any more.
+    for (const { pid } of left) process.kill(pid, 'SIGSTOP');
     const exit = new Promise<void>(done => worker.once('exit', () => done()));
     // As a service manager does it: every process of the worker is told at once, its keeper too.
     const keeper = keeperOf(worker.pid ?? 0);

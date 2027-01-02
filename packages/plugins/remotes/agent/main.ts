@@ -207,6 +207,7 @@ function commandsHere(env: Env, directory: string, deviceId: string, name: strin
       named: namedInProcesses,
       processes,
       after: later,
+      now: () => performance.now(),
       say,
     },
     server,

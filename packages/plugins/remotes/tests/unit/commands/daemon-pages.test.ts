@@ -100,6 +100,7 @@ describe('a browser on a worker, from this side', () => {
     opened.process.write('{"id":1}\n');
     opened.process.close();
     expect(far.heard.slice(1)).toEqual([
+      { t: 'took', ch: 1, chars: 17 },
       { t: 'data', ch: 1, text: '{"id":1}\n' },
       { t: 'close', ch: 1 },
     ]);
@@ -115,11 +116,11 @@ describe('a browser on a worker, from this side', () => {
     await again.process.output.cancel();
     far.say({ t: 'ended', ch: 2, code: 1 });
     expect(await again.process.ended).toMatchObject({ code: 1 });
-    far.heard.splice(3);
+    far.heard.splice(4);
     // Afterwards nothing more is sent for it.
     opened.process.write('x');
     opened.process.close();
-    expect(far.heard).toHaveLength(3);
+    expect(far.heard).toHaveLength(4);
   });
 
   test('a refusal there is its sentence; the last word here stops it before it is sent', async () => {

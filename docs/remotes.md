@@ -365,7 +365,7 @@ A shell on the worker that the person sees under Terminals, watches, types into 
 ### A web page
 
 A page in a browser on the worker, for a site only that computer reaches. It is the ferret's own page: the same tools, by the name it gave, and the
-person sees it, its picture and "on-office-box" beside it, and can take it over. It needs a yes that names web pages.
+person sees it as a tab that says "wiki, on office-box", and can take it over. It needs a yes that names web pages.
 
 - **The worker decides everything about that browser.** The daemon sends a size and the beginning of the page names on a lane of its own (`pages`,
   4), and no profile, proxy, path, program or mode: a field more ends the link. So nothing said there can open one of the owner's own profiles.
@@ -389,6 +389,10 @@ person sees it, its picture and "on-office-box" beside it, and can take it over.
   address or runs as a script is looked through and not sent when it holds one. The person types into the page after `browser_ask_owner`.
 - `browser_open` never opens there, and `fy remote open` never here.
 - In a browser with a window a running picture goes on when a person there opens a file in the same tab.
+- **Over a slow line it is the picture that gives way.** Of each page only the newest picture waits at the worker, and one that a newer has overtaken is
+  dropped; every other word of the browser goes in its order, before the pictures. The daemon says what it has taken, and the worker sends no more ahead of
+  that than arrives within about half a second, so what is typed in a terminal there is not behind it. A browser that says more than may ever wait (48 MiB)
+  is closed by itself, with that reason, and the link stands.
 
 ### On the wire
 

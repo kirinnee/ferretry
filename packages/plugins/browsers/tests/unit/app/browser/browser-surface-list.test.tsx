@@ -157,6 +157,34 @@ describe('BrowserSurfaceList, pages of two identities', () => {
   });
 });
 
+describe('a page on a worker computer', () => {
+  const AWAY = page('on-office-box-ab12cd34-pg-1', { name: 'wiki', identity: 'on-office-box' });
+
+  test('should say the computer behind its name, and a page of this computer should not', () => {
+    expect(browserPageLabel(AWAY)).toBe('wiki, on office-box');
+    expect(browserPageLabel(page('on-office-box-ab12cd34-pg-2', { identity: 'on-office-box' }))).toEndWith(
+      ', on office-box',
+    );
+    expect(browserPageLabel(APP)).toBe('app');
+    // An identity of the owner's own that begins alike is a browser of this computer.
+    expect(browserPageLabel(page('on-call-pg-1', { name: 'rota', identity: 'on-call' }))).toBe('rota');
+    // A long label is cut in the id, and a name with no Latin letter leaves none.
+    const long = 'on-the-computer-below-the-stairs';
+    expect(browserPageLabel(page(`${long.slice(0, 23)}-ab12cd34-pg-1`, { name: 'a', identity: long }))).toBe(
+      'a, on the-computer-below-the-stairs',
+    );
+    expect(browserPageLabel(page('on-ab12cd34-pg-1', { name: 'b', identity: 'on' }))).toBe('b, on another computer');
+  });
+
+  test('should not call its browser one of this computer’s identities', () => {
+    const { renderer } = mount({ status: status([APP, AWAY]) });
+    const badge = renderer.root.find(node => node.props['data-browser-identity'] === 'on-office-box');
+    expect(badge.props.title).toBe(
+      'On office-box, a worker computer: its own sign-ins, and they go when your yes ends',
+    );
+  });
+});
+
 describe('BrowserSurfaceList ended pages', () => {
   test('should keep a page that closed elsewhere as an ended chip that cannot be opened and only clears', () => {
     const cleared: string[] = [];

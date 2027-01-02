@@ -19,6 +19,7 @@ import {
   type BrowserStreamAssembly,
   EMPTY_BROWSER_STREAM_ASSEMBLY,
 } from '../../contract/wire/stream.ts';
+import { awayComputer } from '../../contract/away.ts';
 import { type PictureLayout, readPictureLayout } from '../../contract/wire/picture-layout.ts';
 import { BrowserStreamPictureWishKnownSchema } from '../../contract/wire/picture-wish.ts';
 import { pictureWishSourceFor } from './picture-wish-live.ts';
@@ -678,6 +679,12 @@ export const remoteKeyRelease = (pressed: BrowserInputEvent): BrowserInputEvent 
 };
 
 /** Tab copy comes from the real page, never from a client-side guess. */
+/** A page's name with the computer it stands on, where that is not this one: whoever takes it over types into that one. */
+export const withComputer = (name: string, page: BrowserPageSummary): string => {
+  const computer = awayComputer(page);
+  return computer === undefined ? name : `${name}, on ${computer}`;
+};
+
 export const remotePageLabel = (page: BrowserPageSummary): string => {
   const title = page.title.trim();
   if (title) return title;

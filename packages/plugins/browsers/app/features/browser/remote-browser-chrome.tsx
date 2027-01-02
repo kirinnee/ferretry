@@ -32,7 +32,7 @@ import type {
   BrowserStatus,
 } from '../../../contract/wire/browser.ts';
 
-import { remotePageLabel, type RemoteViewportMode } from '../../lib/remote-browser.ts';
+import { remotePageLabel, type RemoteViewportMode, withComputer } from '../../lib/remote-browser.ts';
 import { Badge, Button } from '@ferretry/app/ui';
 import { useSettledBusy } from './use-settled-busy.ts';
 
@@ -156,7 +156,7 @@ export function RemoteBrowserPageTabs({ status, busy = false, onAction }: Remote
         >
           {pages.map(tab => {
             const selected = tab.id === page.activePageId;
-            const label = remotePageLabel(tab);
+            const label = withComputer(remotePageLabel(tab), tab);
             return (
               <span
                 key={tab.id}
