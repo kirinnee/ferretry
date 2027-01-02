@@ -7,12 +7,13 @@ import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
+import { findAll } from '../../daemon/ask-reads.ts';
 import { daemonNotices, wardenAsks } from '../support/asks.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 import { taskView } from '../unit/board-fixtures.ts';
 
 /**
- * The way up through the real subsystem: a task whose ferret has ended and that the board calls stale is a row of the ONE quiet
+ * The way up through the real subsystem: a task whose ferret has ended and that the board calls stale is a row of that ferret's quiet
  * "Stuck work" item, but not before the first hour after the Warden's first look, and the item closes when the task moves.
  */
 
@@ -68,7 +69,7 @@ const world = (stuck: () => readonly TaskView[], withBoard = true, pullNotices?:
     return (await daemonNotices(asks)).map(notice => notice.title);
   };
   const said = (): readonly string[] => fake.logged.filter(line => line.includes('stuck') || line.includes('unread'));
-  return { subsystem, pass, said };
+  return { subsystem, pass, said, asks };
 };
 
 describe('a pull request nobody took, through the real subsystem', () => {
@@ -113,15 +114,19 @@ const TWO = /^“.+” and 1 more are stuck$/u;
 const has = (titles: readonly string[], title: RegExp): boolean => titles.some(each => title.test(each));
 
 describe('the way up for stuck work, through the real subsystem', () => {
-  it('should say nothing in the first hour, raise one quiet item after it, and close it when the tasks move', async () => {
+  it('should say nothing in the first hour, raise one quiet item on its ferret after it, and close it when the tasks move', async () => {
     // Arrange
     let tasks: readonly TaskView[] = [stale('F1'), stale('F2')];
-    const { subsystem, pass, said } = world(() => tasks);
+    const { subsystem, pass, said, asks } = world(() => tasks);
     const disarm = subsystem.arm();
     try {
       // Act + Assert
       should(has(await pass(30), TWO)).be.false();
       should(has([...(await pass(40)), ...said()], TWO)).be.true();
+      // the item stands on the ferret the tasks are about, and the machine has none of its own
+      const open = await findAll(asks, { in: 'machine', state: ['open'] });
+      should(open.filter(ask => ask.about.kind === 'ferret' && ask.about.ref === 'nora')).have.length(1);
+      should(open.filter(ask => ask.about.kind === 'machine')).be.empty();
       tasks = [];
       should(has(await pass(11), TWO)).be.false();
     } finally {
