@@ -1,4 +1,5 @@
-import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
+import { ferretHere } from '@ferretry/kernel/contract';
+import { implementCli, saysTerminal, type VerbInvocation } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { requireTopicId } from '@ferretry/core-asks/contract/v2';
 import { ModePatchResultSchema, ModeReadingSchema } from '@ferretry/plugin-conversation/contract';
@@ -14,7 +15,9 @@ const text = (value: string | boolean | readonly string[] | undefined): string |
  */
 export default implementCli(manifest, {
   build(ctx) {
-    const { client, io } = ctx;
+    const { io } = ctx;
+    // What is typed in a ferret's terminal is that ferret's: every call says where it was typed, and the daemon judges.
+    const client = saysTerminal(ctx.client, ctx.env?.FY_TERMINAL);
     const terminal = {
       success: (message: string) => io.out(`${message}\n`),
       readFile: async (path: string) => {
@@ -22,8 +25,8 @@ export default implementCli(manifest, {
         return await ctx.readText(path);
       },
     };
-    // Inside a ferret (`FY_SESSION_ID`) `topic ls` puts its own topics first; at the owner's terminal it prints the whole list.
-    const ferret = text(ctx.env?.FY_SESSION_ID);
+    // Inside a ferret, or in a terminal of one, `topic ls` puts its own topics first; at the owner's terminal it prints the whole list.
+    const ferret = ferretHere(ctx.env);
     const run =
       (act: (c: TopicsController, invocation: VerbInvocation) => Promise<void>) =>
       async (invocation: VerbInvocation): Promise<number> => {
