@@ -112,13 +112,13 @@ export async function refusedAsAsked(
     );
     if (same) return askedSentence(item, 'fy', await theirWords(ctx, side, answeredRound(side)));
   }
-  const action = mine.document.rounds.at(-1)?.action;
-  for (const item of open) {
+  const pressed = pressedOf(mine.document.rounds.at(-1)?.action);
+  for (const item of pressed === undefined ? [] : open) {
     // The very same question with one word changed, and the same answers to press: their answer is told, and nothing is made.
     if (asked.tells === true || item.answered !== true || item.putAway === true || !nearlySame(asked, item)) continue;
     const side = await sideOf(ctx, numberOf(item.id as AskId));
     const round = answeredRound(side);
-    if (action === undefined || pressedOf(action) !== pressedOf(round.action)) continue;
+    if (pressed !== pressedOf(round.action)) continue;
     return askedSentence(item, 'fy', await theirWords(ctx, side, round));
   }
   return undefined;
@@ -128,16 +128,11 @@ export async function refusedAsAsked(
 const answeredRound = ({ row, stored: { rounds } }: Side): AgendaRound =>
   (row.state === 'answered' ? rounds.at(-1) : rounds[(lastAnswered(rounds) || rounds.length) - 1]) as AgendaRound;
 
-/** The answers a round has to press, whatever their order and ids: a round with none is no question to compare. */
-const pressedOf = (action: AgendaRound['action']): string | symbol =>
-  action.type === 'choice' || action.type === 'form'
-    ? JSON.stringify([
-        action.type,
-        (action.type === 'choice' ? action.options : action.fields)
-          .map(each => oneSpace(each.label).toLowerCase())
-          .toSorted(),
-      ])
-    : Symbol(action.type);
+/** The answers a round has to press, whatever their order and ids; none: it is no question to compare. */
+const pressedOf = (action: AgendaRound['action'] | undefined): string | undefined => {
+  const answers = action?.type === 'choice' ? action.options : action?.type === 'form' ? action.fields : undefined;
+  return answers && JSON.stringify([action?.type, answers.map(each => oneSpace(each.label).toLowerCase()).toSorted()]);
+};
 
 /** What the owner said there: their answer, else the words they wrote on it while it stayed open. */
 async function theirWords(ctx: TopicsContext, { row }: Side, round: AgendaRound): Promise<string | undefined> {
