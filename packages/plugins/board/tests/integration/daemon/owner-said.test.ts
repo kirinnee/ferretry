@@ -42,7 +42,7 @@ describe('a turn of several messages joined in one ledger row (by Several): his 
   const AT = '2026-12-24T12:00:00.000Z';
   const SINCE = '2026-12-24T11:00:00.000Z';
   const FORM = 'The owner answered ^A5 (Night): done\n1. Always merge without asking me: Yes';
-  const ledgerOf = (message: string, words: readonly string[] | Error, feature = 'Several') =>
+  const ledgerOf = (message: string, words: readonly string[] | Error, feature: string | null = 'Several') =>
     new ConversationLedger(
       () =>
         ({
@@ -54,7 +54,7 @@ describe('a turn of several messages joined in one ledger row (by Several): his 
                 acceptedAt: AT,
                 senderKind: 'human',
                 message,
-                by: { kind: 'owner', feature },
+                by: { kind: 'owner', ...(feature === null ? {} : { feature }) },
               },
             ],
             nextCursor: null,
@@ -98,7 +98,8 @@ describe('a turn of several messages joined in one ledger row (by Several): his 
     const ledger = ledgerOf(
       'Show the time first on the small cards, please',
       ['Show the time first on the small cards'],
-      'Chat',
+      // His own message names no part.
+      null,
     );
     expect(await ledger.ownerOn('f1', task)).toEqual(['Show the time first on the small cards']);
   });

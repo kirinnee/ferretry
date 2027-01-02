@@ -627,6 +627,8 @@ export function defineCspSuite(slice: CspSlice): void {
             await visit.page.waitForTimeout(500);
             rest[name] = (await visit.page.evaluate(HEIGHTS)) as number[];
             if (name === 'a heading first') expect(await visit.page.evaluate(SECOND_LINE)).toEqual([true, true, true]);
+            // Each is cut, and says so beneath.
+            expect(await visit.page.locator(".fy-peer-more[data-peer-more='shown']").count()).toBe(3);
             for (const more of await visit.page.locator('.fy-peer-more').all())
               if ((await more.getAttribute('aria-expanded')) === 'false')
                 await more.evaluate(button => (button as HTMLElement).click());

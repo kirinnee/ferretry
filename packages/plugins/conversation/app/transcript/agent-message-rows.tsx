@@ -1,9 +1,9 @@
-import { pressIsElsewhere } from '../chat/press-elsewhere.ts';
-import { splitFerretryNotice } from '@ferretry/core-mailbox/contract';
+import { type AutomaticSource, splitFerretryNotice } from '@ferretry/core-mailbox/contract';
 import {
   Activity,
   ArrowRightLeft,
   BookOpen,
+  Bot,
   ClipboardList,
   Cog,
   type LucideIcon,
@@ -17,8 +17,11 @@ import { linkNudgePullRequests } from './board-nudge.ts';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { useTaskPullRequests } from './task-pull-requests.tsx';
 import { ferretryLine } from '../composer/ferretry-sender.ts';
+import { FoldedWords } from './folded-words.tsx';
 import type { InstructionsUpdate } from './instructions-update.ts';
 import { clockOfInstant } from '@ferretry/app';
+import { automaticLabel } from '../chat/automatic-source.ts';
+import type { LedgerActions } from '../chat/ledger-message.tsx';
 import { ferretryChip, stripFraming } from '../chat/message-framing.ts';
 import type { PeerFrom } from '../chat/peer-message.ts';
 import { HandoffFiles, useHandoffSource, useOwnMessageFiles } from '../chat/handoff-message.tsx';
@@ -79,37 +82,6 @@ export function PeerName({
   return <Markdown className="fy-peer-reference" text={`:${agent.name}`} {...surface} />;
 }
 
-/**
- * A ferret's message at rest: TWO LINES of its words (CSS clamp, nothing measured). A press on the words opens the rest and a second
- * press closes it, unless the press is a link's or ends a selection. The toggle stays in the page for the keyboard and a screen
- * reader, out of sight until it has focus. It owns the open state's `detailId`.
- */
-function PeerBody({
-  children,
-  detailId,
-  open,
-  onToggle,
-}: {
-  readonly children: ReactNode;
-  readonly detailId: string;
-  readonly open: boolean;
-  readonly onToggle: () => void;
-}) {
-  return (
-    // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the keyboard and a screen reader have the toggle button
-    <div
-      className="fy-peer-text"
-      data-open={open ? '' : undefined}
-      id={detailId}
-      onClick={event => {
-        if (!pressIsElsewhere(event, open)) onToggle();
-      }}
-    >
-      {children}
-    </div>
-  );
-}
-
 export function PeerMessageRow({
   entry,
   peer,
@@ -125,15 +97,8 @@ export function PeerMessageRow({
   readonly text?: string;
 }) {
   const surface = useReferenceSurface();
-  const framed = body === undefined ? stripFraming(entry.text).body : '';
-  // A short message with files names them in a list under the words (the delivered copies): the words and the files, never the path.
-  // A ferret's words are Markdown and are never offered to the panels that draw the OWNER's words.
-  const files = useOwnMessageFiles(framed, entry.send);
-  const filesSource = useHandoffSource();
   const name = displayCallsign(peer.name);
   const kind = KIND_LABEL[peer.kind];
-  const [open, setOpen] = useState(false);
-  const detailId = useId();
   return (
     <article
       className="fy-message fy-message-peer"
@@ -159,31 +124,73 @@ export function PeerMessageRow({
         )}
         <MessageFooter clock={clockOfInstant(entry.at)} record={entry.send} side="other" />
       </header>
-      <PeerBody detailId={detailId} onToggle={() => setOpen(current => !current)} open={open}>
-        <WrittenBy ferret={peer.sessionId}>
-          {body ??
-            (files === null ? (
-              <LetterWords by="ferret" className="fy-peer-body" text={framed} />
-            ) : (
-              <>
-                {files.message.trim() === '' ? null : (
-                  <LetterWords by="ferret" className="fy-peer-body" text={files.message} />
-                )}
-                <HandoffFiles attachments={files.attachments} source={filesSource} />
-              </>
-            ))}
-        </WrittenBy>
-      </PeerBody>
-      <button
-        aria-controls={detailId}
-        aria-expanded={open}
-        className="fy-peer-more"
-        data-peer-more=""
-        onClick={() => setOpen(current => !current)}
-        type="button"
-      >
-        {open ? 'Show less' : 'Show more'}
-      </button>
+      <FoldedWords>
+        <WrittenBy ferret={peer.sessionId}>{body ?? <MessageWords by="ferret" entry={entry} />}</WrittenBy>
+      </FoldedWords>
+    </article>
+  );
+}
+
+/**
+ * The words of a message that is not the person's. A short one with files names them in a list under the words (the delivered copies): the words
+ * and the files, never the path. They are Markdown, and are never offered to the panels that draw the OWNER's words.
+ */
+function MessageWords({ entry, by }: { readonly entry: TranscriptEntry; readonly by?: 'ferret' }) {
+  const framed = stripFraming(entry.text).body;
+  const files = useOwnMessageFiles(framed, entry.send);
+  const filesSource = useHandoffSource();
+  if (files === null) return <LetterWords by={by} className="fy-peer-body" text={framed} />;
+  return (
+    <>
+      {files.message.trim() === '' ? null : <LetterWords by={by} className="fy-peer-body" text={files.message} />}
+      <HandoffFiles attachments={files.attachments} source={filesSource} />
+    </>
+  );
+}
+
+/**
+ * A MESSAGE NOBODY TYPED: a script sent it, in the owner's name until its record said so. It stands where another ferret's does, never in the owner's
+ * bubble, and its head says so with a sign and plain words ("Automatic · script of Nova"); the line its ferret reads is not shown a second time. Its
+ * words stand whole up to eight lines (`FoldedWords`). On its way, or not arrived, it keeps what any such message offers (`actions`).
+ */
+export function AutomaticMessageRow({
+  entry,
+  source,
+  rhythm,
+  body,
+  actions,
+}: {
+  readonly entry: TranscriptEntry;
+  readonly source: AutomaticSource;
+  readonly rhythm: Rhythm;
+  /** What the message holds, when it is not `entry.text`: a hand-off's document and its files. */
+  readonly body?: ReactNode;
+  readonly actions?: LedgerActions | undefined;
+}) {
+  const record = entry.kind === 'ledger' ? entry.ledger : entry.send;
+  return (
+    <article
+      className="fy-message fy-message-peer"
+      data-automatic={source.kind}
+      data-transcript-kind={entry.kind}
+      {...rhythm}
+    >
+      <header>
+        <Bot aria-hidden="true" className="fy-system-icon" size={12} />
+        <span className="fy-peer-kind" data-sender-chip>
+          {automaticLabel(source)}
+        </span>
+        <MessageFooter
+          clock={clockOfInstant(record?.acceptedAt ?? entry.at)}
+          record={record}
+          side="other"
+          trailing={actions?.trigger}
+        />
+      </header>
+      <FoldedWords lines={8}>
+        <WrittenBy ferret={undefined}>{body ?? <MessageWords entry={entry} />}</WrittenBy>
+      </FoldedWords>
+      {actions?.panels}
     </article>
   );
 }

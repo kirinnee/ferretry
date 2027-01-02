@@ -1,6 +1,7 @@
 import type { SendUnaccountedReason } from '@ferretry/core-mailbox/contract';
 import type { z } from 'zod';
 import type { SendCancelEffectSchema } from '@ferretry/core-mailbox/contract';
+import { scriptBehind } from './automatic-source.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import { isSessionEndedTimeout } from './send-ledger.ts';
 import { isNotSent } from '../queue/not-sent.ts';
@@ -60,6 +61,12 @@ const attempts = (record: LedgerSendRecord): string => {
   return count === 1 ? '1 attempt' : `${count} attempts`;
 };
 
+/** What the transcript proves. "From you" is said of the person's own messages alone: a ferret's and a script's wear the same ticks. */
+const readAs = (record: LedgerSendRecord): string =>
+  record.from === undefined && scriptBehind(record) === undefined
+    ? 'the agent has read it — its transcript shows it as a message from you'
+    : 'the agent has read it — its transcript shows it';
+
 /**
  * A message the durable queue holds says where it is in the queue's own words, and a plain reason when it
  * waits. Rows the queue never saw, and rows the agent has (delivered) or a person took back from the
@@ -71,7 +78,7 @@ const queueBadge = (record: LedgerSendRecord): SendBadge | undefined => {
     return {
       label: 'read',
       tone: 'border-ok-border bg-ok-bg text-ok',
-      detail: 'the agent has read it — its transcript shows it as a message from you',
+      detail: readAs(record),
     };
   if (queue === undefined || record.fate === 'delivered' || record.fate === 'cancelled') return undefined;
   switch (queue.state) {

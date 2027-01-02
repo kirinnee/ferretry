@@ -53,9 +53,12 @@ export function parseHandoffPointer(text: string): { readonly kind: 'turn' | 'qu
 const PEER_BANNER =
   /^\[(?:(\d+)\/(\d+) · )?(message|question|reply)(?: · (blocker|action|fyi))? from ferret ([^\s(\]]+)([^\]]*)\] ((?:To reply: |[^\n]+ is waiting for your answer\. Reply with: )[^\n]*)\n/u;
 
-/** Splits a peer message into the message itself; `null` when it carries no banner. */
+/** The first line of a message nobody typed (the mailbox's `automaticMessage`). */
+const AUTOMATIC_LINE = /^\[automatic message · [^\]\n]*\][ \n]/u;
+
+/** Splits a peer's or a script's message into the message itself; `null` when it carries no such first line. */
 export function parsePeerEnvelope(text: string): { readonly body: string } | null {
-  const oneLine = PEER_BANNER.exec(text);
+  const oneLine = PEER_BANNER.exec(text) ?? AUTOMATIC_LINE.exec(text);
   if (oneLine !== null) return { body: text.slice(oneLine[0].length) };
   return null;
 }

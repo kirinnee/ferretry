@@ -15,6 +15,7 @@ export {
   type TerminalName,
   terminalNameOf,
 } from './terminal-hand.ts';
+export * from './automatic-message.ts';
 export {
   AGENT_CONTROL_KINDS,
   type AgentControlKind,
