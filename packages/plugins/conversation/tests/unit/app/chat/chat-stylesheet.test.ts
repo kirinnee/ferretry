@@ -147,7 +147,7 @@ describe("the chat's own stylesheet", () => {
     ] as const)
       expect(css).toMatch(
         new RegExp(
-          `:not\\(:has\\(> \\.fy-composer-dock\\[data-composer-dock=${dock}\\] button\\)\\) > \\.fy-composer-input-layer \\{\\s*padding-inline-${side}: var\\(--composer-words-x\\);`,
+          `:not\\(:has\\(> \\.fy-composer-dock\\[data-composer-dock=${dock}\\] button\\)\\)\\s*> \\.fy-composer-input-layer \\{\\s*padding-inline-${side}: var\\(--composer-words-x\\);`,
           'u',
         ),
       );
