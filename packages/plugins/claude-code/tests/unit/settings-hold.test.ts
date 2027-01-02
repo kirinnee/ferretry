@@ -69,6 +69,73 @@ describe('a key', () => {
       expect(settingsItemAgentHeld(guarded, after)[0]?.words).toContain('Bash(rm:*)');
   });
 
+  test('that only denies a tool or hides a skill waits for nobody, in a file that stands and in a new one', () => {
+    const lighter = {
+      permissions: { deny: ['Workflow', 'ListAgents'] },
+      skillOverrides: { loop: 'off', mine: 'off' },
+      enableArtifact: false,
+    };
+    expect(added(lighter)).toEqual([]);
+    expect(settingsItemAgentHeld(undefined, item(lighter))).toEqual([]);
+    const more = { ...lighter, permissions: { deny: ['Workflow', 'ListAgents', 'WebSearch'] } };
+    expect(settingsItemAgentHeld(item(lighter), item(more))).toEqual([]);
+  });
+
+  test('that does both at once waits, and the card says the half that allows more', () => {
+    const before = item({ permissions: { deny: ['Bash(rm:*)'] } });
+    // In one key: a tool denied, and a rule allowed beside it.
+    const mixed = settingsItemAgentHeld(before, item({ permissions: { deny: ['Bash(rm:*)', 'X'], allow: ['Bash'] } }));
+    expect(mixed).toHaveLength(1);
+    expect(mixed[0]?.words).toContain('allow');
+    // A guard swapped for another tool.
+    expect(settingsItemAgentHeld(before, item({ permissions: { deny: ['X'] } }))[0]?.words).toContain('Bash(rm:*)');
+    // In two keys: the harmless one is not on the card, the other is, and the whole file waits.
+    const beside = settingsItemAgentHeld(
+      before,
+      item({ ...before.settings, enableArtifact: false, statusLine: 'x.sh' }),
+    );
+    expect(beside).toHaveLength(1);
+    expect(beside[0]?.words).toContain('x.sh');
+    // In a flag.
+    expect(
+      settingsItemAgentHeld(before, item({ ...before.settings, enableArtifact: false }, ['--debug'])),
+    ).toHaveLength(1);
+  });
+
+  test('that shows a skill less than this very file did before waits for nobody', () => {
+    for (const [was, now] of [
+      ['on', 'name-only'],
+      ['name-only', 'user-invocable-only'],
+      ['on', 'off'],
+    ])
+      expect(
+        settingsItemAgentHeld(item({ skillOverrides: { mine: was } }), item({ skillOverrides: { mine: now } })),
+      ).toEqual([]);
+  });
+
+  // The files of a profile are laid over each other: what another one says of the skill is not known here.
+  for (const [what, was, now] of [
+    ['names a skill `on` that this file did not name', {}, { mine: 'on' }],
+    ['names a skill `name-only` that another file may have `off`', {}, { mine: 'name-only' }],
+    ['names one of the light start’s skills again, as little as it is shown anyway', {}, { simplify: 'name-only' }],
+    ['takes a skill out that another file may have `on`', { loop: 'off' }, {}],
+    ['hides one skill and takes another out', { loop: 'off' }, { mine: 'off' }],
+    ['gives a word Claude does not know', { mine: 'on' }, { mine: 'loud' }],
+  ] as const)
+    test(`that ${what} waits`, () => {
+      expect(settingsItemAgentHeld(item({ skillOverrides: was }), item({ skillOverrides: now }))).toHaveLength(1);
+    });
+
+  test('that shows a skill again or takes the Artifact switch away waits', () => {
+    const before = item({ skillOverrides: { loop: 'off' }, enableArtifact: false });
+    for (const settings of [
+      { skillOverrides: { loop: 'on' }, enableArtifact: false },
+      { skillOverrides: { loop: 'off' } },
+      { skillOverrides: { loop: 'off' }, enableArtifact: true },
+    ])
+      expect(settingsItemAgentHeld(before, item(settings))).toHaveLength(1);
+  });
+
   test('a changed description holds nothing', () => {
     const before = item({ hooks: {} });
     expect(settingsItemAgentHeld(before, { ...before, description: 'other words' })).toEqual([]);

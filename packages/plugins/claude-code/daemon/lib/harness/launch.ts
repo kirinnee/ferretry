@@ -22,6 +22,8 @@ import { launchReasoningEffort, reasoningLevel } from './launch-effort.ts';
 import { sandboxInstruction, sandboxSettings } from './own-sandbox.ts';
 import { startupEffortArguments, startupModelArguments } from './startup.ts';
 import { ownStatusLine, USAGE_STAMP_FILE, usageStatusLine } from './statusline.ts';
+import { withLightStart } from './light-start.ts';
+import { CLAUDE_KEPT_CHATS } from './kept-chats.ts';
 import { SEND_NOW_KEYBINDINGS } from './send-now.ts';
 
 /**
@@ -101,10 +103,25 @@ export interface HomeText {
 const byName = <T>(items: ReadonlyMap<string, T>): readonly T[] =>
   [...items.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, item]) => item);
 
-/** The settings document: each item's settings in name order, each hooks item's hooks appended per event. */
+/** Every rule any item denies, once each and in name order; `undefined` when no item denies anything. */
+function deniedByAny(items: readonly SettingsItem[]): readonly unknown[] | undefined {
+  const lists = items.flatMap(({ settings }) => {
+    const permissions = settings.permissions as { readonly deny?: unknown } | null | undefined;
+    return Array.isArray(permissions?.deny) ? [permissions.deny as readonly unknown[]] : [];
+  });
+  return lists.length === 0 ? undefined : [...new Set(lists.flat())];
+}
+
+/**
+ * The settings document: each item's settings in name order, each hooks item's hooks appended per event. `permissions.deny` ADDS UP
+ * over the items, as Claude adds it up over its own files: every other list is replaced by the later item, and a guard of one item
+ * must not go because another item denies something too (an agent's edit that only denies more waits for nobody).
+ */
 export function settingsDocument(inputs: Pick<HomeInputs, 'settings' | 'hooks' | 'effort'>): Record<string, unknown> {
   let document: Record<string, unknown> = {};
   for (const item of byName(inputs.settings)) document = deepMergeSettings(document, item.settings);
+  const deny = deniedByAny(byName(inputs.settings));
+  if (deny !== undefined) document = deepMergeSettings(document, { permissions: { deny } });
   const hooks: Record<string, unknown[]> = {};
   const declared = document.hooks;
   if (typeof declared === 'object' && declared !== null && !Array.isArray(declared))
@@ -200,7 +217,8 @@ export function homeText(inputs: HomeInputs): HomeText {
     inputs.tokenLogin !== true && onACloud(own)
       ? undefined
       : inputs.parts.flatMap(part => (part.kind === 'model' ? [part.model] : [])).at(-1);
-  const settings = deepMergeSettings({ ...own, ...(model === undefined ? {} : { model }) }, fixed.settings);
+  const light = withLightStart({ ...CLAUDE_KEPT_CHATS, ...own }, pin?.documents);
+  const settings = deepMergeSettings({ ...light, ...(model === undefined ? {} : { model }) }, fixed.settings);
   // The compaction trigger a login publishes (a `compact` part), where Claude reads it: `autoCompactWindow`.
   const compactAt = inputs.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);
   const ownOverlay = {
