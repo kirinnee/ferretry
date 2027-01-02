@@ -542,8 +542,8 @@ sentence and **never falls back to this one** (that would make a second copy of 
   changed its proxy, so its browser was closed", so the sign-in does not stay in the worker's memory.
 - **What the owner types there goes there.** A value typed into a remote page (`browser_request_input`, `secure_paste`) crosses to the
   worker, because the page is there ([secrets.md](secrets.md#a-proxys-sign-in-on-a-worker-machine-a-declared-gap)).
-- **What is not carried yet:** downloads, PDFs and uploads (their files are on the worker's disk) refuse in a sentence naming the machine,
-  and the sign-in window does not open for a remote identity.
+- **What is not carried yet:** downloads, PDFs and uploads (their files are on the worker's disk) refuse in a sentence naming the machine, and the
+  browser program there refuses them too ([remotes.md](remotes.md#the-browser-driver-the-workers-half)); the sign-in window does not open for a remote identity.
 - **Offline mid-session:** the page's browser ends, what was waiting is told "The machine "…" went offline, so its browser ended.", and the
   next launch refuses naming the machine.
 
