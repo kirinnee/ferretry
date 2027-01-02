@@ -1,5 +1,5 @@
 import { loginBilling } from '@ferretry/plugin-logins/contract';
-import type { AccountUsage, LoginUsageWindow, LoginView } from '../../../contract/index.ts';
+import { type AccountUsage, type LoginUsageWindow, type LoginView, quotaNow } from '../../../contract/index.ts';
 import type { PaneLimit } from './pane-limit.ts';
 import { providerAccountFields } from './provider-quota/account.ts';
 import type { UsageSourcePort } from './types.ts';
@@ -7,13 +7,14 @@ import type { UsageSourcePort } from './types.ts';
 /**
  * The daemon's own quota feed, read from what the account model's credentials already know.
  *
- * Every number here was gathered by the EXISTING usage pass — the passive readings first, then the one
- * free usage read when those are older than the pass interval — and is read back from the credentials
- * surface's own list, which makes no network call. So the feed adds no probe of its own: a session's
- * quota, the advisor, Warden autoMigrate and every scraper read the same reading the Sign-ins tab shows.
- *
+ * Every number here is Logins' one record of the login (a ferret at work, the 15-minute clock or a person's
+ * Check now brought it), read back from the credentials surface's own list, which makes no network call. So
+ * the feed adds no probe of its own: a session's quota, the advisor, Warden autoMigrate and every scraper
+ * read the same reading the logins list shows.
  */
 export interface CredentialUsageSourceDeps {
+  /** The daemon's clock: a window that was full when it was read is not full after it has refilled. */
+  now(): number;
   /** Whether unattended usage collection is switched on (`usage.enabled`), read per refresh. */
   enabled(): Promise<boolean>;
   /** The credentials surface's list: status words and usage windows, from what is already known. */
@@ -40,7 +41,7 @@ export class CredentialUsageSource implements UsageSourcePort {
       if (!(await this.deps.enabled())) return undefined;
       const list = await this.deps.credentials();
       const limits = await this.deps.limits?.().catch(() => undefined);
-      return credentialUsageRows(list, limits);
+      return credentialUsageRows(list, this.deps.now(), limits);
     } catch {
       return undefined;
     }
@@ -50,9 +51,10 @@ export class CredentialUsageSource implements UsageSourcePort {
 /** Each login as a feed row, under its id, carrying its reading. */
 export function credentialUsageRows(
   credentials: readonly LoginView[],
+  nowMs: number,
   paneLimits: ReadonlyMap<string, PaneLimit> = new Map(),
 ): readonly AccountUsage[] {
-  return credentials.map(credential => usageRow(credential.id, credential, paneLimits.get(credential.id)));
+  return credentials.map(credential => usageRow(credential.id, credential, nowMs, paneLimits.get(credential.id)));
 }
 
 /** A window's percentage as the feed carries it: bounded to 100, and absent when nobody measured it. */
@@ -66,16 +68,17 @@ const resetAt = (window: LoginUsageWindow): number | undefined =>
  * One credential's reading as one runtime's row.
  *
  * `checking` states nothing about availability: a check in flight has not concluded, and saying
- * "available" for it would be the benign reading of absent evidence. The daemon's feed lists its
- * credentials SETTLED, so it does not meet one: a cached `checking` row outlived its check and said
- * "not known" for a whole interval. A list that does say it is still answered honestly.
+ * "available" for it would be the benign reading of absent evidence. Its last numbers stay in the row, and
+ * the feed is shared for two seconds only, so such a row does not outlive its check.
  *
  * `needs_sign_in` is a proven unavailability for `auth`. An absent window is an absent field, never `0%`.
+ *
+ * `atLimit` is as of `nowMs`: a window that has refilled since the reading holds nobody back.
  *
  * An environment login's provider quota (`usage.provider`) adds what only it can say — money left,
  * this month's transcript cost, and an at-limit the provider itself reported.
  */
-function usageRow(agent: string, credential: LoginView, limit?: PaneLimit): AccountUsage {
+function usageRow(agent: string, credential: LoginView, nowMs: number, limit?: PaneLimit): AccountUsage {
   const word = credential.status.word;
   const known = word !== 'checking';
   const signedIn = word === 'ready' || word === 'refresh_due';
@@ -83,6 +86,18 @@ function usageRow(agent: string, credential: LoginView, limit?: PaneLimit): Acco
   const weekly = percent(credential.usage.weekly);
   const fiveHourReset = resetAt(credential.usage.fiveHour);
   const weeklyReset = resetAt(credential.usage.weekly);
+  // Full when it was read, and not refilled since: a login that rests with an old reading has room again once its window turned over.
+  const full = quotaNow(
+    {
+      fiveHourPercent: fiveHour,
+      weeklyPercent: weekly,
+      fiveHourResetAt: fiveHourReset,
+      weeklyResetAt: weeklyReset,
+      readAt: credential.usage.at,
+      atLimit: fiveHour === 100 || weekly === 100,
+    },
+    nowMs,
+  ).atLimit;
   return {
     agent,
     ok: known,
@@ -93,8 +108,7 @@ function usageRow(agent: string, credential: LoginView, limit?: PaneLimit): Acco
           unavailable: !signedIn,
           ...(signedIn ? {} : { unavailableReason: 'auth' as const }),
           atLimit:
-            fiveHour === 100 ||
-            weekly === 100 ||
+            full ||
             (credential.usage.provider?.via === 'endpoint' && credential.usage.provider.exhausted) ||
             limit !== undefined,
         }

@@ -192,6 +192,7 @@ function rig(parts: Parts = {}) {
             if (parts.refresh === 'throws') throw new Error('Logins did not answer');
             if (parts.refresh === 'hangs') await new Promise<void>(() => undefined);
             if (parts.refresh === 'fills') fresh = true;
+            return [];
           },
         }),
     blockingJobs: async () => parts.jobs ?? [],

@@ -56,6 +56,21 @@ describe('checking the logins of one kind', () => {
     });
   });
 
+  it('a login that still counts by its old number was not helped: the press says so, and a number read now is one', async () => {
+    const read = (id: string, at: number): LoginView => {
+      const login = measured(id, 60);
+      return { ...login, usage: { ...login.usage, at: iso(at) } };
+    };
+    const old = read('ada', NOW - 3 * 3_600_000);
+    expect(await checkTogetherKind(['ada'], hands({ ada: old }))).toEqual({
+      kind: 'no-number',
+      words: NO_NUMBER_WORDS,
+    });
+    expect(await checkTogetherKind(['ada', 'bea'], hands({ ada: old, bea: read('bea', NOW) }))).toEqual({
+      kind: 'number',
+    });
+  });
+
   it('says what to do, never a list of guesses, when the program knows no reason, for a terminal login too', async () => {
     const said = await checkTogetherKind(['main'], hands({ main: unmeasured('main', 'host') }));
     expect(said).toEqual({ kind: 'no-number', words: NO_NUMBER_WORDS });

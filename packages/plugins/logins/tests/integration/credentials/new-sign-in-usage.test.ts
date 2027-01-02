@@ -342,3 +342,64 @@ describe('what is left on a sign-in shared with the terminal', () => {
     }
   });
 });
+
+describe('a number that changes while pages are open', () => {
+  /** What `fy statusline` leaves for a working Claude ferret: written from another program, without a word to the daemon. */
+  const statusLine = (percent: number, at: number) => ({
+    version: 1,
+    source: 'claude-statusline',
+    at,
+    weekly: { usedPercent: percent, resetAt: NOW + 86_400_000 },
+  });
+  const signedIn = async () => {
+    const w = await world({ work: { harness: 'claude-code', store: 'ferretry' } });
+    await w.put('work/.credentials.json', CLAUDE);
+    return w;
+  };
+
+  test('the first list that carries a working ferret’s new number makes one word, and a list after it none', async () => {
+    const w = await signedIn();
+    try {
+      await w.put('work/usage.json', statusLine(40, NOW));
+      expect((await w.usage('work'))?.weekly.usedPercent).toBe(40);
+      await w.host.settle();
+      const before = w.announced('work');
+      await w.clock.advance(60_000 as never);
+      await w.put('work/usage.json', statusLine(52, NOW + 60_000));
+      await w.host.settle();
+      expect(w.announced('work')).toBe(before);
+      expect((await w.usage('work'))?.weekly.usedPercent).toBe(52);
+      await w.until(() => w.announced('work') === before + 1, 'the word that the number is new');
+      await w.clock.advance(60_000 as never);
+      await w.usage('work');
+      await w.host.settle();
+      expect(w.announced('work')).toBe(before + 1);
+      expect(w.asked).toEqual([]);
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('the clock’s own read makes the word by itself, with nobody listing the logins', async () => {
+    const w = await signedIn();
+    try {
+      await w.put('work/usage.json', statusLine(5, NOW));
+      expect((await w.usage('work'))?.weekly.usedPercent).toBe(5);
+      // A first pass says what the health of the sign-in is, which has a word of its own; the number is young, so nobody is asked.
+      await w.host.runJob('logins.health');
+      await w.host.settle();
+      expect(w.asked).toEqual([]);
+      const before = w.announced('work');
+      await w.clock.advance((16 * 60_000) as never);
+      if (w.asked.length === 0) await w.host.runJob('logins.health');
+      await w.until(() => w.asked.length === 1, 'the free read');
+      await w.host.settle();
+      expect(w.announced('work')).toBe(before + 1);
+      expect((await w.usage('work'))?.weekly.usedPercent).toBe(11);
+      await w.host.settle();
+      expect(w.announced('work')).toBe(before + 1);
+    } finally {
+      await w.host.stop();
+    }
+  });
+});

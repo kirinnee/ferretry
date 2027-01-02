@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
+import { instantFromEpochMs } from '@ferretry/std';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import usage from '../../daemon/index.ts';
@@ -62,6 +63,45 @@ describe('the usage daemon half on the test host', () => {
 
     const signedIn = await h.request('GET', '/v1/usage');
     expect(signedIn.json<{ accounts: { readAt?: string }[] }>().accounts[0]?.readAt).toBe(READ_AT);
+    await h.stop();
+  });
+
+  test('a number Logins has read anew is in the feed two seconds later, and a limit ends when its window refills', async () => {
+    const logins = fakeLogins([]);
+    const h = await testHost({
+      plugins: [usage],
+      fakes: { ferrets: new FakeFerrets(), conversation: fakeConversation(), logins, vault: new FakeVault() },
+    });
+    h.setConfig('usage.yaml', { publicFeed: true });
+    await h.settle();
+    const refills = h.clock.nowMs() + 60_000;
+    const read = (usedPercent: number) =>
+      logins.setLogins([
+        sampleLogin('work', {
+          usage: {
+            fiveHour: { usedPercent, resetsAt: instantFromEpochMs(refills) },
+            weekly: { usedPercent: 40 },
+            at: instantFromEpochMs(h.clock.nowMs()),
+          },
+        }),
+      ]);
+    const row = async (door: '/v1/usage' | '/usage') =>
+      (await h.request('GET', door)).json<{ accounts: { fiveHourPercent?: number; atLimit?: boolean }[] }>()
+        .accounts[0];
+
+    read(12);
+    expect(await row('/v1/usage')).toMatchObject({ fiveHourPercent: 12, atLimit: false });
+    read(100);
+    await h.clock.advance(2_000);
+    expect(await row('/v1/usage')).toMatchObject({ fiveHourPercent: 100, atLimit: true });
+    expect(await row('/usage')).toMatchObject({ fiveHourPercent: 100, atLimit: true });
+
+    // Nobody reads the login again: its window turns over by itself.
+    await h.clock.advance(60_000);
+    expect(await row('/v1/usage')).toMatchObject({ atLimit: false });
+    const open = await row('/usage');
+    expect(open).toMatchObject({ weeklyPercent: 40, atLimit: false });
+    expect(open).not.toHaveProperty('fiveHourPercent');
     await h.stop();
   });
 });

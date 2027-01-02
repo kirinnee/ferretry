@@ -6,12 +6,13 @@
  * state is unknown; the analytics row stands in only when the live route is unavailable), tokens and cost are this
  * ferret's own analytics row (read scoped to the ferret, where the daemon enforces the id), and the quota is the
  * daemon's passive usage feed for the login the row names. The row gates only tokens, cost and quota. A total the analytics could not price says "unknown", never $0.00, and a login with no
- * quota reading says "usage unknown".
+ * quota reading says "usage unknown". The quota says when it was read, and a window that has refilled since has no number.
  */
 import { useFerretWorkspace, useOptionalRouter } from '@ferretry/app';
 import { Loading, RouteLink } from '@ferretry/app/ui';
 import { type FerretLiveRead, FerretLiveReadSchema } from '@ferretry/core-ferrets/contract';
 import { useEffect, useState } from 'react';
+import { quotaWords } from '@ferretry/plugin-logins/contract';
 import {
   type AnalyticsRawSession,
   type CostFigure,
@@ -20,6 +21,7 @@ import {
   costFloorSentence,
   costOfLoginWords,
   partlyRead,
+  quotaNow,
   sessionsMissing,
 } from '../../contract/index.ts';
 import { fetchSessionAnalytics } from '../features/analytics/analytics-api.ts';
@@ -341,15 +343,24 @@ export function FerretUsageInfoPanel({
   const quota =
     row?.agent == null ? null : store.quotaFor(connection.daemonId, { state: {}, config: { agent: row.agent } });
   const stamp = now();
-  const windows = [
-    ['5 hours', quota?.fiveHourPercent, quota?.fiveHourResetAt],
-    ['Week', quota?.weeklyPercent, quota?.weeklyResetAt],
-  ].flatMap(([label, percent, resetAt]) => {
-    if (percent === undefined) return [];
-    const resets = quotaResetsIn(resetAt as number | undefined, stamp);
+  const quotaRead = quota === null ? undefined : quotaNow(quota, stamp);
+  const windows = (
+    [
+      ['5 hours', quotaRead?.fiveHour],
+      ['Week', quotaRead?.weekly],
+    ] as const
+  ).flatMap(([label, meaning]) => {
+    if (meaning?.kind === 'refilled')
+      return [
+        <Row key={label} label={label}>
+          <Muted>{quotaWords(meaning, stamp)}</Muted>
+        </Row>,
+      ];
+    if (meaning?.kind !== 'live') return [];
+    const resets = quotaResetsIn(meaning.resetsAt, stamp);
     return [
-      <Row key={label as string} label={label as string}>
-        <Meter label={`${label} quota used`} percent={percent as number} />
+      <Row key={label} label={label}>
+        <Meter label={`${label} quota used`} percent={meaning.usedPercent} />
         {resets === null ? null : <Muted>resets in {resets}</Muted>}
       </Row>,
     ];
@@ -433,7 +444,12 @@ export function FerretUsageInfoPanel({
           ) : (
             windows
           )}
-          {quota?.atLimit === true ? <Row label="State">At its limit</Row> : null}
+          {windows.length === 0 || quotaRead?.age === undefined ? null : (
+            <Row label="Read">
+              <Muted>{quotaRead.age}</Muted>
+            </Row>
+          )}
+          {quotaRead?.atLimit === true ? <Row label="State">At its limit</Row> : null}
         </>
       )}
     </section>

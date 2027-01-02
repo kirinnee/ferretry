@@ -4,7 +4,7 @@
  * three Settings tabs (`budgets`, `model-pricing`, `performance`). Each takes the daemon's client the shell built the
  * half with; none reaches a daemon any other way.
  */
-import { useOptionalRouter, viewerZoneName } from '@ferretry/app';
+import { type BackgroundRead, useOptionalRouter, viewerZoneName } from '@ferretry/app';
 import type { ComposerAccount } from '@ferretry/plugin-conversation/contract';
 import { createElement, type ReactNode, useMemo } from 'react';
 import { GlobalAnalyticsPage } from './features/analytics/global-analytics-page.tsx';
@@ -41,7 +41,7 @@ export function InsightsScreen({ client, view }: { readonly client: UsageClient;
 /** `status`: what is LEFT on this computer's logins (Insights is what was used). */
 export function StatusScreen({ client }: { readonly client: UsageClient }) {
   const connection = useDaemonConnection();
-  const request = useMemo(() => () => fetchLogins(client), [client]);
+  const request = useMemo(() => (_connection: unknown, call?: BackgroundRead) => fetchLogins(client, call), [client]);
   const check = useMemo(() => (_connection: unknown, loginId: string) => checkLoginOn(client, loginId), [client]);
   const readBurn = useMemo(() => () => fetchBurn(client), [client]);
   const [toolsWithBlock, tellShown] = useToolsWithBlock();
@@ -55,6 +55,7 @@ export function StatusScreen({ client }: { readonly client: UsageClient }) {
         <StatusSection
           checkLogin={check}
           connection={connection}
+          events={client}
           now={() => new Date()}
           readBurn={readBurn}
           request={request}
@@ -101,7 +102,7 @@ export function QuotaPanel({
     login === undefined ? null : store.quotaFor(connection.daemonId, { state: {}, config: { agent: login } });
   if (minPercent !== undefined) {
     const chip = quotaChip(quota, minPercent);
-    return chip === null ? null : createElement(QuotaReadout, { quota: chip, className: 'text-meta' });
+    return chip === null ? null : createElement(QuotaReadout, { quota: chip, className: 'text-meta', showAge: false });
   }
   return createElement(QuotaReadout, { quota, className: 'text-meta' });
 }

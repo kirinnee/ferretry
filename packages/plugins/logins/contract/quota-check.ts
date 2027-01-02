@@ -77,7 +77,9 @@ export async function checkTogetherKind(
       if (!aboutThisLoginOnly(error)) break;
     }
   }
-  if (quotaTogether(checked, hands.now()).kinds.some(kind => kind.percent !== undefined)) return { kind: 'number' };
+  // A login that counts by its OLD number was not helped by the press: only a number read lately is one.
+  if (quotaTogether(checked, hands.now()).rows.some(row => row.counts && row.age === undefined))
+    return { kind: 'number' };
   if (failure !== undefined) return { kind: 'failed', words: failure };
   const known = checked.flatMap(login => {
     // Another login was checked besides this signed-out one: its own line says so (after the list is read again), not the answer too.

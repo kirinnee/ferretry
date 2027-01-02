@@ -98,6 +98,21 @@ describe('a usage reading blocks a tile only while it is fresh', () => {
     expect(usageIsFresh(null, NOW)).toBe(false);
   });
 
+  it('holds a limit whose end is known until then, and one that names no end for an hour after it was read', () => {
+    const read = (ago: number, more: Partial<UsageAccountView>) =>
+      optionOf({ readAt: new Date(NOW - ago).toISOString() as never, ...more });
+    const full = { atLimit: true, weeklyPercent: 100, weeklyResetAt: NOW + 48 * HOUR };
+    expect(blockedReason(read(HOUR, full), NOW, timeOf)).toStartWith('Out of quota until ');
+    expect(blockedReason(read(9 * HOUR, full), NOW, timeOf), 'its week runs on').toStartWith('Out of quota until ');
+    const endless = { atLimit: true, weeklyPercent: 100 };
+    expect(blockedReason(read(HOUR, endless), NOW, timeOf)).toBe('Out of quota.');
+    const old = read(9 * HOUR, endless);
+    expect(blockedReason(old, NOW, timeOf), 'nobody has looked for 9 hours').toBeNull();
+    expect(readingIsOld(old, NOW, timeOf, FRESH)).toBe(true);
+    expect(cardWords(old, NOW, true)).toMatchObject({ leftWords: OLD_READING, refill: 'read 9 h ago' });
+    expect(blockedReason(read(9 * HOUR, { authOk: false }), NOW, timeOf)).toBe('Not signed in.');
+  });
+
   it('blocks on a fresh limit and a fresh sign-out', () => {
     expect(blockedReason(limited, NOW, timeOf, NOW - 60_000)).toStartWith('Out of quota until ');
     expect(blockedReason(signedOut, NOW, timeOf, NOW - 60_000)).toBe('Not signed in.');
@@ -345,6 +360,20 @@ describe('cardWords: the three lines of a card', () => {
     const money = cardWords(optionOf({ balance: { amount: 12.4, currency: 'USD' } }, claude), NOW, false);
     expect(money.leftWords).toBe('$12.40 left');
     expect(money.left).toBeUndefined();
+  });
+
+  it('says "Refilled" with no number of a login that refilled since it was read, and how old the reading is', () => {
+    const card = cardWords(
+      optionOf(
+        { fiveHourPercent: 100, fiveHourResetAt: NOW - HOUR, readAt: new Date(NOW - 9 * HOUR).toISOString() as never },
+        claude,
+      ),
+      NOW,
+      false,
+    );
+    expect(card.leftWords).toBe('Refilled');
+    expect(card.left).toBeUndefined();
+    expect(card.refill).toBe('read 9 h ago');
   });
 
   it('says that a reading is old in the place of its figures', () => {

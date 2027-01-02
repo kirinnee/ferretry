@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
+  askedTooOften,
   claudeStatuslineCommand,
   clampUsagePercent,
   growingPassiveUsage,
@@ -241,5 +242,31 @@ describe('growingPassiveUsage (inside one window usage only grows)', () => {
         }),
       ).equal(undefined);
     });
+  });
+});
+
+describe('askedTooOften', () => {
+  it('should hear a 429 alone, with the wait it names in whole seconds and no other kind of wait', () => {
+    // Act
+    const actual = [
+      askedTooOften(429, '120'),
+      askedTooOften(429, ' 9 '),
+      askedTooOften(429, 'Wed, 21 Oct 2026 07:28:00 GMT'),
+      askedTooOften(429, null),
+      askedTooOften(429, undefined),
+      askedTooOften(200, '120'),
+      askedTooOften(503, '120'),
+    ];
+
+    // Assert
+    should(actual).deepEqual([
+      { limited: { retryAfterMs: 120_000 } },
+      { limited: { retryAfterMs: 9_000 } },
+      { limited: {} },
+      { limited: {} },
+      { limited: {} },
+      {},
+      {},
+    ]);
   });
 });

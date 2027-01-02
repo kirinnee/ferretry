@@ -16,7 +16,12 @@ import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { HookDecision } from '@ferretry/kernel/contract';
 import { LoginPaused } from '@ferretry/plugin-usage/contract';
 import { fixedClock, testHost, type TestHost } from '@ferretry/kernel/testing';
-import { LoginChanged, ModelCatalogSourcesSchema, ModelsChanged } from '@ferretry/plugin-logins/contract';
+import {
+  LoginChanged,
+  type LoginView,
+  ModelCatalogSourcesSchema,
+  ModelsChanged,
+} from '@ferretry/plugin-logins/contract';
 import {
   fakeLoginChanges,
   fakeLoginEnvImport,
@@ -202,7 +207,7 @@ export async function computer() {
   /** Every job run and publish that began, so a test goes on only once all of them have ended. */
   const begun = new Set<Promise<unknown>>();
   /** What becomes of a publish from the files. One that never ends is not waited for by the test either. */
-  const publishing = { ends: 'well' as 'well' | 'failed' | 'never' };
+  const publishing = { ends: 'well' as 'well' | 'failed' | 'never', fromFiles: 0 };
   const track = <T>(run: Promise<T>): Promise<T> => {
     if (publishing.ends === 'never') return run;
     begun.add(run);
@@ -224,6 +229,7 @@ export async function computer() {
         if (typeof value !== 'function') return value;
         if (property !== 'publishFromFiles' && property !== 'publishMissing') return value.bind(target);
         return async (...asked: unknown[]) => {
+          if (property === 'publishFromFiles') publishing.fromFiles += 1;
           if (publishing.ends === 'never') return await new Promise(() => {});
           if (publishing.ends === 'failed') throw new Error('the disk is full');
           return await track(Promise.resolve(value.apply(target, asked)));
@@ -340,6 +346,13 @@ export async function computer() {
     /** Logins has read a login's own model list, or the local models: it says so with the same event. */
     modelListRead: () => host.emit(ModelsChanged, {}),
     loginMoved: () => host.emit(LoginChanged, { loginId: 'glm' as never, change: 'edited' }),
+    /** What Logins shows of a login is another now, and it says so with `status`, as it does for a number and for a sign-in alike. */
+    loginSays: async (id: string, shown: Partial<LoginView>): Promise<void> => {
+      const { logins: rows } = await logins.list();
+      logins.setLogins(rows.map(row => (row.id === id ? { ...row, ...shown } : row)));
+      host.emit(LoginChanged, { loginId: id as never, change: 'status' });
+      await quiet();
+    },
     budgetHeld: () => host.emit(LoginPaused, { login: 'glm' as never, level: 'over_hard', period: 'daily' }),
     /** The owner's runtime files, edited while the daemon runs. */
     editRuntimes: () => host.setConfig('runtimes', config.runtimes),
