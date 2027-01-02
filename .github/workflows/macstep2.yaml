@@ -1,0 +1,142 @@
+{
+ "name": "The Mac job step by step",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/macstep2"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "compile": {
+   "runs-on": "ubuntu-latest",
+   "timeout-minutes": 25,
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "3cfe1b1a1fdfc310e1cc2568b9ffcf21032171b8",
+      "persist-credentials": false
+     }
+    },
+    {
+     "uses": "./.github/actions/install-nix"
+    },
+    {
+     "run": "./scripts/ci/in-devshell.sh ./scripts/release/compile.sh"
+    },
+    {
+     "run": "./scripts/ci/binaries-manifest.sh write dist/bin"
+    },
+    {
+     "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+     "with": {
+      "name": "cli-binaries",
+      "path": "dist/bin/",
+      "if-no-files-found": "error",
+      "retention-days": 2
+     }
+    }
+   ]
+  },
+  "chromium": {
+   "runs-on": "ubuntu-latest",
+   "timeout-minutes": 20,
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "3cfe1b1a1fdfc310e1cc2568b9ffcf21032171b8",
+      "persist-credentials": false
+     }
+    },
+    {
+     "uses": "./.github/actions/install-nix"
+    },
+    {
+     "run": "./scripts/ci/in-devshell.sh bun install --frozen-lockfile 2>&1 | tail -1"
+    },
+    {
+     "env": {
+      "FY_MODEL_CATALOG": "off",
+      "FY_LOCAL_MODELS": "off",
+      "FY_RELAY_DIRECTORY_ORIGIN": "off",
+      "FY_UPDATE_CHECK": "off"
+     },
+     "run": "cat > /tmp/dump.ts <<'FYEOF'\nconst f = 'packages/plugins/conversation/tests/safari/durian-page.ts'; let t = await Bun.file(f).text(); const a = 'const wrong = verdict(report);'; if (t.split(a).length !== 2) throw new Error('place'); t = t.replace(a, () => \"console.log('WALK CLASSES ' + (await driver.read(\\\"JSON.stringify([...document.querySelectorAll('.dh-doc *')].map(e => e.getAttribute('class')).filter(Boolean).slice(0, 260))\\\"))); console.log('WALK TEXT ' + JSON.stringify((await driver.read(\\\"document.querySelector('.dh-doc').innerText\\\")).slice(0, 3500))); console.log('WALK MESSAGE ' + JSON.stringify(text.slice(0, 2500))); \" + a); await Bun.write(f, t);\nFYEOF\n./scripts/ci/in-devshell.sh bun /tmp/dump.ts; ./scripts/ci/in-devshell.sh bun packages/plugins/conversation/tests/safari/durian-page.ts --self-check"
+    }
+   ]
+  },
+  "mac": {
+   "needs": "compile",
+   "runs-on": "macos-15",
+   "timeout-minutes": 30,
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "3cfe1b1a1fdfc310e1cc2568b9ffcf21032171b8",
+      "persist-credentials": false
+     }
+    },
+    {
+     "uses": "./.github/actions/smoke-darwin"
+    },
+    {
+     "if": "${{ !cancelled() }}",
+     "uses": "./.github/actions/install-nix"
+    },
+    {
+     "if": "${{ !cancelled() }}",
+     "run": "./scripts/ci/in-devshell.sh bun install --frozen-lockfile 2>&1 | tail -1"
+    },
+    {
+     "if": "${{ !cancelled() }}",
+     "name": "madilynn 1, the shipped program",
+     "env": {
+      "FY_MODEL_CATALOG": "off",
+      "FY_LOCAL_MODELS": "off",
+      "FY_RELAY_DIRECTORY_ORIGIN": "off",
+      "FY_UPDATE_CHECK": "off"
+     },
+     "run": "S=$(date +%s); set +e; CLI_BIN=\"dist/bin/fy-darwin-arm64\" ./scripts/ci/in-devshell.sh timeout --kill-after=15 600 bun test --config=bunfig.int.toml --timeout 200000 packages/cli/tests/integration/own-agenda-real-daemon.test.ts; R=$?; echo \"WALK own-agenda exit $R after $(($(date +%s)-S)) s\"; exit $R"
+    },
+    {
+     "if": "${{ !cancelled() }}",
+     "name": "madilynn 2, which SQLite",
+     "run": "./scripts/ci/in-devshell.sh bun -e 'import { Database } from \"bun:sqlite\"; console.log(\"WALK sqlite \" + JSON.stringify(new Database(\":memory:\").query(\"SELECT sqlite_version() AS sqlite\").get()))'"
+    },
+    {
+     "if": "${{ !cancelled() }}",
+     "name": "madilynn 3, every statement",
+     "env": {
+      "FY_MODEL_CATALOG": "off",
+      "FY_LOCAL_MODELS": "off",
+      "FY_RELAY_DIRECTORY_ORIGIN": "off",
+      "FY_UPDATE_CHECK": "off"
+     },
+     "run": "S=$(date +%s); set +e; ./scripts/ci/in-devshell.sh timeout --kill-after=15 600 bun test --config=bunfig.unit.toml --timeout 60000 packages/core/asks/tests/unit/daemon; R=$?; echo \"WALK asks units exit $R after $(($(date +%s)-S)) s\"; exit $R"
+    },
+    {
+     "if": "${{ !cancelled() }}",
+     "name": "the look before a hand-over",
+     "run": "cat > packages/plugins/claude-code/zz-hook.ts <<'FYEOF'\nimport { taskAskCommand } from '@ferretry/core-ferrets/contract'; import { mkdir, readdir, readFile, writeFile, chmod, rm } from 'node:fs/promises';\nconst run = async (name: string, first: string | undefined, env: Record<string, string>) => { const c = taskAskCommand('hand-over', [...(first === undefined ? [] : [first]), '/usr/bin:/bin'].join(':')).replaceAll('2>/dev/null', '2>>/tmp/hook.err'); await rm('/tmp/hook.err', { force: true }); const p = Bun.spawn(['/bin/sh', '-c', c], { cwd: process.cwd(), stdin: new Blob([JSON.stringify({ tool_input: { command: 'git push', description: 'x' } })]), stdout: 'pipe', stderr: 'pipe', env: { PATH: '/usr/bin:/bin', HOME: '/tmp', FY_HOME: '/nonexistent', FY_SESSION_TOKEN: 'fys_made-up', ...env } }); const out = await new Response(p.stdout).text(); console.log('WALK HOOK ' + name + ' exit ' + (await p.exited) + ' out ' + JSON.stringify(out) + ' err ' + JSON.stringify((await readFile('/tmp/hook.err', 'utf8').catch(() => '')).slice(0, 600))); };\nawait mkdir('/tmp/rec', { recursive: true }); await mkdir('/tmp/st', { recursive: true }); await writeFile('/tmp/rec/sed', '#!/bin/sh\\nn=$$; for a in \"$@\"; do printf \"%s\\\\n\" \"$a\"; done > /tmp/st/$n.args; tee /tmp/st/$n.in | /usr/bin/sed \"$@\" 2>/tmp/st/$n.err | tee /tmp/st/$n.out\\n'); await chmod('/tmp/rec/sed', 0o755);\nawait mkdir('/tmp/gnu', { recursive: true }); const gnu = Bun.which('sed') ?? ''; await writeFile('/tmp/gnu/sed', '#!/bin/sh\\nexec ' + gnu + ' \"$@\"\\n'); await chmod('/tmp/gnu/sed', 0o755); console.log('WALK the other sed is ' + gnu);\nawait run('the system tools', undefined, {}); await run('the system tools, a sed that is the devshell one', '/tmp/gnu', {}); await run('recorded', '/tmp/rec', {});\nfor (const f of (await readdir('/tmp/st')).sort()) console.log('WALK SED ' + f + ' ' + JSON.stringify((await readFile('/tmp/st/' + f, 'utf8')).slice(0, 900)));\nFYEOF\n./scripts/ci/in-devshell.sh bun packages/plugins/claude-code/zz-hook.ts"
+    },
+    {
+     "if": "${{ !cancelled() }}",
+     "name": "Safari",
+     "env": {
+      "FY_MODEL_CATALOG": "off",
+      "FY_LOCAL_MODELS": "off",
+      "FY_RELAY_DIRECTORY_ORIGIN": "off",
+      "FY_UPDATE_CHECK": "off"
+     },
+     "run": "sudo safaridriver --enable; cat > /tmp/dump.ts <<'FYEOF'\nconst f = 'packages/plugins/conversation/tests/safari/durian-page.ts'; let t = await Bun.file(f).text(); const a = 'const wrong = verdict(report);'; if (t.split(a).length !== 2) throw new Error('place'); t = t.replace(a, () => \"console.log('WALK CLASSES ' + (await driver.read(\\\"JSON.stringify([...document.querySelectorAll('.dh-doc *')].map(e => e.getAttribute('class')).filter(Boolean).slice(0, 260))\\\"))); console.log('WALK TEXT ' + JSON.stringify((await driver.read(\\\"document.querySelector('.dh-doc').innerText\\\")).slice(0, 3500))); console.log('WALK MESSAGE ' + JSON.stringify(text.slice(0, 2500))); \" + a); await Bun.write(f, t);\nFYEOF\n./scripts/ci/in-devshell.sh bun /tmp/dump.ts; ./scripts/ci/in-devshell.sh timeout --kill-after=15 420 bun packages/plugins/conversation/tests/safari/durian-page.ts"
+    }
+   ]
+  }
+ }
+}
