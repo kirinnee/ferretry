@@ -240,6 +240,8 @@ function subject(
     /** The clock's "later" actions are kept in `recorded.afters` and run by the test. */
     readonly holdAfter?: boolean;
     readonly readLedger?: () => unknown;
+    /** While this says so, Asks holds no open question: the question a refused pick was on has gone (answered, withdrawn) by the time it is drawn again. */
+    readonly vanish?: { now: boolean };
     /** The owner answers Yes in the very moment the question is taken back: Asks keeps the answer and closes nothing. */
     readonly answerAtWithdraw?: boolean;
     /** The file cannot be written while this says so (a write that is refused leaves the ledger as it was). */
@@ -538,7 +540,10 @@ function subject(
           rejected: false,
           answeredYes: { askId: yes.askId, raiseKey: proposalKey(yes.proposal) ?? '', at: yes.at },
         };
-      const rows = raised.filter(row => row.from === from && (askId === undefined || row.askId === askId));
+      const rows =
+        options.vanish?.now === true
+          ? []
+          : raised.filter(row => row.from === from && (askId === undefined || row.askId === askId));
       // Only a rig with the file of waiting Yes reads the first line of the question back (a Yes needs it to know a near limit).
       const said =
         rows[0]?.askId === undefined || options.waits === undefined ? undefined : becauses.get(rows[0].askId);
@@ -8727,6 +8732,74 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
     );
     should(r.recorded.ranOut.at(-1)).not.containEql('is hit');
     should(r.recorded.ranOut.at(-1)).not.containEql('Z)');
+  });
+
+  const refusedPutBack = async (options: Record<string, unknown> = {}) => {
+    const world = { full: false };
+    const r = await pickFails(
+      { resetAt: NOW + 3 * HOUR },
+      {
+        facts: async () =>
+          world.full
+            ? facts({
+                runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+                credentials: ['claude-a-login', 'claude-b-login', 'claude-c-login'].map(id =>
+                  credential(id, {
+                    allowAutoMove: true,
+                    usage: {
+                      fiveHour: { usedPercent: id === 'claude-a-login' ? 100 : id === 'claude-b-login' ? 40 : 60 },
+                      weekly: {},
+                    },
+                  }),
+                ),
+                tools: [tool('claude', true)],
+              })
+            : logins(60, 40, false),
+        landsThenFails: 'the claude of the login ended at its start',
+        landsCode: 'ended_at_start',
+        ...options,
+      },
+    );
+    world.full = true;
+    await r.sweep(NOW + MINUTE, config(), onB);
+    const second = r.recorded.proposed.at(-1);
+    if (second === undefined) throw new Error('no second card');
+    await r.service.approve(second, config(), NOW + 2 * MINUTE, 'A2', 'claude-a-wrapper');
+    return r;
+  };
+
+  it('should say in the journal why a refused pick could not bring the card back: the ferret went to another login', async () => {
+    const r = await refusedPutBack();
+    r.recorded.agents.set('s1', 'claude-c-wrapper');
+
+    await settle(r);
+
+    should(r.recorded.journal).containEql('fleet.warden_card_back_gave_up');
+  });
+
+  it('should say in the journal why a refused pick could not bring the card back: the question is gone', async () => {
+    // Arrange: a first question; the login the owner then picks is full by the time they press, and the question has gone meanwhile
+    const world = { full: false };
+    const vanish = { now: false };
+    const r = subject({
+      withdraws: true,
+      holdAfter: true,
+      vanish,
+      facts: async () => (world.full ? logins(100, 40, false) : logins(60, 40, false)),
+    });
+    await r.sweep(NOW, config(), [limited('s1', 'rate_limited', 'claude-a-wrapper')]);
+    const [first] = r.recorded.proposed;
+    if (first === undefined) throw new Error('nothing was asked');
+    r.recorded.afters.length = 0;
+    world.full = true;
+
+    // Act
+    await r.service.approve(first, config(), NOW, 'A1', 'claude-b-wrapper');
+    vanish.now = true;
+    await settle(r);
+
+    // Assert
+    should(r.recorded.journal).containEql('fleet.warden_card_back_gave_up');
   });
 
   it('should ask nothing of a ferret first seen after its limit has reset, and resume it', async () => {

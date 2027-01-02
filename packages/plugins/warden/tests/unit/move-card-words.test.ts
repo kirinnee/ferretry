@@ -369,6 +369,21 @@ describe('the words of a card drawn from where a ferret stands', () => {
     should(pickOf('claude-b-wrapper and the other 3 ferrets')).deepEqual({ login: 'claude-b-wrapper', all: true });
   });
 
+  it('should say of a proposed move of a verdict that it needs approval, also on a card with logins', () => {
+    const verdict = proposalWords(
+      { ...proposal, trigger: 'verdict' },
+      'Willow',
+      'claude-a-wrapper is not working',
+      undefined,
+      0,
+      undefined,
+      undefined,
+      logins,
+    );
+
+    should(verdict.details?.join('\n')).containEql('needs your approval, even between logins marked allowed');
+  });
+
   it('should not give, on the card after a failure, the reason of the question before it (a number that was too old)', () => {
     const failed = proposalWords(
       proposal,
