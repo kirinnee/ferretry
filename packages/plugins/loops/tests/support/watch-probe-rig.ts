@@ -64,6 +64,7 @@ export const probeRunner = (input: {
 }) =>
   new ProbeRunner({
     spawn: input.spawn,
+    commandName: ferret => `its/${ferret}`,
     clock: { ...virtualClock().clock, ...input.clock } as Clock,
     place: input.place ?? (async (_ferret, command) => ok(command)),
     work: () => input.root ?? folderRoot(input.folder),
