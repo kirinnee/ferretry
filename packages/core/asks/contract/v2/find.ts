@@ -55,6 +55,8 @@ export const AskFindQuerySchema = z.strictObject({
   keyPrefix: RaiseKeySchema.optional(),
   /** `only`: the owner's Requests and their twins; `none`: everything but them (`request-rows.ts`). Absent: both. */
   requests: z.enum(['only', 'none']).optional(),
+  /** `only`: what is with its ferret after a reply of the owner (`AskRow.reply`), in the states asked for. */
+  reply: z.literal('only').optional(),
   search: z.string().trim().min(1).max(200).optional(),
   sort: z.enum(ASK_SORTS).default('-at'),
   limit: z.number().int().min(1).max(FIND_MAX_LIMIT).default(FIND_DEFAULT_LIMIT),
@@ -115,6 +117,13 @@ export const AskRowSchema = z.strictObject({
   saidAt: z.string().optional(),
   /** Present only on an ask that is over and was answered: who answered it, as {@link AskFull} says it (`host`, `device:<holder>`, or a ferret's id). A dismissal is no answer. */
   answeredBy: z.string().min(1).max(256).optional(),
+  /**
+   * Present exactly while the owner has replied (a press or words) and the ferret put nothing new on the item since: it is with that ferret, on no list of
+   * what waits for the owner. `awaiting`: the reply has not arrived; `working`: a turn of the ferret holds it. An open item keeps its buttons meanwhile.
+   */
+  reply: z
+    .strictObject({ ferret: z.string().min(1).max(128), state: z.enum(['awaiting', 'working']), at: z.string() })
+    .optional(),
 });
 export type AskRow = z.infer<typeof AskRowSchema>;
 

@@ -307,7 +307,8 @@ export class FindReader {
         const masked = maskRow(raw, scope);
         const row = toRow(masked, now);
         const waitsOnOwner = (query.in !== 'me' || row.waiting === 'owner') && (raw.on_item === 0 || findsByKey(query));
-        if (waitsOnOwner && (words === undefined || holdsWords(masked, words))) rows.push(row);
+        const withFerret = query.reply === undefined || row.reply !== undefined;
+        if (waitsOnOwner && withFerret && (words === undefined || holdsWords(masked, words))) rows.push(row);
         else left.push(row.id);
       }
     rows.sort((a, b) => idNumber(a.id) - idNumber(b.id));
