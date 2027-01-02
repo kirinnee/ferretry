@@ -705,6 +705,45 @@ describe('a move before the limit that Ferrets refuses', () => {
   });
 });
 
+describe('the jobs of a ferret whose move would be refused, through the composed Warden', () => {
+  const JOB = { pid: 4242, command: 'bun run dev', age: '3m' };
+  const SENTENCE = 'the conversation is too large to copy to the other Claude account. Nothing was changed.';
+  const allowed = (id: string, usedPercent: number) =>
+    credential(id, {
+      allowAutoMove: true,
+      usage: { at: '2026-11-07T12:00:00.000Z', fiveHour: { usedPercent }, weekly: {} },
+    });
+  const atItsLimit = async (refused: string | undefined) => {
+    const w = world({
+      held: false,
+      config: {
+        enabled: true,
+        autoMove: { enabled: true, when: ['rate_limited'], forceStopBackground: true, waitMinutes: 1 },
+      },
+      logins: () => ({
+        list: async () => ({ logins: [allowed('claude-a-login', 100), allowed('claude-b-login', 10)] }),
+      }),
+    });
+    w.ferrets.setBackgroundJobs(ferretId('f1'), [JOB]);
+    w.ferrets.refusedBefore = refused;
+    w.ferrets.refusal = refused;
+    w.ferrets.refusalCode = 'unresumable';
+    await w.sweep();
+    await w.clock.advance(61_000);
+    return { w, status: await w.sweep() };
+  };
+
+  it('should go on when Ferrets says the move cannot be made, and end when it can', async () => {
+    const refused = await atItsLimit(SENTENCE);
+    should(await refused.w.ferrets.backgroundJobs(ferretId('f1'))).eql([JOB]);
+    should(JSON.stringify(refused.status.actions)).containEql('too large to copy');
+
+    const goes = await atItsLimit(undefined);
+    should(await goes.w.ferrets.backgroundJobs(ferretId('f1'))).eql([]);
+    should(goes.w.ferrets.moves).have.length(1);
+  });
+});
+
 describe('a Logins outage while a ferret sits on a limit', () => {
   const both = { list: async () => ({ logins: [credential('claude-a-login'), credential('claude-b-login')] }) };
   const down: LoginFactsApi = {

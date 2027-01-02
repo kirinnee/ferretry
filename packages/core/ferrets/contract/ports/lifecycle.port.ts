@@ -405,6 +405,16 @@ export interface LifecycleApi {
    */
   backgroundJobs?(ferret: FerretId): Promise<readonly AgentJob[]>;
   /**
+   * The Warden's alone (a refusal otherwise): the sentence a move of the ferret onto `runtime`, keeping `keep`, would be refused with
+   * BEFORE its safety check, or `undefined`. The move's own decision, from reads alone: asked before a job is stopped, so that none ends
+   * for a move that cannot be made. What runs in the pane is not part of it. Rejects when it cannot be decided. Absent: nobody can ask.
+   */
+  moveRefusal?(
+    ferret: FerretId,
+    runtime: string,
+    keep: { readonly model: string; readonly effort?: string },
+  ): Promise<string | undefined>;
+  /**
    * The Warden's alone (a refusal otherwise): stops exactly the jobs {@link backgroundJobs} names, read afresh, with everything each of
    * them started, and nothing else: never a job Ferretry keeps, a helper of the harness, a command it cannot prove to be a background
    * job, or a process of another ferret. `stillMay` is asked once more when the jobs are known, right before the first signal: `false`
