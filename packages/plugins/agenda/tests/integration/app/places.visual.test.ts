@@ -998,7 +998,36 @@ for (const [width, big, item] of [
       }),
   );
 
-// With no ferret's name the small line is there for the sleep alone, and goes with it.
+// WHOSE ITEM IT IS stands in sight under the title, whole, and a finger finds it: on the page and on a card of the deck.
+for (const width of [390, 1280])
+  for (const deck of ['', '&deck=1'])
+    check(`an item names its ferret in sight, as a press to that chat, at ${width}${deck}`, () =>
+      scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
+        await run.goto(`/?theme=watercolour-light&style=paint&item=1${deck}`);
+        await page.waitForSelector('.fy-dock-answer');
+        await settled(page);
+        const look = await page.evaluate(() => {
+          const link = document.querySelector<HTMLAnchorElement>('.fy-ask-state > a[data-ask-ferret]');
+          const rect = link?.getBoundingClientRect();
+          const head = document.querySelector('.fy-ask-head')?.getBoundingClientRect();
+          if (link == null || rect === undefined || head === undefined) return { link: false };
+          const over = (dy: number) =>
+            document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2 + dy) === link;
+          return {
+            link: link.href !== '' && (link.textContent ?? '') !== '',
+            under: rect.top >= head.bottom - 1 && rect.top - head.bottom < 24,
+            whole: rect.width > 0 && rect.right <= window.innerWidth && link.scrollWidth <= link.clientWidth + 1,
+            finger: over(0) && over(-18) && over(14),
+            sideways: document.documentElement.scrollWidth > window.innerWidth,
+          };
+        });
+        await run.shot(page, `item-ferret-${width}${deck === '' ? '' : '-deck'}`);
+        expect(look).toEqual({ link: true, under: true, whole: true, finger: true, sideways: false });
+        expect(run.errors).toEqual([]);
+      }),
+    );
+
+// The small line names the ferret and says until when the item sleeps; the sleep goes, the name stays.
 for (const width of [390, 1280])
   check(`an item that sleeps says until when and can be brought back, at ${width}`, () =>
     scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
@@ -1023,12 +1052,12 @@ for (const width of [390, 1280])
           sideways: document.documentElement.scrollWidth > window.innerWidth,
         };
       });
-      expect(look).toEqual({ names: 0, words: true, button: true, numbers: 1, sideways: false });
+      expect(look).toEqual({ names: 1, words: true, button: true, numbers: 1, sideways: false });
       await run.shot(page, `item-asleep-${width}`);
       await page.click('[data-ask-bring-back]');
       await page.waitForSelector('[data-ask-sleeps]', { state: 'detached' });
-      const line = await page.evaluate(() => document.querySelector('.fy-ask-state')?.getBoundingClientRect().height);
-      expect(line, 'awake: no empty line is left').toBe(0);
+      const names = await page.evaluate(() => document.querySelectorAll('.fy-ask-state > [data-ask-ferret]').length);
+      expect(names, 'awake: the ferret still stands there').toBe(1);
       expect(run.errors).toEqual([]);
     }),
   );
