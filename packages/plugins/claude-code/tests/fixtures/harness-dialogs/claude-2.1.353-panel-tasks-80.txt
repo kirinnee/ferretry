@@ -1,0 +1,23 @@
+  ⎿  Hooks dialog dismissed
+
+❯ /memory
+  ⎿  Closed memory
+
+❯ /theme
+  ⎿  Theme picker dismissed
+
+❯ /plugin
+
+❯ /skills
+  ⎿  No changes
+
+❯ /tasks
+
+────────────────────────────────────────────────────────────────────────────────
+  Background
+
+  No tasks currently running
+
+  ❯ Earlier in this session (0)
+
+  esc to close
