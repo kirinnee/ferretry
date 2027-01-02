@@ -1,0 +1,69 @@
+{
+ "name": "A walk on other systems",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/cure1"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read",
+  "actions": "read"
+ },
+ "jobs": {
+  "w": {
+   "uses": "./.github/workflows/walk-files.yaml",
+   "with": {
+    "sha": "437ec48811219cfde89eaf0201e11bd90502b6fe"
+   }
+  },
+  "mac": {
+   "needs": "w",
+   "strategy": {
+    "fail-fast": false,
+    "matrix": {
+     "os": [
+      "macos-15",
+      "macos-26",
+      "ubuntu-24.04"
+     ]
+    }
+   },
+   "runs-on": "${{ matrix.os }}",
+   "timeout-minutes": 35,
+   "env": {
+    "FY_RELAY_DIRECTORY_ORIGIN": "off"
+   },
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "437ec48811219cfde89eaf0201e11bd90502b6fe",
+      "persist-credentials": false
+     }
+    },
+    {
+     "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+     "with": {
+      "name": "files-437ec48811219cfde89eaf0201e11bd90502b6fe",
+      "path": "/tmp/files"
+     }
+    },
+    {
+     "name": "The walk",
+     "run": "set +e\nnpm i -g bun >/dev/null 2>&1; command -v tmux >/dev/null || brew install tmux >/dev/null 2>&1; [ \"$(uname)\" = Darwin ] && sw_vers | tr '\\n' ' '; echo \"WALK bun $(bun --version)\"\ncase \"$(uname)-$(uname -m)\" in Darwin-arm64) A=fy_darwin_arm64;; Linux-x86_64) A=fy_linux_amd64;; *) echo \"WALK no file for $(uname -m)\"; exit 1;; esac\nmkdir -p /tmp/pub; U=https://github.com/kirinnee/ferretry/releases/download/v5-preview; curl -fsSL $U/$A.tar.gz | tar xz -C /tmp/pub; curl -fsSL $U/preview.txt | grep commit= | sed 's/^/WALK public /'\nD=$(find /tmp/pub -name fyd -type f | head -1); F=$(find /tmp/pub -name fy -type f | head -1); echo \"WALK program $D $F\"; \"$F\" --version 2>&1 | head -2\nbun install --frozen-lockfile 2>&1 | tail -1; bash scripts/local/gen.sh 2>&1 | tail -1; git log -1 --format='WALK the rows are of %H'\nR=packages/cli/tests/integration/support/real-daemon.ts\nbun -e 'const f = process.argv[1]; let t = await Bun.file(f).text(); for (const [a, b] of [[\"const fyd = [...launch.cmd];\", \"const fyd = [\\\"/bin/sh\\\", \\\"/tmp/which.sh\\\"];\"]]) { if (t.split(a).length !== 2) throw new Error(\"not found: \" + a); t = t.replace(a, () => b); } await Bun.write(f, t); console.log(\"WALK the public program stands in the rows\");' $R || exit 1\nexport ZZ_FYD=\"$D\" ZZ_FY=\"$F\"; mkdir -p /tmp/shots\nmkdir -p /tmp/new; find /tmp/files -name \"$A.tar.gz\" | head -1 | xargs -I{} tar xzf {} -C /tmp/new; export ZZ_NEW=$(find /tmp/new -name fyd -type f | head -1); N=$(find /tmp/new -name fy -type f | head -1); [ -x \"$ZZ_NEW\" ] || { echo \"WALK RED  no compiled file\"; exit 1; }; echo \"WALK the new program $ZZ_NEW of 437ec48811219cfde89eaf0201e11bd90502b6fe\"; (shasum -a 256 \"$ZZ_NEW\" \"$D\" 2>/dev/null || sha256sum \"$ZZ_NEW\" \"$D\") | sed 's/^/WALK hash /'\nbun -e 'import { ASK_KINDS } from \"@ferretry/core-asks/contract/v2\"; await Bun.write(\"/tmp/kinds\", ASK_KINDS.filter(k => k !== \"topic\").join(\",\"));' 2>/dev/null; [ -s /tmp/kinds ] || (cd packages/plugins/agenda && bun -e 'const { ASK_KINDS } = await import(\"@ferretry/core-asks/contract/v2\"); await Bun.write(\"/tmp/kinds\", ASK_KINDS.filter((k: string) => k !== \"topic\").join(\",\"));'); export ZZ_KINDS=$(cat /tmp/kinds); echo \"WALK kinds $ZZ_KINDS\"; bun -e 'import { Database } from \"bun:sqlite\"; console.log(\"WALK sqlite \" + JSON.stringify(new Database(\":memory:\").query(\"select sqlite_version() v\").get()))'\necho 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 | base64 -d | gunzip > packages/cli/tests/integration/zz-cure.test.ts\nbun test --config=bunfig.int.toml --timeout 400000 packages/cli/tests/integration/zz-cure.test.ts > /tmp/shots/cure.txt 2>&1; echo \"WALK exit $?\"; grep -a 'WALK\\|rror:\\|^(fail)\\|^(pass)' /tmp/shots/cure.txt | cut -c1-900\nexport ZZ_FYD=\"$ZZ_NEW\" ZZ_FY=\"$N\"; printf 'exec \"%s\" \"$@\"\\n' \"$ZZ_NEW\" > /tmp/which.sh\nfor f in own-agenda-real-daemon item-door-real-daemon plan-seen-on-an-item top-level-start-real-daemon side-question-real-daemon lead-closes-real-daemon; do bun test --config=bunfig.int.toml --timeout 200000 packages/cli/tests/integration/$f.test.ts > /tmp/shots/$f.txt 2>&1; echo \"WALK $f: exit $?\"; grep -aE '^ +[0-9]+ (pass|fail)' /tmp/shots/$f.txt | tr '\\n' ' '; grep -ao 'no such column: [a-z._]*' /tmp/shots/$f.txt | sort | uniq -c; grep -aE '^\\(fail\\)' /tmp/shots/$f.txt | cut -c1-170 | head -12; done\nexit 0\n"
+    },
+    {
+     "if": "always()",
+     "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+     "with": {
+      "name": "mac-${{ matrix.os }}",
+      "path": "/tmp/shots/",
+      "retention-days": 2
+     }
+    }
+   ]
+  }
+ }
+}
