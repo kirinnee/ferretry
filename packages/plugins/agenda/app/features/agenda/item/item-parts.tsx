@@ -800,6 +800,8 @@ export function ItemParts({
         : tab.kind === 'work'
           ? { task: tab.task, tab: taskTab(tab.work) }
           : undefined;
+  /** One of the pages has that button in the row of tabs: its room is then kept on every page. Over a document of a task it stands elsewhere. */
+  const barInRow = tabs.some(each => each.kind === 'own' && each !== byPanel);
   const bar = readable ? (
     <div className="fy-item__full-bar" data-item-full-bar="" data-over-doc={original === undefined ? undefined : ''}>
       {full.on ? <span className="fy-item__full-name">{tab === undefined ? '' : nameOf(tab)}</span> : null}
@@ -854,7 +856,12 @@ export function ItemParts({
             tabs={entries.map(({ members: _members, ...entry }) => entry)}
           />
           {alone ? <h2 className="fy-ask-part__label">{nameOf(tab)}</h2> : null}
-          {original === undefined ? bar : null}
+          {/* Where another page brings that button, its room stays free: a press on a tab moves nothing in this row, and no button comes up under the finger. */}
+          {original === undefined && bar !== null ? (
+            bar
+          ) : alone || !barInRow ? null : (
+            <div aria-hidden="true" className="fy-item__full-room" data-item-full-room="" />
+          )}
         </div>
       )}
       {listedGroup === undefined || listedGroup.kind !== 'group' ? null : (
