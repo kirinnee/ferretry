@@ -1220,7 +1220,8 @@ export class FileFleetProvisioner implements FleetProvisioner {
   ): Promise<string> {
     const previous = options.record === undefined ? NO_RECORD : await this.recordView(options.record, options.state);
     const { merged, planned } = await this.layered(existing, format, layers, { ...options, members: previous.members });
-    this.recordMembers(options.record, listMembers(planned, options.addsUp, hashOf), options.state);
+    const before = { standing: existing ?? {}, members: previous.members };
+    this.recordMembers(options.record, listMembers(planned, options.addsUp, hashOf, before), options.state);
     if (options.onePair !== undefined) {
       const sources = { standing: existing ?? {}, planned, merged };
       return serializeSettings(await this.besideLogin(options.onePair, sources, previous, options), format);
@@ -1363,7 +1364,8 @@ export class FileFleetProvisioner implements FleetProvisioner {
       (name, value) => members[`${HOME_LINE}${name}`] === sha256Text(stableJson(value)),
     );
     const stands = found !== undefined && stableJson(home.settings) === stableJson(standing);
-    return { ...home, stands, members, lists: listMembers(made.planned, operation.addsUp ?? [], hashOf) };
+    const lists = listMembers(made.planned, operation.addsUp ?? [], hashOf, { standing, members });
+    return { ...home, stands, members, lists };
   }
 
   private recordLines(record: string | undefined, lines: Readonly<Record<string, unknown>>, state: ApplyState): void {
@@ -1482,7 +1484,10 @@ export class FileFleetProvisioner implements FleetProvisioner {
     if (found === undefined) return false;
     const planned = MaterialisedRecordSchema.safeParse(safeJson(content));
     if (found.kind !== 'file' || !planned.success) return true;
-    return [...(await this.readRecord(target)).entries].every(entry => planned.data.entries.includes(entry));
+    // The record of a copied folder names what is in it too.
+    return [...(await this.readRecord(target)).entries].every(entry =>
+      planned.data.entries.some(name => entry === name || entry.startsWith(`${name}/`)),
+    );
   }
 
   /** Whether a file, a link or a copy of the plan is in the home, or what stands there is not Ferretry's to replace. */

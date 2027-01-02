@@ -208,6 +208,15 @@ describe('what a settings file of Claude denies', () => {
     expect(await host.read()).toMatchObject(deny('Bash(rm:*)'));
   });
 
+  test('a guard of the person stays when the profile names it too for a while and then no more', async () => {
+    const host = await machine('claude');
+    await host.apply({ settings: deny('Glob') });
+    await writeFile(host.file, JSON.stringify({ ...(await host.read()), ...deny('Glob', 'Bash(rm:*)') }));
+    await host.apply({ settings: deny('Glob', 'Bash(rm:*)') });
+    await host.apply({ settings: deny('Grep') });
+    expect(await host.read()).toMatchObject(deny('Grep', 'Bash(rm:*)'));
+  });
+
   test('the same beside a key of its own, where the file is judged with its login', async () => {
     const host = await machine('claude');
     const login = { store: 'environment', env: { ANTHROPIC_API_KEY: '${secret:ONE}' } };

@@ -14,12 +14,24 @@ type Hash = (value: unknown) => string;
 
 const nameOf = (path: readonly string[]): string => `${LIST_LINE}${path.join('.')}`;
 
-/** What the record keeps of a plan's lists: hashes, never a word of them. */
-export function listMembers(planned: SettingsObject, paths: Paths, hash: Hash): Record<string, string> {
+/**
+ * What the record keeps of a plan's lists: hashes, never a word of them. The line of the list names all of it. An entry has a line of its
+ * own only where Ferretry put it there: one that stood before, and that a record of this list does not call ours, is the person's, and
+ * stays when the profile names it for a while and then no more.
+ */
+export function listMembers(
+  planned: SettingsObject,
+  paths: Paths,
+  hash: Hash,
+  { standing, members }: { readonly standing: SettingsObject; readonly members: Members },
+): Record<string, string> {
   return Object.fromEntries(
     paths.flatMap(path => {
-      const list = listAt(planned, path) ?? [];
-      return [[nameOf(path), hash(list)], ...list.map(entry => [`${nameOf(path)}:${hash(entry)}`, hash(entry)])];
+      const name = nameOf(path);
+      const list = (listAt(planned, path) ?? []).map(hash);
+      const stood = new Set(members[name] === undefined ? [] : (listAt(standing, path) ?? []).map(hash));
+      const ours = list.filter(entry => !stood.has(entry) || members[`${name}:${entry}`] !== undefined);
+      return [[name, hash(listAt(planned, path) ?? [])], ...ours.map(entry => [`${name}:${entry}`, entry])];
     }),
   );
 }
