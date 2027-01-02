@@ -16,7 +16,7 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import { findAll, requestIdOf } from './ask-reads.ts';
 import { ORPHANS_ENTRY, type OrphanItem } from './lib/orphan-item.ts';
-import { STUCK_WORK_ENTRY, type StuckItem } from './lib/stuck-item.ts';
+import { STUCK_WORK_ENTRY, stuckEntryOf, type StuckItem } from './lib/stuck-item.ts';
 import type { RestingItem } from './lib/stuck-work.ts';
 import type {
   AgendaBoardInput,
@@ -478,15 +478,28 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   }
 
   /**
-   * The ONE item on the machine board that lists every stuck task and agenda item (a standing raise keyed `warden.stuck-work`),
-   * kept as `standingOrphans` keeps its list: the same item while the rows change, nothing written when it is the same, closed
-   * when `undefined`, raised again after the owner closed it only for `announce` (a row joined). Quiet: it never pings. A refusal throws.
+   * The "Stuck work" item of ONE ferret (a standing raise keyed `warden.stuck-work:<ferret>`, about that ferret), or, with no ferret,
+   * the machine's item for the rows no ferret can be named for (keyed `warden.stuck-work`). Kept as `standingOrphans` keeps its list:
+   * the same item while the rows change, nothing written when it is the same, closed when `undefined`, raised again after the owner
+   * closed it only for `announce` (a row of that ferret joined), and raised at once when that place never had one (a row moved there from another item is not news, yet must be seen). Quiet: it never pings. A refusal throws.
    */
-  async standingStuck(item: StuckItem | undefined, announce: boolean): Promise<void> {
-    const key = RaiseKeySchema.parse(STUCK_WORK_ENTRY);
+  async standingStuck(ferret: string | undefined, item: StuckItem | undefined, announce: boolean): Promise<void> {
+    const key = RaiseKeySchema.parse(stuckEntryOf(ferret));
     if (item === undefined) return await this.close(await this.openByKey(key));
-    if (!announce && (await this.openByKey(key)).length === 0) return;
-    await this.raiseStanding(key, this.noticeInput({ kind: 'machine' }, { ...item }, false));
+    if (!announce && (await this.openByKey(key)).length === 0 && (await this.raisedBefore(key))) return;
+    const about = ferret === undefined ? { kind: 'machine' as const } : { kind: 'ferret' as const, ref: ferret };
+    await this.raiseStanding(key, this.noticeInput(about, { ...item }, false));
+  }
+
+  /** The ferrets that have an open "Stuck work" item now, read from Asks by the key prefix. THROWS when Asks cannot be read. */
+  async stuckFerrets(): Promise<readonly string[]> {
+    const rows = await findAll(this.asks, { keyPrefix: RaiseKeySchema.parse(`${STUCK_WORK_ENTRY}:`), state: ['open'] });
+    return rows.flatMap(row => (row.about.kind === 'ferret' ? [row.about.ref] : []));
+  }
+
+  /** Whether the key ever made an ask, open or closed: an item the owner closed is told apart from one never raised. */
+  private async raisedBefore(key: RaiseKey): Promise<boolean> {
+    return (await this.asks.find({ key, state: [...ASK_STATES], limit: 1 })).rows.length > 0;
   }
 
   /**

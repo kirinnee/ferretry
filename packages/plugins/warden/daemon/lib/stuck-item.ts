@@ -2,8 +2,12 @@ import { NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { clipAtWord, MAX_AGENDA_DETAIL_LENGTH } from './protocol.ts';
 import { MAX_ROW_LENGTH, type StuckRow, stuckTitle } from './stuck-work.ts';
 
-/** The entry of the one machine item every stuck task or agenda item is listed on (`standing`, keyed by it). */
+/** The entry of the machine item the stuck rows no ferret can be named for are listed on (`standing`, keyed by it). */
 export const STUCK_WORK_ENTRY = 'warden.stuck-work';
+
+/** The entry of one ferret's own "Stuck work" item (`warden.stuck-work:<ferret>`); without a ferret, the machine's. */
+export const stuckEntryOf = (ferret?: string): string =>
+  ferret === undefined ? STUCK_WORK_ENTRY : `${STUCK_WORK_ENTRY}:${ferret}`;
 
 /** How many rows the item names: the oldest first, then a "…and N more." line, as the orphan list does. */
 const MAX_LISTED_STUCK = 12;

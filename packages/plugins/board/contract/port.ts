@@ -67,6 +67,8 @@ export interface PullNoticeLeft {
   readonly name: string;
   readonly line: string;
   readonly since: string;
+  /** The task the pull request hangs on, when it hangs on one. */
+  readonly task?: TaskId;
 }
 
 /**

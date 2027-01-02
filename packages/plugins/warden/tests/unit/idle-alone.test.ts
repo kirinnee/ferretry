@@ -372,6 +372,7 @@ describe('step 2: the way up, only when the push woke nothing', () => {
     expect(result.rows).toHaveLength(1);
     const row = result.rows[0];
     expect(row?.key).toBe('idle:child');
+    expect(row?.ferret).toBe('child');
     expect(row?.since).toBe(iso(NOW - 150 * MINUTE));
     expect(row?.line).toBe(
       ':rebecca stands still: its turn ended 2 hours ago, it has not said that it is done, and it did not go on when the Warden asked.',
