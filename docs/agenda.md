@@ -1468,19 +1468,33 @@ never removes a finished item. A bare `done` on a question nobody answered takes
 **An answered item stays asleep until something NEW is asked** (the owner, 2026-12-25: "it should stay slepted … until a new requirement from me comes up"). One rule for every write
 (`daemon/lib/topics/new-need.ts`), decided by the stored type of the round and never by what the ferret calls its write:
 
-- The new round asks something (a `choice`, a `form`, a `later`, a to-do with an open step): the item is open and waits on the owner again, on the SAME item.
-- It is a `got-it` that waits for a PRESS: the item is open and waits on the owner again, once; after the press it sleeps. (The owner, the same evening: "anything that requires user action
-  (including ack), should be (1)".) That is an answer to their typed words, or one whose file says `ack: true` (`done --result --ack`: it could not be done). It counts everywhere a question counts, stands
-  after the questions, and makes no extra buzz (`worthABuzz` in `plugins/agenda/daemon/lib/buzz-policy.ts`).
-- It is any other `got-it` (the result of what they decided by a press, or `ack: false`, `done --result --no-ack`): it is written, and the item is open and waits on its FERRET. It is shown under Updates and on its topic, never counted as
+- The new round asks something (a `choice`, a `form`, a `later`, a to-do with a step that is new or reworded): the item is open and waits on the owner again, on the SAME item. A step they
+  left open when they sent the list is no news, whatever else was written since.
+- It is a `got-it` whose ferret says that they must see it (`ack: true`, `done --result --ack`: it could not be done): the item is open and waits on the owner again, once; after the press it
+  sleeps. It counts everywhere a question counts, stands after the questions, and makes no extra buzz (`worthABuzz` in `plugins/agenda/daemon/lib/buzz-policy.ts`).
+- It is any other `got-it`, also one that answers their typed words: it is written, and the item is open and waits on its FERRET. It is shown under Updates and on its topic, never counted as
   "needs you", never rung for, and the ferret is not reminded of it. The owner's answer stands once, on the round it was given to.
 - The question already answered is refused, also after a `got-it` in between (compared with the words that stood when they answered; words no longer kept are no proof, so it passes).
 - A SECOND item beside it that asks the very same is refused too (`refusedAsAsked`, `daemon/lib/topics/twin.ts`): one the owner answered in the last three days, or one that sleeps, is compared with a new item of its ferret. The refusal names the item, where to read what they said, `done --result` for what came of it and `put` for what is new. Only the very same question counts there, and **a different one is never refused**: title and ask first (`askedAlready`, `daemon/lib/near.ts`), then everything else a person reads or can press, held against the words that stood when they answered. "May I merge this?" about another pull request shares its title and is asked; the ferret hears that it looks like the old one. `--new` passes. A result they pressed Got it on is over and never compared.
 - One the owner put away with **Not needed** in the last three days counts the same way, for the ferret that asked it, and also when the new title and ask hold no word that was not there and the rest is the same. It is told where to read what they said, and not to ask it
   again. Only what the owner put away BY ITSELF counts, read from the act that is kept: not what went with a ferret they stopped or with all of the agent ferrets (`closedWithOthers`), nor what a lead put away; nobody judged those.
+- **The same question in nearly the same words** (`nearlySame`, `daemon/lib/near.ts`) is not put a second time: every meaningful word of each title stands in the other's title or ask, both name the same numbers, files,
+  tasks and pull requests, and the same answers can be pressed. As a new item, the ferret reads once what the owner said and when, and nothing is made; the same call with `--new --reason "<what is new>"` goes through. On the
+  item itself (`put`) it is refused only after a PRESS: their own words may have asked back. One other subject, number or name and it is another question: in doubt it is asked.
 - **Any other that looks like one of its own that was answered or put away is MADE**, and its ferret reads one line under it (`likeSentence`): which one, when, that the answer was about that question alone, and how to take the new one back. The next step
   of the same work shares its words ("Merge the login fix?", "Release the login fix?"), so it is never stopped, and an old yes is never read as one to it.
 - A part of the machine and a Request keep their way: their next round is the owner's.
+
+**After a reply the item is WITH ITS FERRET** (`daemon/lib/replies.ts`). Every read of an item (a list row, `GET /v1/agendas/:id`) has `reply: { ferret, state, at }` from the owner's reply, a press or words, until the
+ferret writes on it again: `awaiting` while the reply is on its way, `working` once the ferret's own record shows it in a turn (the outbox row is gone by then; `changed` is told once more). It is worked out from the answer, the messages and
+the outbox, and stored nowhere. Such an item is on no list of what waits for the owner; `find` with `reply: 'only'` gives those of one ferret, and `fy agenda all` says "the owner replied, your turn". Nothing but the ferret brings it back: no
+time that went by, no restart, no Later that ends (it wakes as what it was when it was put off), and no yes to a plan that is only about the same task (one whose text the item shows still comes to it). A bare Got it is no reply.
+
+**Words on an item that waits for a press** (`POST /v1/agendas/:id/answer` with `{ more, etag }`) answer nothing: they are kept on the item and told to its ferret (its own, else the one it is about, else the one in whose chat it stands), whose
+turn it is then, while the question stays open with every button. The version does not move, so a press that was read before the words still counts. Refused (`invalid`) where no ferret can read them: a dialog of its harness (a tool to allow),
+a sign-in, a code or a secret, a topic.
+
+**A reply nobody followed up** is the ferret's to hear of: the turn that an answer opened ended and nothing is on the item since, so the turn-end check tells it once, with the number (`repliedNudgeMessage`). A helper hears this one line of the check too.
 
 **What a ferret is told of an answer holds the item.** The text of an answer or of words about an item carries what the owner read: the question,
 every choice with the pressed one marked, and (for words that answer nothing) `Nothing was answered`. A form has a question per field. The text, its one-line

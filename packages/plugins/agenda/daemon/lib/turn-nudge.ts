@@ -228,6 +228,28 @@ export function finishedTurn(
   };
 }
 
+/** The items the owner answered in the words a turn was opened with, by either way an answer reaches a ferret. */
+export const answeredIn = (words: string): readonly string[] => {
+  const delivered = DELIVERED_ANSWER.exec(withoutOurParts(words))?.[1];
+  const parts = parseAgendaMessage(words)?.parts ?? [];
+  return [
+    ...new Set([
+      ...(delivered === undefined ? [] : [delivered]),
+      ...parts.flatMap(part => (part.kind === 'answer' ? part.items.map(item => item.id) : [])),
+    ]),
+  ];
+};
+
+/**
+ * THE REMINDER OF A REPLY: the turn that got the owner's answer on an item ended, and nothing is on the item since, so it still says that this ferret works on
+ * it. Once: a turn this line opens has no answer in it.
+ */
+export function repliedNudgeMessage(ids: readonly string[], binary: string): string {
+  const named = ids.map(id => `${ASK_REFERENCE_SIGIL}${id}`).join(', ');
+  const first = ids[0] as string;
+  return `${AGENDA_NUDGE_MARK} The owner replied on ${named}, and nothing is on ${ids.length === 1 ? 'it' : 'them'} since: for them you are still working on it. Done: \`${binary} agenda done ${first} --result "<what came out>"\`. You need something more of them: \`${binary} agenda put ${first} --file f\`. Still at work: go on, and close it that way at the end.`;
+}
+
 /** What the session is, as far as the check is concerned. */
 export interface NudgeSubject {
   /** A helper reports to the ferret that started it, never to the owner. */
@@ -733,6 +755,8 @@ export interface AgendaNudgePorts extends NudgeStore {
   readonly sends: (ferret: string) => Promise<readonly NudgeSend[]>;
   /** The typed words of the owner's answer on one item of the ferret's (`A5`), or nothing: read only for an answer message. Absent: no answer is the owner's own. */
   readonly typedOn?: (ferret: string, item: string) => Promise<string | undefined>;
+  /** The ferret's items that are with it after a reply of the owner (`AskRow.reply`, arrived): read only for a turn an answer opened. Absent: none. */
+  readonly replied?: (ferret: string) => Promise<readonly string[]>;
   /** The ferret's turn documents, read only for a turn opened by a "Read the file" pointer. Absent: such a turn is unknown, so unchecked. */
   readonly turnDocuments?: (ferret: string) => Promise<readonly NudgeTurnDocument[]>;
   /**
@@ -760,7 +784,9 @@ export class AgendaTurnNudge {
   async check(ferret: string): Promise<boolean> {
     if (!this.ports.enabled()) return false;
     const subject = await this.ports.subject(ferret);
-    if (subject === undefined || subject.parent) return false;
+    if (subject === undefined) return false;
+    // A helper is checked for one thing only: an item of its own that the owner replied to. With none, nothing of it is read.
+    if (subject.parent && (!subject.agenda || ((await this.ports.replied?.(ferret)) ?? []).length === 0)) return false;
     await this.ports.pause(AGENDA_NUDGE_SETTLE_MS);
     const mark = await this.ports.mark(ferret);
     const sends = await this.ports.sends(ferret);
@@ -781,10 +807,13 @@ export class AgendaTurnNudge {
     const documents = pointer?.kind === 'turn' && !named ? ((await this.ports.turnDocuments?.(ferret)) ?? []) : [];
     const typedOn = this.ports.typedOn;
     const words = turnWords(finished.opener, sends, documents);
+    const answered = subject.agenda ? answeredIn(words) : [];
+    const still = answered.length === 0 ? [] : ((await this.ports.replied?.(ferret)) ?? []);
+    const silentOn = answered.filter(id => still.includes(id));
     const byOwner =
       openedByOwner(finished.opener, sends, subject.mode, documents) ||
       (typedOn !== undefined && (await answeredWithTypedWords(words, item => typedOn(ferret, item))));
-    const nudge = attentionNudge(
+    const general = attentionNudge(
       finished,
       subject,
       this.binary,
@@ -793,11 +822,19 @@ export class AgendaTurnNudge {
       this.ports.topicsLive?.() ?? true,
       askedSomething(words) && !onlyReceives(words, finished),
     );
-    if (nudge === undefined) return false;
+    const reminder = silentOn.length === 0 ? undefined : repliedNudgeMessage(silentOn, this.binary);
+    // What it asked in its reply stands beside the reminder; that its answer stands only in the chat is what the reminder says already.
+    const message =
+      reminder === undefined
+        ? general?.message
+        : (general?.asks.length ?? 0) === 0
+          ? reminder
+          : `${reminder}\n${general?.message.slice(AGENDA_NUDGE_MARK.length).trim()}`;
+    if (message === undefined) return false;
     const sendId = agendaNudgeSendId(ferret, finished.reply, own.count);
     if (!(await this.ports.reserve(ferret, { sendId, at: this.ports.now() }, mark?.sendId))) return false;
     try {
-      await this.ports.send(ferret, sendId, nudge.message);
+      await this.ports.send(ferret, sendId, message);
     } catch (error) {
       if (nothingTyped(error)) await this.ports.release(ferret, sendId).catch(() => undefined);
       throw error;

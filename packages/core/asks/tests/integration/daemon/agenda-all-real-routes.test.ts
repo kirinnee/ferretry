@@ -248,7 +248,7 @@ describe('fy agenda all over the real routes', () => {
     // Nothing of another ferret's topic stands on the page.
     expect(page).not.toContain('Not mine');
     expect(page).not.toContain('Foreign question');
-    expect(page).toContain(`${answered[0]}  [choice]  ANSWERED by him, your turn`);
+    expect(page).toContain(`${answered[0]}  [choice]  the owner replied, your turn`);
     expect(page).toContain('his answer: choose "yes"');
     expect(Buffer.byteLength(page)).toBeLessThanOrEqual(8 * 1024);
   });
@@ -380,7 +380,7 @@ describe('fy agenda all over the real routes', () => {
         })
       ).status,
     ).toBe(200);
-    expect(await all()).toContain('ANSWERED by him, your turn');
+    expect(await all()).toContain('the owner replied, your turn');
     // The next round is the same put, whole: the answered choice becomes a Got it, nothing else asked.
     const answered = json(await call('GET', `/v1/agendas/${ids[0]}`, lead)) as { etag: string };
     const next = await call('PUT', `/v1/agendas/${ids[0]}`, lead, {

@@ -208,10 +208,13 @@ describe('what wakes it, on the same item', () => {
     expect(await replies(id)).toEqual(['yes', 'no', undefined]);
   });
 
-  test('a list that still has an open step comes back, as before', async () => {
+  test('a list with a step left open: what is written beside it is no news, and a step that is new is', async () => {
     const id = await raise({ ...got('Two jobs on the gate', 'Dirty.'), type: 'todo', steps: STEPS });
     await answer(id, { type: 'form', values: {} });
     await ok(put(id, { ...got('Two jobs on the gate', 'I brought the soap.'), type: 'todo', steps: STEPS }));
+    expect(await turn(id)).toEqual(ASLEEP);
+    const steps = [...STEPS, { id: 'oil', text: 'Oil the hinge' }];
+    await ok(put(id, { ...got('Two jobs on the gate', 'I brought the soap.'), type: 'todo', steps }));
     expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
   });
 
@@ -262,13 +265,16 @@ describe('a Got it that waits for a press', () => {
   const said = async (id: string) =>
     (await rig.service().find('owner', { in: 'me', limit: 200 })).rows.find(row => String(row.id) === id)?.gotIt;
 
-  test('the answer to their words comes back once, says that it came back, and sleeps after the press', async () => {
+  test('the answer to their words is read and waits for no press; one they must see comes back once, says so, and sleeps after the press', async () => {
     const { id, title } = await askedBack();
     await ok(put(id, got(title, 'It is the good paint.')));
+    expect(await turn(id)).toEqual(ASLEEP);
+    expect(await said(id)).toBeUndefined();
+    await ok(put(id, { ...got(title, 'The good paint is sold out.'), ack: true }));
     expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
     expect(await said(id)).toBe('again');
     // An update of it before the press is the same one.
-    await ok(put(id, got(title, 'It is the good paint, and it is here.')));
+    await ok(put(id, got(title, 'The good paint is sold out, in every shop.')));
     expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
     await answer(id, { type: 'got-it' });
     expect(await said(id)).toBeUndefined();
@@ -276,13 +282,13 @@ describe('a Got it that waits for a press', () => {
     expect(await turn(id)).toEqual(ASLEEP);
   });
 
-  test('`ack: false` has nothing to press yet; the answer that follows still comes back', async () => {
+  test('`ack: false` has nothing to press, and neither has the answer that follows', async () => {
     const { id, title } = await askedBack();
     await ok(put(id, { ...got(title, 'I look it up.'), ack: false }));
     expect(await turn(id)).toEqual(ASLEEP);
     expect(await said(id)).toBeUndefined();
     await ok(put(id, got(title, 'The paint is here.')));
-    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    expect(await turn(id)).toEqual(ASLEEP);
   });
 
   test('finished after such a line it says "Finished", never that they did not answer; a new question left open still says so', async () => {
@@ -294,7 +300,7 @@ describe('a Got it that waits for a press', () => {
     await ok(put(id, { ...got(title, 'I look it up.'), ack: false }));
     await finish(id);
     expect(await where(id)).toBe('Finished: The paint is here.');
-    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    expect(await turn(id)).toEqual(ASLEEP);
     const again = await askedBack();
     await ok(
       put(
@@ -318,7 +324,7 @@ describe('a Got it that waits for a press', () => {
       await topics.finishAgenda(id as never, 'It is done.', { requestId: `press-${id}`, by: LEAD }, ack);
     const asking = await askedBack();
     await finish(asking.id);
-    expect(await turn(asking.id)).toEqual(NEEDS_THE_OWNER);
+    expect(await turn(asking.id)).toEqual(ASLEEP);
     const decidedInWords = await askedBack();
     await finish(decidedInWords.id, false);
     expect(await turn(decidedInWords.id)).toEqual(ASLEEP);
@@ -327,7 +333,7 @@ describe('a Got it that waits for a press', () => {
     expect(await turn(failed.id)).toEqual(NEEDS_THE_OWNER);
   });
 
-  test('written the older way (a whole document with its rounds), the answer to their words comes back too', async () => {
+  test('written the older way (a whole document with its rounds), the answer to their words waits for no press either', async () => {
     const round = (type: string) => ({ action: { type }, after: 'Nothing more.' });
     const agenda = {
       title: 'Which nails do we take?',
@@ -344,7 +350,7 @@ describe('a Got it that waits for a press', () => {
     await ok(
       send('PUT', `/v1/agendas/${id}`, lead, { etag, agenda: { ...agenda, whereWeAre: 'The long ones.', rounds } }),
     );
-    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    expect(await turn(id)).toEqual(ASLEEP);
   });
 
   test('the first Got it of an item says so; one that only asks does not', async () => {
@@ -610,7 +616,7 @@ describe('the label of a pick goes to the ferret, the id stays the answer', () =
 describe('the owner’s own words instead of a press', () => {
   const words = (text: string) => ({ type: 'words', text });
 
-  test('answer the item: it sleeps, the words stand on the question, its ferret is told them once, and what it answers comes back for a Got it', async () => {
+  test('answer the item: it sleeps, the words stand on the question, its ferret is told them once, and what it answers waits for no press', async () => {
     const id = await raise(pick('Paint the bench?'));
     await answer(id, words('Yes, but only the outside.'));
     expect(await turn(id)).toEqual({ state: 'answered', waiting: 'ferret' });
@@ -625,7 +631,7 @@ describe('the owner’s own words instead of a press', () => {
       `The owner answered ^${id} (Paint the bench?) (${ASKED_TAIL}): clarify\nYes, but only the outside.\n\nWhat you asked: Pick one.\nThe choices: Yes | No`,
     ]);
     await ok(put(id, got('Paint the bench?', 'The outside is green.')));
-    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    expect(await turn(id)).toEqual(ASLEEP);
   });
 
   const FORM = {
@@ -691,11 +697,12 @@ describe('the owner’s own words instead of a press', () => {
     expect((await read(id)).agenda.rounds.at(-1)?.reply).toBeUndefined();
   });
 
-  test('leave the steps of a list as they were ticked: words finish no step', async () => {
+  test('leave the steps of a list as they were ticked: words finish no step, and the same step does not ask again', async () => {
     const id = await raise({ ...got('One job on the bench', 'Dirty.'), type: 'todo', steps: STEPS.slice(0, 1) });
     await answer(id, words('I do it tomorrow.'));
     await ok(put(id, { ...got('One job on the bench', 'I wait.'), type: 'todo', steps: STEPS.slice(0, 1) }));
-    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    expect(await turn(id)).toEqual(ASLEEP);
+    expect((await read(id)).page?.ticks?.done).toEqual({});
   });
 
   test('are refused where only a press counts: a part of the machine asks', async () => {

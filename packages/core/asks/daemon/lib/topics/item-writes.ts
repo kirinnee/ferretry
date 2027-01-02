@@ -40,7 +40,7 @@ import {
   askReference,
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
-import { answeredLike, likeNotice, likeOpen, likeSentence, type NearNew, sameTitled } from '../near.ts';
+import { answeredLike, likeNotice, likeOpen, likeSentence, nearlySame, type NearNew, sameTitled } from '../near.ts';
 import { askedAgain, unchangedFields, unchangedLine } from '../unchanged.ts';
 import {
   itemWithFact,
@@ -79,7 +79,7 @@ import { madeItsTopic, projectedOf } from './agenda-writes.ts';
 import { standingOn } from './standing-items.ts';
 import { readAgenda } from './reads.ts';
 import {
-  asksTheOwner,
+  asksAnew,
   inOwnWords,
   lastAnswered,
   planWordsAtRound,
@@ -384,7 +384,10 @@ export async function finishAgenda(
   // A Got it written after their reply ("I look it up") asks nothing, so nothing was left unanswered. A question asked since is.
   // So was one that only told, when they pressed the yes that stood on it.
   const pressed = read.hung?.some(act => act.ended?.by !== undefined) === true;
-  const replied = answered || (last?.action.type === 'got-it' && (pressed || lastAnswered(read.agenda.rounds) > 0));
+  const replied =
+    answered ||
+    read.reply !== undefined ||
+    (last?.action.type === 'got-it' && (pressed || lastAnswered(read.agenda.rounds) > 0));
   const lead = kept ?? (replied ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
   const storedWords = (page as { tabs?: { id: string; body?: string }[] } | undefined)?.tabs?.find(
     tab => tab.id === 'result',
@@ -433,7 +436,7 @@ const overviewKept = (read: AgendaRead) => {
 
 /** What a ferret does with an item the owner answered: the same words wherever the same question is refused. */
 const WHAT_CAME_OF_IT = (ref: AskRef, answer: AnswerInput | undefined): string =>
-  `Tell what came of it with \`fy agenda done ${ref} --result "<what came out>"\` (it could not be done: add \`--ack\`; they decided it in words: \`--no-ack\`), or put something NEW you need on this same item${
+  `Tell what came of it with \`fy agenda done ${ref} --result "<what came out>"\` (it could not be done: add \`--ack\`), or put something NEW you need on this same item: say in \`need\` what is new${
     inOwnWords(answer)
       ? '. If their words asked you something back, answer it in `now` and say in its last paragraph what is still open'
       : ''
@@ -463,13 +466,34 @@ async function askedBefore(
     need: needOfStored(words.document),
   };
   const { action: answered, reply } = stored.rounds[at - 1] as AgendaRound;
-  return askedAgain(
-    {
-      type: answered.type,
-      question: questionOf(answered.type, then, reply?.answer),
-      options: optionsOf(answered),
-    },
-    { type: action.type, question: questionOf(action.type, now, reply?.answer), options: optionsOf(action) },
+  return askedTwice({ action: answered, words: then }, { action, words: now }, reply?.answer);
+}
+
+interface Asked {
+  readonly action: AgendaRound['action'];
+  readonly words: Parameters<typeof questionOf>[1];
+}
+
+/**
+ * Whether a question is the one they answered: word for word, or a choice they PRESSED that stands there again with the same answers and one word changed
+ * (`nearlySame`). Their own words may have asked back, so after those a question is put again as its ferret likes.
+ */
+function askedTwice(then: Asked, now: Asked, theirs: AnswerInput | undefined): boolean {
+  const partsOf = ({ action, words }: Asked) => ({
+    type: action.type,
+    question: questionOf(action.type, words, theirs),
+    options: optionsOf(action),
+  });
+  if (askedAgain(partsOf(then), partsOf(now))) return true;
+  if (now.action.type !== 'choice' || then.action.type !== 'choice' || theirs === undefined || inOwnWords(theirs))
+    return false;
+  const [before, after] = [partsOf(then), partsOf(now)];
+  return (
+    JSON.stringify(before.options ?? []) === JSON.stringify(after.options ?? []) &&
+    nearlySame(
+      { title: then.words.title, ask: then.words.need ?? '' },
+      { title: now.words.title, ask: now.words.need ?? '' },
+    )
   );
 }
 
@@ -596,18 +620,7 @@ export async function replaceItem(
         !stepsOpen &&
         // A list with steps that are all done and sent is asked again only by a step that is new or reworded: a new title, a detail or a step taken out is the same list.
         ((projection.page.steps?.length ?? 0) > 0 ||
-          askedAgain(
-            {
-              type: last.action.type,
-              question: questionOf(last.action.type, then, theirs),
-              options: optionsOf(last.action),
-            },
-            {
-              type: current.action.type,
-              question: questionOf(current.action.type, now, theirs),
-              options: optionsOf(current.action),
-            },
-          ))
+          askedTwice({ action: last.action, words: then }, { action: current.action, words: now }, theirs))
       )
         throw new AskRefusedError(
           (projection.page.steps?.length ?? 0) > 0
@@ -618,7 +631,10 @@ export async function replaceItem(
       // Asleep with a result on it, or back for a Got it they have not pressed: the question of before is answered either way.
       const told =
         sleepsWithWords(row) || (!answered && last.action.type === 'got-it' && lastAnswered(stored.rounds) > 0);
-      if (told && (await askedBefore(ctx, row.id, stored, current.action, now)))
+      // What asks nothing anew (a list they left a step of open) is only written.
+      const page = pageOf(projection, merged.ticks);
+      const anew = asksAnew(current.action, page, stored.page);
+      if (told && anew && (await askedBefore(ctx, row.id, stored, current.action, now)))
         throw new AskRefusedError(
           `the owner already answered this, and the item sleeps. ${WHAT_CAME_OF_IT(ref, theirs)}`,
           'invalid',
@@ -642,7 +658,6 @@ export async function replaceItem(
       const rounds = nextThread(stored.rounds, reply, written);
       hadTicked.push(...merged.hadTicked);
       detailChanged.push(...merged.detailChanged);
-      const page = pageOf(projection, merged.ticks);
       const bare = (value: unknown): string => {
         const { ticks: _ticks, ...rest } = (value ?? {}) as { ticks?: unknown };
         return JSON.stringify(rest);
@@ -683,7 +698,7 @@ export async function replaceItem(
       return {
         write,
         reopen: answered,
-        turn: turnAfter(row, waitsForThem(asksTheOwner(current.action, page), theirs, item.ack)),
+        turn: turnAfter(row, waitsForThem(anew, item.ack)),
         wake: parent?.kind === 'topic' ? parent.id : undefined,
         pageChanged,
       };
