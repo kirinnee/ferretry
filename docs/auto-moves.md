@@ -51,6 +51,17 @@ written out on BOTH is the owner's yes to that too.
 decides by itself from then on." When the hour is over the question is taken back first and read again, and only when nobody answered it does the ferret go on to the ordinary judgement. A
 No, also one given in that very moment, stays a No. A question asked for any other reason is never taken back like this.
 
+**A question that is asked lists the logins it could go to.** Whenever the Warden cannot move a ferret by itself (no fresh number, a login taken
+out of automatic moves, another address, or a move that failed) the question lists every login that could take it, the one with the most room first, with
+what is left ("no fresh number, last read 25 h ago" where old); a login taken out of automatic moves stands there marked, and the owner may still choose it.
+One press moves the ferret there; "Leave it here" is a No. The list is drawn from a number read just now (asked of Logins at most once a minute, never a
+login taken out). A question asked for a reason that can pass by itself (a switch, a number) is marked `-soft` in its raise key: it is looked at again
+at every sweep and taken back when the ferret can move by itself; the Yes and the No are kept under the episode without the mark. A pick that does not
+take is refused where it was pressed; about two seconds later the Warden takes that question back and draws it again for that ferret alone, with the reason in
+the first line and that login marked "just failed" (the note is written in the ledger, so a restart keeps it). A login whose program is only slow, or whose ferret was not handed its turn, is not struck off and not called "did not start": the question says where the ferret stands and that a word to it lets it go on. A question asked AT a limit is taken back once that limit is over (its reset has passed, or its ferret has worked for five minutes without reading "at its limit" again; a question for a ferret that is only NEAR its limit stays as it was), and a ferret first seen after its limit has reset is not asked about. With other ferrets standing at the same limit one more press
+("<login> and the other N ferrets") records the Yes for the whole limit, so each of them moves by itself under the usual checks and none is asked.
+A question asked before this stays the plain yes or no.
+
 **Fail closed.** The Warden reads the answer from Logins' row for each login, and Logins publishes a yes only while that login's
 file is **in effect**. So these all read as not allowed, and the move is proposed: a file that does not check (the kernel keeps
 its last good version in effect, and that version's answer is never trusted), a login let in again but still **held** for the owner, a

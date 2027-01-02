@@ -36,7 +36,14 @@ import type {
 import { parseWardenEscalationSourceRef } from './lib/escalation.ts';
 import type { AutoMoveSessionMemory } from './lib/auto-move.ts';
 import type { OldNotice } from './lib/old-notices.ts';
-import { type MoveProposal, type MoveProposalWords, proposalKey, proposalOfKey } from './lib/move-proposal.ts';
+import {
+  LEAVE_HERE,
+  pickOf,
+  type MoveProposal,
+  type MoveProposalWords,
+  proposalKey,
+  proposalOfKey,
+} from './lib/move-proposal.ts';
 
 /** The reason the Warden closes a notice with: one that closed any other way was the owner's own decision. */
 const WARDEN_CLOSE_REASON = 'source-gone';
@@ -314,13 +321,15 @@ export class AsksWardenAgenda implements WardenAgendaPort {
     if (key === undefined) throw new Error('its login names cannot be written into an approval');
     await this.asks.raise(
       {
-        kind: 'permission',
+        // With logins to pick from the card is a CHOICE (one press moves), else the old yes or no.
+        kind: words.options === undefined ? 'permission' : 'choice',
+        ...(words.options === undefined ? {} : { options: words.options.map(option => ({ ...option })) }),
         title: oneLine(words.title, 240),
         why: oneLine(words.why, 2_048),
         // The trigger's own sentence is the FIRST line: the answer reads it back (`moveApprovals`), the points after it are for the owner.
         ...(words.because === undefined
           ? {}
-          : { context: [oneLine(words.because, 2_048), ...(words.details ?? [])].join('\n') }),
+          : { context: [oneLine(words.because, 2_048), '', ...(words.details ?? [])].join('\n') }),
         recommendation: oneLine(words.recommendation, 2_048),
         howToResolve: oneLine(words.howToResolve, 2_048),
         raisedBy: 'daemon',
@@ -339,7 +348,11 @@ export class AsksWardenAgenda implements WardenAgendaPort {
    * this ferret and login, whatever asked it (the hour it was asked in is over).
    */
   async withdrawMove(sessionId: string, from: string, askId?: string): Promise<void> {
-    const rows = await findAll(this.asks, { in: `ferret:${sessionId}`, type: ['permission'], state: ['open'] });
+    const rows = await findAll(this.asks, {
+      in: `ferret:${sessionId}`,
+      type: ['permission', 'choice'],
+      state: ['open'],
+    });
     const own: { readonly id: AskId }[] = [];
     for (const row of rows) {
       const proposal = proposalOfKey((await this.asks.show(row.id))?.raiseKey);
@@ -366,15 +379,26 @@ export class AsksWardenAgenda implements WardenAgendaPort {
     readonly open: number;
     readonly rejected: boolean;
     readonly approval?: NonNullable<AutoMoveSessionMemory['proposed']>;
-    readonly answeredYes?: { readonly askId: string; readonly raiseKey: string; readonly at: string };
+    readonly answeredYes?: {
+      readonly askId: string;
+      readonly raiseKey: string;
+      readonly at: string;
+      /** The login the owner picked in a choice card (the key names the one the Warden proposed). */
+      readonly chose?: string;
+    };
   }> {
     const rows =
       askId === undefined
-        ? await findAll(this.asks, { in: `ferret:${sessionId}`, type: ['permission'], state: [...ASK_STATES] })
+        ? await findAll(this.asks, {
+            in: `ferret:${sessionId}`,
+            type: ['permission', 'choice'],
+            state: [...ASK_STATES],
+          })
         : [{ id: askId as AskId }];
     let open = 0;
     let approval: NonNullable<AutoMoveSessionMemory['proposed']> | undefined;
-    let answeredYes: { askId: string; raiseKey: string; at: string } | undefined;
+    let answeredYes: { askId: string; raiseKey: string; at: string; chose?: string } | undefined;
+    let chose: string | undefined;
     for (const row of rows) {
       const full = await this.asks.show(row.id);
       if (full === undefined) throw new Error('a move approval could not be read');
@@ -386,6 +410,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       const raised = Date.parse(full.at);
       if (!Number.isFinite(raised)) throw new Error('the move approval has no readable raise time');
       if (raised < sinceMs) continue;
+      chose = undefined;
       let rejected = false;
       let rejectedAt: string | undefined;
       let yes = false;
@@ -395,16 +420,25 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         if (answers.next !== null || answers.rows.length > 1) throw new Error('the move approval answer is ambiguous');
         const answer = answers.rows[0];
         if (answer !== undefined) {
-          rejected = isOwner(answer.by) && (answer.answer.effect === 'reject' || answer.answer.effect === 'dismiss');
+          const picked = answer.answer.effect === 'choose' ? answer.answer.choice : undefined;
+          rejected =
+            isOwner(answer.by) &&
+            (answer.answer.effect === 'reject' || answer.answer.effect === 'dismiss' || picked === LEAVE_HERE);
           if (rejected) rejectedAt = answer.at;
-          yes = isOwner(answer.by) && answer.answer.effect === 'approve';
+          yes =
+            isOwner(answer.by) &&
+            (answer.answer.effect === 'approve' || (picked !== undefined && picked !== LEAVE_HERE));
+          if (yes && picked !== undefined) chose = pickOf(picked).login;
         } else if (full.answeredBy !== undefined && full.answer !== undefined) {
-          const effect = (full.answer as { readonly effect?: unknown }).effect;
-          if (effect !== 'approve' && effect !== 'reject' && effect !== 'dismiss')
+          const stored = full.answer as { readonly effect?: unknown; readonly choice?: unknown };
+          const effect = stored.effect;
+          const picked = effect === 'choose' && typeof stored.choice === 'string' ? stored.choice : undefined;
+          if (effect !== 'approve' && effect !== 'reject' && effect !== 'dismiss' && picked === undefined)
             throw new Error('the stored move approval answer is ambiguous');
-          rejected = isOwner(full.answeredBy) && (effect === 'reject' || effect === 'dismiss');
+          rejected = isOwner(full.answeredBy) && (effect === 'reject' || effect === 'dismiss' || picked === LEAVE_HERE);
           if (rejected) rejectedAt = full.closedAt;
-          yes = isOwner(full.answeredBy) && effect === 'approve';
+          yes = isOwner(full.answeredBy) && (effect === 'approve' || (picked !== undefined && picked !== LEAVE_HERE));
+          if (yes && picked !== undefined) chose = pickOf(picked).login;
         } else if (
           full.closeReason !== 'source-gone' &&
           full.closeReason !== 'withdrawn' &&
@@ -418,7 +452,12 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         throw new Error('the owner rejection time could not be read');
       if (full.state === 'open') open += 1;
       if (yes && askId !== undefined && full.raiseKey !== undefined)
-        answeredYes = { askId: full.id, raiseKey: full.raiseKey, at: full.at };
+        answeredYes = {
+          askId: full.id,
+          raiseKey: full.raiseKey,
+          at: full.at,
+          ...(chose === undefined ? {} : { chose }),
+        };
       if (
         (full.state === 'open' || rejected) &&
         (approval === undefined ||

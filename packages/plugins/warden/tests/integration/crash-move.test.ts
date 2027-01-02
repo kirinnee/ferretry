@@ -113,7 +113,9 @@ async function world(options: Options) {
     return await subsystem.status();
   };
   const proposals = async () =>
-    (await findAll(asks, { state: ['open'] })).filter(ask => ask.type === 'permission').map(ask => ask.title);
+    (await findAll(asks, { state: ['open'] }))
+      .filter(ask => ask.type === 'permission' || ask.type === 'choice')
+      .map(ask => ask.title);
   return { ferrets, sweep, proposals };
 }
 
