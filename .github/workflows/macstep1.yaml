@@ -1,0 +1,73 @@
+{
+ "name": "The Mac job by itself",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/macstep1"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "compile": {
+   "runs-on": "ubuntu-latest",
+   "timeout-minutes": 25,
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "3cfe1b1a1fdfc310e1cc2568b9ffcf21032171b8",
+      "persist-credentials": false
+     }
+    },
+    {
+     "uses": "./.github/actions/install-nix"
+    },
+    {
+     "run": "./scripts/ci/in-devshell.sh ./scripts/release/compile.sh"
+    },
+    {
+     "run": "./scripts/ci/binaries-manifest.sh write dist/bin"
+    },
+    {
+     "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+     "with": {
+      "name": "cli-binaries",
+      "path": "dist/bin/",
+      "if-no-files-found": "error",
+      "retention-days": 2
+     }
+    }
+   ]
+  },
+  "mac": {
+   "needs": "compile",
+   "runs-on": "macos-15",
+   "timeout-minutes": 30,
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "3cfe1b1a1fdfc310e1cc2568b9ffcf21032171b8",
+      "persist-credentials": false
+     }
+    },
+    {
+     "run": "sw_vers; echo \"WALK sha $(git rev-parse HEAD)\""
+    },
+    {
+     "uses": "./.github/actions/smoke-darwin"
+    },
+    {
+     "uses": "./.github/actions/kernel-darwin"
+    },
+    {
+     "if": "${{ !cancelled() }}",
+     "uses": "./.github/actions/safari-durian"
+    }
+   ]
+  }
+ }
+}
