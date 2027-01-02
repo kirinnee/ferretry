@@ -905,7 +905,8 @@ for (const [width, big, item] of [
           all: item === 3 && width === 390,
           sideways: false,
         });
-        if (!big) expect(seen.content, 'the content begins near the top').toBeLessThanOrEqual(width < 640 ? 390 : 330);
+        // Under the title stand whose item it is and its topic, a line each.
+        if (!big) expect(seen.content, 'the content begins near the top').toBeLessThanOrEqual(width < 640 ? 390 : 350);
         if (item === 4) {
           await page.click('[data-item-below-fold="history"] button');
           await page.waitForSelector('[data-item-talk-entry]');
