@@ -1017,15 +1017,18 @@ describe('a ferret at its limit that no login can take: the stops ladder, on the
   const STEP = 10 * 60_000;
   const RESET = Date.parse('2026-11-07T12:00:00.000Z') + 5 * 60 * 60_000;
 
-  /** f1 (limited, no other login) under boss, under top: both ready autonomous leads. */
-  async function limitWorld() {
+  /**
+   * f1 (limited, no other login) under boss, under top. Boss is a ready autonomous lead; top is the ferret a person drives unless said
+   * otherwise: the one that hears the line "for your information", alone.
+   */
+  async function limitWorld(top: 'auto' | 'interactive' = 'interactive') {
     const w = world({
       lead: true,
       runtimes: [runtime('claude-a')],
       retryAt: RESET,
       config: { enabled: true, autoMove: { enabled: true, when: ['rate_limited'] } },
     });
-    w.ferrets.add({ id: ferretId('top'), mode: 'auto', state: 'working' });
+    w.ferrets.add({ id: ferretId('top'), mode: top, state: 'working' });
     const boss = await w.ferrets.get(ferretId('boss'));
     if (boss === undefined) throw new Error('missing boss');
     w.ferrets.add({ ...boss, parent: ferretId('top') });
@@ -1037,7 +1040,7 @@ describe('a ferret at its limit that no login can take: the stops ladder, on the
     return { w, items, look };
   }
 
-  it('should ask the lead, tell the next above once at the same time, ask it next, raise ONE item only when nobody took it, and nothing before', async () => {
+  it('should ask the lead, tell the ferret a person drives above it once at the same time, ask it next, raise ONE item only when nobody took it, and nothing before', async () => {
     const { w, items, look } = await limitWorld();
 
     await w.sweep();
@@ -1049,14 +1052,17 @@ describe('a ferret at its limit that no login can take: the stops ladder, on the
     should((await w.typedTo('boss'))[0])
       .containEql('stands still')
       .and.containEql('fy warden ack');
-    // The lead above hears it once at the same time, "for your information, no answer needed": a line, not the question.
+    // The ferret a person drives hears it once at the same time, "for your information, no answer needed": a line, not the question.
     should(await w.typedTo('top')).have.length(1);
     should((await w.typedTo('top'))[0])
       .containEql('no answer is needed')
       .and.not.containEql('fy warden ack');
     should(await items()).eql([]);
 
-    await look(STEP);
+    // Later looks add no second line for the same limit.
+    await look(STEP / 2);
+    should(await w.typedTo('top')).have.length(1);
+    await look(STEP / 2);
     should(await w.typedTo('top')).have.length(2);
     should((await w.typedTo('top'))[1]).containEql('fy warden ack');
     should(await items()).eql([]);
@@ -1066,6 +1072,20 @@ describe('a ferret at its limit that no login can take: the stops ladder, on the
     should(waiting).have.length(1);
     should(waiting[0]).containEql('stops');
     should((await w.stops().list()).map(stop => stop.state)).eql(['needs-owner']);
+  });
+
+  it('should tell nobody above the lead when no ferret a person drives is above: the lead that is asked has the question and is not told twice', async () => {
+    const { w, look } = await limitWorld('auto');
+    await w.sweep();
+    await look(61_000);
+    should(await w.typedTo('boss')).have.length(1);
+    should((await w.typedTo('boss'))[0]).containEql('fy warden ack');
+    // top is an automatic lead further up: it hears nothing at the same time, and no line climbs to it later
+    should(await w.typedTo('top')).eql([]);
+    await look(STEP);
+    const above = await w.typedTo('top');
+    should(above.filter(line => line.includes('no answer is needed'))).eql([]);
+    should(await w.typedTo('boss')).have.length(1);
   });
 
   it('should raise nothing when the lead takes it over', async () => {
