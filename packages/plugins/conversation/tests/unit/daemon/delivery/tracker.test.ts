@@ -3313,6 +3313,25 @@ describe('a typed command, in the words Claude Code writes for it', () => {
     should(world.records.get('send-2')?.fate).equal('accepted');
   });
 
+  it('is waited for while the ferret works or compacts, then proven by its late record, however long it ran', async () => {
+    for (const running of [{ compacting: true }, { activeWork: true }]) {
+      // Typed at an idle ferret, so no busy road holds it.
+      const world = new World(typed('/compact', { path: 'direct', busyTyped: undefined }));
+      world.evidence(new ClaudeObservedInputObserver(), []);
+      world.pane = pane({ promptReady: false, ...running });
+
+      for (const ms of [60_000, 120_000]) await world.checkAt(ms);
+      should(world.only).match({ fate: 'accepted', attempt: 1 });
+      should(world.events).be.empty();
+      world.pane = pane();
+      world.evidence(new ClaudeObservedInputObserver(), [claude.user(ran('/compact', ''), 130_000)]);
+      await world.checkAt(180_000);
+
+      should(world.events).eql(['control.send_delivered']);
+      should(world.retyped).be.empty();
+    }
+  });
+
   it('is never typed a second time when no record says it ran, where a message that begins with a path still is', async () => {
     const world = new World(typed('/cost', { path: 'direct', busyTyped: undefined }));
     world.evidence(new ClaudeObservedInputObserver(), []);
@@ -3444,15 +3463,69 @@ describe('a send nothing can prove, at a ferret at rest', () => {
     should(world.resubmitted).be.empty();
   });
 
-  it('is given up when nobody can say whose a proof is, or the last read before the keys never ends', async () => {
-    const world = new World(record());
-    world.evidence(new ClaudeObservedInputObserver(), []);
-    world.readOverride = async index =>
-      index % 2 === 0 ? { readable: false, inputs: [] } : { readable: true, inputs: [] };
+  /** One look whose last read before the keys does not end within its five seconds. */
+  const slowLook = async (world: World, ms: number): Promise<void> => {
+    const reads = world.sinces.length + 2;
+    const checking = world.checkAt(ms);
+    for (let turn = 0; turn < 100 && world.sinces.length < reads; turn += 1) await Promise.resolve();
+    await world.timers.advance(5_000);
+    await checking;
+  };
 
-    for (const ms of [60_000, 62_000]) await world.checkAt(ms);
+  it('arrives, once, when the terminal swallowed it and the last read before the keys was too slow twice', async () => {
+    const world = new World(record());
+    const late: Array<(reading: SendEvidenceReading) => void> = [];
+    // A look reads once for itself and once more right before the keys.
+    world.readOverride = async index =>
+      index === 2 || index === 4 ? await new Promise(resolve => void late.push(resolve)) : world.reading;
+
+    for (const ms of [60_000, 120_000]) {
+      await slowLook(world, ms);
+      should(world.only).match({ fate: 'accepted', attempt: 1, deadlineAt: at(ms + 60_000) });
+      late.pop()?.({ readable: true, inputs: [] });
+      await Promise.resolve();
+    }
+    await world.checkAt(180_000);
+    world.evidence(new ClaudeObservedInputObserver(), [claude.user('ship it now please', 180_500)]);
+    for (const ms of [182_000, 242_000, 600_000]) await world.checkAt(ms);
+
+    should(world.retyped).eql(['send-1']);
+    should(world.only).match({ fate: 'delivered', attempt: 2 });
+    should(world.events).eql(['control.send_delivered']);
+  });
+
+  it('is given up only when it is five minutes old while that last read fails, or never ends', async () => {
+    const failing = new World(record());
+    failing.readOverride = async index => ({ readable: index % 2 === 1, inputs: [] });
+    await failing.checkAt(60_000);
+    const endless = new World(record());
+    endless.readOverride = async index =>
+      index === 2 ? await new Promise<SendEvidenceReading>(() => {}) : { readable: true, inputs: [] };
+    await slowLook(endless, 60_000);
+
+    for (const world of [failing, endless]) {
+      for (const ms of [120_000, 180_000, 240_000]) await world.checkAt(ms);
+      should(world.only).match({ fate: 'accepted', deadlineAt: at(300_000) });
+      await world.checkAt(300_000);
+      should(world.only).match({ fate: 'accepted', deadlineAt: at(302_000) });
+      await world.checkAt(302_000);
+
+      should(world.only).match({ fate: 'unaccounted', attempt: 1, unaccountedReason: 'landing_unconfirmed' });
+      should(world.retyped).be.empty();
+    }
+  });
+
+  it('gives each attempt two looks of its own: one look at an earlier attempt does not count', async () => {
+    const world = new World(behind());
+    world.evidence(new ClaudeObservedInputObserver(), [spokenOf]);
+    await world.checkAt(60_000);
+    // Typed again by another road (a person's Send again), long after that first look.
+    world.records.set('send-1', { ...behind(), attempt: 2, attemptAt: at(70_000), deadlineAt: at(130_000) });
+
+    await world.checkAt(130_000);
+    should(world.only).match({ fate: 'accepted', attempt: 2, deadlineAt: at(132_000) });
+    await world.checkAt(132_000);
 
     should(world.only).match({ fate: 'unaccounted', unaccountedReason: 'landing_unconfirmed' });
-    should(world.retyped).be.empty();
   });
 });
