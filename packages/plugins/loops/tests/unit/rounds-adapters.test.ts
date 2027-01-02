@@ -90,6 +90,7 @@ describe('the checkpoint command runner', () => {
             return typeof placed === 'string' ? err(placed) : ok(placed ?? argv);
           },
         }) as never,
+      commandName: ferret => `its/${ferret}`,
     });
     return { calls, commands, time };
   };
@@ -106,7 +107,7 @@ describe('the checkpoint command runner', () => {
     expect(r.calls[0]).toMatchObject({
       program: 'sh',
       args: ['-c', 'bun test'],
-      options: { sealed: true, forFerret: 'fy-lead', ownGroup: true },
+      options: { sealed: true, forFerret: 'fy-lead', ownGroup: true, env: { FY_TERMINAL: 'its/fy-lead' } },
     });
     // it ran in a checkout of the commit under the lead's own work root, and the checkout was removed afterwards
     expect(String(r.calls[0]?.options.cwd)).toMatch(/^\/work\/lead\/\.fy-round-check-aaaaaaaaaaaa-[0-9a-f]{8}$/u);
@@ -172,6 +173,7 @@ describe('the checkpoint command runner', () => {
       clock: manualClock().clock,
       work: () => root,
       placement: () => PASS_THROUGH,
+      commandName: () => 'its',
     });
     const result = await exec(commands, { lead: 'fy-lead', folder: '/work/lead', command: 'x', timeoutMs: 1 });
     expect(result.exitCode).toBeNull();
@@ -209,6 +211,7 @@ describe('a command with no limits to run in', () => {
       clock: manualClock().clock,
       work: () => root,
       placement: () => undefined,
+      commandName: () => 'its',
     });
     const result = await exec(commands, { lead: 'fy-lead', folder: '/work/lead', command: 'x', timeoutMs: 1 });
     expect(started).toBe(false);
@@ -223,6 +226,7 @@ describe('the snapshot a command runs in', () => {
     clock: manualClock().clock,
     work: () => workRoot,
     placement: () => PASS_THROUGH,
+    commandName: () => 'its',
   });
 
   test('a commit that cannot be checked out is a sentence, and nothing runs', async () => {

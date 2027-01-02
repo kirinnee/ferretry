@@ -484,7 +484,13 @@ describe('a command that outlives its pipes or breaks its stream', () => {
         },
       }),
     } as unknown as SpawnPort;
-    const commands = commandsAdapter({ spawn, clock: time.clock, work: () => root, placement: () => PASS_THROUGH });
+    const commands = commandsAdapter({
+      spawn,
+      clock: time.clock,
+      work: () => root,
+      placement: () => PASS_THROUGH,
+      commandName: () => 'its',
+    });
     const pending = exec(commands, { lead: 'l', folder: '/w', command: 'x', timeoutMs: 1 });
     await new Promise(resolve => setTimeout(resolve, 5));
     time.timers[0]?.(); // the timeout: its kill throws and is ignored
@@ -511,7 +517,13 @@ describe('a command that outlives its pipes or breaks its stream', () => {
         kill: (s: string) => void killed.push(s),
       }),
     } as unknown as SpawnPort;
-    const commands = commandsAdapter({ spawn, clock: time.clock, work: () => root, placement: () => PASS_THROUGH });
+    const commands = commandsAdapter({
+      spawn,
+      clock: time.clock,
+      work: () => root,
+      placement: () => PASS_THROUGH,
+      commandName: () => 'its',
+    });
     const pending = exec(commands, { lead: 'l', folder: '/w', command: 'x', timeoutMs: 1000 });
     await new Promise(resolve => setTimeout(resolve, 5));
     time.timers.at(-1)?.(); // the pipe grace runs out

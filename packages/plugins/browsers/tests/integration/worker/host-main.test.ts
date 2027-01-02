@@ -160,6 +160,16 @@ afterEach(async () => {
 });
 
 describe('browser host — the whole program on this machine', () => {
+  test('a word after --host that it does not know starts nothing', async () => {
+    const { profile } = await world();
+    await runBrowserHost(() => undefined, 'another-kind');
+    expect(process.exitCode).toBe(2);
+    expect(said.join('')).toBe(
+      '{"type":"fatal","error":"The browser program on this computer is older than its worker. Update Ferretry there."}\n',
+    );
+    expect(existsSync(profile)).toBe(false);
+  });
+
   test('starts Chrome and the worker, passes lines both ways, and frees the profile when the daemon goes away', async () => {
     const { profile, state } = await world();
     const run = start();

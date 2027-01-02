@@ -75,6 +75,11 @@ export interface WardenAutoMovePorts {
   /** The ferret's own background jobs that keep the move's safety check from passing. Throws when it cannot look. */
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
   /**
+   * Why the move onto `agent` would be refused whatever runs in the ferret's pane, or `undefined`: asked before any job is stopped for it.
+   * A rejection is no answer, and no job is stopped then either. Absent: nobody can be asked, and the jobs are stopped as allowed.
+   */
+  moveRefusal?(sessionId: string, agent: string, keep: MoveKeep): Promise<string | undefined>;
+  /**
    * Stop the jobs {@link blockingJobs} names, read afresh, and nothing else. `stillMay` is asked right before the first signal: `false`
    * stops nothing. Throws when this ferret's jobs cannot be stopped at all (nothing was stopped then).
    */
