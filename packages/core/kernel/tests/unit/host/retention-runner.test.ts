@@ -134,6 +134,28 @@ describe('the runner archives by the cutoff, never by now', () => {
     expect(calls.remove).toEqual(['a', 'b']);
   });
 
+  test('the plugin hears whether the setting asks or a person', async () => {
+    const heard: unknown[] = [];
+    const { archivable } = plugin('ferret', [old('a', 5000, true), old('b', 4000, true)]);
+    const kind: Archivable = {
+      ...archivable,
+      remove: async (id, bySetting) => {
+        heard.push([id, bySetting]);
+        return bySetting === true ? { done: false, why: 'in_use', sentence: 'kept' } : await archivable.remove(id);
+      },
+    };
+    await runner([kind], rules({ ferret: { archiveAfter: '72h', deleteAfter: '30d' } })).tick();
+    expect(heard).toEqual([
+      ['a', true],
+      ['b', true],
+    ]);
+    await runner([kind], rules({ ferret: { archiveAfter: '72h' } })).purge('ferret', 0);
+    expect(heard.slice(2)).toEqual([
+      ['a', undefined],
+      ['b', undefined],
+    ]);
+  });
+
   describe('a kind with a brake', () => {
     const asked: unknown[] = [];
     const braked = (items: Item[], answer: () => Promise<boolean>) => {

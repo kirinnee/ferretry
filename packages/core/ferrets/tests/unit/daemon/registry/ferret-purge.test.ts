@@ -116,6 +116,7 @@ async function world(ids: readonly string[]) {
     inUse: (id: FerretId) => Promise<string | undefined> = async () => undefined,
     held = (_id: FerretId) => false,
     kept = (_id: FerretId) => false,
+    openItem?: (id: FerretId) => Promise<boolean>,
   ) =>
     ferretRemover({
       lineage,
@@ -127,6 +128,7 @@ async function world(ids: readonly string[]) {
       held,
       inUse,
       kept,
+      ...(openItem === undefined ? {} : { openItem }),
       removeFiles: ferretFileRemover({
         state,
         roots: fakeRoots(folders, removedFolders),
@@ -177,6 +179,26 @@ describe('the ferret purge: checks first, tombstone before any file, then the fi
     expect((outcome as { sentence: string }).sentence).toContain('never settled');
     expect(w.filesOf('aa-1').length).toBeGreaterThan(0);
     expect(w.lineage.get(fid('aa-1'))?.purge).toBeUndefined();
+  });
+
+  test('with an item that waits for the owner it is not deleted by itself; by hand it is, and a list that cannot be read deletes nothing', async () => {
+    const w = await world(['aa-1']);
+    const withItem = (openItem: () => Promise<boolean>) => w.remover(undefined, undefined, undefined, openItem);
+    expect(await withItem(async () => true)('aa-1', true)).toEqual({
+      done: false,
+      why: 'in_use',
+      sentence: 'ferret aa-1 is kept: an item of it waits for you',
+    });
+    await expect(withItem(async () => await Promise.reject(new Error('unread')))('aa-1', true)).rejects.toThrow(
+      'unread',
+    );
+    expect(w.lineage.get(fid('aa-1'))?.purge).toBeUndefined();
+    expect(w.filesOf('aa-1').length).toBeGreaterThan(0);
+    expect(await withItem(async () => true)('aa-1')).toEqual({ done: true });
+    const answered = await world(['aa-2']);
+    expect(await answered.remover(undefined, undefined, undefined, async () => false)('aa-2', true)).toEqual({
+      done: true,
+    });
   });
 
   test('an unknown ferret is gone', async () => {

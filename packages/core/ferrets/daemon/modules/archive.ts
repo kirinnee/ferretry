@@ -85,7 +85,7 @@ export interface ArchiveDeps {
   /** Ferrets that left the live set: their records leave memory and `FerretChanged` `archived` is announced. */
   readonly archived: (ids: readonly string[]) => Promise<readonly string[]>;
   /** Removes one archived ferret for good (CORE-20, `ferretRemover`): inside its own lane, re-checked, tombstoned. */
-  readonly remove: (id: string) => Promise<RetentionOutcome>;
+  readonly remove: (id: string, bySetting?: true) => Promise<RetentionOutcome>;
   /** What stands between the setting `deleteAfter` and the first ferret it deletes (`DeleteWarning`). */
   readonly warning: DeleteBrake;
   /** The archived ferrets the owner keeps, by id. */
@@ -272,7 +272,7 @@ export function ferretArchivable(deps: {
   readonly warning: DeleteBrake;
   readonly lineage: { readonly index: LineageIndex; readonly store: Pick<LineageStore, 'due' | 'dueDelete'> };
   readonly archiveOne: (id: string) => Promise<boolean>;
-  readonly remove: (id: string) => Promise<RetentionOutcome>;
+  readonly remove: (id: string, bySetting?: true) => Promise<RetentionOutcome>;
   /** The archived ferrets the owner keeps, by id. A rejection leaves nothing due. */
   readonly kept: () => Promise<ReadonlySet<string>>;
 }): Archivable {
