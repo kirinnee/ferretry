@@ -39,6 +39,11 @@ export interface SessionSendSettings {
   readonly startupParkWaitMs: number;
   /** How often that wait looks at the pane again. */
   readonly startupParkPollMs: number;
+  /**
+   * How long nothing else is typed behind a message that was typed and never shown. A harness without a processor draws and
+   * reads nothing, so its empty box may already have that message on its way. Past this the message is taken for lost.
+   */
+  readonly unshownHoldMs: number;
   /** The CLI a receiving agent is told to answer with. The daemon is not a command anyone types. */
   readonly clientName: string;
 }
@@ -50,6 +55,7 @@ const SessionSendSettingsSchema = z.object({
   directPasteMaxChars: z.number().int().positive(),
   startupParkWaitMs: z.number().int().positive(),
   startupParkPollMs: z.number().int().positive(),
+  unshownHoldMs: z.number().int().positive(),
   clientName: z.string().min(1),
 });
 
@@ -60,6 +66,7 @@ export const defaultSessionSendSettings: SessionSendSettings = {
   directPasteMaxChars: 2_000,
   startupParkWaitMs: 600_000,
   startupParkPollMs: 2_000,
+  unshownHoldMs: 2 * 60_000,
   clientName: 'fy',
 };
 

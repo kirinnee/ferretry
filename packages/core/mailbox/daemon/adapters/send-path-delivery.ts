@@ -52,6 +52,7 @@ export interface QueuedSend {
 export interface QueuedTyping {
   type(id: SessionId, request: QueuedSend): Promise<SendResult>;
   finishOwnDraft(id: SessionId): Promise<OwnDraft>;
+  typedUnshown(id: SessionId): boolean;
   /** Whether this send's `now` may press the stop key of this ferret (`cutRights`). */
   mayStop(id: SessionId, request: QueuedSend): Promise<boolean>;
 }
@@ -112,6 +113,10 @@ export class SendPathQueueTransport implements QueueTransport {
 
   async clearOwnDraft(id: SessionId): Promise<OwnDraft> {
     return await this.typing.finishOwnDraft(id);
+  }
+
+  typedUnshown(id: SessionId): boolean {
+    return this.typing.typedUnshown(id);
   }
 
   async mayStop(id: SessionId, delivery: QueueDelivery): Promise<boolean> {
