@@ -220,6 +220,19 @@ const distance = (entry: TranscriptEntry, record: LedgerSendRecord, texts: Reado
 const textsOf = (record: LedgerSendRecord): ReadonlySet<string> =>
   new Set([norm(record.message), norm(parseFerretryNotice(record.message) ?? bodyOf(record))]);
 
+/** Sent by Ferretry and by nobody else: a person who types one of its sentences keeps their own bubble. */
+const isFerretrysSend = (record: LedgerSendRecord): boolean =>
+  record.senderKind === 'daemon' || (record.queue?.by ?? record.by)?.kind === 'ferretry';
+
+/**
+ * The row as it is held against a send: a message, a notice, or a sentence of Ferretry's that the chat draws as a line of its own ("Wait elapsed").
+ * Such a line shows a few of the words, so it is the words it was made of that count; without it the sentence stood there twice.
+ */
+const heldAgainst = (entry: TranscriptEntry, record: LedgerSendRecord): TranscriptEntry | undefined => {
+  if (entry.kind === 'user' || entry.notice === true) return entry;
+  return entry.event !== undefined && isFerretrysSend(record) ? { ...entry, text: entry.event.raw } : undefined;
+};
+
 /** Whether this row can be this send's message at all. */
 const carries = (entry: TranscriptEntry, record: LedgerSendRecord): boolean =>
   distance(entry, record, textsOf(record)) !== undefined;
@@ -316,8 +329,8 @@ const wearSends = (entries: readonly TranscriptEntry[], records: readonly Ledger
   for (const record of candidates) {
     const texts = textsOf(record);
     entries.forEach((entry, index) => {
-      if (entry.kind !== 'user' && entry.notice !== true) return;
-      const away = distance(entry, record, texts);
+      const row = heldAgainst(entry, record);
+      const away = row === undefined ? undefined : distance(row, record, texts);
       if (away !== undefined) pairs.push({ index, record, distance: away });
     });
   }
