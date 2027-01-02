@@ -191,7 +191,7 @@ describe('materialising the account model onto disk', () => {
     should(record.entries).eql(['.fy/fixed.json', 'CLAUDE.md', 'skills/review']);
     should(Object.keys(record.links)).eql(['CLAUDE.md', 'skills/review']);
     should(Object.keys(record.hashes)).eql(['.fy/fixed.json']);
-    should(Object.keys(record.members)).eql(['mcpServers.notes']);
+    should(Object.keys(record.members)).eql(['list:permissions.deny', 'mcpServers.notes']);
     should((await lstat(path.join(host.layout.binDirectory, 'claude-agent'))).mode & 0o777).equal(0o755);
     should(JSON.parse(await readFile(path.join(host.layout.fleetDirectory, 'ids.json'), 'utf8')).runtimes).eql({
       'claude-agent': { id: ID_CLAUDE, formerNames: [] },

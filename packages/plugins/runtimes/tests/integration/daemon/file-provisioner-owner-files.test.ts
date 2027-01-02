@@ -41,11 +41,17 @@ async function applyHooks(world: FleetWorld, bytes: string | undefined, disk?: F
       },
     ],
   };
-  const outcome = await world.provisioner(disk === undefined ? undefined : { disk }).apply(plan);
-  return { hooks: join(home, 'hooks'), outcome };
+  const provisioner = world.provisioner(disk === undefined ? undefined : { disk });
+  const outcome = await provisioner.apply(plan);
+  return { hooks: join(home, 'hooks'), outcome, stands: async () => await provisioner.homesStand(plan) };
 }
 
 describe('a copied folder in a runtime home', () => {
+  it('stands after its apply, with the files in it on the record, so no file event copies it again', async () => {
+    const { stands } = await applyHooks(await fleetWorld(), 'v1\n');
+    expect(await stands()).toBe(true);
+  });
+
   it('E-270 is replaced when untouched, and kept with its added file when the person added one', async () => {
     const world = await fleetWorld();
     const first = await applyHooks(world, 'v1\n');

@@ -664,6 +664,20 @@ and a tool one file denies no other file can allow. So the list is added **benea
 and **`permissions.deny` adds up** over the settings files of a profile, as it does over Claude's own files: no guard goes because a second
 file denies something too. That holds for a ferret's home and for the command a person starts by hand.
 
+**A change reaches the home of a runtime that a person starts by hand within seconds** (`homesStand`, `#republish`), whether it was saved in
+Ferretry or written on the disk: the settings, the instructions and the MCP servers of its profile. Before Ferretry says that nothing
+changed, it asks each home whether it holds what the files say. Only its own part is compared, so what the harness or the person put beside
+it is no change, and one edit is one write. **A settings file that says already what the files say is not touched** (`leavesFile`,
+`leavesHome`), so an edit writes the settings of the homes it concerns and of no other. **GAP:** where it does change, the file is taken aside
+and made anew, so for some milliseconds there is none; the instructions, the links and the launch files of every home are still made anew by
+each such write. **What a file no longer denies leaves the home too**, the last rule as well: the home's record
+knows, as hashes, which rules Ferretry wrote there, so a rule the person denied from inside Claude stays, also when a file names the same
+rule for a while. **A key that the profile names is the profile's word**: changed from inside Claude, it goes back at the next saved file,
+whichever file that is. A window that is open keeps its
+home as it is until the next start (`windows.ts`). **GAP:** a home from before the record knew this is written once more, by the older rule:
+the profile's list takes the place of the other. A copied folder is not compared, and an edit of an instructions file that lies outside
+Ferretry's folder is heard only with the next change of a file Ferretry keeps.
+
 **Switching something back on** is said in Claude's own words, in a settings file of the profile or in the project's approved
 `.claude/settings.json`:
 
