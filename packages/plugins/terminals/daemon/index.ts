@@ -1132,7 +1132,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
           const typed = await typedBy(call, params.ferretId, 'terminals');
           if (typed !== undefined && !(await terminalsOn(typed as FerretId)))
             throw new ApiError(403, agentControlRefusal('terminal'), 'forbidden');
-          const decision = decideTerminalOpener(openerCredential(call), undefined);
+          const decision = decideTerminalOpener(openerCredential(call), typed);
           const caller: AgentToolCaller =
             typed !== undefined
               ? await agentCaller(typed)

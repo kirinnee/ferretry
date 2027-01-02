@@ -79,11 +79,29 @@ describe('a call about terminals or jobs typed in a terminal', () => {
     const shed = from('shed');
     const others = `/v1/ferrets/${OTHER}`;
     expect((await shed('POST', `${others}/surfaces/terminals/tools`, { tool: 'terminal.list' })).status).toBe(403);
+    expect((await shed('POST', `${others}/surfaces/terminals/tools`, tool('open', 'attic'))).status).toBe(403);
+    expect((await shed('POST', `${others}/jobs`, { command: 'rake' })).status).toBe(403);
     expect((await shed('GET', `${others}/surfaces/terminals/control`)).status).toBe(403);
     expect((await shed('GET', `${others}/jobs`)).status).toBe(403);
     expect((await shed('GET', `${others}/attach`)).status).toBe(403);
     expect((await shed('POST', '/v1/terminals/close-finished')).status).toBe(403);
     expect((await shed('GET', `/v1/ferrets/${FERRET}/jobs`)).status).toBe(200);
+  });
+
+  it('the word counts from this computer’s own token alone: a phone’s terminal is the phone’s, and a warden opens none', async () => {
+    const { made, from } = await world();
+    const shed = from('shed');
+    made.as('phone');
+    expect((await shed('POST', `${AT}/tools`, tool('open', 'arbor'))).status).toBe(200);
+    expect(made.runtime.records.find(record => record.name === 'arbor')?.openedBy).toEqual({
+      by: 'human',
+      deviceId: 'dev_a',
+    });
+    made.as('warden');
+    expect((await shed('POST', `${AT}/tools`, tool('open', 'folly'))).status).toBe(403);
+    expect(made.runtime.records.some(record => record.name === 'folly')).toBe(false);
+    made.as('ferret');
+    expect((await made.host.tool('terminal_read', { name: 'arbor' })).isError).toBe(true);
   });
 
   it('a terminal nobody knows does nothing for anybody, and says so', async () => {
