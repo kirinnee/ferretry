@@ -78,13 +78,13 @@ import {
   FerretSummaryFiles,
   FerretWaitFiles,
   TerminalRoots,
-  typedIn,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { harnessFrom, harnessKeysFrom } from './lib/harnesses.ts';
 import { archivedNameClaims } from './lib/names/session-names.ts';
 import { ferretsPort } from './lib/ferrets/port.ts';
 import { logFirstTaskRecovery, logOwedFirstTask } from './lib/ferrets/first-task-recovery-log.ts';
+import { typedIn } from './modules/typed-in.ts';
 import { turnWatchFailureFields } from './modules/turn-watch.ts';
 import { outdatedMark } from './lib/fleet-list/outdated-mark.ts';
 import { deadlineOn, startDefaultModel, startModelRefusal } from './lib/ferrets/model-refusal.ts';
