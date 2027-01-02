@@ -5,9 +5,10 @@
 // a network or a clock.
 
 import { relativeTime } from '@ferretry/app';
-import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
+import { type QueuedMessage, scriptOf } from '@ferretry/core-mailbox/contract';
 import { messageText } from '../composer/seam.ts';
 import { type OutboxEntry, type OutboxFile, WAITING_REASON } from '../composer/send-outbox.ts';
+import { automaticLabel } from '../chat/automatic-source.ts';
 import type { UploadedFile } from '../chat/own-message-files.ts';
 import { type QueuedForPage, WAIT_REASON_COPY } from './send-queue.ts';
 
@@ -62,8 +63,10 @@ const originOf = (message: QueuedMessage): QueueRow['origin'] =>
 /** The name the sender goes by: a ferret's, or "Ferretry · Board"; nothing for the owner. */
 const senderOf = (message: QueuedMessage): string | undefined => {
   const origin = originOf(message);
-  if (origin === 'owner') return undefined;
   const by = message.by;
+  const script = scriptOf(by);
+  if (script !== undefined) return automaticLabel(script);
+  if (origin === 'owner') return undefined;
   if (origin === 'ferret')
     return (by?.kind === 'ferret' ? by.name : undefined) ?? message.fromName ?? message.from ?? 'A ferret';
   return by?.kind === 'ferretry' && by.feature !== undefined ? `Ferretry · ${by.feature}` : 'Ferretry';
@@ -178,7 +181,8 @@ const rankerFor = (rows: readonly QueueRow[], now: number): ((row: QueueRow) => 
   return row => {
     if (row.state === 'typing') return 0;
     if (!isPendingRow(row)) return row.state === 'unconfirmed' ? 1 : 5;
-    if (row.origin === 'owner') return 2;
+    // What a script sent in the owner's name goes behind everything they typed.
+    if (row.origin === 'owner') return row.sender === undefined ? 2 : 2.5;
     if (row.origin === 'ferret') return ferretDue ? 3 : 4;
     return ferretDue ? 4 : 3;
   };

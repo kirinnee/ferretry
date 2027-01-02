@@ -58,7 +58,7 @@ export const isCarriedNote = (words: string): boolean => NOTES.includes(words);
  * WHO CUT THE STEP (a `send --now` that pressed the stop key), said to the ferret that was cut. It stands UNDER the words like any carried note, never
  * before them: the chat knows a ferret's message by its first line, and a line in front would turn a lead's words into the owner's own bubble. The
  * owner's own words may say "stop, do the other thing", so the owner's sentence says only who and never "go on". A ferret is not NAMED in its
- * sentence (a name may hold blanks and dots, so no pattern could tell it from words): the banner in the first line names it already. All three
+ * sentence (a name may hold blanks and dots, so no pattern could tell it from words): the banner in the first line names it already. All of them
  * are word for word, like every note here.
  */
 export const CUT_NOTES = {
@@ -66,6 +66,7 @@ export const CUT_NOTES = {
   ferret:
     'Your step was interrupted by the ferret that sent this message, not by the owner. Go on with your work after reading this.',
   ferretry: 'Your step was interrupted by Ferretry itself, not by the owner. Go on with your work after reading this.',
+  script: 'Your step was interrupted by a script, not by the owner. Go on with your work after reading this.',
 } as const;
 
 /** The note as it is typed: under the sender's words, on one line. */

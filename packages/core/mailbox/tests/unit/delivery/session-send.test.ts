@@ -76,6 +76,42 @@ describe('POST send', () => {
     ]);
   });
 
+  it('a script’s message is kept as the script’s, in a person’s name alone: a ferret’s own credential is never asked about', async () => {
+    const { subsystem, calls } = build();
+    const asked: unknown[] = [];
+    const sent = async (
+      whose: { readonly name?: string } | undefined,
+      standing?: ReturnType<typeof ferretStanding>,
+    ) => {
+      const routes = sessionSendRoutes(subsystem, undefined, async call => {
+        asked.push(call);
+        return whose;
+      });
+      await answerOf(routes, 'POST', SEND, {
+        params: ID,
+        headers: KEY,
+        body: { message: 'hi' },
+        ...(standing && { standing }),
+      });
+      return calls.at(-1)?.args[1] as {
+        readonly by?: unknown;
+        readonly origin: unknown;
+        readonly senderSessionId?: string;
+      };
+    };
+    const its = await sent({ name: 'nova' });
+    expect(its.by).toEqual({ kind: 'owner', feature: 'Script', name: 'nova' });
+    // It still starts a stopped ferret, as it always did.
+    expect(its.origin).toEqual({ kind: 'person' });
+    expect((await sent({})).by).toEqual({ kind: 'owner', feature: 'Script' });
+    expect((await sent(undefined)).by).toBeUndefined();
+    expect(asked).toHaveLength(3);
+    const own = await sent({ name: 'nova' }, ferretStanding('f9' as FerretId));
+    expect(own.by).toBeUndefined();
+    expect(own.senderSessionId).toBe('f9');
+    expect(asked).toHaveLength(3);
+  });
+
   it('takes the sender and the label from the ferret’s credential (Gate’s own standing), never from the body', async () => {
     const { subsystem, calls } = build();
     const routes = sessionSendRoutes(subsystem);

@@ -20,6 +20,7 @@ import { waysDoctor } from './ways/registry.ts';
 import { MAILBOX_HOST_MISSING, type MailboxHostSource, requireMailboxHost } from './lib/host-slot.ts';
 import { NotifyingSessionQueueStore } from './lib/queue/index.ts';
 import { routeTable } from './lib/api.ts';
+import { scriptBehind } from './lib/script-behind.ts';
 import { wakeDelivery } from './lib/wake.ts';
 import { addressedByCallsign } from './lib/ferret-address.ts';
 import { maskedBody } from './lib/masked-body.ts';
@@ -154,7 +155,16 @@ export default implementDaemon(manifest, {
       made = {
         ...base,
         api: { ...queueApi, ...sendApi(base) },
-        routes: routeTable(sendRoutes(base, host.clearSentDraft)),
+        routes: routeTable(
+          sendRoutes(
+            base,
+            host.clearSentDraft,
+            scriptBehind({
+              typedIn: async call => await needs.ferrets.typedIn?.(call),
+              nameOf: async ferret => (await needs.ferrets.get(parseSessionId(ferret)))?.name,
+            }),
+          ),
+        ),
       };
       return made;
     };

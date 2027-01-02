@@ -3,8 +3,10 @@ import {
   parseFerretryNotice,
   parseMessageAttachments,
   parsePeerEnvelope,
+  withItsLine,
 } from '@ferretry/core-mailbox/contract';
 import { readVoiceMessage } from '../../contract/voice-markers.ts';
+import { scriptBehind } from './automatic-source.ts';
 import { ferretryFeatureOf } from '../composer/ferretry-sender.ts';
 import { isNotSent } from '../queue/not-sent.ts';
 import { markReplies } from './peer-delivery.ts';
@@ -251,8 +253,10 @@ const endingOf = (
   rider: LedgerSendRecord,
 ): { readonly rest: string; readonly part: TurnPart } | undefined => {
   const words = rider.message.trim();
-  if (!text.endsWith(words)) return undefined;
-  const above = text.slice(0, text.length - words.length);
+  // A script's message stands in the turn with its own line above it.
+  const typed = withItsLine(rider.queue?.by ?? rider.by, words);
+  if (!text.endsWith(typed)) return undefined;
+  const above = text.slice(0, text.length - typed.length);
   if (rider.from === undefined)
     return above.endsWith('\n\n') ? { rest: above.slice(0, -2), part: { record: rider, text: words } } : undefined;
   const start = above.lastIndexOf('\n\n');
@@ -569,7 +573,7 @@ export const placeLedgerRows = (
   const conversation = entries.flatMap((entry, index): TranscriptEntry[] => {
     const parts = turns.get(index);
     if (parts !== undefined) {
-      const { peer: _peer, handoff: _handoff, ...row } = entry;
+      const { peer: _peer, handoff: _handoff, automatic: _automatic, ...row } = entry;
       return parts.map(({ record, text, peer }) => ({
         ...row,
         ...(peer === undefined ? {} : { peer }),
@@ -648,6 +652,7 @@ export const isOwnSend = (record: LedgerSendRecord): boolean =>
   record.from === undefined &&
   record.fromName === undefined &&
   !isFerretryNoticeSend(record) &&
+  scriptBehind(record) === undefined &&
   ferretryFeatureOf(record) === undefined &&
   peerFrom(record.message).from === null;
 
