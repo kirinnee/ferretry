@@ -11,7 +11,6 @@ const KEPT_COUNTED = 200;
 /** One start that was read: who, when, which starts it compares with, and Claude Code's own part of its first request. */
 export interface MeasuredStart {
   readonly ferret: string;
-  readonly launchedAt: Instant;
   readonly group: string;
   readonly tokens: number;
 }
@@ -55,9 +54,12 @@ export function startSizeFor(
   };
 }
 
-/** Whether this launch can be counted for the installed version: it began after the version was seen, and was not counted yet. */
-export const isDue = (file: StartSizeFile, start: Pick<MeasuredStart, 'ferret' | 'launchedAt'>): boolean =>
-  Date.parse(start.launchedAt) >= Date.parse(file.now.since) && !file.counted.includes(start.ferret);
+/**
+ * Whether this ferret can be counted for the installed version: it was MADE after the version was seen, and was not counted yet. Not when it was
+ * launched: one that is started again still begins with the request it made under the version before.
+ */
+export const isDue = (file: StartSizeFile, ferret: { readonly id: string; readonly createdAt: Instant }): boolean =>
+  Date.parse(ferret.createdAt) > Date.parse(file.now.since) && !file.counted.includes(ferret.id);
 
 export function withStart(file: StartSizeFile, start: MeasuredStart): StartSizeFile {
   const known = file.now.groups.find(group => group.key === start.group);

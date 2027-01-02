@@ -25,7 +25,7 @@ interface Card {
 }
 
 /** Boots it before the rows of the file that calls this, and ends it after them. */
-export function topLevelWorld(options: { readonly preload?: string } = {}) {
+export function topLevelWorld({ claude, ...options }: { readonly preload?: string; readonly claude?: string } = {}) {
   let daemon: RealDaemon;
   let app: PairedDevice;
   beforeAll(async () => {
@@ -46,7 +46,7 @@ export function topLevelWorld(options: { readonly preload?: string } = {}) {
         [`state/ferrets/${OTHER.id}/details.json`]: JSON.stringify({ format: 1, options: { secureBrowser: true } }),
         'config/packs.yaml': 'routing:\n  prompt: "Everyday coding: claude-opus-5-5."\n',
       },
-      { ...options, programs: { claude: '#!/bin/sh\nexec sleep 600\n' } },
+      { ...options, programs: { claude: claude ?? '#!/bin/sh\nexec sleep 600\n' } },
     );
     // A device that opens without its passkey: what a passkey guards is Gate's own test.
     expect((await daemon.call('PATCH', '/v1/security', { unlockOnOpen: false })).status).toBe(200);

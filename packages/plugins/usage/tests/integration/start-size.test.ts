@@ -63,10 +63,20 @@ async function world() {
   });
   const launch = (name: string, tokens: number): void => {
     first.set(name, { at: clock.now(), tokens });
-    ferrets.add({ id: ferretId(name), harness: 'claude-code', state: 'working', login: 'work', model: 'opus-x' });
+    ferrets.add({
+      id: ferretId(name),
+      harness: 'claude-code',
+      state: 'working',
+      login: 'work',
+      model: 'opus-x',
+      createdAt: clock.now(),
+    });
+  };
+  const again = (name: string): void => {
+    first.set(name, { ...first.get(name)!, at: clock.now() });
   };
   const notices = async () => (await asks.find({ state: ['open'] })).rows;
-  return { h, claude, launch, notices, read, clock, ferrets };
+  return { h, claude, launch, again, notices, read, clock, ferrets };
 }
 
 test('an update that makes every start larger is told once, quietly, also over a restart; the old starts are never read again', async () => {
@@ -89,6 +99,8 @@ test('an update that makes every start larger is told once, quietly, also over a
   await h.runJob('usage-start-size');
   await w.clock.advance(MINUTE);
   w.launch('d', 26_000);
+  // Started again after the update: its first request is still the one of the version before.
+  w.again('a');
   w.launch('e', 26_200);
   await h.runJob('usage-start-size');
   expect(await w.notices()).toHaveLength(0);

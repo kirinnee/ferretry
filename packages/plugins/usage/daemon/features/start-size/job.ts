@@ -75,9 +75,9 @@ export function startSizeJob({ kernel, ferrets, reads, rates, asks }: StartSizeD
     let read = 0;
     for (const ferret of await ferrets.list()) {
       if (read >= READS_PER_LOOK || kernel.clock.nowMs() >= deadline) break;
-      if (ferret.harness !== CLAUDE_CODE || file.counted.includes(ferret.id)) continue;
+      if (ferret.harness !== CLAUDE_CODE || !isDue(file, ferret)) continue;
       const launch = await ferrets.launchRecord(ferret.id as FerretId).catch(() => undefined);
-      if (launch === undefined || !isDue(file, { ferret: ferret.id, launchedAt: launch.at })) continue;
+      if (launch === undefined) continue;
       read += 1;
       const seen = await reads
         .read(ferret.id as FerretId, catalog, false, { bytes: READ_BYTES, deadline })
@@ -95,15 +95,15 @@ export function startSizeJob({ kernel, ferrets, reads, rates, asks }: StartSizeD
       if (own === null) continue;
       file = withStart(file, {
         ferret: ferret.id,
-        launchedAt: launch.at,
         group: groupOf(launch, ferret.model ?? '', ferret.runtime ?? ''),
         tokens: own.tokens,
       });
     }
-    const larger = largerStart(file);
-    // Written as told only once the notice stands: a raise that fails is made again at the next look, under the same key.
-    if (larger !== undefined && (await raise(larger))) file = { ...file, told: true };
     if (file !== stored) await kernel.state.write(START_SIZE_STATE, file);
+    const larger = largerStart(file);
+    // Written as told only once the notice stands: a raise that fails is made again at the next look, under the same key, and reads nothing anew.
+    if (larger !== undefined && (await raise(larger)))
+      await kernel.state.write(START_SIZE_STATE, { ...file, told: true });
   };
   kernel.jobs.add({ id: 'usage-start-size', schedule: { every: milliseconds(HOUR_MS) }, run: look });
 }

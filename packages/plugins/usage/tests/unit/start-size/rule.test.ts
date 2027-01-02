@@ -17,7 +17,7 @@ const ferrets = { next: 0 };
 const counted = (file: StartSizeFile, group: string, ...tokens: number[]): StartSizeFile =>
   tokens.reduce((into, size) => {
     ferrets.next += 1;
-    return withStart(into, { ferret: `f${String(ferrets.next)}`, launchedAt: at(1), group, tokens: size });
+    return withStart(into, { ferret: `f${String(ferrets.next)}`, group, tokens: size });
   }, file);
 
 const first = (...tokens: number[]) => counted(startSizeFor(undefined, installed('1.0')), 'lead', ...tokens);
@@ -77,12 +77,12 @@ describe('what the file keeps', () => {
     expect(startSizeFor(first(20_000), installed('1.0', 30, 2)).now.groups).toEqual([]);
   });
 
-  test('a ferret counts once, and only when it was launched after the version was seen', () => {
+  test('a ferret counts once, and only when it was made after the version was seen', () => {
     const file = startSizeFor(first(20_000, 20_000, 20_000), installed('1.1', 30));
-    expect(isDue(file, { ferret: 'x', launchedAt: at(29) })).toBe(false);
-    expect(isDue(file, { ferret: 'x', launchedAt: at(30) })).toBe(true);
-    const seen = withStart(file, { ferret: 'x', launchedAt: at(30), group: 'lead', tokens: 1 });
-    expect(isDue(seen, { ferret: 'x', launchedAt: at(30) })).toBe(false);
+    expect(isDue(file, { id: 'x', createdAt: at(30) })).toBe(false);
+    expect(isDue(file, { id: 'x', createdAt: at(31) })).toBe(true);
+    const seen = withStart(file, { ferret: 'x', group: 'lead', tokens: 1 });
+    expect(isDue(seen, { id: 'x', createdAt: at(31) })).toBe(false);
   });
 
   test('stays small: 64 groups and 200 ferrets, the oldest go', () => {
