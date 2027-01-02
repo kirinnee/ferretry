@@ -4,6 +4,7 @@
     "tests/types/*.types.ts",
     "tests/**/fixtures/**/*.{ts,tsx}",
     "tests/support/offline-guard.ts",
+    "tests/support/older-sqlite-guard.ts",
     "bus/index.ts",
     "host/hosted/index.ts",
     "host/link/index.ts"

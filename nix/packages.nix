@@ -31,6 +31,20 @@
       hash = "sha256-pv2wlr3coo+E0pfpb58giJJQn9PGgMFqtVA6nk+9JdE=";
     };
   });
+  # SQLite 3.43.2, about as old as the one macOS brings, for the tests alone: each statement a test sends is prepared on it too
+  # (packages/core/kernel/tests/support/older-sqlite-guard.ts). It is SQLite's own WebAssembly build, a download that runs under the pinned bun on every
+  # system, so nothing is compiled and no nixpkgs package changes. Its number moves only with OLDER_SQLITE in that file.
+  sqlite_older =
+    let
+      src = pkgs.fetchurl {
+        url = "https://registry.npmjs.org/@sqlite.org/sqlite-wasm/-/sqlite-wasm-3.43.2-build1.tgz";
+        hash = "sha512-f0qln3z0RFWV5WTwsidFRJ0e8dCeilGB4kKVUTA0IHVPIIAW75AWZKfPcI5kHiC+VIYhlT8lM3k+9MNeAcv9uA==";
+      };
+    in
+    pkgs.runCommandLocal "sqlite-older-3.43.2" { } ''
+      mkdir $out
+      tar xzf ${src} -C $out --strip-components=3 package/sqlite-wasm/jswasm
+    '';
   # Node 24.23.0 for dsh (DeepSeek's harness) ONLY: the official nodejs.org build, unpacked as shipped. dsh's native
   # addon finds Node's private internals by symbol and the nixpkgs Node does not expose them (every dsh profile crashes at
   # boot on nixos Node 24.21), so dsh gets this one. It is NOT in the dev shell or any env group: the repo stays on
