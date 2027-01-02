@@ -83,7 +83,8 @@ for file in root-rename-ffi root-remove-bracket node-fs-held-folder; do
     fail "${kernel_darwin_action}: must run packages/core/kernel/tests/integration/host/${file}.test.ts as 'timeout --kill-after=<s> <s> bun test --config=bunfig.int.toml --timeout 120000 <file>', one file per step"
   [ -f "packages/core/kernel/tests/integration/host/${file}.test.ts" ] || fail "the darwin test file ${file}.test.ts does not exist"
 done
-# The asks store over Apple's own SQLite: the one place where a statement that only a newer SQLite reads is red.
+# The asks store over Apple's own SQLite, where the job runs (vars.MACOS_SMOKE can switch it off). What holds on every pull request is the older SQLite
+# the tests prepare each statement on (packages/core/kernel/tests/support/older-sqlite-guard.ts).
 rg -q -- 'in-devshell[.]sh timeout --kill-after=[0-9]+ [0-9]+ bun test --config=bunfig[.]unit[.]toml --timeout 60000 packages/core/asks/tests/unit/daemon$' "${kernel_darwin_action}" ||
   fail "${kernel_darwin_action}: must run packages/core/asks/tests/unit/daemon, every statement of the asks store on the SQLite of macOS"
 workflow_job_has "${smoke_workflow}" verdict 'scripts/ci/macos-smoke-verdict[.]sh' 'must judge through scripts/ci/macos-smoke-verdict.sh'

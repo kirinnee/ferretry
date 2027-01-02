@@ -239,6 +239,8 @@ Nodes.
   no home, XDG or host font directory, so a font planted on the machine cannot change what the tests
   measure. `scripts/validate/fonts-config.ts` (run by the guard) fails on any `<include>` or non-store
   `<dir>`, and when `fc-list` resolves a font outside the store.
+- Every shell sets `FY_OLDER_SQLITE` to SQLite's own WebAssembly build of 3.43.2 (`nix/packages.nix`, a download, nothing compiled): the tests prepare each
+  statement on it ([testing](../testing/index.md)).
 - Do not add a tool to a workflow with `actions/setup-node` or rely on the image's Node. If a new
   script needs another runtime, add it to the flake and to the guard's list.
 
