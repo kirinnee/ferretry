@@ -397,6 +397,8 @@ person sees it as a tab that says "wiki, on office-box", and can take it over. I
   dropped; every other word of the browser goes in its order, before the pictures. The daemon says what it has taken, and the worker sends no more ahead of
   that than arrives within about half a second, so what is typed in a terminal there is not behind it. A browser that says more than may ever wait (48 MiB)
   is closed by itself, with that reason, and the link stands.
+- **A gap: a large answer over a slow line beside a terminal that prints without end.** They take turns, so over 40 KB a second 60,000 letters of a page
+  take some 12 seconds. The daemon gives an answer up after 60, so one of some 300,000 letters, a large screenshot for one, does not come there.
 
 ### On the wire
 

@@ -39,6 +39,7 @@ export class Outgoing {
     /** More waits than may: this page is to be closed, and nothing else. */
     private readonly tooMuch: () => void,
     private readonly mostAhead = WINDOW_MAX_CHARS,
+    private readonly pieceChars = PIECE_MAX_CHARS,
   ) {}
 
   /** What the program said, cut anywhere. */
@@ -142,8 +143,8 @@ export class Outgoing {
       }
       if (this.#ahead >= this.#window) return;
       // Never in the middle of a character of two halves: each piece becomes bytes by itself there.
-      const half = /[\uD800-\uDBFF]$/u.test(this.#going.slice(0, PIECE_MAX_CHARS)) ? 1 : 0;
-      const piece = this.#going.slice(0, PIECE_MAX_CHARS + half);
+      const half = /[\uD800-\uDBFF]$/u.test(this.#going.slice(0, this.pieceChars)) ? 1 : 0;
+      const piece = this.#going.slice(0, this.pieceChars + half);
       this.#going = this.#going.slice(piece.length);
       this.#ahead += piece.length;
       this.#onTheWay.push({ chars: piece.length, at: this.now() });

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { type DriverChild, serveBrowserChannels } from '../../agent/drivers/browser/driver.ts';
 import { REST_MAX_CHARS } from '../../agent/drivers/browser/outgoing.ts';
 import { FrameLink, type HostFrame, type WorkerFrame, WorkerFrameSchema } from '../../contract/index.ts';
-import { commandWorker, yesFrame } from '../support/command-worker.ts';
+import { commandWorker, runFrame, yesFrame } from '../support/command-worker.ts';
 import { slowSession } from '../support/slow-session.ts';
 
 /** A BROWSER A WORKER OFFERS, seen over a slow link with a terminal beside it. Its daemon says nothing of what it took: many are older than the worker. */
@@ -118,9 +118,50 @@ describe('a browser a worker offers, over a line that is slower than it', () => 
     expect([it.ends(), ...it.said]).toEqual([0]);
     expect(Math.max(...took)).toBeLessThanOrEqual(4_000);
     expect(it.shown().length).toBeGreaterThan(8);
-    expect(it.drawn() - (it.shown().at(-1) ?? 0)).toBeLessThan(80);
+    // Ten are drawn in a second: it is at most twelve seconds old, which is three pictures on this line.
+    expect(it.drawn() - (it.shown().at(-1) ?? 0)).toBeLessThan(120);
     // It stands still: the last picture of all is the one that stays.
     expect(await it.link.until(() => it.shown().at(-1) === it.drawn(), 12_000)).toBe(true);
+  });
+
+  test('beside a command that prints without end: its answers come, and its picture still moves', async () => {
+    const it = await watched(40_000);
+    it.link.tell(runFrame({ ch: 2, id: 'run0000000000000' }));
+    await it.link.wait(1_000);
+    for (const fd of [1, 2] as const) it.base.started.at(-1)?.say(fd, new Uint8Array(8_000_000));
+    await it.link.wait(8_000);
+    const took: number[] = [];
+    for (let at = 0; at < 4; at += 1) {
+      it.say(`{"id":${at},"text":"${'t'.repeat(30_000)}"}\n`);
+      let ms = 0;
+      for (; ms < 60_000 && !it.lines.some(line => line.startsWith(`{"id":${at},`)); ms += 100) await it.link.wait(100);
+      took.push(ms);
+    }
+    const before = it.shown().length;
+    await it.drawing(40_000);
+    expect(Math.max(...took)).toBeLessThanOrEqual(6_000);
+    expect(it.shown().length - before).toBeGreaterThan(2);
+    expect(it.ends()).toBe(0);
+  });
+
+  test('beside one that prints without end over 1 MB a second: a second answer comes as soon as the first, and the picture is the newest but a few', async () => {
+    const it = await watched(1_000_000);
+    it.link.tell(runFrame({ ch: 2, id: 'run0000000000000' }));
+    await it.link.wait(1_000);
+    it.base.started.at(-1)?.say(1, new Uint8Array(30_000_000));
+    await it.link.wait(2_000);
+    const took: number[] = [];
+    for (let at = 0; at < 2; at += 1) {
+      it.say(`{"id":${at},"text":"${'t'.repeat(30_000)}"}\n`);
+      let ms = 0;
+      for (; ms < 20_000 && !it.lines.some(line => line.startsWith(`{"id":${at},`)); ms += 100) await it.link.wait(100);
+      took.push(ms);
+    }
+    const before = it.shown().length;
+    await it.drawing(10_000);
+    expect(Math.max(...took)).toBeLessThanOrEqual(1_000);
+    expect(it.shown().length - before).toBeGreaterThan(40);
+    expect(it.drawn() - (it.shown().at(-1) ?? 0)).toBeLessThan(10);
   });
 
   test('on a quick link nearly every picture comes, and its last words before its end', async () => {

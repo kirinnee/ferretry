@@ -6,7 +6,7 @@ import {
   type HostFrame,
   type WorkerFrame,
 } from '../../../contract/index.ts';
-import { Outgoing, WINDOW_MIN_CHARS } from './outgoing.ts';
+import { Outgoing } from './outgoing.ts';
 
 /**
  * THE BROWSER DRIVER, on the worker: it answers the daemon's `open` for a `browser` channel by starting the machine's own browser
@@ -38,13 +38,17 @@ export interface BrowserDriverPorts {
 
 /** How long a program asked to stop gets before it is killed. It reaps Chrome itself, so this is generous. */
 export const STOP_GRACE_MS = 10_000;
-/** How soon it is looked again whether what was sent has left this side: the link says nothing when it has. */
+/** How soon it is looked again whether the link has taken what was sent: this lane says nothing when it has. */
 const LOOK_AGAIN_MS = 25;
+/** What one lane frame carries: with less at a time, a lane gets less of a busy line than its turn. */
+const PIECE_CHARS = 32 * 1024;
+const AHEAD_CHARS = PIECE_CHARS;
 const TOO_MUCH = 'The browser there said more than this link could carry, so it was closed. Open it again.';
 
 /**
  * What one browser says, by the rules of {@link Outgoing}. A daemon on this road does not say what it took, and many are older than this worker:
- * so more goes once the last of it has left this side, and never much at a time.
+ * so more goes once the link has taken the last of it, and never much at a time. It waits for this lane alone, never for the whole link to be
+ * empty: each lane has its turn, and beside a command that prints without end the link never is.
  */
 function paced(
   frames: FrameLink<HostFrame, WorkerFrame>,
@@ -56,7 +60,7 @@ function paced(
   let over = false;
   let again: (() => void) | undefined;
   const look = (): void => {
-    while (!over && here > 0 && frames.bufferedBytes === 0) {
+    while (!over && here > 0 && frames.waitingBytes === 0) {
       const left = here;
       here = 0;
       outgoing.took(left);
@@ -74,7 +78,8 @@ function paced(
     },
     () => 0,
     tooMuch,
-    WINDOW_MIN_CHARS,
+    AHEAD_CHARS,
+    PIECE_CHARS,
   );
   return {
     say: (text: string): void => {
