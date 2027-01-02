@@ -78,19 +78,21 @@ const MoreWords = () => (
   </>
 );
 
-/** The tab stands whole in the strip, or as much of it as the strip has room for. */
+/** What an arrow covers of the strip's end while more tabs wait beyond it: 44 px with a finger (32 with a mouse), and its soft edge of 20. */
+const EDGE_PX = 64;
+/** The tab stands whole in the strip, and under no arrow. */
 const wholeIn = (strip: HTMLElement, tab: HTMLElement): boolean => {
-  const [box, at] = [strip.getBoundingClientRect(), tab.getBoundingClientRect()];
-  return at.left >= box.left - 1 && at.right <= box.right + 1;
+  const [box, at, over] = [strip.getBoundingClientRect(), tab.getBoundingClientRect(), scrollEdges(strip)];
+  return at.left >= box.left + (over.start ? EDGE_PX : 0) - 1 && at.right <= box.right - (over.end ? EDGE_PX : 0) + 1;
 };
-/** Slides the strip alone (scrollIntoView would move every box around it, the sheet too) until the tab stands in it with `room` left at the end. */
-const slideTo = (strip: HTMLElement, tab: HTMLElement, room: number): void => {
+/** Slides the strip alone (scrollIntoView would move every box around it, the sheet too) until the tab stands in it with room for an arrow at each end; at the strip's own ends there is no more to slide and no arrow. */
+const slideTo = (strip: HTMLElement, tab: HTMLElement): void => {
   const [box, at] = [strip.getBoundingClientRect(), tab.getBoundingClientRect()];
   strip.scrollLeft +=
-    at.left < box.left
-      ? at.left - box.left
-      : at.right > box.right - room
-        ? Math.min(at.right - box.right + room, at.left - box.left)
+    at.left < box.left + EDGE_PX
+      ? at.left - box.left - EDGE_PX
+      : at.right > box.right - EDGE_PX
+        ? Math.min(at.right - box.right + EDGE_PX, at.left - box.left - EDGE_PX)
         : 0;
 };
 
@@ -149,13 +151,13 @@ export function PageTabs({ base, label, tabs, current, onPick, marker, sideways 
       if (tab !== null && strip.clientWidth === stood.current.width) stood.current.inSight = wholeIn(strip, tab);
       look();
     };
-    // Another width (an arrow or a button that comes, a window that is turned, the row after full screen): the tab that stood in sight stays in sight.
+    // Another width (a window that is turned, the row after full screen): the tab that stood in sight stays in sight.
     const resized = (): void => {
       // Kept while it is hidden too: a browser that brings the row back at its beginning may tell of that slide before it tells of the size.
       stood.current.width = strip.clientWidth;
       if (strip.clientWidth === 0) return;
       const tab = shown();
-      if (tab !== null && stood.current.inSight && !wholeIn(strip, tab)) slideTo(strip, tab, 0);
+      if (tab !== null && stood.current.inSight && !wholeIn(strip, tab)) slideTo(strip, tab);
       look();
     };
     // The shell's own rule: a row with nothing to scroll, or already at the end the wheel pushes toward, leaves the wheel to the page.
@@ -182,8 +184,7 @@ export function PageTabs({ base, label, tabs, current, onPick, marker, sideways 
     const strip = list.current;
     const element = document.getElementById(pageTabId(base, current));
     if (strip === null || element === null) return;
-    // Room for an arrow at the end (44 px with a finger, two of them when the tab is far in the row): the tab does not slide under one that comes after.
-    slideTo(strip, element, 88);
+    slideTo(strip, element);
     stood.current.inSight = true;
   }, [sideways, base, current, tabs.length]);
   if (tabs.length < 2) return null;

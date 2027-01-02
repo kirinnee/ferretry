@@ -17,5 +17,6 @@ floatHeadRows([
     path: '/d/ws/agenda/zoe/A1?asks=1&cards=cards-design&theme=studio-light',
     controls: ['.fy-ask-head [data-ask-close]', '.fy-ask-head [data-ask-more]', '.fy-item .kt-page-tab'],
     oneLine: false,
+    pullsOut: '.fy-ask-head',
   },
 ]);
