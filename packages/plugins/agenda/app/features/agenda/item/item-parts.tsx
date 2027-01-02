@@ -438,6 +438,9 @@ function useFullScreen(
   const kept = useRef<{ readonly scroller: HTMLElement; readonly line: Element; readonly at: number } | null>(null);
   // The same, kept for a moment longer: the router answers the popstate of a way back a little later and may move the sheet once more.
   const lastKept = useRef<{ readonly scroller: HTMLElement; readonly line: Element; readonly at: number } | null>(null);
+  // Gone in at the BEGINNING of the text: where its first line stood before. In full screen nothing is above it, so it slides up under the bar; who reads
+  // nothing on gets that place back, with the head and the row of tabs in sight, and not the line at the height it had under the bar.
+  const wentIn = useRef<{ readonly scroller: HTMLElement; readonly line: Element; readonly at: number } | null>(null);
   const holdLine = useCallback((): void => {
     const was = lastKept.current;
     if (was === null || !was.line.isConnected) return;
@@ -456,6 +459,9 @@ function useFullScreen(
         );
         if (line !== undefined) kept.current = { scroller, line, at: line.getBoundingClientRect().top - top };
       }
+      const start = wentIn.current;
+      wentIn.current = next ? kept.current : null;
+      if (!next && start !== null && start.line.isConnected && start.scroller.scrollTop <= 1) kept.current = start;
       lastKept.current = kept.current;
       // What stood above the text may still arrive in size for a moment (the cards fill in after the switch): the line is held at every change of size
       // until the person touches the sheet, or for 700 ms.
@@ -492,6 +498,8 @@ function useFullScreen(
     // anchoring may have done part of it already; the difference is measured after it.)
     const now = was.line.getBoundingClientRect().top - was.scroller.getBoundingClientRect().top;
     was.scroller.scrollTop += now - was.at;
+    // Not at the beginning of the text: the line that is read is what counts on the way out.
+    if (was.scroller.scrollTop > 1) wentIn.current = null;
   }, [on]);
   const leave = useCallback((): void => {
     flip(false);
@@ -792,6 +800,8 @@ export function ItemParts({
         : tab.kind === 'work'
           ? { task: tab.task, tab: taskTab(tab.work) }
           : undefined;
+  /** One of the pages has that button in the row of tabs: its room is then kept on every page. Over a document of a task it stands elsewhere. */
+  const barInRow = tabs.some(each => each.kind === 'own' && each !== byPanel);
   const bar = readable ? (
     <div className="fy-item__full-bar" data-item-full-bar="" data-over-doc={original === undefined ? undefined : ''}>
       {full.on ? <span className="fy-item__full-name">{tab === undefined ? '' : nameOf(tab)}</span> : null}
@@ -846,7 +856,12 @@ export function ItemParts({
             tabs={entries.map(({ members: _members, ...entry }) => entry)}
           />
           {alone ? <h2 className="fy-ask-part__label">{nameOf(tab)}</h2> : null}
-          {original === undefined ? bar : null}
+          {/* Where another page brings that button, its room stays free: a press on a tab moves nothing in this row, and no button comes up under the finger. */}
+          {original === undefined && bar !== null ? (
+            bar
+          ) : alone || !barInRow ? null : (
+            <div aria-hidden="true" className="fy-item__full-room" data-item-full-room="" />
+          )}
         </div>
       )}
       {listedGroup === undefined || listedGroup.kind !== 'group' ? null : (
