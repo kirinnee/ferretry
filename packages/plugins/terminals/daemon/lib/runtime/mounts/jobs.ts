@@ -68,7 +68,11 @@ const whole = (value: string | undefined, name: string): number | undefined => {
 };
 
 /** The job rows, answered. Each one checks the caller FIRST: a ferret never reaches another ferret's jobs. */
-export function jobRouteHandlers(jobs: JobSubsystem) {
+export function jobRouteHandlers(
+  jobs: JobSubsystem,
+  /** The ferret in whose terminal the call was typed, when it was. */
+  typedBy: (call: CallContext) => Promise<string | undefined> = async () => undefined,
+) {
   return serveEndpoints(
     rowsOf(
       TerminalsEndpoints,
@@ -88,7 +92,9 @@ export function jobRouteHandlers(jobs: JobSubsystem) {
         return await jobs.list(params.ferretId);
       },
       startJob: async ({ call, params, body }) => {
-        const startedBy = scoped(call, params.ferretId);
+        const own = scoped(call, params.ferretId);
+        const typed = await typedBy(call);
+        const startedBy: JobStartedBy = typed === undefined ? own : { by: 'agent', sessionId: typed };
         return await jobs.start(
           params.ferretId,
           {

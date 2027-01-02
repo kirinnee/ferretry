@@ -28,7 +28,7 @@ interface TextRedactor {
   redact(text: string): Promise<string>;
 }
 import type { ChildEnvironment } from '@ferretry/kernel/contract';
-import { LaunchPartsRefusal } from '@ferretry/core-ferrets/contract';
+import { LaunchPartsRefusal, parseTerminalName, TERMINAL_NAME_ENV } from '@ferretry/core-ferrets/contract';
 import type { ScreenSource } from '../../features/screens/exchange.ts';
 import type { ScreenServer } from '../../features/screens/service.ts';
 import { definitionDigest } from '../catalog/digest.ts';
@@ -234,7 +234,8 @@ export class McpCheckService {
     const resolved = await this.#screenResolved(id, ferretId);
     const server = await this.#screenServer(resolved, id, true);
     const used = new Set<string>();
-    const spec = await this.#launchSpec(resolved, new Set(), used);
+    // Read for a person's review alone, so its command is nobody else's.
+    const spec = await this.#launchSpec(resolved, new Set(), used, {});
     const release = spec.transport === 'stdio' ? this.deps.allowCommand?.(spec.command) : undefined;
     try {
       const answer = await this.deps.probe.probe(
@@ -270,11 +271,11 @@ export class McpCheckService {
     server: ResolvedMcpServer,
     missing: Set<string>,
     used: Set<string>,
-    asker?: string,
+    name: Readonly<Record<string, string>>,
   ): Promise<McpProbeSpec> {
     const declaration = server.declaration;
     if (server.scope !== 'project' || declaration?.transport !== 'stdio')
-      return this.#spec(server, missing, used, asker);
+      return this.#spec(server, missing, used, name);
     const root = server.project?.root;
     if (root === undefined)
       throw new McpInventoryRefusal(409, 'mcp_screens_untrusted', 'This repository server has no launch origin.');
@@ -291,7 +292,7 @@ export class McpCheckService {
       neutral: !isPlaceOnly(declaration, places),
       places,
     };
-    if (!entry.neutral) return this.#spec(server, missing, used, asker);
+    if (!entry.neutral) return this.#spec(server, missing, used, name);
     const config = z
       .object({
         command: z.string(),
@@ -299,16 +300,20 @@ export class McpCheckService {
         env: z.record(z.string(), z.string()),
         cwd: z.string(),
       })
-      .parse(await repoEntry(entry, 'toml', this.deps.neutral, this.#nameOf(asker)));
+      .parse(await repoEntry(entry, 'toml', this.deps.neutral, name));
     return { transport: 'stdio', ...config };
   }
 
-  #nameOf(asker: string | undefined): Readonly<Record<string, string>> {
-    return asker === undefined ? {} : this.deps.commandName(asker);
+  #nameOf(asker: string | undefined, terminal: string | undefined): Readonly<Record<string, string>> {
+    if (asker !== undefined) return this.deps.commandName(asker);
+    return terminal !== undefined && parseTerminalName(terminal) !== undefined ? { [TERMINAL_NAME_ENV]: terminal } : {};
   }
 
-  /** @param asker the ferret that asked, when one did: a start in the server's command is that ferret's. */
-  async check(id: string, sessionId?: string, asker?: string): Promise<McpCheckResult> {
+  /**
+   * @param asker the ferret that asked, when one did: a start in the server's command is that ferret's.
+   * @param terminal the one it was typed in, where no ferret is known: a start is of whoever holds it.
+   */
+  async check(id: string, sessionId?: string, asker?: string, terminal?: string): Promise<McpCheckResult> {
     const server = await this.deps.inventory.resolve(id, sessionId);
     const declaration = server.declaration;
     if (declaration === null)
@@ -335,7 +340,7 @@ export class McpCheckService {
     const opaque = new Set(await this.deps.opaqueVariables?.(server.runtimes[0]?.runtime));
     let spec: McpProbeSpec;
     try {
-      spec = await this.#launchSpec(server, missing, used, asker);
+      spec = await this.#launchSpec(server, missing, used, this.#nameOf(asker, terminal));
     } catch (error) {
       if (
         !(error instanceof SecretsNotAvailable) &&
@@ -446,7 +451,7 @@ export class McpCheckService {
     server: ResolvedMcpServer,
     missing: Set<string>,
     used: Set<string>,
-    asker?: string,
+    name: Readonly<Record<string, string>>,
   ): Promise<McpProbeSpec> {
     const declaration = server.declaration;
     if (declaration === null) throw new Error('unreachable: the tools server is refused before this');
@@ -463,7 +468,7 @@ export class McpCheckService {
       const env = Object.fromEntries(
         Object.entries(declaration.env).map(([name, value]) => [name, expandVariables(value, environment, missing)]),
       );
-      const full = { ...base, ...launch, ...env, ...this.#nameOf(asker) };
+      const full = { ...base, ...launch, ...env, ...name };
       return {
         transport: 'stdio',
         command: expandVariables(declaration.command, environment, missing),

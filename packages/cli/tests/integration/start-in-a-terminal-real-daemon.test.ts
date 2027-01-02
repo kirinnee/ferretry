@@ -1,6 +1,7 @@
 import { expect, it, setDefaultTimeout } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { FY_COMMAND } from './support/real-daemon.ts';
 import { terminalStartWorld } from './support/terminal-start-world.ts';
 import { ASKER, WHY } from './support/top-level-world.ts';
 
@@ -11,7 +12,7 @@ import { ASKER, WHY } from './support/top-level-world.ts';
  */
 setDefaultTimeout(240_000);
 
-const { world, yardOf, typed } = terminalStartWorld();
+const { world, yardOf, typed, lineOf } = terminalStartWorld();
 const { open } = world;
 const terminalsOf = `/v1/ferrets/${ASKER.id}/terminals`;
 const control = async (action: 'takeover' | 'handback' | 'handover', key: string): Promise<void> => {
@@ -51,6 +52,26 @@ it('a terminal a ferret opened holds its own name, and a start there is that fer
   expect(code, said).toBe(0);
   expect(fresh.map(row => [row.parent, row.birth])).toEqual([[ASKER.id, 'agent']]);
   expect(said.split('what starts here is')).toHaveLength(2);
+});
+
+it('what Ferretry runs or opens for a command typed there is the ferret’s too: a secret’s command, a job, one more terminal', async () => {
+  const shed = await nameOf('shed');
+  const set = [...FY_COMMAND, 'secret', 'set', 'RAKE'];
+  expect((await world.daemon.run('owner', set, await yardOf(), {}, 'made-up-value')).code).toBe(0);
+  const line = await lineOf("start --detach --runtime ra 'Rake the leaves.'");
+  const secret = await typed(shed, 'secret', 'use', '--with', 'RAKE', '--', 'sh', '-c', line);
+  expect(
+    secret.fresh.map(row => row.parent),
+    secret.said,
+  ).toEqual([ASKER.id]);
+  const job = await typed(shed, 'job', 'run', '--session', ASKER.id, '--name', 'rake', '--', line);
+  expect(
+    job.fresh.map(row => row.parent),
+    job.said,
+  ).toEqual([ASKER.id]);
+  const opened = await typed(shed, 'terminal', 'open', '--session', ASKER.id, 'attic');
+  expect(opened.code, opened.said).toBe(0);
+  expect((await typed(await nameOf('attic'), ...START)).fresh.map(row => row.parent)).toEqual([ASKER.id]);
 });
 
 it('a top-level start there starts nothing, asks nobody and says who can ask', async () => {

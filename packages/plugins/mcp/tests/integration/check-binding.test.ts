@@ -147,9 +147,13 @@ async function world(options: { held: Record<string, string>; secretEnv?: Record
   const inventory = (await h.request('GET', '/v1/mcp', { as })).json<McpInventory>();
   const id = inventory.servers.find(server => server.name === 'lint')?.id;
   if (id === undefined) throw new Error(`the fixture server is not in the inventory: ${JSON.stringify(inventory)}`);
-  const check = async () => {
+  const check = async (terminal?: string) => {
     if (options.asker !== undefined) standing = ferretStanding(ferretId(options.asker));
-    const response = await h.request('POST', '/v1/mcp/check', { body: { id }, as });
+    const response = await h.request('POST', '/v1/mcp/check', {
+      body: { id },
+      as,
+      ...(terminal === undefined ? {} : { query: { terminal } }),
+    });
     return { response, result: response.json<McpCheckResult>() };
   };
   return { h, check };
@@ -185,6 +189,14 @@ describe('fy mcp check, through the production binding', () => {
 
     // Assert — beside the secrets, in the same sealed environment; a person's check (above) has no name.
     expect(result.serverName).toMatch(/^ok [^/]+\/f1\/command$/u);
+  });
+
+  test('a check typed in a terminal hands the command that terminal’s name, so a start in it is of whoever holds it', async () => {
+    const { check } = await world({
+      held: { PROFILE_KEY: PROFILE_SECRET, SERVER_KEY: SERVER_SECRET },
+      secretEnv: { PROFILE_TOKEN: '${secret:PROFILE_KEY}' },
+    });
+    expect((await check('its/f1/t1')).result.serverName).toBe('ok its/f1/t1');
   });
 
   test('a profile secret that is not stored refuses the check by NAME and starts nothing', async () => {

@@ -111,6 +111,24 @@ describe('McpCheckService', () => {
     should(names[1]?.map(([name]) => name)).not.containEql('FY_TERMINAL');
   });
 
+  it('should give a command typed in a terminal that terminal’s name, never over a ferret’s own, and nothing that is no name', async () => {
+    // Arrange
+    const probe = new FakeProbe();
+    const { inventory, service } = checker(probe);
+    const id = await idOf(inventory, 'scratch', 'user');
+
+    // Act
+    await service.check(id, 's1', undefined, 'its/f1/t1');
+    await service.check(id, 's1', 's2', 'its/f1/t1');
+    await service.check(id, 's1', undefined, 'no name; at all');
+
+    // Assert
+    const names = probe.specs.map(spec =>
+      spec.transport === 'stdio' ? new Map(Object.entries(spec.env)).get('FY_TERMINAL') : 'not stdio',
+    );
+    should(names).deepEqual(['its/f1/t1', 'its/s2', undefined]);
+  });
+
   it('should not run a project command nobody approved, and say why', async () => {
     // Arrange
     const probe = new FakeProbe();

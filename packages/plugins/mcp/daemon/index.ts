@@ -619,7 +619,7 @@ export default implementDaemon(manifest, {
         ...inventoryRoutes({
           machine: () => inventory.machine(),
           ferret: id => inventory.ferret(id),
-          check: (id, ferret, asker) => check.check(id, ferret, asker),
+          check: (id, ferret, asker, terminal) => check.check(id, ferret, asker, terminal),
           approvePreview: (ferret, id) => approval.preview(ferret, id),
           approve: (ferret, request) =>
             approval.approve(ferret, request.id, request.digest, { scope: request.scope, rides: request.rides }),

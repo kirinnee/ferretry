@@ -130,7 +130,8 @@ import {
 } from './lib/runtime/mounts/terminals.ts';
 import { TerminalMountError } from './lib/runtime/mounts/refusals.ts';
 import { rowsOf } from './lib/runtime/mounts/rows.ts';
-import { decideTerminalOpener } from './lib/terminal/ownership.ts';
+import { decideTerminalOpener, type TerminalOpenerDecision } from './lib/terminal/ownership.ts';
+import { typedByFerret } from './lib/terminal/typed-by.ts';
 import { ClosedNotices } from './lib/terminal/closed-notice.ts';
 import type { TerminalRuntimePort } from './lib/terminal/contracts.ts';
 import type { TmuxCommandPort } from './lib/tmux/contracts.ts';
@@ -961,6 +962,19 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       await jobService.sweepOrphans();
     },
   });
+  /** Whose hand the terminal or job of this name is in. */
+  const handOf = async (name: string) =>
+    await handOfTerminal(
+      {
+        terminal: async (owner, id) => await service.known(owner, id),
+        job: async (owner, id) => await jobService.startedBy(owner, id),
+        view: async owner => await control.view(owner, 'terminal'),
+        history: async owner => await surfaceEvents.history(owner),
+      },
+      name,
+    );
+  const typedBy = async (call: CallContext) =>
+    await typedByFerret(call, { daemonId: kernel.identity.daemonId, handOf });
   /** What the moves and the completion backstop ask of the keeper (the `jobs.keeper` hook, docs/jobs.md). */
   const jobKeeper: JobKeeperSource = {
     attachments: async ferret => await jobService.keptAttachments(ferret).catch(() => []),
@@ -1059,7 +1073,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   return {
     routes: {
       ...routes,
-      ...jobRouteHandlers(jobSubsystem),
+      ...jobRouteHandlers(jobSubsystem, typedBy),
       ...processes.routes,
       // The ferret's pane as text, redacted inside one read of the pane's target (a hold refuses it).
       'GET /v1/ferrets/:ferretId/snapshot': async (call: CallContext) =>
@@ -1098,7 +1112,12 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
           const { tool: named, ...input } = body;
           const parsed = parseToolCall(named.replace('.', '_'), input);
           if (typeof parsed === 'string') throw new ApiError(400, parsed, 'invalid_request');
-          const decision = decideTerminalOpener(openerCredential(call), undefined);
+          // Only an opening makes something that is to be somebody's.
+          const typed = parsed.tool === 'terminal.open' ? await typedBy(call) : undefined;
+          const decision: TerminalOpenerDecision =
+            typed === undefined
+              ? decideTerminalOpener(openerCredential(call), undefined)
+              : { outcome: 'attributed', openedBy: { by: 'agent', sessionId: typed } };
           const caller: AgentToolCaller = {
             kind: 'person',
             sessionId: params.ferretId as FerretId,
@@ -1183,16 +1202,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
             roots: async () => await service.roots(),
             withRemoval: async <T>(path: string, remove: () => Promise<T>): Promise<T> =>
               await worktrees.withRemoval(path, remove),
-            handOf: async (name: string) =>
-              await handOfTerminal(
-                {
-                  terminal: async (owner, id) => await service.known(owner, id),
-                  job: async (owner, id) => await jobService.startedBy(owner, id),
-                  view: async owner => await control.view(owner, 'terminal'),
-                  history: async owner => await surfaceEvents.history(owner),
-                },
-                name,
-              ),
+            handOf,
           },
         },
       ],

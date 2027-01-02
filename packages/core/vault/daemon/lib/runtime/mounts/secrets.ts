@@ -1,4 +1,12 @@
-import { ApiError, type ApiResponse, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
+import { TERMINAL_QUERY } from '@ferretry/core-ferrets/contract';
+import {
+  ApiError,
+  type ApiResponse,
+  type CallContext,
+  decodeParameter,
+  jsonResponse,
+  queryValue,
+} from '@ferretry/kernel/contract';
 import {
   claimEveryCallerProof,
   ferretOf,
@@ -314,7 +322,13 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
       const request = await parseBody(call.request, SecretUseRequestSchema);
       try {
         return jsonResponse(
-          await uses.run(request, await callerFor(ferretOf(call)), scopeNoted('use', 'secrets.used', ferretOf(call))),
+          await uses.run(
+            request,
+            await callerFor(ferretOf(call)),
+            scopeNoted('use', 'secrets.used', ferretOf(call)),
+            undefined,
+            queryValue(call.request, TERMINAL_QUERY),
+          ),
         );
       } catch (error) {
         return reraise(error);
