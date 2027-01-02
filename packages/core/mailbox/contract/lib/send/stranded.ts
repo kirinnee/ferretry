@@ -1,6 +1,6 @@
 import { sameTypedText } from '@ferretry/std';
 import { parseHandoffPointer } from '../../turn-handoff.ts';
-import { composerTransport, lonePasteOf } from './composer.ts';
+import { composerTransport, isHarnessCommand, lonePasteOf } from './composer.ts';
 import type { SendPath, SendRecord } from '../../stores.ts';
 
 /**
@@ -241,7 +241,7 @@ export interface StrandedRow {
  *
  * It is ours when two or more unsettled sends, one typed right after the other, ARE the whole box: nothing before, between or
  * after them. A short word counts inside such a row, since the row is claimed by all of its words; the row as a whole still
- * has to reach {@link OWN_TEXT_MIN}. A clipped box or a paste's placeholder proves no row. Of several that read alike the
+ * has to reach {@link OWN_TEXT_MIN}. A row with a command in it (`/compact`) is a person's. A clipped box or a paste's placeholder proves no row. Of several that read alike the
  * newest is taken: the older ones would have stood in front of it.
  */
 export function strandedRow(draft: string, records: readonly SendRecord[]): StrandedRow | undefined {
@@ -260,6 +260,8 @@ export function strandedRow(draft: string, records: readonly SendRecord[]): Stra
       if (!shown.startsWith(joined)) break;
       if (joined !== shown || end === start) continue;
       const row = typed.slice(start, end + 1);
+      // Sent as one line a command is not run, or is another one, and both would be called read: a person's to sort out.
+      if (row.some(each => isHarnessCommand(each.text))) return undefined;
       return { sends: row.map(each => each.record), text: row.map(each => each.text).join('') };
     }
   }

@@ -1257,13 +1257,15 @@ empty, and a second message was typed behind it. When Claude Code woke, both sto
 send's text, so nobody pressed Enter and everything behind it waited for a person (Claude Code 2.1.327), or it went in as one
 line and the second message stayed `unconfirmed` although it had arrived (2.1.353).
 
-- **Nothing is typed behind a message that was typed and never shown** (`stillUnshown`). The queue holds the next one as `draft`
-  with `waitBehind`; a direct send is refused as `composer_occupied`. It ends when that send is proven, cancelled or typed again,
+- **Nothing is typed behind a message that was typed and never shown** (`stillUnshown`). Every road that types into a live ferret tells of such a
+  message (`noteUnshown`), a first send too, and every road asks before it types. The queue holds the next one as `draft` with
+  `waitBehind`; a notice that goes past the queue is kept and typed later; a retry is refused. A message that was seen in the box, or
+  a command whose screen stands over it, is not one of these. The hold ends when that send is proven, cancelled or typed again,
   when the box shows any text, when the pane is gone, and at the latest `unshownHoldMs` (2 minutes) after the typing: a message
   that was really lost must not stop the others. It is kept in memory, so a daemon restart forgets it.
 - **A box that is exactly our own messages in a row is ours** (`strandedRow`). Two or more unsettled sends, typed one right after
   the other, whose words are the whole box, get one verified Enter under every condition of a single one, counted on each of them.
-  Anything before, between or after them makes it a person's. A clipped box or a paste's placeholder proves no row.
+  Anything before, between or after them makes it a person's, and so does a command among them: as part of a line it would not run. A clipped box or a paste's placeholder proves no row.
 - **A record that is exactly such a row proves all of them** (`judgeSends`), not only the first whose words it contains.
 
 Still a person's: a message cancelled before it was drawn can appear later and is nobody's draft, and a forced Retry of a message

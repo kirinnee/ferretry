@@ -80,6 +80,11 @@ describe('several messages of ours joined in one box', () => {
     should(ids('yesno', [said('a', 'yes', 1), said('b', 'no', 2)])).be.undefined();
   });
 
+  it('leaves a row with a command in it to a person: as one line with words it would not run, and be called read', () => {
+    should(ids('And the yard, please./compact', [first, said('b', '/compact', 2)])).be.undefined();
+    should(ids('/compactAnd the shed, please.', [said('a', '/compact', 1), second])).be.undefined();
+  });
+
   it('is nobody’s to press when one more word stands there, before, between or after', () => {
     for (const draft of [`hm ${BOTH}`, `${BOTH} wait`, 'And the yard, please. or And the shed, please.'])
       should(ids(draft, [first, second])).be.undefined();
