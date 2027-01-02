@@ -17,7 +17,7 @@
  * Usage: `bun durian-page.ts [--self-check]`. Exit 0 = pass, 1 = the page is wrong, 2 = this gate could not run.
  */
 import { createRequire } from 'node:module';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fyRenderIntegrationFixture } from '../integration/app/support/fy-render-integration-fixture.ts';
@@ -29,15 +29,14 @@ const here = import.meta.dir;
 const selfCheck = Bun.argv.includes('--self-check');
 const durianRoot = dirname(createRequire(join(here, '../../package.json')).resolve('durian-markdown/package.json'));
 
-/** Five of Durian's own fixtures, one after the other, without front matter (a chat message has none). */
-const FIXTURE_NUMBERS = ['39', '35', '06', '31', '07'] as const;
+/** Five of Durian's own fixtures by name, one after the other, without front matter (a chat message has none). Their numbers move between versions. */
+const FIXTURES = ['terminal', 'file-tree', 'tabs', 'tier-list', 'accordion'] as const;
 const message = async (): Promise<string> => {
+  const files = await readdir(join(durianRoot, 'fixtures/format'));
   const bodies = await Promise.all(
-    FIXTURE_NUMBERS.map(async number => {
-      const name = (
-        await Array.fromAsync(new Bun.Glob(`${number}-*.dh.md`).scan({ cwd: join(durianRoot, 'fixtures/format') }))
-      )[0];
-      if (name === undefined) throw new Error(`no Durian fixture numbered ${number}`);
+    FIXTURES.map(async fixture => {
+      const name = files.find(file => file.replace(/^\d+-/u, '') === `${fixture}.dh.md`);
+      if (name === undefined) throw new Error(`no Durian fixture named ${fixture}`);
       return (await readFile(join(durianRoot, 'fixtures/format', name), 'utf8'))
         .replace(/^---\n[\s\S]*?\n---\n/u, '')
         .trim();

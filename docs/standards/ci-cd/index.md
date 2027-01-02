@@ -654,7 +654,9 @@ keeps its unmasked result inside the advisory Realworld workflow.
   handling of `openat`'s variadic `mode`); no other job runs them. Being part of the attempt, they get the same
   policy: advisory on a pull request, required and re-queued on `main` and a release tag, and the job inventory stays
   `smoke-darwin.yaml` with three attempts (`scripts/validate/macos-policy.sh` holds the action, the three files and
-  the one-per-step shape). A test that ran and failed is red, never retried. The last step is the daemon units of the asks store: on a Mac bun takes the
+  the one-per-step shape). A test that ran and failed is red, never retried, and
+  the steps after it still run (`!cancelled()`, the Safari page too), so one red never hides the others. One step runs the
+  shipped program itself (`CLI_BIN`): a ferret asks, the owner answers, and the answer is read back. The step after it is the daemon units of the asks store: on a Mac bun takes the
   system's own SQLite, older than the one it brings on Linux, and a statement the older one cannot read is refused whole. With `vars.MACOS_SMOKE=skip` none of this runs; what
   holds then is the older SQLite of the test tiers ([testing](../testing/index.md)).
 - **A smoke that ran and failed is never retried**, on a pull request or off one: the flake rule below

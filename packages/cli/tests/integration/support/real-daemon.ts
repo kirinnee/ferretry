@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { FerretRecordSchema } from '../../../../core/ferrets/contract/ids.ts';
 import { FerretTokensSchema } from '../../../../core/ferrets/contract/state.ts';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
@@ -21,8 +22,23 @@ import { DAEMON_RUNTIME_TUNING } from '../../../src/lib/daemon/runtime-tuning.ts
 const ROOT = join(import.meta.dir, '../../../../..');
 const FYD = join(ROOT, 'packages/core/kernel/host/fyd.ts');
 const FY = join(ROOT, 'packages/cli/bin/fy.ts');
+/** The name a package gives its own program: the first key of its `bin`. */
+const programOf = (folder: string): string =>
+  Object.keys((JSON.parse(readFileSync(join(ROOT, folder, 'package.json'), 'utf8')) as { bin: object }).bin)[0] ?? '';
+/**
+ * `CLI_BIN` names a COMPILED CLI, as in the SIT tier: the same rows then run with that file and the daemon beside it, as they are shipped (the
+ * macOS smoke does it on a real Mac). Unset: from the source. A compiled daemon does not end by itself when its test is cut off hard.
+ */
+const BUILT = (process.env.CLI_BIN ?? '') === '' ? undefined : resolve(process.env.CLI_BIN ?? '');
+const BUILT_FYD =
+  BUILT === undefined
+    ? undefined
+    : join(
+        dirname(BUILT),
+        `${programOf('packages/core/kernel')}${basename(BUILT).slice(programOf('packages/cli').length)}`,
+      );
 /** The real `fy`, as a command. */
-export const FY_COMMAND: readonly string[] = [process.execPath, FY];
+export const FY_COMMAND: readonly string[] = BUILT === undefined ? [process.execPath, FY] : [BUILT];
 const STAMP = '2026-11-13T00:00:00.000Z';
 const READY_MS = 90_000;
 
@@ -186,7 +202,9 @@ export async function bootRealDaemon(
   const wrapper = join(root, 'fyd-wrapper.sh');
   // Offline, and gone when this test process is (even if it is killed before its teardown): one recipe for every spawner.
   const launch = testDaemon(FYD, options.preload === undefined ? [] : [options.preload]);
-  const fyd = [...launch.cmd];
+  if (BUILT_FYD !== undefined && options.preload !== undefined)
+    throw new Error('a compiled fyd loads no module of a test: run this file without CLI_BIN');
+  const fyd = BUILT_FYD === undefined ? [...launch.cmd] : [BUILT_FYD];
   if (options.restartable === true) {
     await writeFile(wrapper, `#!/bin/sh\nexec ${fyd.map(word => `'${word}'`).join(' ')} "$@"\n`, { mode: 0o755 });
   }

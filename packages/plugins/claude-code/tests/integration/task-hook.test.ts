@@ -26,7 +26,11 @@ const DENY =
 const REMINDER =
   '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"Triage the wish before work."}}';
 const AWAY = '{"systemMessage":"Ferretry did not answer, so this went through without a look at its task."}';
+const UNREAD =
+  '{"systemMessage":"Ferretry could not read this command, so it went through without a look at its task."}';
 const TOKEN = 'fys_made-up-token';
+/** Where a computer keeps its own tools: on a Mac, Apple's sed and no GNU one. */
+const SYSTEM_TOOLS = '/usr/bin:/bin:/run/current-system/sw/bin';
 
 // Both harnesses run the same shell contract; the Codex twin also moves PATH to the fixed system folders.
 function taskHookCases(make: (event: 'prompt' | 'hand-over', firstOnPath?: string) => string) {
@@ -198,7 +202,7 @@ function taskHookCases(make: (event: 'prompt' | 'hand-over', firstOnPath?: strin
       ['says something else', 'echo yes; echo 200; exit 2'],
     ])('a tool of the computer that %s', (_how, script) => {
       test.each([
-        ['sed', ''],
+        ['sed', `${UNREAD}\n`],
         ['git', ''],
         ['curl', `${AWAY}\n`],
       ])('lets the commit go: %s', async (tool, out) => {
@@ -247,6 +251,29 @@ function taskHookCases(make: (event: 'prompt' | 'hand-over', firstOnPath?: strin
           { stdin: '{"tool_input":{"command":"git commit"}}' },
         );
         expect(result).toEqual({ code: 0, out: `${AWAY}\n`, err: '' });
+      } finally {
+        daemon.stop();
+        await rm(home, { recursive: true, force: true });
+      }
+    });
+    test('a sed that loses the words is said, once per session; a command with no word in it is not', async () => {
+      const home = await mkdtemp(join(tmpdir(), 'task-hook-unread-'));
+      const daemon = await fakeDaemon(home, async () => new Response(DENY));
+      try {
+        // As a Mac's did: every line and its end come, the words do not.
+        const real = Bun.which('sed') ?? '/usr/bin/sed';
+        const loses = `#!/bin/sh\n[ "$1" = -nE ] || exec ${real} "$@"\n${real} -e 's/^/L/' -e 's/$/\\\nN/'\n`;
+        await writeFile(join(home, 'sed'), loses, { mode: 0o755 });
+        await mkdir(join(home, FERRET_SESSIONS_FOLDER, 'made-up-session'), { recursive: true });
+        const env = { FY_HOME: home, FY_SESSION_TOKEN: TOKEN, FY_SESSION_ID: 'made-up-session' };
+        const asked = async (command: string) =>
+          await runHook(make('hand-over', home), env, {
+            stdin: JSON.stringify({ tool_input: { command, description: 'git push' } }),
+          });
+        for (const empty of ['', ' \n\t']) expect(await asked(empty)).toEqual({ code: 0, out: '', err: '' });
+        expect(await asked('git push')).toEqual({ code: 0, out: `${UNREAD}\n`, err: '' });
+        expect(await asked('git push')).toEqual({ code: 0, out: '', err: '' });
+        expect(daemon.seen).toEqual([]);
       } finally {
         daemon.stop();
         await rm(home, { recursive: true, force: true });
@@ -317,8 +344,22 @@ describe('Claude shell', () =>
   ));
 describe('Codex system shell', () =>
   taskHookCases((event, first) =>
-    taskAskCommand(
-      event,
-      [...(first === undefined ? [] : [first]), '/usr/bin:/bin:/run/current-system/sw/bin'].join(':'),
-    ),
+    taskAskCommand(event, [...(first === undefined ? [] : [first]), SYSTEM_TOOLS].join(':')),
   ));
+describe('Claude shell of a person who has the tools of the computer alone', () =>
+  test.each(['git push', 'cd x && git commit'])('asks for %s', async command => {
+    const home = await mkdtemp(join(tmpdir(), 'task-hook-plain-'));
+    const daemon = await fakeDaemon(home, async () => new Response(DENY));
+    try {
+      const env = { FY_HOME: home, FY_SESSION_TOKEN: TOKEN, PATH: SYSTEM_TOOLS };
+      const stdin = JSON.stringify({ tool_input: { command } });
+      expect(await runHook(taskAskCommand('hand-over'), env, { stdin })).toEqual({
+        code: 0,
+        out: `${DENY}\n`,
+        err: '',
+      });
+    } finally {
+      daemon.stop();
+      await rm(home, { recursive: true, force: true });
+    }
+  }));
