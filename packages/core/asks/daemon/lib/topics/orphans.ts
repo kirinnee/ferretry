@@ -40,11 +40,13 @@ const planTopicsAlone: Plan = {
   params: [],
 };
 
+/** The one task it names; where it names two, nobody is guessed. */
+const ONE_TASK = `CASE WHEN json_valid(o.body_json) AND json_array_length(o.body_json, '$.links.tasks') = 1 THEN json_extract(o.body_json, '$.links.tasks[0]') END`;
+/** Only those that say a ferret: the others stay as they are and would fill the hundred before the older ones that do. */
 const ITEMS = (state: string): string => `
-  SELECT a.id AS id, t.from_ferret AS lead,
-         CASE WHEN json_valid(o.body_json) AND json_array_length(o.body_json, '$.links.tasks') = 1 THEN json_extract(o.body_json, '$.links.tasks[0]') END AS task
+  SELECT a.id AS id, t.from_ferret AS lead, ${ONE_TASK} AS task
     FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN asks t ON t.id = o.topic_id
-    WHERE ${ORPHAN} AND a.kind = 'agenda' AND ${state} ORDER BY a.id DESC LIMIT 100`;
+    WHERE ${ORPHAN} AND a.kind = 'agenda' AND ${state} AND (t.from_ferret IS NOT NULL OR ${ONE_TASK} IS NOT NULL) ORDER BY a.id DESC LIMIT 100`;
 /** The open items without a ferret, each with the lead of its topic and the one task it names. */
 const planItemsAlone: Plan = { sql: ITEMS("a.state = 'open'"), params: [] };
 /** The same of those the owner answered since then, whose result nobody wrote. */
