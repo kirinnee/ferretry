@@ -25,7 +25,10 @@ interface Card {
 }
 
 /** Boots it before the rows of the file that calls this, and ends it after them. */
-export function topLevelWorld({ claude, ...options }: { readonly preload?: string; readonly claude?: string } = {}) {
+export function topLevelWorld({
+  claude,
+  ...options
+}: { readonly preload?: string; readonly claude?: string; readonly workOn?: boolean } = {}) {
   let daemon: RealDaemon;
   let app: PairedDevice;
   beforeAll(async () => {
