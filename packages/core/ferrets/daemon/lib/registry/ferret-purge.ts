@@ -31,6 +31,8 @@ export interface FerretPurgeDeps {
   readonly held: (id: FerretId) => boolean;
   /** A sentence naming what is not finished (a send, a receipt, an outbox row, a move), or none. */
   readonly inUse: (id: FerretId) => Promise<string | undefined>;
+  /** Whether an item of it still waits for the owner. Asked only when the age rule deletes by itself: a person who deletes by hand is not stopped. */
+  readonly openItem?: (id: FerretId) => Promise<boolean>;
   /** Whether the owner keeps it or let go of it less than a day ago, asked with no wait in the step that writes the tombstone: a Keep pressed until then saves it. */
   readonly kept: (id: FerretId) => boolean;
   /** Removes the ferret's files and its archive entry. Idempotent: a missing file is fine. Throws on a real fault. */
@@ -38,7 +40,7 @@ export interface FerretPurgeDeps {
   readonly warn: (message: string, fields: Record<string, string | number | boolean | null | undefined>) => void;
 }
 
-export function ferretRemover(deps: FerretPurgeDeps): (id: string) => Promise<RetentionOutcome> {
+export function ferretRemover(deps: FerretPurgeDeps): (id: string, bySetting?: true) => Promise<RetentionOutcome> {
   /**
    * A ferret memory already says is deleted, asked about again: the runner only asks for what the DATABASE says is due, so
    * the database has not committed it. Commit it again, and count it GONE, never deleted: this pass deleted nothing.
@@ -50,7 +52,7 @@ export function ferretRemover(deps: FerretPurgeDeps): (id: string) => Promise<Re
       });
     return { done: false, why: 'gone', sentence: `ferret ${raw} is already deleted` };
   };
-  return async raw => {
+  return async (raw, bySetting) => {
     const id = raw as FerretId;
     const first = deps.lineage.get(id);
     if (first === undefined) return { done: false, why: 'gone', sentence: `no ferret ${raw}` };
@@ -69,6 +71,9 @@ export function ferretRemover(deps: FerretPurgeDeps): (id: string) => Promise<Re
         if (!stillArchived()) return notArchived();
         const busy = await deps.inUse(id);
         if (busy !== undefined) return { done: false, why: 'in_use', sentence: `ferret ${raw} is kept: ${busy}` };
+        // An answer would reach nobody. A list that cannot be read rejects, and nothing is deleted.
+        if (bySetting === true && (await deps.openItem?.(id)) === true)
+          return { done: false, why: 'in_use', sentence: `ferret ${raw} is kept: an item of it waits for you` };
         // The check and the tombstone are ONE synchronous step: a revive that held the record during `inUse` is seen here.
         if (!stillArchived()) return notArchived();
         if (deps.kept(id))

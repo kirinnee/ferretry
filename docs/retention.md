@@ -92,6 +92,8 @@ purge; an answer that cannot be given keeps everything, and an agent that cannot
 
 - Sends do not use the attempt ledger yet (`SEND_THROUGH_TAIL` in `packages/core/mailbox/daemon/index.ts` is off), so no home holds an attempt file and the next point describes what waits. A message to a ferret on a linked computer is refused meanwhile.
 - Mailbox removes its per-ferret `state/mailbox/<ferret>/attempts.jsonl` after listen and every ten minutes: one nonoverlapping pass asks Ferrets for positive completed-purge evidence, eight files per loop turn, and closes each writer before deleting. An unavailable answer keeps the file until a later pass. Immediate purge notification is deferred. Only Tail-owned prepared and handed-unanswered attempts block purge; acked, unknown and unconfirmed attempts do not. The attempt file keeps ids, times and unresolved-word fingerprints. A word claim also keeps the actual outbound text and its masked fingerprint, including after an unconfirmed fate, so a later positive own-words probe can resolve queue inheritance. Ending that claim drops the text in the same write.
+- **An item that waits for the owner keeps its ferret while the age rule deletes by itself** (`remove(id, true)`, asked of the Agenda as the archive asks it): its answer would
+  reach nobody. `fy purge` is a person's own word and is not stopped.
 - "Unfinished" (`in_use`) reads the ferret's effect ledger, its moves, and a pending or unknown receipt of the kernel's
   exactly-once store (CORE-6d) whose caller is that ferret (`ferret:<id>`). The Mailbox's own outbox rows and the
   auto-resume record are still not read: they do not answer by ferret yet.
