@@ -3,8 +3,11 @@ import {
   AGENDA_NOTES,
   carriedNote,
   CUT_NOTES,
+  isCarriedNote,
   messageWithAttachments,
   parseMessageAttachments,
+  partOfNote,
+  RULES_NOTES,
   withoutCarriedNotes,
 } from '../../contract/index.ts';
 
@@ -18,6 +21,11 @@ describe('a note that went under a message', () => {
     expect(withoutCarriedNotes(`<pasted_content id="a">\nhello${NOTE}\n</pasted_content>`)).toBe(
       '<pasted_content id="a">\nhello\n</pasted_content>',
     );
+  });
+
+  test('the line that Ferretry’s rules changed is a part of its own, and is never left in the sender’s words', () => {
+    expect([isCarriedNote(RULES_NOTES.changed), partOfNote(RULES_NOTES.changed)]).toEqual([true, 'Rules']);
+    expect(withoutCarriedNotes(`hello${carriedNote(RULES_NOTES.changed)}${NOTE}`)).toBe('hello');
   });
 
   test('takes nothing off that Ferretry does not say word for word: whoever writes the opening, the owner sees the line', () => {
