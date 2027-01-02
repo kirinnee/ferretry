@@ -66,14 +66,10 @@ const world = (stuck: () => readonly TaskView[], withBoard = true, pullNotices?:
       await fake.clock.advance(30_000);
       for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
     }
-    // The item of a ferret stands on that ferret; the machine item holds only what no ferret can be named for.
-    const onNora = (await findAll(asks, { in: 'ferret:nora', state: ['open'] })).filter(
-      ask => ask.raisedBy === 'daemon',
-    );
-    return [...(await daemonNotices(asks)), ...onNora].map(notice => notice.title);
+    return (await daemonNotices(asks)).map(notice => notice.title);
   };
   const said = (): readonly string[] => fake.logged.filter(line => line.includes('stuck') || line.includes('unread'));
-  return { subsystem, pass, said };
+  return { subsystem, pass, said, asks };
 };
 
 describe('a pull request nobody took, through the real subsystem', () => {
@@ -121,12 +117,16 @@ describe('the way up for stuck work, through the real subsystem', () => {
   it('should say nothing in the first hour, raise one quiet item on its ferret after it, and close it when the tasks move', async () => {
     // Arrange
     let tasks: readonly TaskView[] = [stale('F1'), stale('F2')];
-    const { subsystem, pass, said } = world(() => tasks);
+    const { subsystem, pass, said, asks } = world(() => tasks);
     const disarm = subsystem.arm();
     try {
       // Act + Assert
       should(has(await pass(30), TWO)).be.false();
       should(has([...(await pass(40)), ...said()], TWO)).be.true();
+      // the item stands on the ferret the tasks are about, and the machine has none of its own
+      const open = await findAll(asks, { in: 'machine', state: ['open'] });
+      should(open.filter(ask => ask.about.kind === 'ferret' && ask.about.ref === 'nora')).have.length(1);
+      should(open.filter(ask => ask.about.kind === 'machine')).be.empty();
       tasks = [];
       should(has(await pass(11), TWO)).be.false();
     } finally {

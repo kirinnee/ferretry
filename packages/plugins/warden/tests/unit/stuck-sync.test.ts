@@ -26,7 +26,9 @@ const there = (ferret: string): boolean => ferret === 'ada' || ferret === 'cy';
 
 /** The Warden's items for one place: a ferret's, or the machine's. */
 const itemsOn = async (asks: AsksApiV2, ferret?: string) =>
-  await findAll(asks, { in: ferret === undefined ? 'machine' : `ferret:${ferret}`, state: ['open'] });
+  ferret === undefined
+    ? (await findAll(asks, { in: 'machine', state: ['open'] })).filter(ask => ask.about.kind === 'machine')
+    : await findAll(asks, { in: `ferret:${ferret}`, state: ['open'] });
 
 const world = () => {
   const { asks } = wardenAsks();

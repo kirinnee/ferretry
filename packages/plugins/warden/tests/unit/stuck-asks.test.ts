@@ -6,7 +6,9 @@ import { findAll } from '../../daemon/ask-reads.ts';
 import { wardenAsks } from '../support/asks.ts';
 
 const item = { subject: 'One thing is stuck', why: 'w', howToResolve: 'h', context: '- &F1 is stuck.' };
-const open = async (asks: AsksApiV2) => await findAll(asks, { in: 'machine', state: ['open'] });
+/** The machine's own items (`in: 'machine'` reads every open ask of the machine, a ferret's too). */
+const open = async (asks: AsksApiV2) =>
+  (await findAll(asks, { in: 'machine', state: ['open'] })).filter(ask => ask.about.kind === 'machine');
 const openOn = async (asks: AsksApiV2, ferret: string) =>
   await findAll(asks, { in: `ferret:${ferret}`, state: ['open'] });
 
