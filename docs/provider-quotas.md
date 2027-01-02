@@ -53,8 +53,8 @@ When somebody is watching, when a login is new, and on one steady round. Never i
   ferret works on it and hourly while none does. It asks nothing for a Claude or Codex sign-in: those have the round below.
 - **The quota clock** (the last group of `logins.health`, every minute): every Claude and Codex sign-in Ferretry holds is read again when its
   number is **15 minutes** old, also while nobody works on it. The oldest number goes first, one login at a time, one free read each, through the
-  same door as Check now and the Warden (one request in half a minute for each login, whoever asks; only a Check now or a move
-  right after a read that brought nothing is let through). A ferret at work brings its
+  same door as Check now and the Warden (one request in half a minute for each login; let through are a Check now
+  right after a read that brought nothing, and a move, which only another move's read holds, for a minute). A ferret at work brings its
   login's number itself, so that login is not asked. Not the terminal's own sign-in and not a login that is switched off. A maker that
   answers "too often" (429) is left alone as long as its `Retry-After` says in seconds, and at least 15, 30, then 60 minutes.
   **It never renews a key**, so it never starts a harness: a **Claude** login nobody has used since its access key ran out is not asked about,

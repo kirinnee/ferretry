@@ -353,6 +353,19 @@ describe('FleetCredentialsService — a read just before a move', () => {
     should(seen.filter(line => line.startsWith('host usage'))).eql([]);
   });
 
+  it('should name the logins nobody was asked about, and only those', async () => {
+    const { service } = serviceOf({
+      status: {
+        readForMove: async (subject: { readonly id: string }) => ({
+          ...statusOf(subject.id),
+          ...(subject.id === 'codex-team' ? { held: true } : {}),
+        }),
+      } as never,
+    });
+    should(await service.observeForMove(['claude-work', 'codex-team'])).eql(['codex-team']);
+    should(await service.observeForMove(['claude-work'])).eql([]);
+  });
+
   it('should say nothing when the catalog cannot be read', async () => {
     const { service, seen } = serviceOf(
       {},

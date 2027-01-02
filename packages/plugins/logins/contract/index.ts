@@ -162,11 +162,12 @@ export interface LoginsApi {
   renewNow(id: string, options: RenewNowOptions): Promise<RenewNowAnswer>;
   /**
    * Reads these logins' usage NOW, once, for a caller that is about to move a ferret to one of them (Warden: a ferret stands near its
-   * limit and the number of its targets is too old). The free usage read only, at most once in half a minute for each login (whoever asks; a read that brought nothing holds no move back), never a token
+   * limit and the number of its targets is too old). The free usage read only, at most once a minute for each login (only another move's read holds it, and one that brought nothing holds no move back), never a token
    * refresh, and nothing kept but the number. The terminal's own sign-in (`store: host`) is never read by it. Never throws: a login
-   * that is not here, or whose read fails, keeps its last known number. Absent: a build without it, and the numbers stay as they were.
+   * that is not here, or whose read fails, keeps its last known number. Answers the logins NOBODY was asked about, because another move had
+   * just asked: for those this was no try. Absent: a build without it, and the numbers stay as they were.
    */
-  observeForMove?(ids: readonly string[]): Promise<void>;
+  observeForMove?(ids: readonly string[]): Promise<readonly string[]>;
   /** What was said about the automatic moves of each allowed login, and from when one nobody answered for may be moved (Warden). Read live. */
   autoMoveAnswers(): Promise<AutoMoveAnswers>;
   /**

@@ -59,6 +59,7 @@ import {
   type CredentialSubject,
   type CredentialUsage,
   type CredentialViewOptions,
+  type MoveRead,
   type RenewOutcome,
 } from './credential-status.ts';
 import { type Credential, takesAddress } from '../shared/credential.ts';
@@ -132,7 +133,7 @@ interface CredentialStatusReader {
   observe(subject: CredentialSubject): Promise<CredentialStatusView>;
   checkNow(subject: CredentialSubject): Promise<CredentialStatusView>;
   readHostUsage(subject: CredentialSubject, by: 'person' | 'file'): Promise<CredentialStatusView>;
-  readForMove(subject: CredentialSubject): Promise<CredentialStatusView>;
+  readForMove(subject: CredentialSubject): Promise<MoveRead>;
   renewCodex(subject: CredentialSubject, signal?: AbortSignal, canStart?: () => boolean): Promise<RenewOutcome>;
 }
 
@@ -776,19 +777,20 @@ export class FleetCredentialsService {
    * numbers of its targets). Never rejects: a login that is not here, or whose read fails, keeps its last known word. The
    * limit (once in half a minute for each login) is the status service's, and the terminal's own sign-in is never read by it.
    */
-  async observeForMove(ids: readonly string[]): Promise<void> {
+  async observeForMove(ids: readonly string[]): Promise<readonly string[]> {
     let entries: readonly CredentialEntry[];
     try {
       entries = (await this.deps.catalog.entries()).entries;
     } catch {
-      return;
+      return [];
     }
-    await Promise.allSettled(
+    const reads = await Promise.allSettled(
       entries
         .filter(entry => ids.includes(entry.id) && entry.credential.store !== 'host')
-        .map(entry => this.deps.status.readForMove(subjectOf(entry))),
+        .map(async entry => ({ id: entry.id, held: (await this.deps.status.readForMove(subjectOf(entry))).held })),
     );
     this.#forgetLists();
+    return reads.flatMap(read => (read.status === 'fulfilled' && read.value.held === true ? [read.value.id] : []));
   }
 
   /**

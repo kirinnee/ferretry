@@ -152,7 +152,7 @@ function rig(
     journal?: (kind: string, data: unknown) => void;
     facts?: () => ReturnType<typeof world>;
     /** The call that asks Logins for a fresh number of these logins. Left out: the port is absent. */
-    refresh?: (loginIds: readonly string[]) => Promise<void> | void;
+    refresh?: (loginIds: readonly string[]) => unknown;
     /** The owner said No to the question about this source login (the approval is answered and rejected). */
     rejected?: boolean;
     /** The questions that stand open from before (a restart): copied into the new rig. */
@@ -211,7 +211,8 @@ function rig(
       ? {}
       : {
           refreshNumbers: async (loginIds: readonly string[]) => {
-            await options.refresh?.(loginIds);
+            const held = await options.refresh?.(loginIds);
+            return Array.isArray(held) ? held : [];
           },
         }),
     lead: async request => {
