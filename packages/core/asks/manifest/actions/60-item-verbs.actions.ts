@@ -121,7 +121,7 @@ export default manifestFragment({
     verb('agenda all', {
       withPlugin: 'agenda',
       summary:
-        'one page: your own open topics and the items on them (asked, and answered while you were busy), then your old-kind items',
+        'one page: your own open topics and the items linked to them (asked, and answered while you were busy), then your old-kind items',
       args: [],
       options: [],
     }),

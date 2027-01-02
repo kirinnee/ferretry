@@ -296,7 +296,7 @@ test('an item the owner asked something back on keeps its topic, and the refusal
   });
   facts.zeus = stopped(73);
   const said = await refusal(topics.closeTopic('nora', left, 'x'));
-  expect(said).toContain(`holds ^${question}, where the owner asked something back and Name-zeus, who is stopped,`);
+  expect(said).toContain(`on ^${question}, linked to #T${left.slice(1)}, the owner asked something back and Name-zeus, who is stopped,`);
   expect(said).toContain(`fy topic merge T${left.slice(1)} --into`);
   expect(said).not.toContain('answers it first');
 });

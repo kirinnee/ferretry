@@ -1,0 +1,115 @@
+import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
+
+/**
+ * EVERY OPEN ITEM HAS A FERRET, on a real daemon with the real `fy`. What a hand wrote that names none gets its ferret at the next start, once: the lead of
+ * its topic. Where nobody is sure the owner gives it to one. Made-up titles only.
+ */
+setDefaultTimeout(120_000);
+
+let scratch: string;
+let daemon: RealDaemon;
+beforeAll(async () => {
+  scratch = await mkdtemp(join(tmpdir(), 'fy-no-ferret-'));
+  daemon = await bootRealDaemon(
+    [
+      { id: 'nf-birch', mode: 'interactive' },
+      { id: 'nf-cedar', mode: 'interactive' },
+    ],
+    {},
+    { workOn: true, background: true },
+  );
+});
+afterAll(async () => {
+  await daemon?.dispose();
+  if (scratch !== undefined) await rm(scratch, { recursive: true, force: true });
+});
+
+let files = 0;
+const add = async (who: string, kind: 'topic' | 'agenda', text: string): Promise<string> => {
+  files += 1;
+  const path = join(scratch, `${String(files)}.yaml`);
+  await writeFile(path, text);
+  const made = await daemon.fy(who, kind === 'topic' ? ['topic', 'new', '--file', path] : ['agenda', 'add', '--file', path]);
+  expect([made.code, made.err]).toEqual([0, '']);
+  return (kind === 'topic' ? /#(T\d+)\b/u : /\b(A\d+)\b/u).exec(made.out)?.[1] ?? '';
+};
+const topic = async (who: string, title: string) =>
+  await add(who, 'topic', `title: ${title}\npremise: What goes on at the shed.\ntabs: []\n`);
+const item = async (who: string, title: string, on?: string) =>
+  await add(
+    who,
+    'agenda',
+    `type: got-it\n${on === undefined ? '' : `topic: ${on}\n`}title: "${title}"\nnow: |\n  It is done since this morning.\ntabs: not-needed\nafter: "Nothing more."\n`,
+  );
+const read = async (path: string) =>
+  JSON.parse((await daemon.call('GET', path)).text) as {
+    lead?: string;
+    given?: string;
+    etag?: string;
+    action?: { options?: { id: string }[] };
+  };
+const itemOf = async (id: string) => await read(`/v1/agendas/${id}`);
+/** Read again until it has a ferret: the look runs right after the start. */
+const withLead = async (look: () => Promise<{ lead?: string }>): Promise<string | undefined> => {
+  for (let n = 0; n < 60; n += 1) {
+    const { lead } = await look();
+    if (lead !== undefined) return lead;
+    await Bun.sleep(100);
+  }
+  return undefined;
+};
+
+it('each goes to its ferret at the start, once, and the one nobody is sure of goes where the owner says', async () => {
+  const shed = await topic('nf-birch', 'The shed');
+  const gate = await item('owner', 'The gate is mended', shed);
+  const alone = await item('owner', 'The path is swept');
+  // Answered while it had no ferret: nobody was told, and nobody could finish it.
+  const wood = await add(
+    'owner',
+    'agenda',
+    `type: choice\ntopic: ${shed}\ntitle: "Which wood for the gate?"\nnow: |\n  The old gate is rotten.\n\n  Which wood do you want?\noptions:\n  - { label: Oak, detail: "It is hard." }\n  - { label: Ash, detail: "It bends." }\nrecommended: Oak\nwhy: "It lasts longer."\ntabs: not-needed\nafter: "The gate is built."\n`,
+  );
+  const asked = await itemOf(wood);
+  const oak = asked.action?.options?.[0]?.id;
+  const pressed = await daemon.call('POST', `/v1/agendas/${wood}/answer`, {
+    etag: asked.etag,
+    reply: { type: 'choice', choice: oak },
+  });
+  expect([pressed.status, pressed.text.includes('"told":"')]).toEqual([200, false]);
+  expect((await daemon.fy('nf-birch', ['agenda', 'done', wood, '--result', 'Oak it is.'])).code).not.toBe(0);
+
+  await daemon.again();
+  expect(await withLead(async () => await itemOf(gate))).toBe('nf-birch');
+  const first = await itemOf(gate);
+  expect(first.given).toBe('Given to nf-birch: it had no ferret.');
+  const listed = await daemon.fy('nf-birch', ['agenda', 'ls']);
+  expect(listed.out).toContain('1 open item in nf-birch');
+  expect(listed.out).toContain('The gate is mended');
+
+  // Its ferret can read the answered one, write it and finish it.
+  expect(await withLead(async () => await itemOf(wood))).toBe('nf-birch');
+  const shown = await daemon.fy('nf-birch', ['agenda', 'show', wood, '--yaml']);
+  expect([shown.code, shown.err]).toEqual([0, '']);
+  const rewritten = join(scratch, 'rewritten.yaml');
+  await writeFile(rewritten, shown.out.replace('The old gate is rotten.', 'The old gate is gone.'));
+  const put = await daemon.fy('nf-birch', ['agenda', 'put', wood, '--file', rewritten]);
+  expect([put.code, put.err]).toEqual([0, '']);
+  const done = await daemon.fy('nf-birch', ['agenda', 'done', wood, '--result', 'The gate is built of oak.']);
+  expect([done.code, done.err]).toEqual([0, '']);
+
+  await daemon.again();
+  expect(await itemOf(gate)).toEqual(first);
+  expect((await itemOf(alone)).lead).toBeUndefined();
+  const refused = await daemon.fy('nf-birch', ['agenda', 'done', alone, '--result', 'Swept.']);
+  expect(refused.code).not.toBe(0);
+
+  const given = await daemon.call('POST', '/v1/ferrets/nf-cedar/agenda', { action: 'give', id: alone });
+  expect(given.status).toBe(200);
+  expect(await itemOf(alone)).toMatchObject({ lead: 'nf-cedar', given: 'Given to nf-cedar: it had no ferret.' });
+  expect((await daemon.call('POST', '/v1/ferrets/nf-birch/agenda', { action: 'give', id: alone })).status).not.toBe(200);
+  expect((await daemon.fy('nf-cedar', ['agenda', 'done', alone, '--result', 'Swept.'])).code).toBe(0);
+});

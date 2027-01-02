@@ -223,7 +223,7 @@ describe('the other ferrets of one project', () => {
   test('no item goes on a topic of another project, of the Warden’s ferret, of a plugin, on one put away, or from a sub-ferret', async () => {
     const shop = idOf(await topic('f-amber', 'Autumn market'));
     const otherProject =
-      'is no topic of a ferret of your project, so your item cannot stand on it: name one of your project';
+      'is no topic of a ferret of your project, so your item cannot link to it: name one of your project';
     const noProject = "is another ferret's topic, and you work in no project this machine knows of";
     const refusedOn = async (who: string, on: string, why = 'is neither the owner nor the lead of'): Promise<void> => {
       const made = await item(who, on, `A thing of ${who} on ${on}`, 'fixture');

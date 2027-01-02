@@ -191,9 +191,9 @@ export class AgendaDocController {
     // Checked here for a fast answer and sent as written: the daemon puts it in shape too, and says what it did.
     this.#parse(ItemCreateSchema, tidyBody(body).body, file);
     const made = await this.#sendItem('POST /v1/agendas', body);
-    // An item that names no topic comes back with its own id, or none: then it stands on no topic and the line says so by saying nothing.
+    // An item that names no topic comes back with its own id, or none: then it is linked to no topic and the line says so by saying nothing.
     if (json) return this.io.success(JSON.stringify(made, null, 2));
-    const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${topicReference(made.topic)}` : '';
+    const onTopic = made.topic !== undefined && made.topic !== made.id ? `, linked to ${topicReference(made.topic)}` : '';
     if (made.existing !== true) this.io.success(`item ${made.id ?? ''} created${onTopic} (${made.etag ?? ''})`);
     if (made.hint !== undefined) this.io.success(made.hint);
   }

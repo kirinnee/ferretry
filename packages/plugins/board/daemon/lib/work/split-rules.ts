@@ -107,7 +107,7 @@ export const splitRefusal = (facts: SplitFacts): SplitRefusal | null => {
       `moving tasks needs the owner’s yes: name the agenda that asked “${splitAgendaTitle(from.title, to.title)}”`,
     );
   if (agenda.topic !== from.id)
-    return refuse('forbidden', `${ask(agenda.id)} was asked on ${ask(agenda.topic)}, not on ${ask(from.id)}`);
+    return refuse('forbidden', `${ask(agenda.id)} is linked to ${ask(agenda.topic)}, not to ${ask(from.id)}`);
   if (agenda.agenda.title !== splitAgendaTitle(from.title, to.title))
     return refuse(
       'forbidden',

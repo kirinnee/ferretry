@@ -374,7 +374,7 @@ they would want to hear about in the same place, against the same background, an
 - **Two standing rules.** Bugs reported together are ONE agenda, a line each and where it is tracked. An owner's question about an
   item is answered ON that item and its options stay; with no item to answer on, one `type: got-it` item carries the answer.
 
-**Look first, then add.** `fy agenda ls` lists the open agendas (topics and the items on them are apart: `fy topic ls`); `fy agenda add` opens a new one and does not search
+**Look first, then add.** `fy agenda ls` lists every open item of the ferret (topics are apart: `fy topic ls`); `fy agenda add` opens a new one and does not search
 for you. A ferret reads the list, and opens a new agenda only when none passes the test above. If one does, it puts
 the new ask there.
 
@@ -881,6 +881,19 @@ list, `snoozePicks`, for both; Custom… asks for the time on a sheet); on the c
 Both are the owner's alone, and set the same time a Later in the app sets.
 What these commands, `done` and `dismiss` say last, and `fy agenda ls` first, is how many items of that ferret stand open and how many are put off, counted over the rows the
 Agenda lists (`GET /v1/ferrets/:ferretId/agenda?count=open`); a notice that only tells is in neither number. A number that cannot be read is left out.
+`fy agenda ls` lists those same rows (`?list=open`), with a topic or with none: the ones the app shows in the chat of that ferret. What Ferretry asks about the ferret is
+marked as Ferretry's: the owner alone answers it, the ferret cannot close it. A list that cannot be read says that it is not whole.
+
+**Every open item has one ferret, and a topic is at most a link on it** (`topics/orphans.ts`, `topics/taken-over.ts`). The page of an item names its ferret at the top, and a
+press opens that chat; an item of the program says "Ferretry". Each minute three things are put right, with no new version and no buzz, and the page says it in one line
+(`given`):
+
+- **One written by hand without a ferret** goes to the lead of its topic, else to the ferret of the one task it names; a topic without one goes to the ferret whose items
+  are linked to it, when that is one ferret. At the start of the daemon the ones the owner answered in the last 14 days and nobody finished get theirs too. Where nobody is
+  sure the page says "No ferret", and the owner picks one there.
+- **What a stopped ferret asked about its one task** goes to the ferret that leads the task now, after ten minutes: the answer reaches that one and does not start the old
+  one. Not a Request, not an item that holds the yes to a plan, and nothing while the old ferret still has the task.
+- **What a part of the program asks for a ferret** (a Request it caused, a plugin it saved) is about that ferret, so its list has it. That gives it no right to answer.
 Every time the app shows (until when an item sleeps, its history, an answer) is on the reader's own clock with the zone named, the same clock a
 Later is picked on (`viewer-time.ts` in the app). The page of an item that sleeps has **Bring back now**, as the menu of its row does.
 
@@ -1211,7 +1224,7 @@ A ferret writes an agenda item as one file and the daemon keeps it twice: the **
 document) that remembers what the plain version cannot: the type, the parts left out, the step ids, the tabs that are references, and his
 ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one pure function that projects an item to the plain version.
 
-- **The file.** `type:` (`todo`, `choice`, `form`, `long-form`, `got-it`), `topic: T12` or `newTopic: "<title>"` (or neither: it stands on no topic), `title`, `overview` (up
+- **The file.** `type:` (`todo`, `choice`, `form`, `long-form`, `got-it`), `topic: T12` or `newTopic: "<title>"` (or neither: it is linked to no topic), `title`, `overview` (up
   to three boxes `{label, text, more}`: a label up to 24 characters, a text up to 240 in whole sentences of the ferret's own, and `more` for a person's own words, up to 1,000, seen after a press; left out, the page makes the boxes from `now`), `now` (the first tab, about 80 words; its last paragraph says what they do), `tabs` (left out or `not-needed`: none),
   the parts its type owns (`options` of 2 to 12, `steps` of 1 to 12, `fields`, `sections`) and `after`. The
   plain version stays what an older build reads: `premise` is the text of the first line, `whereWeAre` is `now`; `page.overview` holds the lines.
