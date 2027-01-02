@@ -38,6 +38,7 @@ import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
 import { decisionOf } from './lib/topics/decision.ts';
+import { orphansToTheirFerrets } from './lib/topics/orphans.ts';
 import { itemsToTheirFerrets } from './lib/topics/whose-item.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
@@ -48,6 +49,7 @@ import { ruleRoutes } from './lib/routes/rule-routes.ts';
 import { questionRoutes } from './lib/routes/question-routes.ts';
 import { requestRoutes } from './lib/routes/request-routes.ts';
 import { splitObjectRoutes, topicRoutes } from './lib/routes/topic-routes.ts';
+import { typedCalls } from './lib/routes/typed-calls.ts';
 import { AsksService } from './lib/service.ts';
 import { AsksStore } from './adapters/store/asks-store.ts';
 import { lazyDb } from './adapters/store/lazy-db.ts';
@@ -299,7 +301,25 @@ export default implementDaemon(manifest, {
       ['asks-whose', { onceAfterStart: true }],
       ['asks-whose-tick', { every: milliseconds(SNOOZE_WAKE_MS) }],
     ] as const)
-      kernel.jobs.add({ id, schedule, run: async () => void (await itemsToTheirFerrets(whose)) });
+      kernel.jobs.add({
+        id,
+        schedule,
+        run: async () => {
+          await itemsToTheirFerrets(whose);
+          // What was typed in a ferret's terminal before the daemon knew whose that is stands with no ferret: it gets one. Answered ones once, at the start.
+          await orphansToTheirFerrets(
+            {
+              store,
+              publish: whose.publish,
+              now,
+              ferretsOf: context.ferretsOf,
+              facts: async ferret => await context.facts?.(ferret),
+              nameOf: async ferret => (await callName(ferret)) ?? 'another ferret',
+            },
+            id === 'asks-whose',
+          );
+        },
+      });
     // What an older build joined between ferrets that are not one above the other opens again at its own ferret, once (`reopen-pass.ts`); what the owner said
     // on the other and its ferret did not hear is handed over. One indexed read when nothing is joined.
     const resting = { quiet: false };
@@ -383,6 +403,7 @@ export default implementDaemon(manifest, {
     // The topic object's six routes are the Topics plugin's to mount (its manifest declares them); the handlers are built here, over the one
     // service, and given to that plugin's view alone; the two that join items go to the Agenda plugin's the same way. The agenda's other routes stay Asks'.
     const objectRoutes = splitObjectRoutes(
+      typedCalls(
       topicRoutes(
         topics,
         (caller, body, meta, near) => requests.create(caller, body, meta, undefined, { near }),
@@ -391,6 +412,9 @@ export default implementDaemon(manifest, {
         agendaOn,
         topicsOn,
         refuseRaise,
+      ),
+        context.typedIn,
+        ['POST /v1/agendas/:id/answer', 'PUT /v1/agendas/:id/ticks'],
       ),
     );
     const places = new PlacesReader({
@@ -409,6 +433,7 @@ export default implementDaemon(manifest, {
             subFerrets: context.subFerrets,
             focus: context.focus,
             reach: context.reach,
+            typedIn: context.typedIn,
             agendaOn,
             refuseRaise,
             finishAgenda: (ref, result, meta, ack) => topics.finishAgenda(ref, result, meta, ack),
@@ -431,15 +456,15 @@ export default implementDaemon(manifest, {
           },
           context.reach,
         ),
-        ...questionRoutes({
+        ...typedCalls(questionRoutes({
           find: (query, raiser = 'asks') => v2.find(raiser, query),
           show: ref => v2.show(ref),
           readAgenda: (ref, options) => topics.readAgenda(ref, options),
           ferretsOf: context.ferretsOf,
           tasksOf: context.tasksOf,
           waitingAbout: (tasks, limit) => v2.waitingAbout('asks', tasks, limit),
-        }),
-        ...ruleRoutes(rules),
+        }), context.typedIn),
+        ...typedCalls(ruleRoutes(rules), context.typedIn),
       },
       provides: {
         places,
