@@ -19,6 +19,7 @@ import { moveNote, type StoppedAgentJobs, WardenAutoMoveService } from '../../da
 import { type MoveProposal, proposalKey, proposalWords } from '../../daemon/lib/move-proposal.ts';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
 import { wardenAsks } from '../support/asks.ts';
+import { leadReportKey } from '../../daemon/lib/lead-report.ts';
 import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import { FactsUnavailableError } from '../../daemon/lib/facts-unavailable.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
@@ -233,9 +234,9 @@ function subject(
       | { readonly start?: ApprovedWaitsFile; readonly writesFail?: boolean; readonly readFails?: boolean };
     readonly facts?: () => Promise<typeof fleetFacts>;
     /** The call that asks Logins for a fresh number of these logins. Left out: the port is absent. */
-    readonly refresh?: (loginIds: readonly string[]) => Promise<void> | void;
+    readonly refresh?: (loginIds: readonly string[]) => unknown;
     /** The kernel's clock for the bound on the ask: `expire` runs the action at once, as a clock whose ten seconds are over. */
-    readonly expireAsk?: boolean;
+    readonly expireAsk?: boolean | (() => boolean);
     readonly launchOf?: () => Promise<{ readonly model: string; readonly effort?: string } | undefined>;
     readonly ledger?: unknown;
     /** What the mover is told when the facts cannot be read, for a provider outage a test can end. */
@@ -309,10 +310,11 @@ function subject(
     },
     ...(options.mask === undefined ? {} : { mask: options.mask }),
     facts: options.facts ?? (async () => fleetFacts),
-    ...(options.expireAsk === true
+    ...(options.expireAsk !== undefined && options.expireAsk !== false
       ? {
           after: (_delayMs: number, action: () => void) => {
-            action();
+            if (options.expireAsk === true || (typeof options.expireAsk === 'function' && options.expireAsk()))
+              action();
             return () => undefined;
           },
         }
@@ -321,7 +323,8 @@ function subject(
       ? {}
       : {
           refreshNumbers: async (loginIds: readonly string[]) => {
-            await options.refresh?.(loginIds);
+            const held = await options.refresh?.(loginIds);
+            return Array.isArray(held) ? held : [];
           },
         }),
     launchOf: options.launchOf ?? (async () => ({ model: 'exact-model' })),
@@ -5111,6 +5114,78 @@ describe('the fresh number a move to a marked login is judged on', () => {
     should(asked).be.belowOrEqual(3);
     should(rig.recorded.moves).have.length(0);
     should(rig.recorded.proposed).have.length(0);
+  });
+
+  it('should take a read nobody made for no try: nothing is written of it, and the next minute asks again and moves', async () => {
+    let t = NOW;
+    let readAt = NOW - 5 * MINUTE;
+    let asked = 0;
+    const rig = subject({
+      // The kept number says 98 percent used; the maker would say 10.
+      facts: async () => aging(t, readAt, readAt === NOW - 5 * MINUTE ? 98 : 10),
+      refresh: ids => {
+        asked += 1;
+        if (asked === 1) return ids;
+        readAt = t;
+        return [];
+      },
+    });
+    rig.recorded.agents.set('f1', 'claude-a-wrapper');
+    await rig.sweep(t, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    should(rig.recorded.journal).not.containEql('fleet.warden_move_number_read');
+    should(rig.recorded.proposed).have.length(0);
+    t = NOW + MINUTE;
+    await rig.sweep(t, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    should(asked).equal(2);
+    should(rig.recorded.moves).have.length(1);
+    should(rig.recorded.proposed).have.length(0);
+  });
+
+  it('should write no hour for an ask that did not answer in time: the next minute asks again and moves', async () => {
+    let t = NOW;
+    let readAt = NOW - 5 * MINUTE;
+    let asked = 0;
+    const rig = subject({
+      facts: async () => aging(t, readAt, readAt === NOW - 5 * MINUTE ? 98 : 10),
+      expireAsk: () => asked === 1,
+      refresh: async () => {
+        asked += 1;
+        if (asked === 1) await new Promise<void>(() => undefined);
+        readAt = t;
+      },
+    });
+    rig.recorded.agents.set('f1', 'claude-a-wrapper');
+    await rig.sweep(t, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    should(rig.recorded.moves).have.length(0);
+    t = NOW + MINUTE;
+    await rig.sweep(t, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    should(asked).equal(2);
+    should(rig.recorded.moves).have.length(1);
+    should(rig.recorded.proposed).have.length(0);
+  });
+
+  it('should tell the lead once over ten looks when the logins never answer in time, as when they answer that they are full', async () => {
+    const told = async (slow: boolean) => {
+      let t = NOW;
+      const rig = subject({
+        facts: async () => aging(t, NOW - 5 * MINUTE, 98),
+        ...(slow
+          ? { expireAsk: true, refresh: async () => await new Promise<void>(() => undefined) }
+          : { refresh: () => undefined }),
+      });
+      rig.recorded.agents.set('f1', 'claude-a-wrapper');
+      for (let look = 0; look < 10; look += 1) {
+        t = NOW + look * MINUTE;
+        await rig.sweep(t, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+      }
+      // The teller is asked at every look and writes ONE letter for one ferret, kind and cause key (lead-teller.ts).
+      return [
+        ...new Set(rig.recorded.leads.map(lead => leadReportKey(lead.sessionId, lead.cause.kind, lead.causeKey))),
+      ];
+    };
+    const slow = await told(true);
+    should(slow).have.length(1);
+    should(slow).deepEqual(await told(false));
   });
 
   it('should ask again, and move, when the reset of a target has passed although the hour has not', async () => {

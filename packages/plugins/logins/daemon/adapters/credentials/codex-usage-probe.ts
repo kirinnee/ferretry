@@ -19,7 +19,7 @@
  */
 import type { CredentialMaterial } from '../../lib/shared/identity.ts';
 import { parseCodexUsageBody } from '../../lib/credentials/quota.ts';
-import type { FleetUsageProbeResult } from '../../lib/credentials/usage.ts';
+import { askedTooOften, type FleetUsageProbeResult } from '../../lib/credentials/usage.ts';
 import type { QuotaFetch } from './anthropic-usage-probe.ts';
 
 export const CODEX_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
@@ -78,7 +78,11 @@ export class CodexUsageProbe {
         headers: { Authorization: `Bearer ${bearer.token}`, 'ChatGPT-Account-Id': bearer.accountId },
         timeoutMs: this.deps.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       });
-      if (!response.ok) return failure(`the Codex usage endpoint answered HTTP ${response.status}`);
+      if (!response.ok)
+        return {
+          ...failure(`the Codex usage endpoint answered HTTP ${response.status}`),
+          ...askedTooOften(response.status, response.header('retry-after')),
+        };
       if (response.body.truncated) return failure('the Codex usage endpoint answered more than this read keeps');
       body = JSON.parse(new TextDecoder().decode(response.body.bytes)) as unknown;
     } catch (error) {

@@ -5,15 +5,17 @@
  * NO SECOND RULE. Whether a runtime can start is the daemon's (`available` / `unavailableReason`, the fact a start is judged
  * by, and it ALWAYS blocks); whether its login is spent or signed out is Usage's row (`atLimit`, `authOk`), which may block a
  * tile only while the reading is FRESH. A limit whose reset time has passed holds nobody back: the reading is simply older than
- * the reset. A tile an old reading would have blocked stays pickable and says the reading is old, because the daemon, not this
+ * the reset (`quotaNow`, Usage's one rule for every surface). HOW OLD: a sign-in and a limit whose end is known are as old as
+ * the list they came in, a limit that names no end is as old as the login's own reading (`readAt`). A tile an old reading would have blocked stays pickable and says the reading is old, because the daemon, not this
  * page, is the one that refuses a start.
  */
 
 import { tighterWindow, wholeLeft } from '@ferretry/app/ui';
+import { quotaNow } from '@ferretry/plugin-usage/contract';
 import { modelWords } from '../../contract/index.ts';
 import { accountHealthView } from './account-health-view.ts';
 import type { AccountPickerOption } from './daemon-picker-model.ts';
-import { leftRank, loginLeft } from './login-left.ts';
+import { leftRank, loginLeft, REFILLED } from './login-left.ts';
 
 /** When the login's limit lifts, in epoch milliseconds; `null` when the reading names no time. */
 export const limitLiftsAt = (quota: NonNullable<AccountPickerOption['quota']>): number | null => {
@@ -25,14 +27,32 @@ export const limitLiftsAt = (quota: NonNullable<AccountPickerOption['quota']>): 
   return spent.length === 0 ? null : Math.max(...spent);
 };
 
-/**
- * How long a usage reading may be and still block a tile: 15 minutes, which is three missed collections of the daemon's own
- * 5-minute refresh. Older than that it is a guess about a login that may have been signed in or reset since.
- */
+/** How old the LIST of readings may be and still block a tile: older than 15 minutes, this page has not heard from the daemon. */
 const USAGE_FRESH_MS = 15 * 60_000;
+
+/**
+ * How old a login's OWN reading may be and a limit NOBODY KNOWS THE END OF still block a tile: an hour, four missed rounds of the daemon's
+ * 15-minute read of every login. A limit whose end is known holds until then, however long ago it was read.
+ */
+const LIMIT_FRESH_MS = 60 * 60_000;
 
 /** Whether a reading collected at `at` (epoch ms; `null` when unknown, stale, failed or Usage is off) is fresh enough to block. */
 export const usageIsFresh = (at: number | null, now: number): boolean => at !== null && now - at <= USAGE_FRESH_MS;
+
+/** Whether the login of this runtime is at a limit that has not ended: the one question every list of logins asks. */
+export const limitHolds = (option: AccountPickerOption, now: number): boolean =>
+  option.quota !== null && quotaNow(option.quota, now).atLimit;
+
+/**
+ * Whether the fact that would block this runtime is fresh: as old as the list for a sign-in and for a limit whose end is known, and as old
+ * as the login's own reading for a limit that names no end.
+ */
+const factIsFresh = (option: AccountPickerOption, now: number, usageAt: number | null): boolean => {
+  if (!usageIsFresh(usageAt, now)) return false;
+  const { quota } = option;
+  if (quota?.readAt === undefined || quota.authOk === false || limitLiftsAt(quota) !== null) return true;
+  return !(now - Date.parse(quota.readAt) > LIMIT_FRESH_MS);
+};
 
 /** What Usage's row says against a runtime, fresh or not: the reason a reading would block it, or `null`. */
 const readingReason = (
@@ -42,7 +62,7 @@ const readingReason = (
 ): string | null => {
   if (option.quota === null) return null;
   if (option.quota.authOk === false) return 'Not signed in.';
-  if (option.quota.atLimit !== true) return null;
+  if (!limitHolds(option, now)) return null;
   const lifts = limitLiftsAt(option.quota);
   if (lifts === null) return 'Out of quota.';
   return lifts <= now ? null : `Out of quota until ${timeOf(lifts)}.`;
@@ -59,7 +79,7 @@ export const blockedReason = (
   usageAt: number | null,
 ): string | null => {
   if (!option.available) return option.unavailableReason ?? 'It cannot start.';
-  return usageIsFresh(usageAt, now) ? readingReason(option, now, timeOf) : null;
+  return factIsFresh(option, now, usageAt) ? readingReason(option, now, timeOf) : null;
 };
 
 /** Whether a runtime that can be chosen carries an OLD reading that would have blocked it: its line says so instead of the figures. */
@@ -68,12 +88,12 @@ export const readingIsOld = (
   now: number,
   timeOf: (instant: number) => string,
   usageAt: number | null,
-): boolean => option.available && !usageIsFresh(usageAt, now) && readingReason(option, now, timeOf) !== null;
+): boolean => option.available && !factIsFresh(option, now, usageAt) && readingReason(option, now, timeOf) !== null;
 
 /** The earliest known moment one of these (all blocked) runtimes is back, or `null` when none of them names one. */
 const firstBackAt = (blocked: readonly AccountPickerOption[], now: number): number | null => {
   const times = blocked.flatMap(option => {
-    const lifts = option.quota?.atLimit === true ? limitLiftsAt(option.quota) : null;
+    const lifts = option.quota !== null && limitHolds(option, now) ? limitLiftsAt(option.quota) : null;
     return lifts !== null && lifts > now ? [lifts] : [];
   });
   return times.length === 0 ? null : Math.min(...times);
@@ -163,6 +183,8 @@ export const tileOrder = (
 
 /** What a card says in place of its percent when nobody has read what is left on its login. Never 100 and never 0. */
 export const NOT_READ_YET = 'Not read yet';
+/** The same place for a login whose windows have all refilled since it was read: room, and nobody knows how much is used since. */
+const REFILLED_SINCE = 'Refilled';
 
 /** What one card says, line by line: the same three on every card (the name and what is left; the model and the harness; the bar and when it refills). */
 export interface CardWords {
@@ -174,7 +196,9 @@ export interface CardWords {
   readonly left?: number;
   /** Line two: "Opus 5.6 · Claude Code", and the login only when its name is not in the runtime's name already. */
   readonly second: string;
-  /** Line three, beside the bar: "refills Sat"; a loud word instead when the login needs a person. */
+  /** "read 9 h ago": said of a reading an hour old or more, wherever its figures are. */
+  readonly age?: string;
+  /** Line three, beside the bar: "refills Sat", with the age of an old reading behind it; a loud word instead when the login needs a person. */
   readonly refill?: string;
   /** The login needs a person ("Needs sign-in"): said loud in place of the refill. "Refresh due" renews itself and is never said. */
   readonly problem?: string;
@@ -194,7 +218,10 @@ const loginOf = (option: AccountPickerOption): string | undefined => {
 export const cardWords = (option: AccountPickerOption, now: number, old: boolean): CardWords => {
   // The one window that runs out first, with when it refills; a login that counts in money says the money, and has no bar to fill.
   const read = old ? undefined : loginLeft(option.quota, now);
+  const reading = option.quota === null ? undefined : quotaNow(option.quota, now);
+  const age = reading?.old === true && reading.age !== undefined ? `read ${reading.age}` : undefined;
   const window = tighterWindow(read?.fiveHour, read?.week);
+  const third = [window?.resets, age].filter(part => part !== undefined).join(' · ');
   const health = option.health === null ? null : accountHealthView(option.health, now, option.credentialStore);
   const needsPerson = health !== null && health.tone !== 'ok' && option.health?.word !== 'refresh_due';
   const model = option.defaultModel === null ? undefined : modelWords(option.defaultModel, option.models);
@@ -206,11 +233,12 @@ export const cardWords = (option: AccountPickerOption, now: number, old: boolean
       ? OLD_READING
       : window !== undefined
         ? `${String(wholeLeft(window.left))}% left`
-        : (read?.money ?? NOT_READ_YET),
+        : (read?.money ?? (read?.note === REFILLED ? REFILLED_SINCE : NOT_READ_YET)),
     ...(window === undefined ? {} : { left: window.left }),
     second: [model, option.toolName, named ? login : undefined]
       .filter((part): part is string => part !== undefined && part !== '')
       .join(' · '),
-    ...(needsPerson ? { problem: health.label } : window?.resets === undefined ? {} : { refill: window.resets }),
+    ...(age === undefined ? {} : { age }),
+    ...(needsPerson ? { problem: health.label } : third === '' ? {} : { refill: third }),
   };
 };

@@ -25,6 +25,7 @@ export * from './performance-redaction.ts';
 export * from './performance-render.ts';
 export * from './policy.ts';
 export * from './port.ts';
+export * from './quota-now.ts';
 export * from './reach.ts';
 export * from './readings.ts';
 export * from './spend.ts';

@@ -106,6 +106,32 @@ describe('the quota of a login that was just added', () => {
     }
   });
 
+  test('a status of another login, as each new number of it is told, asks no maker again with a key it refused; its own does', async () => {
+    const { host, logins, asked, until } = await world();
+    try {
+      logins.answerSpend({ kind: 'status', status: 401 });
+      host.emit(LoginChanged, { loginId: NEW, change: 'added' });
+      await until(() => asked().length > 0);
+      await Bun.sleep(50);
+      logins.answerSpend(GOOD);
+      const look = async () => {
+        expect((await host.request('GET', '/v1/usage')).status).toBe(200);
+        await Bun.sleep(50);
+        return asked().filter(id => id === 'new-key').length;
+      };
+      const refused = asked().length;
+      for (let number = 0; number < 10; number += 1) {
+        host.emit(LoginChanged, { loginId: 'other-key' as typeof NEW, change: 'status' });
+        expect(await look()).toBe(refused);
+      }
+
+      host.emit(LoginChanged, { loginId: NEW, change: 'status' });
+      expect(await look()).toBe(refused + 1);
+    } finally {
+      await host.stop();
+    }
+  });
+
   test('is asked again when a good key arrives for a refused one, and only that login', async () => {
     const { host, logins, asked, until } = await world();
     try {

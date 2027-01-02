@@ -8,9 +8,9 @@
  * heap. Fixture credentials only; no network.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import type { FetchPort, RootName } from '@ferretry/kernel/contract';
 import {
   bunWorkers,
@@ -74,7 +74,7 @@ async function fixture() {
   });
   const client = housekeepingClient({ workers, clock: systemClock() });
   stops.push(client.stop);
-  return { client, seen };
+  return { client, seen, base };
 }
 
 describe('S175 the real worker thread, granted by the real kernel service', () => {
@@ -103,5 +103,45 @@ describe('S175 the real worker thread, granted by the real kernel service', () =
     expect(failure).toBe(HOUSEKEEPING_FAILED);
     expect(failure).toBe('the sign-in read could not be completed');
     expect(f.seen).toEqual([]);
+  });
+
+  test('the sign-in of the person’s own terminal, whole and good, is never opened: not by a path to it, not through a link to it', async () => {
+    const f = await fixture();
+    const person = await mkdtemp(join(tmpdir(), 'logins-real-thread-person-'));
+    homes.push(person);
+    const own = join(person, '.credentials.json');
+    await writeFile(
+      own,
+      JSON.stringify({
+        claudeAiOauth: {
+          accessToken: 'own-TESTONLY',
+          refreshToken: 'own-r-TESTONLY',
+          expiresAt: Date.now() + 3_600_000,
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const ownCodex = join(person, 'auth.json');
+    await writeFile(
+      ownCodex,
+      JSON.stringify({
+        tokens: { access_token: 'own-codex-TESTONLY', refresh_token: 'own-r-TESTONLY', account_id: 'own-account' },
+      }),
+      { mode: 0o600 },
+    );
+    await mkdir(join(f.base, 'linked-file'), { mode: 0o700 });
+    await symlink(own, join(f.base, 'linked-file', '.credentials.json'));
+    await symlink(ownCodex, join(f.base, 'linked-file', 'auth.json'));
+    await symlink(person, join(f.base, 'linked-folder'));
+
+    for (const path of [relative(f.base, own), own, 'linked-file/.credentials.json', 'linked-folder/.credentials.json'])
+      await f.client.activeUsage('claude', path).catch(() => undefined);
+    for (const path of [relative(f.base, ownCodex), ownCodex, 'linked-file/auth.json', 'linked-folder/auth.json'])
+      await f.client.activeUsage('codex', path).catch(() => undefined);
+
+    expect(f.seen).toEqual([]);
+    // The thread still works: what it refused was the file, not the day.
+    await f.client.activeUsage('claude', 'claude/.credentials.json');
+    expect(f.seen.map(each => each.authorization)).toEqual([`Bearer ${TOKEN}`]);
   });
 });

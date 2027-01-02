@@ -3,18 +3,18 @@
  * It leads to Status, which has the bars by type of plan and the row for each login. The words and the arithmetic are Logins'
  * `quotaTogether` and `creditsOf`, the same answers Status draws (where the sizes are known the credits ARE the number); the read is the store's (one `GET /v1/logins` shared with the signed-out lines).
  */
-import { daemonOfClient, daemonSettingsHref, HomeCard, viewerZoneName } from '@ferretry/app';
+import { daemonOfClient, daemonSettingsHref, HomeCard, useListOfNow, viewerZoneName } from '@ferretry/app';
 import { RouteLink, StatusMakersGlance } from '@ferretry/app/ui';
 import { creditsOf, creditViews } from '../../contract/quota-credits.ts';
 import { quotaTogether } from '../../contract/quota-together.ts';
-import { type HomeLogins, type HomeLoginsClient, useHomeLogins } from '../lib/home-logins-store.ts';
+import { type HomeLogins, type HomeLoginsClient, homeLoginsOf, useHomeLogins } from '../lib/home-logins-store.ts';
 
 /** Status is Usage's screen (`status` in its manifest), addressed under the daemon. */
 const statusHref = (daemon: string): string => `/d/${encodeURIComponent(daemon)}/status`;
 
 export function HomeLeftPanel({
   client,
-  store,
+  store = homeLoginsOf(client),
   now = Date.now,
 }: {
   readonly client: HomeLoginsClient;
@@ -22,6 +22,8 @@ export function HomeLeftPanel({
   readonly now?: () => number;
 }) {
   const read = useHomeLogins(client, store);
+  // Left open, the card keeps its numbers of now by the same rule as Status and the pages of Logins.
+  useListOfNow(store.times, () => store.fresh(), store.clock);
   const daemon = daemonOfClient(client);
   const to = daemon === undefined ? undefined : statusHref(daemon);
   const link = to === undefined ? {} : { link: { label: 'Open', to } };

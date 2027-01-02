@@ -37,6 +37,7 @@
  */
 
 import type { UsageFeedView } from '../../contract/index.ts';
+import { whenBackOnScreen } from '@ferretry/app/ui';
 import { browserClock, type DaemonConnection, type DaemonId, type UsageClient } from '../shell.ts';
 import { DaemonUsageIndex, type QuotaSubject, type ResolvedQuota } from './usage.ts';
 
@@ -88,11 +89,20 @@ export interface DaemonUsageStoreOptions {
   readonly pollMs?: number;
   /** Defaults to the document's own visibility; injected for tests. */
   readonly isHidden?: () => boolean;
+  /** Calls back each time the computer says a login has a new number, until the returned stop. Absent: the timer alone. */
+  readonly whenNewNumber?: (listener: () => void) => () => void;
+  /** Calls back each time the page is shown again. Defaults to the document's own. */
+  readonly whenShown?: (listener: () => void) => () => void;
 }
 
 const IDLE_SLICE: DaemonUsageSlice = Object.freeze({ feed: null, status: 'idle' as const, error: null });
 
 const documentHidden = (): boolean => typeof document !== 'undefined' && document.hidden;
+
+const neverCalls = (): (() => void) => () => undefined;
+
+const documentShown = (listener: () => void): (() => void) =>
+  typeof document === 'undefined' ? () => undefined : whenBackOnScreen(document)(listener);
 
 const failureMessage = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
 
@@ -103,14 +113,18 @@ interface UsageEntry {
 interface UsageWatch {
   count: number;
   daemon: DaemonConnection;
-  /** Stops the shared poll. */
+  /** Stops the shared poll and the listening. */
   readonly stop: () => void;
+  /** The computer spoke of a new number while this page was hidden, or while a read was out that may hold the old one. */
+  owed: boolean;
 }
 
 export class DaemonUsageStore {
   readonly #port: DaemonUsagePort;
   readonly #pollMs: number;
   readonly #isHidden: () => boolean;
+  readonly #whenNewNumber: (listener: () => void) => () => void;
+  readonly #whenShown: (listener: () => void) => () => void;
   readonly #index = new DaemonUsageIndex();
   readonly #entries = new Map<DaemonId, UsageEntry>();
   readonly #slices = new Map<DaemonId, DaemonUsageSlice>();
@@ -124,6 +138,8 @@ export class DaemonUsageStore {
     this.#port = port;
     this.#pollMs = options.pollMs ?? USAGE_POLL_MS;
     this.#isHidden = options.isHidden ?? documentHidden;
+    this.#whenNewNumber = options.whenNewNumber ?? neverCalls;
+    this.#whenShown = options.whenShown ?? documentShown;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -159,7 +175,9 @@ export class DaemonUsageStore {
     this.#reading.set(id, read);
     // `#read` never rejects, so this only clears the mark: the newest read of a daemon is the one that stays marked.
     void read.finally(() => {
-      if (this.#reading.get(id) === read) this.#reading.delete(id);
+      if (this.#reading.get(id) !== read) return;
+      this.#reading.delete(id);
+      this.#payOwed(id);
     });
     return read;
   }
@@ -215,12 +233,19 @@ export class DaemonUsageStore {
     } else {
       if (!this.#reading.has(id)) void this.refresh(daemon);
       // biome-ignore lint/suspicious/useIterableCallbackReturn: `browserClock.every` is a repeating timer, not `Array.prototype.every`
-      const stop = browserClock.every(() => {
+      const stopPoll = browserClock.every(() => {
         if (this.#isHidden()) return;
         const current = this.#watches.get(id);
         if (current !== undefined) void this.refresh(current.daemon);
       }, this.#pollMs);
-      this.#watches.set(id, { count: 1, daemon, stop });
+      const stopWords = this.#whenNewNumber(() => this.#newNumber(id));
+      const stopShown = this.#whenShown(() => this.#payOwed(id));
+      const stop = (): void => {
+        stopPoll();
+        stopWords();
+        stopShown();
+      };
+      this.#watches.set(id, { count: 1, daemon, stop, owed: false });
     }
     let released = false;
     return () => {
@@ -228,6 +253,21 @@ export class DaemonUsageStore {
       released = true;
       this.#release(id);
     };
+  }
+
+  /** The computer has a new number. A read already out may hold the old one, so the next one waits for its end; a hidden page waits until it is shown. */
+  #newNumber(id: DaemonId): void {
+    const watch = this.#watches.get(id);
+    if (watch === undefined) return;
+    watch.owed = true;
+    this.#payOwed(id);
+  }
+
+  #payOwed(id: DaemonId): void {
+    const watch = this.#watches.get(id);
+    if (watch === undefined || !watch.owed || this.#reading.has(id) || this.#isHidden()) return;
+    watch.owed = false;
+    void this.refresh(watch.daemon);
   }
 
   /** Drops one disconnected daemon's feed and leaves every other daemon's. */

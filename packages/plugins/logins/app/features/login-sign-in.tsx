@@ -169,21 +169,21 @@ export function LoginSignIn({
   const began = useRef<string | null>(null);
   const clientNow = useRef(client);
   clientNow.current = client;
+  /** What the page hands in anew at every draw. A wait for the next reading never begins again because of it: an open page draws often. */
+  const handed = useRef({ clock, onSignedIn });
+  handed.current = { clock, onSignedIn };
   /** What this caller may change here: a remote caller that needs a passkey is told so, one that is refused is not offered the button. */
   const authority = useChangeAuthority(client);
 
-  const finished = useCallback(
-    (next: LoginSignInFlow): void => {
-      current.current = next;
-      setFlow(next);
-      if (onLink(next)) setMethod('link');
-      if (next.state === 'complete' && reported.current !== next.flowId) {
-        reported.current = next.flowId;
-        onSignedIn();
-      }
-    },
-    [onSignedIn],
-  );
+  const finished = useCallback((next: LoginSignInFlow): void => {
+    current.current = next;
+    setFlow(next);
+    if (onLink(next)) setMethod('link');
+    if (next.state === 'complete' && reported.current !== next.flowId) {
+      reported.current = next.flowId;
+      handed.current.onSignedIn();
+    }
+  }, []);
 
   const opened = flow !== null && openedFlow === flow.flowId;
   useEffect(() => {
@@ -193,7 +193,8 @@ export function LoginSignIn({
         .then(next => {
           // A prepared sign-in nobody used ran out: that is no failure to tell, only a link that needs a new one at its press.
           const ranOut =
-            ('lastCode' in next && next.lastCode === 'expired') || clock() >= Date.parse(String(flow.expiresAt));
+            ('lastCode' in next && next.lastCode === 'expired') ||
+            handed.current.clock() >= Date.parse(String(flow.expiresAt));
           if (next.state === 'failed' && linkOf(flow) !== undefined && !opened && ranOut) setEnded(true);
           else finished(next);
           // What a lost reading said goes with the first one that gets through.
@@ -213,7 +214,7 @@ export function LoginSignIn({
         });
     }, pollMs);
     return () => globalThis.clearTimeout(timer);
-  }, [client, clock, ended, finished, flow, missed, opened, pollMs]);
+  }, [client, ended, finished, flow, missed, opened, pollMs]);
 
   /**
    * Start this login's sign-in. `over` ends whatever sign-in is running for it first (`running` names it, when this

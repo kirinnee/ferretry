@@ -50,8 +50,35 @@ When somebody is watching, when a login is new, and on one steady round. Never i
   reset, and at 100% it holds the login back in `fy recommend`, the runtime picker and the Warden's moves that long. No number comes from a Mac's keychain, a moved home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), an
   expired sign-in or a company that does not answer, and the row says so.
 - **The steady round** (`usage-steady-reads`): with the Warden running, every login with a key is read every 15 s while a
-  ferret works on it and hourly while none does. It asks nothing for a Claude or Codex sign-in, whose numbers come from the
-  work of its ferrets: on an idle one they grow old, and a number an hour old says its age (`Read 3 days ago`).
+  ferret works on it and hourly while none does. It asks nothing for a Claude or Codex sign-in: those have the round below.
+- **The quota clock** (the last group of `logins.health`, every minute): every Claude and Codex sign-in Ferretry holds is read again when its
+  number is **15 minutes** old, also while nobody works on it. The oldest number goes first, one login at a time, one free read each, through the
+  same door as Check now and the Warden (one request in half a minute for each login; let through are a Check now
+  right after a read that brought nothing, and a move, which only another move's read holds, for a minute). A ferret at work brings its
+  login's number itself, so that login is not asked. Not the terminal's own sign-in and not a login that is switched off. A maker that
+  answers "too often" (429) is left alone as long as its `Retry-After` says in seconds, and at least 15, 30, then 60 minutes.
+  **It never renews a key**, so it never starts a harness: a **Claude** login nobody has used since its access key ran out is not asked about,
+  its last number stays with its time, and a read comes back by itself once a ferret has used it. Codex is renewed ahead by the
+  refresher, so a resting Codex login stays fresh. GAP: how long a Claude access key lives is the maker's to say; Ferretry knows only when the one
+  it holds ends.
+- **One meaning of a number everywhere** (`quotaNow`, Usage's contract, on Logins' `quotaMeaning`): the side bar, the composer, Info, New ferret,
+  the move page and `/metrics` read the usage feed, and the feed reads the login's one record. A window whose refill time has passed shows
+  **no number** (not its old percent and not "100% left", since nobody has read it since) and says it has refilled; **at limit ends with the
+  window it came from**, so a login that was full and has refilled can be picked for a new ferret and for a move, with the age of its
+  reading said. A limit read from a ferret's own screen still adds "at limit" until the time it names.
+- **Status says an old number's age on its own row** once it is over an hour old (`Read 3 h ago`), and offers Check now for it. Where the
+  key has run out it offers none, since a press could bring nothing: the row says `Read 1 day ago, read again when a ferret uses it`. A login
+  that is used up says `Used up, refills …`, and its age is not the page's "Read … ago". An open page (Status, the list of logins,
+  a login's own page, Home's Status card) reads its list again when a login changes and, by one rule for all of them (`useListOfNow`), when the list is two minutes
+  old, as the side bar does (it asks no maker, the computer answers from its one record); a read that fails is tried again a minute later, and at once when the computer comes back or the tab is shown again. Such a read
+  brings numbers and never touches what a person is typing, and the ages on the page go on by themselves.
+- **A new number is told once, and every open page reads at that word** (`NumbersTold`, in Logins). A working Claude ferret's status line writes
+  its number from another program, so the computer does not see it come. The word therefore goes out where numbers are handed out: the first
+  list that carries a number nobody was told of (another whole percent, or another refill time) publishes `logins.changed` with `status`, and
+  the side bar, the composer, Info, New ferret, the move page, Status, Logins and Home read again together. The quota clock makes that list
+  itself right after a read. The fleet is not planned again at it, and no maker is asked again with a key it
+  refused because another login has a new number. A page that is hidden reads when it is shown. The two minutes above stay for a word that was lost. GAP: a
+  provider's money (a balance, this month's spend) is not told; it follows with the next read.
 - A quota, balance or key-info endpoint answers about the account. Nothing here sends a prompt.
 
 ## In which order
