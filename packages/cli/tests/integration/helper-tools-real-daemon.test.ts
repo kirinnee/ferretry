@@ -27,14 +27,19 @@ const homeOf = (ferret: string) => join(world.daemon.home, 'state/claude-code/ag
 const WITH_PACK = '--disallowed-tools=AskUserQuestion,Task,Agent,Workflow';
 const WITHOUT = '--disallowed-tools=AskUserQuestion';
 
-/** The refused tools of every start of this ferret so far, once there are `count`. */
+/** The refused tools of every start of this ferret so far, once there are `count`. A start that failed says why at once, a late one after a minute. */
 async function refused(ferret: string, count: number): Promise<readonly (string | undefined)[]> {
   const until = Date.now() + 60_000;
   for (;;) {
     const lines = (await readFile(join(homeOf(ferret), 'started.txt'), 'utf8').catch(() => ''))
       .split('\n')
       .flatMap(line => line.split(' ').find(word => word.startsWith('--disallowed-tools')) ?? []);
-    if (lines.length >= count || Date.now() > until) return lines;
+    if (lines.length >= count) return lines;
+    const { text } = await world.daemon.call('GET', `/v1/ferrets/${ferret}`);
+    if (Date.now() > until || (JSON.parse(text) as { cause?: { kind?: string } }).cause?.kind === 'start_failed')
+      throw new Error(
+        `${String(lines.length)} of ${String(count)} starts were seen: ${text}\n${await world.daemon.warnings()}`,
+      );
     await Bun.sleep(100);
   }
 }
