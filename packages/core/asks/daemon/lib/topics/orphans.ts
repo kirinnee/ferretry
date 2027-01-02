@@ -73,7 +73,7 @@ interface Alone {
 }
 
 /** How the line begins that says why an item has the ferret it has. */
-const GIVEN = 'Given to ';
+export const GIVEN = 'Given to ';
 /** That line, the last one where it was given twice. */
 export const planGiven = (id: number): Plan => ({
   sql: `SELECT text FROM ask_messages WHERE ask_id = ? AND who = 'daemon' AND text LIKE '${GIVEN}%' ORDER BY seq DESC LIMIT 1`,
