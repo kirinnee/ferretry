@@ -71,3 +71,13 @@ runs:
         FY_RELAY_DIRECTORY_ORIGIN: 'off'
         FY_UPDATE_CHECK: 'off'
       run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 600 bun test --config=bunfig.int.toml --timeout 120000 packages/plugins/claude-code/tests/integration/task-hook.test.ts
+    # Bun takes the system's own SQLite on a Mac, older than the one it brings on Linux, and a statement only the newer one reads is refused whole.
+    # These files send every statement of the asks store over its real tables.
+    - name: Asks darwin tests (every statement of the store, on Apple's SQLite)
+      shell: bash
+      env:
+        FY_MODEL_CATALOG: 'off'
+        FY_LOCAL_MODELS: 'off'
+        FY_RELAY_DIRECTORY_ORIGIN: 'off'
+        FY_UPDATE_CHECK: 'off'
+      run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 600 bun test --config=bunfig.unit.toml --timeout 60000 packages/core/asks/tests/unit/daemon
