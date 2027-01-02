@@ -321,6 +321,15 @@ describe('it does not come back by itself', () => {
     expect(await needsThem()).toEqual([made]);
   });
 
+  test('steps to do have no answers to compare: a second list in nearly the same words is made', async () => {
+    const id = await make(LIST, { title: 'Before I paint the garden gate' });
+    await answer(id, { type: 'form', values: { steps: LIST.steps.map(step => step.text) } });
+    later();
+    const made = await make(LIST, { title: 'Before I paint this garden gate', where: 'The gate is dry again.' });
+    expect(made).not.toBe(id);
+    expect(await needsThem()).toEqual([made]);
+  });
+
   test('one that is with its ferret and was put on Later wakes as what it was', async () => {
     const id = await make(COLOUR);
     await press(id, 'white');
