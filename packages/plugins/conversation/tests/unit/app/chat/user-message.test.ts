@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   AGENDA_NOTES,
+  automaticMessage,
   carriedNote,
   CUT_NOTES,
   combinedDelivery,
@@ -42,6 +43,19 @@ describe('unwrapPastedContent', () => {
 });
 
 describe('readUserMessage', () => {
+  test('reads a script’s message as the script’s, wrapped in a paste or not, and never as the person’s', () => {
+    const typed = automaticMessage({ kind: 'script', ferret: 'nova' }, 'The build is green.\n\nAll 12 parts.');
+    const read = {
+      kind: 'automatic',
+      source: { kind: 'script', ferret: 'nova' },
+      body: 'The build is green.\n\nAll 12 parts.',
+    } as const;
+    expect(readUserMessage(typed)).toEqual(read);
+    expect(readUserMessage(`<pasted_content id="a1">\n${typed}\n</pasted_content>`)).toEqual(read);
+    // What only speaks of such a line is the person's.
+    expect(readUserMessage(`look at this: ${typed}`).kind).toBe('human');
+  });
+
   test("reads the owner's wrapped peer message as a message FROM torrey", () => {
     expect(readUserMessage(OWNER_SAMPLE)).toEqual({
       kind: 'peer',

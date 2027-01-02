@@ -77,9 +77,7 @@ import {
   FerretLaunchSecretFiles,
   FerretSummaryFiles,
   FerretWaitFiles,
-  TerminalRoots,
 } from '../contract/index.ts';
-import { typedIn } from './lib/ferrets/typed-in.ts';
 import manifest from '../manifest.ts';
 import { harnessFrom, harnessKeysFrom } from './lib/harnesses.ts';
 import { archivedNameClaims } from './lib/names/session-names.ts';
@@ -152,7 +150,7 @@ import { LAUNCH_INSTRUCTION_FILES } from './lib/ferrets/launch-record.ts';
 import { lifecycleStatus, withLifecycleStatus } from './lib/ferrets/session-document.ts';
 import { standingRulesSource } from './lib/ferrets/standing-rules.ts';
 import features from './generated/features.ts';
-import { callerFerret, NOT_OWN_FERRET_CODE } from './features/caller.ts';
+import { callerFerret, NOT_OWN_FERRET_CODE, scriptsOf, typistOf } from './features/caller.ts';
 import { registerFeatures } from './features/compose.ts';
 import { LaunchStepRegistry } from './lib/ferrets/launch-steps.ts';
 import { TURN_WATCH_JOB } from './features/turn-watch.feature.ts';
@@ -1415,6 +1413,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           ),
         ),
         displayModel: displayModelOf,
+        scriptBehind: scriptsOf({ kernel, hooks, registry }),
         launchRecord: async ferret => {
           const read = await kernel.state.read(FerretLaunchRecordFiles, ferret);
           return read.ok ? read.value : undefined;
@@ -1490,11 +1489,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         registry,
         ready,
         archivedSummaryReader(kernel.state, registry),
-        async call =>
-          await typedIn(call, {
-            daemonId: kernel.identity.daemonId,
-            handOf: hooks.contributions(TerminalRoots).find(entry => entry.item.handOf !== undefined)?.item.handOf,
-          }),
+        typistOf({ kernel, hooks }),
       ),
       'sync.objects': ferretSyncObjects(fleetSync),
       'bearers:ferret': {

@@ -16,6 +16,8 @@
  *     one "You" bubble.
  *   * FERRETRY ITSELF, telling an agent a message it sent did not arrive (`ferretryNotice`). Shown as
  *     a compact system notice.
+ *   * A SCRIPT, which nobody typed (`automaticMessage`). Its first line says whose it is, and it is shown as a
+ *     message from that script.
  *   * THE PERSON, BY WAY OF A FILE. A long, multi-line or attached message is written to a turn document
  *     and the agent is typed one line pointing at it (`turnFileInstruction`), so the record holds that
  *     pointer rather than the person's words. It is read as a hand-off, and the row shows what the file
@@ -32,8 +34,10 @@
  */
 
 import {
+  type AutomaticSource,
   type HandoffPointer,
   type PeerEnvelope,
+  parseAutomaticMessage,
   parseCombinedDelivery,
   parseFerretryNotice,
   parseHandoffPointer,
@@ -56,6 +60,7 @@ export type UserMessage =
   | { readonly kind: 'human'; readonly text: string }
   | { readonly kind: 'peer'; readonly from: PeerEnvelope; readonly body: string }
   | { readonly kind: 'combined'; readonly parts: readonly { readonly from: PeerEnvelope; readonly body: string }[] }
+  | { readonly kind: 'automatic'; readonly source: AutomaticSource; readonly body: string }
   | { readonly kind: 'notice'; readonly text: string }
   | { readonly kind: 'handoff'; readonly pointer: HandoffPointer; readonly text: string };
 
@@ -66,6 +71,8 @@ export const readUserMessage = (raw: string): UserMessage => {
   if (notice !== null) return { kind: 'notice', text: notice };
   const pointer = parseHandoffPointer(text);
   if (pointer !== null) return { kind: 'handoff', pointer, text };
+  const automatic = parseAutomaticMessage(text.trimStart());
+  if (automatic !== undefined) return { kind: 'automatic', source: automatic.source, body: automatic.message };
   const combined = parseCombinedDelivery(text.trimStart());
   if (combined !== null)
     return { kind: 'combined', parts: combined.parts.map(({ envelope, body }) => ({ from: envelope, body })) };

@@ -1,6 +1,6 @@
 import type { CliContext, VerbHandler, VerbInvocation, VerbsOf } from '@ferretry/kernel/manifest';
 import type manifest from '../../manifest.ts';
-import { TERMINAL_NAME_ENV } from '../../contract/index.ts';
+import { sentFrom, TERMINAL_NAME_ENV } from '../../contract/index.ts';
 import { ClientSessionApi, type TypedIn } from '../lib/client.ts';
 import { SessionCommandError } from '../lib/session/errors.ts';
 import type { SessionEnvironment } from '../lib/session/ports.ts';
@@ -52,7 +52,7 @@ export function verbContext(shell: CliContext<typeof manifest>): VerbContext {
   };
   return {
     ...shell,
-    api: new ClientSessionApi(shell.client, typedIn(shell)),
+    api: new ClientSessionApi(shell.client, typedIn(shell), sentFrom(shell.env)),
     environment: {
       cwd: shell.env?.PWD ?? process.cwd(),
       ...(shell.env?.FY_SESSION_ID === undefined ? {} : { callerSessionId: shell.env.FY_SESSION_ID }),

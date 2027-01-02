@@ -1,3 +1,4 @@
+import { SCRIPT_FEATURE, type ScriptName } from '../../../../contract/index.ts';
 import type { QueueAuthor } from '../../protocol/session.ts';
 import { turnFileInstruction } from '../../protocol/turn-handoff.ts';
 import type { SessionResumeSettings } from './settings.ts';
@@ -23,8 +24,10 @@ export function resumeTurnInstruction(turnFile: string): string {
  * Who a relaunch's turn is from, by who asked for it: the Warden's resume is Ferretry's Warden, the daemon's
  * own restart is Ferretry's, an operator's is the owner's, a peer's is a ferret's. Metadata for the app's
  * sender chip, so Ferretry's words are never drawn as the owner's — and never a tag in the turn itself.
+ * A script's words are the script's, whoever's terminal it ran in.
  */
-export function resumeTurnAuthor(actor: ResumeActor): QueueAuthor | undefined {
+export function resumeTurnAuthor(actor: ResumeActor, script?: ScriptName): QueueAuthor | undefined {
+  if (script !== undefined) return { kind: 'owner', feature: SCRIPT_FEATURE, ...script };
   switch (actor) {
     case 'warden':
       return { kind: 'ferretry', feature: 'Warden' };
