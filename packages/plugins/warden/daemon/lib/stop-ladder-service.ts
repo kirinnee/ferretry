@@ -121,6 +121,8 @@ export class StopLadderService {
 
   /** The chain lines this process sent or gave up (lead + chain key): the mailbox's receipt for the send id answers after a restart. */
   private readonly chainDone = new Set<string>();
+  /** The stops (by key) whose line went out: a stop is told ONCE, to whoever heard it first, even if the ferrets above change later. */
+  private readonly chainPointsTold = new Set<string>();
   /** When a line a lead could not take was last tried: it is tried again once a minute for as long as the point is open. */
   private readonly chainTried = new Map<string, number>();
 
@@ -359,11 +361,12 @@ export class StopLadderService {
     if (tell === undefined || fleet === undefined || this.ports.offline?.() === true) return;
     const groups = new Map<
       string,
-      { lead: string; key: string; sentences: string[]; names: string[]; asked?: string }
+      { lead: string; key: string; sentences: string[]; names: string[]; stops: string[]; asked?: string }
     >();
     for (const point of Object.values(memory.points)) {
       const key = point.stop.tellLeads;
       if (key === undefined || !isLive(point) || point.stop.finished === true) continue;
+      if (this.chainPointsTold.has(point.stop.key)) continue;
       const line = parentLine(point, fleet);
       if (line === undefined) continue;
       const first = point.stop.ferrets[0];
@@ -376,7 +379,10 @@ export class StopLadderService {
       if (hearer === undefined) continue;
       const askedName = chainAsked(line)?.name;
       const id = JSON.stringify([hearer, key]);
-      if (this.chainDone.has(id)) continue;
+      if (this.chainDone.has(id)) {
+        this.chainPointsTold.add(point.stop.key);
+        continue;
+      }
       const tried = this.chainTried.get(id);
       if (tried !== undefined && this.ports.nowMs() - tried < CHAIN_RETRY_MS) continue;
       const group = groups.get(id) ?? {
@@ -384,8 +390,10 @@ export class StopLadderService {
         key,
         sentences: [],
         names: [],
+        stops: [],
         ...(askedName === undefined ? {} : { asked: askedName }),
       };
+      group.stops.push(point.stop.key);
       group.sentences.push(point.stop.sentence);
       group.names.push(first.name ?? point.stop.subject ?? 'a ferret');
       groups.set(id, group);
@@ -400,6 +408,7 @@ export class StopLadderService {
           fleet.get(group.lead)?.config.mode === 'interactive',
         );
         this.chainDone.add(id);
+        for (const stop of group.stops) this.chainPointsTold.add(stop);
       } catch (error) {
         this.chainTried.set(id, this.ports.nowMs());
         this.ports.journal.record('fleet.warden_stop_chain_unsent', {
