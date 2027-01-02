@@ -200,9 +200,21 @@ export interface FleetUsageProbeResult {
   /** Secret-safe evidence from the HTTP response that produced `credentialSignal`. */
   responseFingerprint?: ProviderResponseFingerprint | undefined;
   error?: string | undefined;
+  /** The maker answered 429: it was asked too often. With the wait it named, where it named one in seconds. */
+  limited?: { readonly retryAfterMs?: number } | undefined;
   shortWindow?: FleetUsageWindow | undefined;
   longWindow?: FleetUsageWindow | undefined;
   atLimit?: boolean | undefined;
+}
+
+/** The maker's "too often" out of an answer: a 429 and the wait its `Retry-After` names in seconds (a date is not read). */
+export function askedTooOften(
+  status: number,
+  retryAfter: string | null | undefined,
+): { readonly limited?: { readonly retryAfterMs?: number } } {
+  if (status !== 429) return {};
+  const seconds = /^\d{1,9}$/u.test(retryAfter?.trim() ?? '') ? Number(retryAfter) : undefined;
+  return { limited: seconds === undefined ? {} : { retryAfterMs: seconds * 1_000 } };
 }
 
 /** Clamp a provider percentage into the public 0–100 usage range. */

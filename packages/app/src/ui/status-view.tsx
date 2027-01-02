@@ -37,6 +37,10 @@ export interface StatusRowView {
   readonly reason?: string;
   readonly needs?: 'sign-in' | 'key';
   readonly paused?: true;
+  /** "read 3 h ago": said on the row only where the number is old. */
+  readonly age?: string;
+  /** Nothing but a ferret at work brings a new number. */
+  readonly resting?: true;
   readonly usedBy: number;
 }
 
@@ -445,7 +449,11 @@ function Login({
             </div>
           )}
           <p className="fy-status__small" data-status-login-line="">
-            {row.resets === undefined ? null : <span>{`Refills ${clockOf(row.resets)}`}</span>}
+            {row.resets === undefined ? null : (
+              <span>
+                {`${row.week !== undefined && wholeLeft(row.week) <= 0 ? 'Used up, refills' : 'Refills'} ${clockOf(row.resets)}`}
+              </span>
+            )}
             {row.resets !== undefined && five !== undefined && !five.amber ? ' · ' : null}
             {five === undefined || five.amber ? null : <span>{five.words}</span>}
           </p>
@@ -454,11 +462,17 @@ function Login({
               {five.words}
             </p>
           ) : null}
+          {row.age === undefined ? null : (
+            <p className="fy-status__small" data-status-age="">
+              {`${capital(row.age)}${row.resting === true ? ', read again when a ferret uses it' : ''}`}
+            </p>
+          )}
           {row.paused === true ? <p className="fy-status__small">Paused by your limit, counted</p> : null}
         </>
       ) : (
         <p className="fy-status__small">
           {`${capital(row.words ?? 'not known yet')}, not counted.`}
+          {row.resting === true && row.reason !== 'switched-off' ? ' Read again when a ferret uses it.' : null}
           {to === undefined ? null : (
             <>
               {' '}

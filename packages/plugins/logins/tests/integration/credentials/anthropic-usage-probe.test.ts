@@ -287,6 +287,25 @@ describe('AnthropicUsageProbe reading the read-only usage endpoint', () => {
     should(other).equal('other');
   });
 
+  it('should say that the maker was asked too often, with the seconds it named, and nothing of the kind for another refusal', async () => {
+    // Arrange
+    const limitedOf = async (status: number, headers: Record<string, string> = {}): Promise<unknown> => {
+      const { fetch } = transport({ [ANTHROPIC_USAGE_URL]: { status, headers } });
+      return (await new AnthropicUsageProbe({ fetch }).probeMaterial(STORED)).limited;
+    };
+
+    // Act
+    const actual = [
+      await limitedOf(429, { 'retry-after': '120' }),
+      await limitedOf(429, { 'retry-after': 'soon' }),
+      await limitedOf(429),
+      await limitedOf(503, { 'retry-after': '120' }),
+    ];
+
+    // Assert
+    should(actual).deepEqual([{ retryAfterMs: 120_000 }, {}, {}, undefined]);
+  });
+
   it('should cap the evidence itself when a custom transport hands back more than the limit', async () => {
     // Arrange — the shipped fetch caps before returning; a custom one may not.
     const oversized = new TextEncoder().encode(

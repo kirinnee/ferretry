@@ -1,3 +1,4 @@
+import { type BackgroundRead, type ListOnPage, useListOfNow } from '@ferretry/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { keyRefused, LoginChanged } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from './client.ts';
@@ -55,13 +56,21 @@ const withUsageOf = (
  * The logins on screen and two ways to renew them, both a person's own act: `reload` reads the whole list again, `settle`
  * shows what the background held back. A `logins.changed` comes at any moment, also while someone types a key, so it
  * brings numbers only and moves nothing. Reads are ordered by when they STARTED: an older one never undoes a newer one.
+ *
+ * A page left open looks at the age of its list itself (`useListOfNow`, the rule Status keeps too): it brings the numbers the same quiet
+ * way, never as `reload` does, and draws the page again every half minute, so the ages on it go on.
  */
 export function useLoginReads(
   client: LoginsClient,
   /** The ids whose page or a box of whose card is open now: the background never takes such a login away. */
   holding: { readonly current: ReadonlySet<string> } = NOTHING_HELD,
+  now: () => number = Date.now,
 ): readonly [state: LoginReadState, reload: () => Promise<void>, settle: () => void] {
   const [state, setState] = useState<LoginReadState>({ kind: 'loading' });
+  /** When the numbers on screen left the machine, or when the list could not be read at all. */
+  const [times, setTimes] = useState<ListOnPage>({});
+  const clock = useRef(now);
+  clock.current = now;
   const started = useRef(0);
   /** The newest whole list asked for, the newest one drawn, and the newest numbers any background read brought. */
   const asked = useRef(0);
@@ -83,22 +92,25 @@ export function useLoginReads(
     [holding],
   );
 
-  const readUsage = useCallback(async (): Promise<void> => {
-    started.current += 1;
-    const at = started.current;
-    try {
-      const list = await readLogins(client);
+  /** Brings the numbers to the list on screen; throws when they could not be read, and the list stays as it is. */
+  const readUsage = useCallback(
+    async (call?: BackgroundRead): Promise<void> => {
+      started.current += 1;
+      const at = started.current;
+      const leftAt = clock.current();
+      const list = await readLogins(client, call);
       if (at < (numbers.current?.at ?? 0)) return;
       numbers.current = { at, list };
       showNumbers(true);
-    } catch {
-      // The list on screen stays as it is.
-    }
-  }, [client, showNumbers]);
+      setTimes(held => (held.readAt === undefined ? held : { readAt: Math.max(held.readAt, leftAt) }));
+    },
+    [client, showNumbers],
+  );
 
   const reload = useCallback(async (): Promise<void> => {
     started.current += 1;
     const at = started.current;
+    const leftAt = clock.current();
     asked.current = at;
     try {
       const list = await readLogins(client);
@@ -106,10 +118,13 @@ export function useLoginReads(
       drawn.current = at;
       adopted.current.clear();
       setState({ kind: 'ready', list });
+      setTimes({ readAt: leftAt });
       showNumbers(false);
     } catch (error) {
       // An older read that fails says nothing about the newer one.
-      if (at === asked.current) setState({ kind: 'failed', sentence: refusalSentence(error) });
+      if (at !== asked.current) return;
+      setState({ kind: 'failed', sentence: refusalSentence(error) });
+      setTimes({ failedAt: clock.current() });
     }
   }, [client, showNumbers]);
 
@@ -118,7 +133,9 @@ export function useLoginReads(
   useEffect(() => {
     void reload();
   }, [reload]);
-  useEffect(() => client.subscribe?.(LoginChanged, () => void readUsage()), [client, readUsage]);
+  useEffect(() => client.subscribe?.(LoginChanged, () => void readUsage().catch(() => undefined)), [client, readUsage]);
+  // With no list on screen there is nothing to bring numbers to, and nobody is typing in it: the whole list is read.
+  useListOfNow(times, async call => await (state.kind === 'ready' ? readUsage(call) : reload()), now);
 
   return [state, reload, settle];
 }
