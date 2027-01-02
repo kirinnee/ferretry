@@ -470,8 +470,9 @@ start, and the daemon looks up **whose hand the terminal is in at that moment**:
 - **No name** (a shell outside Ferretry, a terminal opened before the update that brought this, or one of **another Ferretry**, when `fy` is told to
   steer this one from there): a person's start, as before.
 
-It counts for starts alone: every other command typed there is as it was. It keeps a start from losing its lead by accident and is no wall: the
-honest limit of the shared admin token stays ([agent-tools.md](agent-tools.md)).
+The name counts for starts and for the calls about terminals and jobs, which are then the ferret's own
+([agent-tools.md](agent-tools.md)). Every other command typed there is as it was. It keeps a start from losing its lead by accident and is no wall:
+the honest limit of the shared admin token stays.
 
 ## A start with the owner's yes
 

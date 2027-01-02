@@ -72,6 +72,11 @@ it('what Ferretry runs or opens for a command typed there is the ferret’s too:
   const opened = await typed(shed, 'terminal', 'open', '--session', ASKER.id, 'attic');
   expect(opened.code, opened.said).toBe(0);
   expect((await typed(await nameOf('attic'), ...START)).fresh.map(row => row.parent)).toEqual([ASKER.id]);
+  // Nothing typed there reaches a person's terminal that was not handed over.
+  await world.daemon.fy('owner', ['terminal', 'open', '--session', ASKER.id, 'porch']);
+  const sent = await typed(shed, 'terminal', 'send', '--session', ASKER.id, 'porch', 'ls', '-k', 'enter');
+  expect(sent.code, sent.said).not.toBe(0);
+  expect(sent.said).toContain('a person');
 });
 
 it('a top-level start there starts nothing, asks nobody and says who can ask', async () => {
