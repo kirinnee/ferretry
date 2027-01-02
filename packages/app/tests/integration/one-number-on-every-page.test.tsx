@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, mount, noteClientDaemon } from '@ferretry/app/testing';
 import { LoginChanged } from '@ferretry/plugin-logins/contract';
-import { login, loginList } from '../../../plugins/logins/tests/unit/cli/fakes.ts';
-import loginsHalf from '../../../plugins/logins/app/index.ts';
+import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { SignInsTab } from '../../../plugins/logins/app/features/sign-ins-tab.tsx';
 import { HomeLeftPanel } from '../../../plugins/logins/app/home/home-left-panel.tsx';
 import { HomeLogins } from '../../../plugins/logins/app/lib/home-logins-store.ts';
@@ -22,11 +21,13 @@ const world = () => {
   const held = { used: 37, readAt: Date.now() - 60_000, reads: [] as string[] };
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
   const answers: Record<string, () => unknown> = {
-    'GET /v1/logins': () =>
-      loginList(
-        login({
-          id: 'work',
+    'GET /v1/logins': () => ({
+      format: 1,
+      machine: 'box',
+      logins: [
+        sampleLogin('work', {
           store: 'ferretry',
+          sharedWithTerminal: false,
           usage: {
             fiveHour: {},
             weekly: { usedPercent: held.used, resetsAt: iso(REFILLS) },
@@ -34,7 +35,8 @@ const world = () => {
             at: iso(held.readAt),
           },
         }),
-      ),
+      ],
+    }),
     'GET /v1/usage': () => ({
       at: iso(Date.now()),
       stale: false,
@@ -86,7 +88,6 @@ afterEach(async () => {
 describe('one login’s number on every open page', () => {
   it('changes on all of them at the computer’s word, with no page left on the old one', async () => {
     const { held, client, say } = world();
-    expect(loginsHalf).toBeDefined();
     const usage = (
       usageHalf as unknown as {
         build(context: unknown): {
