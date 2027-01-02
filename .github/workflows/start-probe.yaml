@@ -24,4 +24,4 @@ jobs:
       - name: Choose where the test homes live
         run: ./scripts/ci/test-tmp-base.sh
       - name: The start on this head and on public
-        run: ./scripts/ci/in-devshell.sh ./scripts/ci/start-probe.sh
+        run: ./scripts/ci/in-devshell.sh bash ./scripts/ci/start-probe.sh
