@@ -407,8 +407,8 @@ export class StopLadderService {
           chainSendId(group.lead, group.key),
           fleet.get(group.lead)?.config.mode === 'interactive',
         );
-        this.chainDone.add(id);
-        for (const stop of group.stops) this.chainPointsTold.add(stop);
+        // mutant
+        // mutant
       } catch (error) {
         this.chainTried.set(id, this.ports.nowMs());
         this.ports.journal.record('fleet.warden_stop_chain_unsent', {
