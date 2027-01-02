@@ -108,6 +108,16 @@ export function paneMidTurn(target: SendTarget, pane: SendPaneObservation): bool
 }
 
 /**
+ * Whether the pane shows an agent with nothing under way: its composer is drawn, empty or not, with no work, compaction, dialog
+ * or startup in front of it and nobody typing. Read from the frame alone, for a record can lag behind it.
+ */
+export function paneAtRest(pane: SendPaneObservation): boolean {
+  if (!pane.alive || pane.dead || pane.activeWork || pane.compacting === true) return false;
+  if (pane.blockingPrompt !== undefined || pane.startupParked === true || pane.typing === true) return false;
+  return pane.promptReady || pane.draft !== undefined;
+}
+
+/**
  * Whether this send has already been typed into a mid-turn pane: its first transport rode the
  * harness's queue, or a re-attempt was typed behind a running turn.
  *
