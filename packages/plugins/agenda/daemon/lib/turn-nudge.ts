@@ -8,7 +8,12 @@ import {
   withoutOurParts,
 } from '@ferretry/core-asks/contract/v2';
 import { promptOfAssignedTask } from '@ferretry/core-ferrets/contract';
-import { parseHandoffPointer, type TranscriptEvent } from '@ferretry/plugin-conversation/contract';
+import {
+  parseAutomaticMessage,
+  parseHandoffPointer,
+  type TranscriptEvent,
+  withoutItsLine,
+} from '@ferretry/plugin-conversation/contract';
 
 /**
  * THE SAFETY NET UNDER THE AGENDA RULE (docs/agenda.md, "The turn-end check").
@@ -294,6 +299,7 @@ const queuedOpensTurn = (text: string, sends: readonly NudgeSend[]): boolean => 
 const mayBeOwners = (text: string): boolean => {
   const words = text.trim();
   if (words === '' || words.startsWith('/') || ONLY_THANKS.test(words)) return false;
+  if (parseAutomaticMessage(words) !== undefined) return false;
   return !NOT_THE_OWNERS.some(pattern => pattern.test(words));
 };
 
@@ -554,7 +560,7 @@ export function attentionNudge(
 ): { readonly asks: readonly string[]; readonly message: string } | undefined {
   // Agenda off for this ferret: it answers in its chat, and nothing reminds it of an agenda.
   if (subject.parent || !subject.agenda) return undefined;
-  if (turn.opener.trimStart().startsWith(AGENDA_NUDGE_MARK)) return undefined;
+  if (withoutItsLine(turn.opener).trimStart().startsWith(AGENDA_NUDGE_MARK)) return undefined;
   if (startedByNudge(turn.opener, lastNudge)) return undefined;
   const left = turn.discussed.filter(id => !turn.handled.includes(id));
   const asks = ownerAsks(turn.reply);

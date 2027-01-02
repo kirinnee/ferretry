@@ -54,22 +54,39 @@ interface KeptAuthor {
   readonly feature?: string | undefined;
 }
 
-/** What sent a message that is kept under a person and that they did not type: a script. `undefined` for one they typed, and for everybody else's. */
+/**
+ * What is kept under a part's name and is the owner's all the same, so no line ever stands in front of it: their ANSWERS (`Asks`: a press, or words about
+ * an item), and a turn that holds SEVERAL messages with words they typed among them.
+ */
+const OWNERS_FEATURES: ReadonlySet<string> = new Set(['Asks', 'Several']);
+
+/**
+ * What sent a message that is kept under the owner and that they did not type: a script, or the part of Ferretry it names. `undefined` for the owner's own
+ * words and answers, and for everybody else's.
+ */
 export const automaticSourceOf = (by: KeptAuthor | undefined): AutomaticSource | undefined => {
-  if (by?.kind !== 'owner' || by.feature !== SCRIPT_FEATURE) return undefined;
+  if (by?.kind !== 'owner' || by.feature === undefined || OWNERS_FEATURES.has(by.feature)) return undefined;
+  if (by.feature !== SCRIPT_FEATURE) return { kind: 'ferretry', part: by.feature };
   return by.name === undefined ? { kind: 'computer' } : { kind: 'script', ferret: by.name };
 };
 
-/** Whether a message that is kept under a person was not typed by them. */
+/** Whether a message that is kept under the owner was not theirs: a script's, or Ferretry's own sentence. */
 export const isAutomatic = (by: KeptAuthor | undefined): boolean => automaticSourceOf(by) !== undefined;
 
 /** A command for the agent's own program (`/compact`, `!ls`) works only as the first thing in the box. A path (`/srv/ci.txt: red`) is no command. */
 const COMMAND = /^\s*(?:!|\/[a-z][\w:-]*(?:\s|$))/iu;
 
-/** The message as its ferret reads it: a script's with the line in front, but for a command; any other as it is. */
+/** The tag older sentences of Ferretry's open with. The line says it now, so it is not typed a second time. */
+const OLD_TAG = /^\s*\[ferretry\] /u;
+
+/** The message as its ferret reads it: a script's and Ferretry's own with the line in front, but for a command; any other as it is. */
 export const withItsLine = (by: KeptAuthor | undefined, message: string): string => {
-  const source = automaticSourceOf(by);
-  return source === undefined || COMMAND.test(message) ? message : automaticMessage(source, message);
+  const source =
+    by?.kind === 'ferretry'
+      ? { kind: 'ferretry' as const, ...(by.feature === undefined ? {} : { part: by.feature }) }
+      : automaticSourceOf(by);
+  if (source === undefined || COMMAND.test(message)) return message;
+  return automaticMessage(source, source.kind === 'ferretry' ? message.replace(OLD_TAG, '') : message);
 };
 
 const HEAD = '[automatic message · from ';

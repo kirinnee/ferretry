@@ -226,7 +226,7 @@ describe('a send is serialized per sendId', () => {
     release();
     const [one, two] = await Promise.all([first, second]);
 
-    should(typed).deepEqual(['ship it']);
+    should(typed).deepEqual(['[automatic message · from Ferretry (Delivery) · not typed by the owner] ship it']);
     should(two).have.property('sendId', 'same-id');
     should(one).have.property('sendId', 'same-id');
   });
