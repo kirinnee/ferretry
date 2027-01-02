@@ -790,13 +790,22 @@ export const HOST_FILE_READ_MS = 10 * 60 * 1_000;
 
 /**
  * THE ONE RULE FOR ASKING THE MAKER: a login whose free read was asked for less than this long ago is not asked again, whoever
- * wishes it (a move, Check now, a pass, a new sign-in): the wish is answered from what is kept. Ten wishes in one moment are one
+ * wishes it (Check now, a pass, the clock, a new sign-in): the wish is answered from what is kept. Ten wishes in one moment are one
  * request (the per-login flight), and ten in the next half minute are none. A login that was removed, or signed in again, is asked
  * at once ({@link CredentialStatusService.forgetRecord}); so is one whose last read brought NO number when a person presses Check now
  * (that press is the proof that clears it), and one whose token a Check now has just renewed. A clock set back never holds a login. Only the terminal's own sign-in has a rule of its own
  * ({@link HOST_FILE_READ_MS}), because a ferret can write its file.
+ *
+ * A MOVE is held by another MOVE's read alone ({@link MOVE_READ_MS}): a ferret stands at its limit, and the number the clock or a press brought some seconds ago
+ * may already be wrong, or stand behind one a status line wrote since.
  */
 export const ASK_AGAIN_MS = 30 * 1_000;
+
+/** A move has the maker asked about one login at most this often; a last read that brought no number does not count. */
+export const MOVE_READ_MS = 60 * 1_000;
+
+/** A move's wish for a number. `held`: nobody was asked, because another move asked less than {@link MOVE_READ_MS} ago, so it was no try. */
+export type MoveRead = CredentialStatusView & { readonly held?: true };
 
 /** A key with less than this left is taken as run out: it could end on the way to its maker. */
 const CLOCK_KEY_LEEWAY_MS = 60 * 1_000;
@@ -1228,6 +1237,9 @@ export class CredentialStatusService {
   /** When the maker was last asked about each login: what {@link ASK_AGAIN_MS} limits a login by. */
   readonly #askedAt = new Map<string, number>();
 
+  /** When a move last had the maker asked about each login: the one read that holds the next move. */
+  readonly #moveAskedAt = new Map<string, number>();
+
   /** Whether the last read of each login brought a number: a read that brought none does not hold back a person's Check now. */
   readonly #broughtNumber = new Map<string, boolean>();
 
@@ -1248,19 +1260,28 @@ export class CredentialStatusService {
 
   /**
    * The free usage read of one login, asked for by a move that is about to be made (the number of a target). On demand only,
-   * under the one rule of {@link ASK_AGAIN_MS}. It never refreshes a token (a Codex login is read, not renewed) and keeps nothing but
+   * held by another move's read alone ({@link MOVE_READ_MS}). It never refreshes a token (a Codex login is read, not renewed) and keeps nothing but
    * the number. The terminal's own sign-in is NEVER read here: the owner allowed that read for a login added, signed in or checked
    * by a person, and for nothing else.
    */
-  async readForMove(subject: CredentialSubject): Promise<CredentialStatusView> {
+  async readForMove(subject: CredentialSubject): Promise<MoveRead> {
     if (subject.resolution.store === 'host') return await this.#view(subject, false);
     const clock = this.#afterClock(subject.id);
     if (clock !== undefined) await clock;
-    return await this.#flight.run(subject.id, async () => {
-      // A move is let through as a Check now is: when the last read of this login brought no number, the hold would be taken by the
-      // Warden for a real try that nobody made.
-      return await this.#view(subject, false, await this.#readStored(subject));
-    });
+    const now = this.ports.now();
+    const asked = this.#moveAskedAt.get(subject.id);
+    const tooSoon =
+      asked !== undefined && asked <= now && now - asked < MOVE_READ_MS && !this.#lastBroughtNothing(subject.id);
+    // A read that is under way is joined: its answer is this wish's answer.
+    if (tooSoon && !this.#flight.busy(subject.id)) return { ...(await this.#view(subject, false)), held: true };
+    // Marked before anything waits, so two moves together are one read.
+    this.#moveAskedAt.set(subject.id, now);
+    // A read of the clock this wish waited for is its answer, when it brought a number.
+    const again = clock === undefined || this.#lastBroughtNothing(subject.id);
+    return await this.#flight.run(
+      subject.id,
+      async () => await this.#view(subject, false, await this.#readStored(subject, again)),
+    );
   }
 
   /**
@@ -1588,6 +1609,7 @@ export class CredentialStatusService {
   async forgetRecord(id: string): Promise<void> {
     this.#forgotten.set(id, (this.#forgotten.get(id) ?? 0) + 1);
     this.#askedAt.delete(id);
+    this.#moveAskedAt.delete(id);
     this.#broughtNumber.delete(id);
     await this.ports.record?.forget(id).catch(() => undefined);
     try {

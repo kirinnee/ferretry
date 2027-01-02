@@ -1212,6 +1212,7 @@ describe('nobody presses: a login at its limit, and the other login has only an 
         observeForMove: async (ids: readonly string[]) => {
           observed.push([...ids]);
           read = true;
+          return [];
         },
       }),
     };

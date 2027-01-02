@@ -1304,26 +1304,28 @@ export class WardenAutoMoveService {
   /**
    * The ONE ask for fresh numbers, whoever needs them (a look's facts, or a ferret near its limit). It waits at most
    * {@link NUMBERS_READ_BOUND_MS}: a slow login must not hold the one lock every ferret's move runs under, so an ask that has not
-   * answered by then is no number and nothing is moved on it. Never throws.
+   * answered by then is no number and nothing is moved on it. Answers the logins nobody was asked about (Logins had just been
+   * asked for a move): for those this was no try. Never throws.
    */
-  private async askNumbers(ids: readonly string[]): Promise<void> {
+  private async askNumbers(ids: readonly string[]): Promise<readonly string[]> {
     const { refreshNumbers } = this.ports;
-    if (refreshNumbers === undefined) return;
+    if (refreshNumbers === undefined) return [];
     let stopWaiting: (() => void) | undefined;
     try {
       const ask = refreshNumbers.call(this.ports, ids);
       // A port with no clock waits for the answer; the wiring always gives one (the kernel's), so a slow login never holds the lock for long.
       const { after } = this.ports;
-      await (after === undefined
+      return await (after === undefined
         ? ask
         : Promise.race([
             ask,
-            new Promise<void>(resolve => {
-              stopWaiting = after(NUMBERS_READ_BOUND_MS, resolve);
+            new Promise<readonly string[]>(resolve => {
+              stopWaiting = after(NUMBERS_READ_BOUND_MS, () => resolve([]));
             }),
           ]));
     } catch {
       // A read that did not come is no number: nothing is moved on it.
+      return [];
     } finally {
       stopWaiting?.();
     }
@@ -1770,11 +1772,14 @@ export class WardenAutoMoveService {
       return { paused: 'hour' };
     if (nowMs - this.lastNumbersMs < NUMBERS_MIN_GAP_MS) return { paused: 'minute' };
     this.lastNumbersMs = nowMs;
-    await this.askNumbers(ids);
+    const held = await this.askNumbers(ids);
+    const read = ids.filter(id => !held.includes(id));
+    // Nobody was asked: no try, so nothing is written of it and nothing is concluded from it. The next look asks again.
+    if (read.length === 0) return { paused: 'minute' };
     this.ports.journal.record('fleet.warden_move_number_read', {
       sessionId: subject.id,
       agent: subject.agent,
-      logins: ids,
+      logins: read,
     });
     let fresh: PackFleetFacts;
     try {
@@ -1793,7 +1798,8 @@ export class WardenAutoMoveService {
       subject.near === undefined
         ? rankedAgain.filter(runtime => noFreshReading(runtime, fresh) === undefined)
         : nearTargets(rankedAgain, fresh, subject, config, new Set());
-    if (placeable.length === 0) {
+    // "None has room" only when every one of them was truly asked.
+    if (placeable.length === 0 && held.length === 0) {
       // The hour ends early when one of these logins' windows resets: its number says nothing after that.
       const resets = fresh.credentials
         .filter(row => ids.includes(row.id))

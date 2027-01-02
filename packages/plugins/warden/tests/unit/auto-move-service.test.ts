@@ -229,7 +229,7 @@ function subject(
       | { readonly start?: ApprovedWaitsFile; readonly writesFail?: boolean; readonly readFails?: boolean };
     readonly facts?: () => Promise<typeof fleetFacts>;
     /** The call that asks Logins for a fresh number of these logins. Left out: the port is absent. */
-    readonly refresh?: (loginIds: readonly string[]) => Promise<void> | void;
+    readonly refresh?: (loginIds: readonly string[]) => unknown;
     /** The kernel's clock for the bound on the ask: `expire` runs the action at once, as a clock whose ten seconds are over. */
     readonly expireAsk?: boolean;
     readonly launchOf?: () => Promise<{ readonly model: string; readonly effort?: string } | undefined>;
@@ -316,7 +316,8 @@ function subject(
       ? {}
       : {
           refreshNumbers: async (loginIds: readonly string[]) => {
-            await options.refresh?.(loginIds);
+            const held = await options.refresh?.(loginIds);
+            return Array.isArray(held) ? held : [];
           },
         }),
     launchOf: options.launchOf ?? (async () => ({ model: 'exact-model' })),
@@ -5004,6 +5005,31 @@ describe('the fresh number a move to a marked login is judged on', () => {
     }
     should(asked).be.belowOrEqual(3);
     should(rig.recorded.moves).have.length(0);
+    should(rig.recorded.proposed).have.length(0);
+  });
+
+  it('should take a read nobody made for no try: nothing is written of it, and the next minute asks again and moves', async () => {
+    let t = NOW;
+    let readAt = NOW - 5 * MINUTE;
+    let asked = 0;
+    const rig = subject({
+      // The kept number says 98 percent used; the maker would say 10.
+      facts: async () => aging(t, readAt, readAt === NOW - 5 * MINUTE ? 98 : 10),
+      refresh: ids => {
+        asked += 1;
+        if (asked === 1) return ids;
+        readAt = t;
+        return [];
+      },
+    });
+    rig.recorded.agents.set('f1', 'claude-a-wrapper');
+    await rig.sweep(t, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    should(rig.recorded.journal).not.containEql('fleet.warden_move_number_read');
+    should(rig.recorded.proposed).have.length(0);
+    t = NOW + MINUTE;
+    await rig.sweep(t, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    should(asked).equal(2);
+    should(rig.recorded.moves).have.length(1);
     should(rig.recorded.proposed).have.length(0);
   });
 

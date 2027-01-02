@@ -64,9 +64,9 @@ export interface WardenAutoMovePorts {
   /**
    * Ask for a fresh usage number of these logins, because a ferret stands near its limit and the number of its targets is too old
    * to move on. On demand, just before a move, never by a timer; Logins reads at most once a minute for each login and keeps
-   * only the number. Never rejects; absent: the numbers stay as they were and a target without a fresh one is not moved to.
+   * only the number. Answers the logins nobody was asked about, which was no try. Never rejects; absent: the numbers stay as they were and a target without a fresh one is not moved to.
    */
-  refreshNumbers?(loginIds: readonly string[]): Promise<void>;
+  refreshNumbers?(loginIds: readonly string[]): Promise<readonly string[]>;
   /**
    * The kernel's clock: run `action` once after `delayMs`, and return the way to cancel it. It bounds the wait for `refreshNumbers`
    * (10 s), so a slow login never holds the one move lock. Absent: the wait is not bounded.

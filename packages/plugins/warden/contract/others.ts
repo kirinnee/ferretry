@@ -62,11 +62,12 @@ export interface LoginFactsApi {
   ): Promise<{ readonly outcome: string; readonly why?: string }>;
   /**
    * Read these logins' usage NOW, once, because a move is about to be made to one of them (a ferret stands near its limit and
-   * the number of its targets is too old). Never rejects. The free usage read only, on demand, at most once a minute for each
-   * login, nothing kept but the number; it never refreshes a token and never reads the terminal's own sign-in (`store: host`).
+   * the number of its targets is too old). Never rejects. The free usage read only, on demand, at most once a minute for
+   * each login, nothing kept but the number; it never refreshes a token and never reads the terminal's own sign-in (`store: host`).
+   * Answers the logins nobody was asked about because another move had just asked: for those this was no try.
    * Absent: a Logins without it, and the numbers stay as they were.
    */
-  observeForMove?(loginIds: readonly string[]): Promise<void>;
+  observeForMove?(loginIds: readonly string[]): Promise<readonly string[]>;
   /**
    * What the owner has said about the automatic moves of each allowed login (`yes` in words, `unset` where nobody said anything), and `from` when
    * (epoch milliseconds) an unset one may be moved to and from: an hour after the notice about it. No `from`: not yet. A read that fails allows nothing.
