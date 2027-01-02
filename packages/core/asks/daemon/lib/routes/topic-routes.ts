@@ -397,10 +397,8 @@ export function topicRoutes(
       if ('more' in body) {
         // A line, not an answer. A chat outside the app sends its own messages, so it has no use for this door.
         if (inChat(call)) throw new AskForbiddenError(ANSWER_IN_APP);
-        const sent = await service.addWords('asks', pathId(call) as never, body.more, {
-          requestId: requestIdOf(call),
-          by: actorId(call),
-        });
+        const meta = { requestId: requestIdOf(call), by: actorId(call) };
+        const sent = await service.addWords('asks', pathId(call) as never, body.more, meta, body.etag);
         return jsonResponse({ added: true, ...whom(sent) });
       }
       const { until, ...sent } = await service.answerAgenda(

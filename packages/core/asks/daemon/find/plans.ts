@@ -13,6 +13,7 @@ import { type Plan, searchedId } from '../lib/store/queries.ts';
 import { GOT_IT_ROUNDS, ROW_COLUMNS, SAID_AT } from '../lib/store/rows.ts';
 import { chatOfSql, IN_CHAT_SQL } from '../lib/chats/statements.ts';
 import { HUNG_ROW_SQL, openActsSql } from '../lib/hung/statements.ts';
+import { REPLY_COLUMNS, replyAtSql } from '../lib/replies.ts';
 
 /**
  * How much of an ask's `why` a read takes (characters), so the reader can mask it and THEN cut the summary from it. The
@@ -54,11 +55,11 @@ export const MESSAGES_PER_READ = rowsWithinCap(MESSAGE_ROW_WORST_BYTES);
 export const VERSIONS_PER_READ = rowsWithinCap(VERSION_ROW_WORST_BYTES);
 
 /** The list columns, whether it is a Got it, and the head of `why` that a masked summary is built from. */
-export const FIND_COLUMNS = `${ROW_COLUMNS}, ${GOT_IT_ROUNDS}, ${SAID_AT}, ${openActsSql('asks.id')} AS open_acts, ${HUNG_ROW_SQL} AS on_item, ${chatOfSql('asks.id')} AS chat, ${headOf('why')} AS why_head`;
+export const FIND_COLUMNS = `${ROW_COLUMNS}, ${GOT_IT_ROUNDS}, ${SAID_AT}, ${REPLY_COLUMNS}, ${openActsSql('asks.id')} AS open_acts, ${HUNG_ROW_SQL} AS on_item, ${chatOfSql('asks.id')} AS chat, ${headOf('why')} AS why_head`;
 
-/** The same two facts of one item, for `show`. */
+/** The same facts of one item, for `show`. */
 export const planItemFacts = (id: number): Plan => ({
-  sql: `SELECT ${GOT_IT_ROUNDS}, ${openActsSql('asks.id')} AS open_acts FROM asks WHERE id = ? LIMIT 1`,
+  sql: `SELECT ${GOT_IT_ROUNDS}, ${REPLY_COLUMNS}, ${openActsSql('asks.id')} AS open_acts FROM asks WHERE id = ? LIMIT 1`,
   params: [id],
 });
 
@@ -215,6 +216,7 @@ function scopeConditions(query: AskFindParsed, caller: string, now: string, forD
   // An act on an item is no row of its own: the item is. Its raiser finds it by its key; a delta reads it too and says that it left the list.
   if (!forDelta && !findsByKey(query)) where.push(`NOT ${HUNG_ROW_SQL}`);
   if (query.requests !== undefined) where.push(query.requests === 'only' ? REQUEST_ROW_SQL : `NOT ${REQUEST_ROW_SQL}`);
+  if (query.reply !== undefined && !forDelta) where.push(`${replyAtSql('asks')} IS NOT NULL`);
   return { where, params };
 }
 

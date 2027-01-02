@@ -243,6 +243,7 @@ export default implementDaemon(manifest, {
       // The item says its answer waits (a stopped ferret) at the first such refusal, and that it arrived when it did.
       waits: async ({ effectId, ferret }) => await v2.answerWaits(effectId, await callName(ferret)),
       arrived: async ({ effectId, ferret }) => await v2.answerArrived(effectId, await callName(ferret)),
+      began: async ({ effectId }) => await v2.replyBegan(effectId),
       lost: async ({ effectId, ferret }) => await v2.answerNotConfirmed(effectId, await callName(ferret)),
     });
     // The marks left from before a restart (a crash, the last writes before a stop) are taken with no write and no search.

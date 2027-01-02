@@ -31,6 +31,8 @@ export interface DrainerDeps {
    * the answer waits. The service decides from the item's own messages (an ordinary answer writes nothing). A throw is warned with the effect id and never blocks the complete.
    */
   readonly arrived?: (effect: { readonly effectId: string; readonly ferret: string }) => Promise<void>;
+  /** The same, once the row is gone: the item is with a ferret that works on it. */
+  readonly began?: (effect: { readonly effectId: string; readonly ferret: string }) => Promise<void>;
   /**
    * Told when an answer was TYPED and not confirmed (the row is ended, nothing is typed again): the item says it may not have arrived. A throw is warned and the row STAYS (as `gone` does): the next try tells again.
    */
@@ -214,6 +216,11 @@ export class OutboxDrainer {
     // two leaves a retry that says nothing new, never an item that says "waits" for ever.
     if (!target.hold && receipt.state === 'delivered') await this.#arrived(effect, target);
     const completed = await store.db.complete(effect.effectId, effect.attempts);
+    // After the row: what shows the item asks whether it is still on its way.
+    if (completed.ok && receipt.state === 'delivered')
+      await this.deps
+        .began?.({ effectId: effect.effectId, ferret: target.ferret })
+        .catch(failure => warn(`asks: ${effect.effectId} could not be shown as begun: ${String(failure)}`));
     // `lease-lost`: another holder owns it now and its send carries the same id, so nothing more to do here.
     return completed.ok;
   }

@@ -139,7 +139,7 @@ interface AgendaReadShape {
 }
 
 /** Whose turn an item is: the ferret's (he answered), the owner's (asked), or nobody's (he put it on Later; or he answered and what came of it stands on it: `told`). */
-type Turn = 'answered' | 'asked' | 'later' | 'told';
+type Turn = 'answered' | 'replied' | 'asked' | 'later' | 'told';
 
 /** One item as the page shows it. */
 interface ItemView {
@@ -220,6 +220,8 @@ const sayAnswer = (reply: NonNullable<AgendaReadShape['agenda']['rounds'][number
   return plain(parts.join(' '), 200);
 };
 
+const sayWords = (words: string): string => plain(`"${words}"`, 200);
+
 /** Said after an answer that was cut to fit a line (`plain` ends a cut text with "…"): the one command that reads the rest, topic or no topic. */
 const restOfAnswer = (said: string, id: string): string =>
   said.endsWith('…') ? `  (cut; the rest: fy topic agenda show ${id})` : '';
@@ -296,7 +298,8 @@ const TIME_SENTENCE =
   'The time allowed for reading ran out: this page holds what was read, and the lines at its end name what was not.';
 
 const TURN_WORDS: Readonly<Record<Turn, string>> = {
-  answered: 'ANSWERED by him, your turn',
+  answered: 'the owner replied, your turn',
+  replied: 'the owner replied, your turn (their words are no press: it still waits for one)',
   asked: 'asked, no answer yet',
   later: 'put on Later by him',
   told: 'answered by him, your result stands on it: nothing is owed, it sleeps until you ask something new on it',
@@ -304,6 +307,10 @@ const TURN_WORDS: Readonly<Record<Turn, string>> = {
 
 /** The turn an OPEN item is on, by whom it waits for (any other word: asked). */
 const TURN_OF_WAITING: Readonly<Record<string, Turn | undefined>> = { snoozed: 'later', ferret: 'told' };
+
+/** The turn an open item of its own is on: with words of his on it, it is the ferret's. */
+const turnOfOpen = (waiting: string, said: string | undefined): Turn =>
+  said === undefined ? (TURN_OF_WAITING[waiting] ?? 'asked') : 'replied';
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 
@@ -376,7 +383,7 @@ interface OwnItem {
   readonly state: 'open' | 'answered';
   /** A Request: the question that blocks the ferret. */
   readonly request?: boolean;
-  /** His answer in words, read from the item itself (an answered one only). */
+  /** His answer in words, read from the item itself (an answered one), or what he wrote on one that still waits for a press (the list gives it). */
   said?: string;
 }
 
@@ -445,6 +452,7 @@ async function readOwn(client: AllClient, ferret: string, signal: AbortSignal): 
         at: typeof row.at === 'string' ? row.at : '',
         ...(typeof row.topic === 'string' ? { topic: row.topic } : {}),
         ...(row.onTheirs === true ? { onTheirs: true as const } : {}),
+        ...(row.state === 'open' && typeof row.said === 'string' ? { said: sayWords(row.said) } : {}),
       });
   return {
     items,
@@ -531,12 +539,15 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   // topic is read (its items by title) and replaced as its items are read, so that at the deadline the page takes what stands
   // here: a hanging item never takes its topic, or the answered item beside it, with it.
   const viewOf: (TopicView | undefined)[] = Array.from({ length: mine.length });
+  const wroteOn = new Map(
+    ownList.items.flatMap(item => (item.state === 'open' && item.said !== undefined ? [[item.id, item.said]] : [])),
+  );
   const titleView = (summary: Summary): ItemView => ({
     id: summary.id,
     type: plain(summary.action, 20),
-    turn: summary.state === 'answered' ? 'answered' : (TURN_OF_WAITING[summary.waiting] ?? 'asked'),
+    turn: summary.state === 'answered' ? 'answered' : turnOfOpen(summary.waiting, wroteOn.get(summary.id)),
     asked: plain(summary.title, 120),
-    said: '',
+    said: wroteOn.get(summary.id) ?? '',
     at: summary.state === 'answered' ? (summary.closedAt ?? summary.at) : summary.at,
     detailed: false,
   });
@@ -673,7 +684,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       const view: ItemView = {
         ...titleView(summary),
         asked: plain(`${item.agenda.title} — ${item.agenda.premise}`, 200),
-        said: reply !== undefined && summary.state === 'answered' ? sayAnswer(reply.answer) : '',
+        said: reply !== undefined && summary.state === 'answered' ? sayAnswer(reply.answer) : titleView(summary).said,
         detailed: true,
       };
       // Each item that is read replaces its title in the stored view at once.
@@ -779,7 +790,8 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     used += need;
     return true;
   };
-  const mustShow = (item: ItemView): boolean => item.turn === 'answered' || requestIds.has(item.id);
+  const mustShow = (item: ItemView): boolean =>
+    item.turn === 'answered' || item.turn === 'replied' || requestIds.has(item.id);
   const itemLines = (item: ItemView): string[] => [
     `    ${item.id}  [${item.type}]  ${TURN_WORDS[item.turn]}  · ${item.turn === 'answered' ? 'answered' : 'raised'} ${stamp(item.at, nowMs)}`,
     `      asked: ${item.asked}`,
@@ -870,8 +882,8 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   ];
   const noTopicBlock = (item: OwnItem): string[] => [
     `  ${item.id}${item.request === true ? '  [Request]' : ''}  ${plain(item.title, 100)}  · ${
-      TURN_WORDS[TURN_OF_WAITING[item.waiting] ?? 'asked']
-    } · since ${stamp(item.at, nowMs)}${place(item)}`,
+      TURN_WORDS[turnOfOpen(item.waiting, item.said)]
+    } · since ${stamp(item.at, nowMs)}${place(item)}${item.said === undefined ? '' : ` · he wrote: ${item.said}${restOfAnswer(item.said, item.id)}`}`,
   ];
   const answeredNoTopicHeader = `Items${topicsFailure === undefined ? ` ${onNone}` : ''} that he answered, newest first (your turn):`;
   const noTopicHeader =
@@ -887,7 +899,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     answeredHeaderHeld = true;
     held.add(item.id);
   }
-  for (const item of noTopic.filter(each => each.request === true)) {
+  for (const item of noTopic.filter(each => each.request === true || each.said !== undefined)) {
     const block = [...(noTopicHeaderHeld ? [] : [noTopicHeader]), ...noTopicBlock(item)];
     if (!reserve(block)) continue;
     noTopicHeaderHeld = true;

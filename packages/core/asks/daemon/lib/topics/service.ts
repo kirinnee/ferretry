@@ -168,7 +168,7 @@ export class TopicsService {
   }
 
   /** One more line of the owner on an item they answered (`AsksService.addWords`); on one that was joined it goes to where the item went. */
-  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta): Promise<items.Sent> {
+  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta, etag?: string): Promise<items.Sent> {
     for (;;) {
       try {
         return await this.#ctx.deps.asks.addWords(
@@ -177,6 +177,7 @@ export class TopicsService {
           words,
           meta,
           async row => await items.refuseIfJoined(this.#ctx, row),
+          etag,
         );
       } catch (error) {
         if (!(error instanceof items.ItemWasJoined)) throw error;
