@@ -303,7 +303,8 @@ For that ferret **and the ferrets it started**, on that one worker, until its ti
   one runs nothing under it, and what ran on the worker ended with its link. It cannot end the yes either: stop `fyw` on that computer if it
   matters, and press End after updating again.
 - **Its end ends what runs there:** the process groups and everything that carries the mark the worker put into their environment, first
-  asked, after five seconds killed. A second small process (`fyw __keep`) does it when the worker itself is killed hard.
+  asked, after five seconds killed. A second small process (`fyw __keep`) does it when the worker itself is killed hard. A
+  service manager tells that one to stop as well: it goes on, and ends when its work is done.
 - **Not found:** a program that left its group AND emptied its environment, and work given to a service that was already running (a service
   manager, a container engine, a scheduler, ssh to a further computer). **Found and not ours to end:** what became another user with `sudo`; it is said.
 - What one command changed there (files, settings, a login item) stays. The request says so.
