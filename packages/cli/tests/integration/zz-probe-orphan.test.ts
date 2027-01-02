@@ -114,9 +114,10 @@ const answer = async (id: string, words: string, choice = 'first') => {
 const reads = async (label: string, topic: string) => {
   say(`---- what the ferrets read, ${label}`);
   for (const who of ['lead', 'peer']) {
-    for (const args of [['agenda', 'all'], ['topic', 'items', topic]]) {
+    for (const args of [['agenda', 'all'], ['topic', 'items', topic], ['agenda', 'show', 'A4']]) {
       const r = await daemon.fy(who, args);
-      say(`READ ${who}$ fy ${args.join(' ')} -> ${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').slice(0, 1500)}`);
+      const all = (r.out + r.err).replace(/\s+/g, ' ');
+      for (let k = 0; k < all.length; k += 230) say(`READ ${who} ${args.slice(0, 2).join('-')} [${k / 230}] ${all.slice(k, k + 230)}`);
     }
   }
 };
