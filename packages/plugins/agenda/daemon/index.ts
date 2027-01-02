@@ -235,7 +235,13 @@ export default implementDaemon(manifest, {
           const read = await Promise.all(items.map(async item => await asks.show(item as AskId)));
           return read.flatMap(row =>
             row?.raisedBy === 'daemon'
-              ? [{ id: row.id as string, rests: row.state === 'open' && row.waiting === 'ferret' }]
+              ? [
+                  {
+                    id: row.id as string,
+                    rests: row.state === 'open' && row.waiting === 'ferret',
+                    plan: row.raiser === 'board',
+                  },
+                ]
               : [],
           );
         },

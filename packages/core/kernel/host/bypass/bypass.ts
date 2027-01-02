@@ -534,8 +534,11 @@ export function bypass(sources: BypassSources): Bypass {
         'There is no refused call under that code any more. Run the command again: its refusal carries a new one.',
         'not_found',
       );
-    if (row.item !== undefined) return `The owner is asked already. ${ASKED_ONCE}`;
     const asks = sources.asks();
+    if (row.item !== undefined) {
+      await asks?.askedAgain?.(row.item).catch(() => false);
+      return `The owner is asked already. ${ASKED_ONCE}`;
+    }
     if (asks?.raise === undefined)
       throw new ApiError(503, 'The owner cannot be asked right now. Try again in a moment.', 'unavailable');
     const act = row.yes?.act ?? actOf(row.key, row.path, await names(row, call));

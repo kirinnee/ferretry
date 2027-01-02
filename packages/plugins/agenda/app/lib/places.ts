@@ -122,13 +122,13 @@ export const olderNotices = (rows: readonly AskRow[]): readonly AskRow[] => rows
 
 /**
  * What is over, newest first; a topic is never a Done row. A notice the owner has seen
- * is over for him though its raiser still holds it open, so the open rows are given too.
+ * is over for him though its raiser still holds it open, so the open rows are given too; so is an open item they wrote on whose ferret stands stopped.
  */
 export const doneOf = (closed: readonly AskRow[], open: readonly AskRow[] = []): readonly AskRow[] => {
   // Answered and not done: it is with its ferret, whose own list names it.
   const over = closed.filter(row => row.state !== 'open' && row.type !== 'topic' && row.reply === undefined);
   const known = new Set(over.map(row => row.id));
-  const seen = open.filter(row => row.noticeAs === 'seen' && !known.has(row.id));
+  const seen = open.filter(row => (row.noticeAs === 'seen' || row.reply?.state === 'stopped') && !known.has(row.id));
   return [...over, ...seen].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 };
 

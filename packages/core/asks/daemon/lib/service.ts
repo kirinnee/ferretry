@@ -345,6 +345,8 @@ function requireToPutOff(by: string, row: AskDb, until: string | null): void {
  */
 export class AsksService {
   readonly #deps: AsksServiceDeps;
+  /** The looks at whether a ferret stands, one after another ({@link ferretStands}). */
+  #standing: Promise<void> = Promise.resolve();
   readonly #receipts = new InMemoryReceipts<unknown>();
   readonly #sources = new Map<string, AskSourceV2>();
   /** The tail of each ask's queue of acts in this process (see {@link AsksService.#single}). */
@@ -2310,10 +2312,17 @@ export class AsksService {
   }
 
   /**
-   * A ferret stopped, was archived or runs again (`stoppedAt`: since when it is stopped): what the owner answered before a stop is over while it stands, and is
+   * A ferret stopped, was archived or runs again (`stoppedAt` reads since when it is stopped): what the owner answered before a stop is over while it stands, and is
    * with its ferret again once that runs. Written only for a ferret that holds such an item, so a stop of any other writes nothing.
    */
-  async ferretStands(ferret: string, stoppedAt: string | undefined): Promise<void> {
+  async ferretStands(ferret: string, stoppedAt: () => Promise<string | undefined>): Promise<void> {
+    // One look at a time: a stop and a start told close together are each read and written before the next is read.
+    const turn = this.#standing.then(async () => await this.#stand(ferret, await stoppedAt()));
+    this.#standing = turn.catch(() => undefined);
+    await turn;
+  }
+
+  async #stand(ferret: string, stoppedAt: string | undefined): Promise<void> {
     const { store, publish } = this.#deps;
     const known = (await store.one<{ at: string }>(planStopped(ferret)))?.at;
     if (known === stoppedAt) return;
