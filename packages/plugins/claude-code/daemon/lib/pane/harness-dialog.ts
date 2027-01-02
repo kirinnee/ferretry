@@ -379,6 +379,77 @@ export interface HarnessDialogFrame {
 }
 
 /**
+ * A SCREEN ONE OF CLAUDE'S OWN COMMANDS OPENED (`/cost`, `/config`, `/model`, `/mcp`, `/rewind`…). It stands where the input box
+ * was, takes every key, and waits. Unread, it passed for an input box: the command echoed above it was "a draft", and the lit row
+ * of `/mcp`, `/rewind` or `/tasks` was the grey hint of an EMPTY box, so the next message could be typed and entered into it.
+ *
+ * Like the notices it is read by its SIGNATURE, not its shape: key hints that end in `Esc to close`, `cancel` or `go back`, and
+ * under the full-width rule one of the headings below, read off 23 commands of Claude Code 2.1.327 and 2.1.353. In a pane too
+ * small for the heading there is no rule either, and then the arrow hints no other dialog has say it. A new screen is added by
+ * its heading.
+ *
+ * Its rows are never offered as choices, for Enter changes a setting on one and rewinds the conversation on another: Esc is the
+ * one answer.
+ *
+ * MIRRORS the runner's own reader (`plugins/terminals/daemon/lib/tmux/harness-dialog.ts`), which blocks every key at it.
+ */
+const PANEL_TITLES: ReadonlySet<string> = new Set([
+  'Settings',
+  'Help',
+  'Select model',
+  'MCP servers',
+  'Permissions',
+  'Hooks',
+  'Memory',
+  'Theme',
+  'Plugins',
+  'Skills',
+  'Background',
+  'Resume session',
+  'Export conversation',
+  'Add directory to workspace',
+  'Rewind',
+  'Effort',
+  'Login',
+  'Sandbox',
+  'Release notes',
+  'Changelog',
+]);
+
+const PANEL_FOOTER = /(?:^|\s\u00B7\s)esc to (close|cancel|go back)$/iu;
+
+/** The arrow hints of a panel whose heading has run off the top of the pane. */
+const PANEL_ARROWS = /(?:^|\s\u00B7\s)\u2190\/\u2192 to (?:switch|adjust)\s\u00B7\s/iu;
+
+/** How many rows of a narrow pane a panel's footer may be wrapped over. */
+const PANEL_FOOTER_ROWS = 4;
+
+/** What a panel is called when its heading cannot be seen. */
+const PANEL_UNNAMED = 'A screen of Claude Code';
+
+function commandPanel(lines: readonly string[]): HarnessDialog | undefined {
+  // The whole last paragraph: the tail of a wrapped question form's footer reads like a panel's.
+  const top = lines.findLastIndex(line => blank(line) || RULE.test(line)) + 1;
+  if (lines.length - top > PANEL_FOOTER_ROWS) return undefined;
+  const footer = lines
+    .slice(top)
+    .map(line => line.trim())
+    .join(' ');
+  const escape = PANEL_FOOTER.exec(footer)?.[1]?.toLowerCase();
+  if (escape === undefined) return undefined;
+  const rule = lines.findLastIndex(line => RULE.test(line));
+  const heading = lines
+    .slice(rule + 1, top)
+    .find(line => !blank(line))
+    ?.trim()
+    .split(/\s{2,}/u)[0];
+  const title = rule < 0 ? PANEL_UNNAMED : heading;
+  if (title === undefined || !(rule < 0 ? PANEL_ARROWS.test(footer) : PANEL_TITLES.has(title))) return undefined;
+  const dialog = { harness: 'claude-code' as const, kind: 'other' as const, title, options: [], escape };
+  return { id: promptDigest(JSON.stringify(dialog)), ...dialog };
+}
+
+/**
  * The harness dialog this frame is parked on, or `undefined` when it shows none — or shows one whose cursor cannot be
  * read (see {@link readHarnessDialogFrame}, which tells those apart).
  *
@@ -483,8 +554,15 @@ function loginEndedFrame(lines: readonly string[]): HarnessDialogFrame | undefin
  */
 export function readHarnessDialogFrame(pane: string): HarnessDialogFrame | undefined {
   const all = pane.replaceAll('\r\n', '\n').trimEnd().split('\n');
-  const from = Math.max(0, all.length - WINDOW_LINES);
-  const lines = all.slice(from);
+  const lines = all.slice(Math.max(0, all.length - WINDOW_LINES));
+  const answerable = answerableFrame(pane, lines);
+  if (answerable !== undefined) return answerable;
+  const panel = parsePermissionPrompt(pane) === undefined ? commandPanel(lines) : undefined;
+  return panel === undefined ? undefined : { dialog: panel, cursorRead: true, names: namesOf(panel) };
+}
+
+/** A dialog read by its own rows or its own words: everything but a command's panel. */
+function answerableFrame(pane: string, lines: readonly string[]): HarnessDialogFrame | undefined {
   const footerAt = lines.length - 1;
   const footer = (lines[footerAt] as string).trim();
   // No key-hint footer: not a modal. Claude's "login ended" line sits in a live conversation (see loginEndedFrame).

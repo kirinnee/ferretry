@@ -77,6 +77,14 @@ describe('a message that begins with a number', () => {
     const { visible, cursorY } = claude(['1. Elm']);
     expect(promptIsReady(visible, cursorY, 2)).toBe(true);
   });
+
+  it('should leave it ready where Claude itself suggests such words, in grey: nobody typed them, and the box is empty', () => {
+    // Off a real screen: "❯ 69." passed for a row of a menu, and every message waited at an idle ferret with two shells running.
+    const frame = claude(['69.30 is public, please press'], '✻ Worked for 17s · done 8:09 AM · 2 shells still running');
+    const { visible, cursorY } = frame;
+    expect([promptIsReady(visible, cursorY, 2), idlePromptShown(visible)]).toEqual([true, true]);
+    expect(composerState({ ...frame, cursorX: 2, composerInk: 'dim' })).toEqual({ kind: 'empty' });
+  });
 });
 
 describe('a question with a list in the conversation above the message box', () => {
