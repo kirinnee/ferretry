@@ -1,4 +1,4 @@
-import { endpointsClient, implementCli } from '@ferretry/kernel/manifest';
+import { endpointsClient, implementCli, saysTerminal } from '@ferretry/kernel/manifest';
 import { TERMINAL_NAME_ENV } from '@ferretry/core-ferrets/contract';
 import { TerminalsEndpoints } from '../contract/index.ts';
 import manifest from '../manifest.ts';
@@ -6,7 +6,6 @@ import { ambientTmuxEnvironment, BunTmuxAttachProcess, ExactTmuxAttacher } from 
 import { TerminalToolsClient } from './lib/agent-tools/client.ts';
 import { TerminalVerbs } from './lib/agent-tools/controller.ts';
 import { UsageError, Words } from './lib/args.ts';
-import { saysTerminal } from './lib/says-terminal.ts';
 import { AttachController } from './lib/attach/controller.ts';
 import { RealJobProcess, RealJobSignals, RealJobTimers } from './adapters/jobs/process-ports.ts';
 import { JobVerbs } from './lib/jobs/controller.ts';

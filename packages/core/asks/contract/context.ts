@@ -1,4 +1,4 @@
-import { defineHook } from '@ferretry/kernel/contract';
+import { type CallContext, defineHook } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import type { TaskRef } from './snapshot/board-refs.ts';
 
@@ -46,6 +46,11 @@ export interface AgendaFerretsContext {
   get(ferret: string): Promise<AgendaContextSession | undefined>;
   /** Every ferret id. */
   all(): Promise<readonly string[]>;
+  /**
+   * The ferret in whose terminal, job or command this call was typed, where no ferret is behind the call itself; `undefined` for a person. It rejects
+   * where nobody can say: nothing is written then.
+   */
+  typedIn?(call: CallContext): Promise<string | undefined>;
 }
 
 /** Board's half (key `board`): a ferret's focus card, and the ferrets of a task. */
