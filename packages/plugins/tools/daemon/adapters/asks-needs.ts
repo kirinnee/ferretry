@@ -24,7 +24,7 @@ const MAX_NEEDS = 100;
 
 export class AsksNeeds implements NeedAsks {
   constructor(
-    private readonly asks: Pick<AsksApiV2, 'raise' | 'find'>,
+    private readonly asks: Pick<AsksApiV2, 'raise' | 'find' | 'askedAgain'>,
     private readonly approvals: Pick<ApprovalStore, 'put'>,
   ) {}
 
@@ -39,7 +39,11 @@ export class AsksNeeds implements NeedAsks {
       const key = RaiseKeySchema.parse(needKey(request.project.id, request.tool, round, request.update?.rev));
       const held = await this.asks.find({ key, state: [...ALL_STATES], limit: 1 });
       const found = held.rows[0];
-      if (found?.state === 'open') return { ask: found.id, repeat: true };
+      if (found?.state === 'open') {
+        // Asked for again after the owner wrote on it: it is theirs to answer again.
+        await this.asks.askedAgain?.(found.id).catch(() => false);
+        return { ask: found.id, repeat: true };
+      }
       if (found !== undefined) continue;
       try {
         // Recorded before the ask exists, so there is no ask an Allow cannot check.

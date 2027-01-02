@@ -4,6 +4,7 @@
  * - the same act asked again is the SAME question (the ask's id is stored under the act's identity, so a restart finds it too);
  * - it closes by itself when its time is over ({@link QuestionKind.openMs}), and a yes that comes later is refused where it is given;
  * - an answer lives as long as its question, or a time of its own that begins at the press ({@link QuestionKind.answerMs});
+ * - words the owner writes on it while it is open leave it with the ferret until the same act is asked again;
  * - only a plain yes of a paired device is a yes. Words beside it are handed to the ferret and nothing goes through.
  *
  * ONE CLASS FOR ALL OF THEM, and one instance: Asks takes one answer check per plugin, so a second one would silence the first.
@@ -288,7 +289,11 @@ export class OwnerQuestions {
         if (row.state === 'open')
           await asks.close(row.id, { reason: 'superseded' }, { requestId: `${kind.name}-superseded:${row.id}` });
       } else if (row !== undefined && !spent) {
-        if (!this.#over(kind, row)) return row.id;
+        if (!this.#over(kind, row)) {
+          // Run again after the owner wrote on it: the ferret asks anew, so the question is the owner's again. A failure leaves it for the next run.
+          if (row.state === 'open') await asks.askedAgain?.(row.id).catch(() => false);
+          return row.id;
+        }
         if (row.state === 'open')
           await asks.close(row.id, { reason: 'expired' }, { requestId: `${kind.name}-expired:${row.id}` });
       }
