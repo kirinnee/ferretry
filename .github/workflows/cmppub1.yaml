@@ -1,0 +1,88 @@
+name: The real press without Nix, one try
+on:
+  push:
+    branches: [nixreal/cmppub1]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [ubuntu-24.04]
+        from: [on27]
+    name: From ${{ matrix.from }} on ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 40
+    env:
+      FY_RELAY_DIRECTORY_ORIGIN: 'off'
+      BASE: 1c1a6451c67f5942e10657a88790825763223e9b
+      LINE: 3a7ceb4c8806b107dae1b1d97fc9870e82d73465
+      FROM: ${{ matrix.from }}
+      SITE: https://github.com/kirinnee/ferretry/releases/download/v5-preview
+    steps:
+      - name: A user service manager, the relay off
+        run: |
+          uname -m
+          sudo loginctl enable-linger "$USER"
+          sleep 3
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          mkdir -p ~/.config/environment.d
+          echo 'FY_RELAY_DIRECTORY_ORIGIN=off' >~/.config/environment.d/fy.conf
+          systemctl --user set-environment FY_RELAY_DIRECTORY_ORIGIN=off
+          systemctl --user show-environment | grep FY_RELAY
+      - name: The files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          command -v tmux || { sudo apt-get update -qq; sudo apt-get install -y -qq tmux >/dev/null; }
+          case "$FROM" in cfb055d8a6) r=51991886579 ;; *) r=52019021367 ;; esac
+          [ "$FROM" = live ] && r=52444777507
+          [ "$FROM" = on27 ] && r=53279592606
+          gh run download $r -R kirinnee/ferretry -n rolling-preview -D /tmp/o
+          cat /tmp/o/preview.txt
+          ln -sfn /tmp/o /tmp/now
+      - name: A stand-in for the download page, only on this throwaway computer
+        run: |
+          mkdir -p /tmp/ca && cd /tmp/ca
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout ca.key -out ca.crt -subj '/CN=walk test CA' 2>/dev/null
+          openssl req -newkey rsa:2048 -nodes -keyout s.key -out s.csr -subj '/CN=github.com' 2>/dev/null
+          printf 'subjectAltName=DNS:github.com' >ext.txt
+          openssl x509 -req -in s.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile ext.txt -out s.crt 2>/dev/null
+          sudo cp ca.crt /usr/local/share/ca-certificates/walk.crt && sudo update-ca-certificates 2>&1 | tail -1
+          cat >srv.mjs <<'JS'
+          import { createServer } from 'node:https';
+          import { createReadStream, existsSync, readFileSync, statSync, appendFileSync } from 'node:fs';
+          const base = '/kirinnee/ferretry/releases/download/v5-preview/';
+          createServer({ key: readFileSync('/tmp/ca/s.key'), cert: readFileSync('/tmp/ca/s.crt') }, (q, r) => {
+            const path = new URL(q.url, 'https://github.com').pathname, name = path.slice(base.length), file = '/tmp/now/' + name;
+            const ok = path.startsWith(base) && /^[A-Za-z0-9_.-]+$/.test(name) && existsSync(file);
+            appendFileSync('/tmp/ca/seen.txt', q.method + ' ' + path + ' ' + (ok ? 200 : 404) + '\n');
+            if (!ok) { r.writeHead(404); r.end(); return; }
+            r.writeHead(200, { 'content-length': statSync(file).size }); createReadStream(file).pipe(r);
+          }).listen(443, '127.0.0.1');
+          JS
+          sudo nohup "$(command -v node)" srv.mjs >/tmp/ca/log.txt 2>&1 &
+          for i in $(seq 1 30); do curl -sk --max-time 2 https://127.0.0.1/ >/dev/null && break; sleep 1; done
+          echo '127.0.0.1 github.com' | sudo tee -a /etc/hosts
+          curl -fsS https://github.com/kirinnee/ferretry/releases/download/v5-preview/preview.txt
+          systemctl --user set-environment NODE_EXTRA_CA_CERTS=/tmp/ca/ca.crt
+      - name: The older Claude and bun
+        run: |
+          mkdir -p /tmp/cl ~/.local/bin && cd /tmp/cl && npm init -y >/dev/null && npm i bun @anthropic-ai/claude-code@2.1.327 2>&1 | tail -2
+          B=$(find /tmp/cl/node_modules/@anthropic-ai -type f -size +20M -perm -u+x | head -1); cp "$B" ~/.local/bin/claude; echo "WALK claude $(~/.local/bin/claude --version)"; /tmp/cl/node_modules/.bin/bun --version
+          systemctl --user set-environment FY_CLAUDE_BIN=$HOME/.local/bin/claude
+      - name: The walk
+        run: |
+          set +e
+          curl -fsSL --max-time 60 "$SITE/install.sh" | CHANNEL=preview FY_INSTALL_PAIR=0 bash 2>&1 | grep -v -i -E 'https?://[^ ]*(pair|#)' | tail -2
+          sudo sed -i '/github.com/d' /etc/hosts; systemctl --user unset-environment NODE_EXTRA_CA_CERTS; sudo rm -f /usr/local/share/ca-certificates/walk.crt; sudo update-ca-certificates --fresh >/dev/null 2>&1; fy daemon restart >/dev/null 2>&1; sleep 6
+          getent hosts github.com; echo "WALK the real public file: $(curl -fsSL --max-time 30 $SITE/preview.txt | head -1)"; curl -fsSL --max-time 30 $SITE/preview.txt | grep -q "$BASE" || { echo "WALK WRONG: the public file names another build"; exit 1; }
+          case "$(uname -m)" in aarch64) A=arm64 ;; *) A=amd64 ;; esac
+          mkdir -p /tmp/po /tmp/pw /tmp/pub; tar -xzf /tmp/o/fy_linux_$A.tar.gz -C /tmp/po; curl -fsSL --max-time 300 $SITE/fy_linux_$A.tar.gz -o /tmp/pub/f.tgz && tar -xzf /tmp/pub/f.tgz -C /tmp/pw
+          echo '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' | base64 -d | gunzip > /tmp/pub.ts
+          cmp -s ~/.local/bin/fyd /tmp/po/fyd && echo "WALK the program is the start one"
+          mkdir -p /tmp/w && cp /tmp/pub.ts /tmp/w/pub.ts && cd /tmp/w && /tmp/cl/node_modules/.bin/bun pub.ts 2>&1 | grep -a 'WALK\|rror' | cut -c1-1800; exit ${PIPESTATUS[0]}
