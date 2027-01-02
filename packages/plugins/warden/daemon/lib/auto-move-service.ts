@@ -747,11 +747,7 @@ export class WardenAutoMoveService {
       if (resetAt === undefined || resetAt > nowMs) {
         const since = asked.workedSince === undefined ? undefined : instantMs(asked.workedSince);
         if (since === undefined) {
-          next = withSession(next, id, current =>
-            current.proposed === undefined
-              ? current
-              : { ...current, proposed: { ...current.proposed, workedSince: isoFromMs(nowMs) } },
-          );
+          next = withSession(next, id, current => ({ ...current, proposed: { ...asked, workedSince: isoFromMs(nowMs) } }));
           continue;
         }
         if (nowMs - since < WORKED_ON_PROOF_MS) continue;
@@ -2744,7 +2740,7 @@ export class WardenAutoMoveService {
         // The card comes back at once, drawn for this ferret alone (a sweep is minutes away): the person has just pressed and sits in front of it.
         // The new card is raised FIRST and the old one taken away after it stands, so nobody sees an empty place between the two.
         const last = this.lastCard.get(proposal.sessionId);
-        if (last === undefined) return gaveUp('no card was drawn before');
+        if (last === undefined) return gaveUp('no question was drawn before');
         const seen = await this.ports.approvals(proposal.sessionId, proposal.from, 0, askId).catch(() => undefined);
         if (seen === undefined || seen.open !== 1 || seen.answeredYes !== undefined)
           return gaveUp('the question is not open exactly once any more');
