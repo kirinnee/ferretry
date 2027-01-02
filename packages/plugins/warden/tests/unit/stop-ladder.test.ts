@@ -1609,6 +1609,80 @@ describe('no login has room: ONE ferret above hears it, once', () => {
     expect(many.told.map(each => each.sendId)).toEqual(one.told.map(each => each.sendId));
   });
 
+  describe('over a day', () => {
+    const DAY_MIN = 24 * 60;
+    const ADA = fleetOf(
+      { id: 'worker', parent: 'cy', status: 'stopped' },
+      { id: 'cy', parent: 'ada', teammate: 'Cy' },
+      { id: 'ada', teammate: 'Ada', mode: 'interactive' },
+    );
+    const lookEvery = async (r: Rig, from: number, to: number) => {
+      for (let minute = from; minute <= to; minute += 1) await look(r, minute);
+    };
+
+    test('one limit episode, a look every minute for 24 hours: the ferret a person drives is told exactly once', async () => {
+      const r = rig(ADA);
+      await r.service.report(chainStop());
+      await lookEvery(r, 1, DAY_MIN);
+      // the ladder's own steps (ask cy, then ada after ten minutes, then the owner) happened on the way
+      expect(r.asked.map(each => each.parent)).toEqual(['cy', 'ada']);
+      expect(r.told.map(each => [each.lead, each.person])).toEqual([['ada', true]]);
+    });
+
+    test('a restart in the middle of that day sends the same send id, so the mailbox keeps the one line it has', async () => {
+      const kept = { memory: undefined as unknown };
+      const shared: StopLadderPorts['memory'] = {
+        read: async () => kept.memory,
+        write: async memory => {
+          kept.memory = memory;
+        },
+      };
+      const first = rig(ADA, shared);
+      await first.service.report(chainStop());
+      await lookEvery(first, 1, 600);
+      const again = rig(ADA, shared);
+      await lookEvery(again, 601, DAY_MIN);
+      expect(first.told).toHaveLength(1);
+      // the new process cannot know what the old one sent; it names the SAME id, and only once more
+      expect(again.told.map(each => each.sendId)).toEqual(first.told.map(each => each.sendId));
+    });
+
+    test('a new episode after the first one ended is one more line, with its own send id', async () => {
+      const r = rig(ADA);
+      await r.service.report(chainStop());
+      await lookEvery(r, 1, 30);
+      await r.service.settle('warden:stuck:worker', 'its limit is over');
+      await lookEvery(r, 31, 600);
+      expect(r.told).toHaveLength(1);
+      await r.service.report(chainStop({ key: 'warden:stuck:worker-2', tellLeads: 'limit|claude-a|r2' }));
+      await lookEvery(r, 601, DAY_MIN);
+      expect(r.told.map(each => each.lead)).toEqual(['ada', 'ada']);
+      expect(new Set(r.told.map(each => each.sendId)).size).toBe(2);
+    });
+
+    test('a hearer that goes away after it was told is not replaced by the next lead: a stop is told once', async () => {
+      const waiting = (cy: 'needs-input' | undefined) =>
+        fleetOf(
+          { id: 'worker', parent: 'cy', status: 'stopped' },
+          {
+            id: 'cy',
+            parent: 'dee',
+            teammate: 'Cy',
+            ...(cy === undefined ? { status: 'stopped' as const } : { turnState: cy }),
+          },
+          { id: 'dee', parent: 'eli', teammate: 'Dee', turnState: 'needs-input' },
+          { id: 'eli', teammate: 'Eli' },
+        );
+      const r = rig(waiting('needs-input'));
+      await r.service.report(chainStop());
+      await lookEvery(r, 1, 5);
+      expect(r.told.map(each => each.lead)).toEqual(['cy']);
+      r.fleet = waiting(undefined);
+      await lookEvery(r, 6, DAY_MIN);
+      expect(r.told.map(each => each.lead)).toEqual(['cy']);
+    });
+  });
+
   test('no internet: nobody is told, and nothing counts against the line', async () => {
     const r = rig(PERSON_ABOVE);
     await r.service.report(chainStop());
