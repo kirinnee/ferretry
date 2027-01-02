@@ -961,6 +961,34 @@ describe('a question is held for its first minute', () => {
     expect(made.asks.open()).toHaveLength(1);
   });
 
+  test('a screen that /model opened: none at 30 seconds, exactly one at 90, and none any more after Esc', async () => {
+    const made = harness();
+    const since = new Date(CLOCK_START).toISOString();
+    const dialog = {
+      id: 'aaaaaaaaaaaaaaaa',
+      harness: 'claude',
+      kind: 'other',
+      title: 'Select model',
+      options: [],
+      escape: 'cancel',
+    };
+    made.state.read = () => ({ turnState: 'needs-input', turnStateAt: since, dialog });
+    made.prompts.changed('f1');
+    const openAt = async (second: number): Promise<number> => {
+      for (; made.clock.ms < CLOCK_START + second * 1_000; made.clock.ms += 2_000) await made.prompts.sweep(idle('f1'));
+      await made.prompts.sweep(idle('f1'));
+      return made.asks.open().length;
+    };
+
+    expect(await openAt(30)).toBe(0);
+    expect(await openAt(90)).toBe(1);
+    expect(made.asks.opened).toHaveLength(1);
+
+    made.state.read = () => ({ turnState: 'your-turn' });
+    expect(await openAt(92)).toBe(0);
+    expect(made.asks.opened).toHaveLength(1);
+  });
+
   test('makes no task at all when the question is answered inside the minute (the Warden answered it)', async () => {
     const made = harness();
     made.state.read = () => asked(0);

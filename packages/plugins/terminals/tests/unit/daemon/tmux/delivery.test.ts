@@ -624,6 +624,25 @@ describe('submit classification', () => {
   });
 });
 
+describe('a command of Claude’s that opens a screen where the box was', () => {
+  const opened = (name: string): DeliveryFrame => ({
+    alive: true,
+    dead: false,
+    promptReady: false,
+    visible: readFileSync(join(import.meta.dir, '../../../fixtures/harness-dialogs', `claude-${name}-80.txt`), 'utf8'),
+  });
+
+  it('should be taken with its first Enter: a second one would choose on that screen', () => {
+    for (const name of ['cost', 'model', 'mcp', 'tasks', 'login', 'add-dir']
+      .map(each => `2.1.353-panel-${each}`)
+      .concat('2.1.327-panel-rewind'))
+      should([name, classifySubmit(opened(name), `/${name.split('-panel-')[1]}`, 'chars')]).deepEqual([
+        name,
+        { kind: 'delivered', outcome: 'handled-local' },
+      ]);
+  });
+});
+
 describe('submit classification read from the composer', () => {
   const capture = (state: string): DeliveryFrame => {
     const dir = join(import.meta.dir, '../../../fixtures/composer');

@@ -174,6 +174,78 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
   // A full page with one answer (2.1.353, a login that is not Anthropic's own): Enter continues, Esc cancels.
   'claude-2.1.353-auto-mode-notice-120': AUTO_MODE_NOTICE,
   'claude-2.1.353-auto-mode-notice-80': AUTO_MODE_NOTICE,
+  // A screen one of its own commands opened, where the input box was: nothing to choose here, Esc closes it. The last is a small pane
+  // whose footer wraps and whose heading has run off the top.
+  'claude-2.1.353-panel-cost-80': {
+    harness: 'claude-code',
+    kind: 'other',
+    title: 'Settings',
+    options: [],
+    escape: 'close',
+  },
+  'claude-2.1.353-panel-mcp-80': {
+    harness: 'claude-code',
+    kind: 'other',
+    title: 'MCP servers',
+    options: [],
+    escape: 'close',
+  },
+  'claude-2.1.353-panel-model-80': {
+    harness: 'claude-code',
+    kind: 'other',
+    title: 'Select model',
+    options: [],
+    escape: 'cancel',
+  },
+  'claude-2.1.353-panel-rewind-80': {
+    harness: 'claude-code',
+    kind: 'other',
+    title: 'Rewind',
+    options: [],
+    escape: 'cancel',
+  },
+  'claude-2.1.327-panel-model-60': {
+    harness: 'claude-code',
+    kind: 'other',
+    title: 'A screen of Claude Code',
+    options: [],
+    escape: 'cancel',
+  },
+  'claude-2.1.327-panel-rewind-80': {
+    harness: 'claude-code',
+    kind: 'other',
+    title: 'Rewind',
+    options: [],
+    escape: 'cancel',
+  },
+  'claude-2.1.353-panel-tasks-80': {
+    harness: 'claude-code',
+    kind: 'other',
+    title: 'Background',
+    options: [],
+    escape: 'close',
+  },
+  'claude-2.1.353-panel-add-dir-80': {
+    harness: 'claude-code',
+    kind: 'other',
+    title: 'Add directory to workspace',
+    options: [],
+    escape: 'cancel',
+  },
+  // The one whose rows are answers.
+  'claude-2.1.353-panel-login-80': {
+    harness: 'claude-code',
+    kind: 'other',
+    title: 'Login',
+    body: 'Claude Code can be used with your Claude subscription or billed based on API\nusage through your Console account.\nSelect login method:',
+    options: [
+      opt(1, 'Claude account with subscription · Individual, Team, or Enterprise'),
+      opt(2, 'Anthropic Console account · API usage billing'),
+      opt(3, '3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI'),
+    ],
+    escape: 'cancel',
+    selected: 1,
+  },
 };
 
 const parsed = (name: string): HarnessDialog => parseHarnessDialog(fixture(name)) as HarnessDialog;
@@ -828,5 +900,46 @@ describe('a full page with one answer, Enter to continue (Claude Code 2.1.353 au
     should(
       [idle, quoted, noRule, oneLine, underComposer, numbered, notWhole].map(frame => parseHarnessDialog(frame)),
     ).deepEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
+  });
+});
+
+describe('a screen one of Claude’s own commands opened (2.1.327, 2.1.353)', () => {
+  const PANELS = Object.keys(EXPECTED).filter(name => name.includes('-panel-'));
+  const footer = '  ←/→ to switch · esc to close';
+
+  it('is never read where the input box stands, under a heading that is not one of theirs, or by words alone', () => {
+    const quoted = ['● The screen ends so:', footer, '', RULE, '❯ ', RULE, '  ? for shortcuts'].join('\n');
+    const boxed = [RULE, '❯ a draft', RULE, footer].join('\n');
+    const words = [RULE, '  Settings', '', '  press esc to close'].join('\n');
+    const stranger = [RULE, '  Edit settings', '', footer].join('\n');
+    const headless = ['  some words', '', '  enter to view · esc to close'].join('\n');
+
+    should([quoted, boxed, words, stranger, headless].map(frame => parseHarnessDialog(frame))).deepEqual(
+      Array.from({ length: 5 }, () => undefined),
+    );
+  });
+
+  it('leaves Claude’s question form to its own reader', () => {
+    const form = (...hints: string[]): string => [RULE, '  Which one?', '', ...hints].join('\n');
+
+    should(parseHarnessDialog(form('  Enter to select · ↑/↓ to navigate · Esc to cancel'))).be.undefined();
+    should(parseHarnessDialog(form('  Enter to select · ↑/↓ to navigate ·', '  Esc to cancel'))).be.undefined();
+  });
+
+  it('reads a footer wrapped over four rows, and no longer one', () => {
+    const wrapped = (rows: number): string =>
+      [RULE, '  Settings', '', ...Array.from({ length: rows - 1 }, () => '  ←/→ to switch ·'), '  esc to close'].join(
+        '\n',
+      );
+
+    should(parseHarnessDialog(wrapped(4))?.title).equal('Settings');
+    should(parseHarnessDialog(wrapped(5))).be.undefined();
+  });
+
+  it('offers no row to pick, however the screen lights one, but the ways to sign in', () => {
+    should(PANELS.length).equal(9);
+    for (const name of PANELS) should(readHarnessDialogFrame(fixture(name))?.cursorRead).be.true();
+    const rows = PANELS.filter(name => parsed(name).options.length > 0);
+    should(rows).deepEqual(['claude-2.1.353-panel-login-80']);
   });
 });

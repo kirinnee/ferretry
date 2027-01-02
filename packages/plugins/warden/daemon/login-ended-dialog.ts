@@ -11,14 +11,20 @@ import type { DialogInventory, WardenFleetSession } from './lib/index.ts';
  */
 const LOGIN_ENDED_DIALOG = 'login-ended';
 
-/** The dialogs the watch and the clear look at: every parked ferret's, except one parked on a dead login. */
+/**
+ * The dialogs the watch and the clear look at: every parked ferret's, except one parked on a dead login, and except a screen that a
+ * command of the harness opened (`/model`): whoever opened it is reading it, so it is no notice at the first look, is never offered to
+ * be taught, and no rule closes it under their hands. Left open, it is Conversation's one item after a minute.
+ */
 export async function watchableDialogs(
   ferrets: Pick<FerretsApi, 'prompt'>,
   fleet: () => Promise<readonly WardenFleetSession[]>,
 ): Promise<DialogInventory> {
   const inventory = await ferretInventory(ferrets, fleet);
   return {
-    dialogs: inventory.dialogs.filter(watched => watched.dialog.kind !== LOGIN_ENDED_DIALOG),
+    dialogs: inventory.dialogs.filter(
+      watched => watched.dialog.kind !== LOGIN_ENDED_DIALOG && watched.commandScreen !== true,
+    ),
     unreadable: inventory.unreadable,
   };
 }

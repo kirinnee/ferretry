@@ -5,6 +5,7 @@ import {
   type DialogNotice,
   type DialogNoticePort,
   dialogNoticeRef,
+  isCommandScreen,
   isTeachable,
   isTerminalStatus,
   permissionAsDialog,
@@ -57,6 +58,7 @@ export async function ferretInventory(
         ...(session.config.harness === undefined ? {} : { harness: session.config.harness }),
         mode: session.config.mode,
         dialog,
+        ...(screen.success && isCommandScreen(prompt?.dialog) ? { commandScreen: true as const } : {}),
       };
     }),
   );

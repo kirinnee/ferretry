@@ -18,7 +18,7 @@ import { readTallBox, tallTailEndsPayload } from './tall-box.ts';
 import type { ComposerInk } from './composer-ink.ts';
 import type { ComposerCursor } from './composer-screen.ts';
 import { composerContains, readComposer, showsPayload } from './composer-screen.ts';
-import { paneBlockingDialog } from './harness-dialog.ts';
+import { paneBlockingDialog, paneShowsCommandPanel } from './harness-dialog.ts';
 import { paneShowsActiveWork, paneShowsQuestionForm, paneShowsStartupWait } from './pane.ts';
 import type { StartupDialogAction, StartupDialogOptions } from './startup.ts';
 import { startupDialogAction, switchConfirmShown } from './startup.ts';
@@ -219,6 +219,10 @@ export function classifySubmit(frame: DeliveryFrame, text: string, evidence: Lan
   // titles and missed the quick picker's bare `Select Model` entirely, so the commonest `/model`
   // outcome was reported here as a started turn.
   if (frame.screen === undefined && text.trim() === '/model' && paneShowsOpenPicker(frame.visible))
+    return { kind: 'delivered', outcome: 'handled-local' };
+  // The screen one of Claude's own commands opened, for the same reason: the command is echoed above it and reads as still in
+  // the box. A second Enter would choose on that screen (`/model`: a new default model).
+  if (frame.screen === undefined && text.trimStart().startsWith('/') && paneShowsCommandPanel(frame.visible))
     return { kind: 'delivered', outcome: 'handled-local' };
   // Claude's "Switch model?" confirm takes the composer's place after a `/model <id>` on a conversation whose cache the
   // switch would lose, and "Change effort level?" after an `/effort <level>`. Its Submit went and the TUI consumed the command (the confirm IS the command's outcome): reading it as

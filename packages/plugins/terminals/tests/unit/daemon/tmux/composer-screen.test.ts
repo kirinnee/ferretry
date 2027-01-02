@@ -881,6 +881,21 @@ describe('typed messages through the Claude composer (rows beside the slash-menu
 });
 
 /** Enter RUNS THE LIT ROW of an open slash menu: it may press only when that row's name is exactly the command written. */
+describe('a screen one of Claude’s own commands opened, where the box was', () => {
+  const panel = (name: string): string =>
+    readFileSync(
+      join(import.meta.dir, '../../../fixtures/harness-dialogs', `claude-2.1.353-panel-${name}-80.txt`),
+      'utf8',
+    );
+
+  it('hides what the box holds: neither the command above it nor the next message is there or provably gone', () => {
+    should(paneHoldOf(panel('cost'), {}, '/cost', false)).equal('unknown');
+    // The lit row of this one read as the grey hint of an empty box.
+    should(paneHoldOf(panel('mcp'), { x: 2, y: 19 }, 'the next message, please', false)).equal('unknown');
+    should(paneHoldOf(panel('rewind'), { x: 2, y: 17 }, 'the next message, please', false)).equal('unknown');
+  });
+});
+
 describe('an open slash menu: Enter only for the command that was written', () => {
   const RULE = '─'.repeat(80);
   const frameWith = (typed: string, lit: string | undefined): string =>
