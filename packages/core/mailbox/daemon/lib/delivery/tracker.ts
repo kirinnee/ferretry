@@ -4,7 +4,7 @@ import type { SendEvidenceReading, SendEvidenceSource } from '../../../contract/
 import type { SendUnaccountedReason } from '../../../contract/index.ts';
 import type { ClockPort, SerialExecutor } from '../../../contract/index.ts';
 import type { SessionId } from '../../../contract/index.ts';
-import { paneMidTurn, typedIntoBusyPane } from '../../../contract/index.ts';
+import { isHarnessCommand, paneAtRest, paneMidTurn, typedIntoBusyPane } from '../../../contract/index.ts';
 import { readableSince, strandablePointer, strandableText } from '../../../contract/index.ts';
 import {
   attemptsAllowed,
@@ -174,6 +174,8 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   private readonly debtLooks = new Map<SessionId, number>();
   /** When this process last pressed Enter for an unconfirmed send seen late in the composer, by send id (B187). */
   private readonly pressedAt = new Map<string, number>();
+  /** When a look first saw an unprovable send at a pane at rest, by send id; gone at its proof, its settling or the next work. */
+  private readonly restingSince = new Map<string, number>();
   /** When the look somebody asked for (`track`) is due, per session, until its timer fires. */
   private readonly askedAt = new Map<SessionId, number>();
   /** Set by a disarm: nothing is scheduled, and no scheduled look fires, until `arm` runs again. */
@@ -394,7 +396,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
           ordinary?.queuedAt !== undefined && record.fate === 'accepted'
             ? await this.queued(id, record, ordinary.queuedAt, 'transcript')
             : record;
-        const held = await this.holdOff(id, queued, now);
+        const held = await this.holdUnlessAtRest(id, queued, now);
         if (isOpenSend(held))
           next =
             next === undefined
@@ -584,6 +586,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     permitted?: PermittedEvidence,
   ): Promise<void> {
     if (record.path === 'channel') this.ports.channel.received(id, record.sendId);
+    this.restingSince.delete(record.sendId);
     // Its senders may have been told it could not be confirmed. The correction is written WITH the fate, as the failure's
     // own debt is, and the notifier says it only to a sender that really was told.
     const corrected = maybeToldOtherwise(record) ? failureAudience(record) : [];
@@ -872,7 +875,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       // waiting, not doubt. Asked before anything is said, or a busy ferret's sender hears "could not confirm" in seconds.
       if (blocked?.blockingPrompt === undefined && reading.unbound !== true)
         if (await this.heldByLiveHarness(id, record, verdict, hold, blocked))
-          return await this.holdOff(id, record, now);
+          return await this.holdUnlessAtRest(id, record, now);
       const reason: SendUnaccountedReason =
         blocked?.blockingPrompt !== undefined
           ? 'blocked_by_prompt'
@@ -898,22 +901,24 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     if (hold === 'unreadable' && !waitsForTurnEnd)
       return await this.settle(id, record, 'unaccounted', 'pane_unreadable');
     // Still held — behind a busy turn, or sitting in the composer. That is waiting, not loss.
-    if (verdict?.holding === true || hold !== 'nowhere') return await this.holdOff(id, record, now);
+    if (verdict?.holding === true || hold !== 'nowhere') return await this.holdUnlessAtRest(id, record, now);
     // A mid-turn pane can hold a copy where no reading reaches: a queue rendering this daemon does not
     // recognise is exactly that, and calling it lost is how one message became four copies. So a send
     // already typed into a mid-turn pane is proven absent only once the turn ends — when the harness
     // has either submitted what it held, and the transcript says so, or holds nothing at all.
-    if (waitsForTurnEnd) return await this.holdOff(id, record, now);
+    if (waitsForTurnEnd) return await this.holdUnlessAtRest(id, record, now);
     // The agent took a turn AFTER this send went in. Whatever the transcript matcher could not read, a
     // message that was typed or queued and then followed by a turn was what that turn worked on: typing
     // it again is the duplicate in the receiver's chat. Waiting is safe — the transcript can still prove
     // it, and the hold ceiling still ends it as unconfirmed rather than as lost.
-    if (turnStartedAfter(record, target)) return await this.holdOff(id, record, now);
+    if (turnStartedAfter(record, target)) return await this.holdUnlessAtRest(id, record, now);
     // Not in the transcript, not in the harness's queue, not on screen, and none of it held anywhere: only now may absence be said.
     // The harness may have gone on in another conversation (`/clear`), whose file this evidence never reads, and then "not in the
     // file" proves nothing: the message is NEVER typed again by itself, and never called failed. It is said as "may still have
     // landed", with the person's send-again button (the same words as a transcript that could not be read).
     if (await this.movedOn(id, record)) return await this.settle(id, record, 'unaccounted', 'transcript_unreadable');
+    // A command of the harness mostly leaves no record at all, so it is never proven absent, and never typed a second time.
+    if (isHarnessCommand(record.message)) return await this.settle(id, record, 'unaccounted', 'landing_unconfirmed');
     // PROVEN ABSENT: not in the transcript, not in the harness's queue, not on screen.
     const reason: SendUnaccountedReason = verdict?.released === true ? 'composer_discarded' : 'not_delivered';
     if (!leftTooLong(record, now) && (record.attempt ?? 1) < attemptsAllowed(record, this.settings)) {
@@ -928,7 +933,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       const since = new Date(
         Math.min(...watching.map(row => Date.parse(row.acceptedAt))) - this.settings.matchSlackMs,
       ).toISOString();
-      if (this.freshReads.has(id)) return await this.holdOff(id, current, now);
+      if (this.freshReads.has(id)) return await this.holdUnlessAtRest(id, current, now);
       const pending = this.ports.evidence.read(id, since).catch(() => UNREADABLE);
       this.freshReads.set(id, pending);
       void pending.then(() => this.freshReads.delete(id));
@@ -938,7 +943,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       });
       const fresh = await Promise.race([pending, timeout]).finally(() => cancel());
       const gate = await gateProofs(this.ports.proofs, { ferret: id, rows: latest, inputs: fresh.inputs });
-      if (gate?.delivered.get(current.sendId) === null) return await this.holdOff(id, current, now);
+      if (gate?.delivered.get(current.sendId) === null) return await this.holdUnlessAtRest(id, current, now);
       const claimed = evidenceClaims(latest);
       for (const key of gate?.claimed ?? []) claimed.add(key);
       const verdicts = new Map(judgeWatchedSends(watching, claimed, fresh.inputs, this.settings.matchSlackMs));
@@ -963,7 +968,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         return { ...current, fate: 'delivered', evidence: again.delivered };
       }
       if (!readableSince(fresh, this.lookedForSince(current)) || again?.holding === true)
-        return await this.holdOff(id, current, now);
+        return await this.holdUnlessAtRest(id, current, now);
       // A claimed receipt cannot prove delivery twice, but its words still rule out absence.
       const alone = judgeWatchedSends([current], new Set(), fresh.inputs, this.settings.matchSlackMs).get(
         record.sendId,
@@ -975,7 +980,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
           Date.parse(input.observedAt) >= Date.parse(current.acceptedAt) - this.settings.matchSlackMs &&
           words(input.text).includes(needle),
       );
-      if (alone?.delivered !== undefined || found) return await this.holdOff(id, current, now);
+      if (alone?.delivered !== undefined || found) return await this.holdUnlessAtRest(id, current, now);
       const typedFrom = Date.parse(this.ports.clock.now());
       const retried = await this.ports.attempts.reattempt(id, record.sendId, current).then(
         (next): SendRecord | SendRetypeWithheld | undefined => next,
@@ -1151,6 +1156,50 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
    */
   private async ended(id: SessionId, record: SendRecord): Promise<SendRecord> {
     return await this.settle(id, record, record.untyped === true ? 'timed_out' : 'unaccounted', 'ferret_ended');
+  }
+
+  /**
+   * NOTHING WAITS BEHIND A SEND THAT NOBODY CAN PROVE. A typed send that can be called neither delivered nor absent is waited
+   * for, and that is right while the harness works. At a pane AT REST there is nothing left to wait for: a `/compact` typed in
+   * the moment a turn ended stayed open for minutes, its own words in the transcript ruling out absence and proving nothing,
+   * and every message behind it stood still at an idle ferret. Past `restLimitMs` it is said unconfirmed instead: it is never
+   * typed again, a late proof still makes it delivered, and the queue goes on.
+   *
+   * TWO LOOKS IN A ROW, `firstCheckMs` apart: a turn that ends between a look's read of the transcript and its read of the
+   * pane looks at rest with its proof just written, and the second look reads that proof.
+   */
+  private async holdUnlessAtRest(id: SessionId, record: SendRecord, now: number): Promise<SendRecord> {
+    const reason = await this.unprovenAtRest(id, record, now);
+    if (reason === undefined) {
+      this.restingSince.delete(record.sendId);
+      return await this.holdOff(id, record, now);
+    }
+    const since = this.restingSince.get(record.sendId) ?? now;
+    const settledAt = since + this.settings.firstCheckMs;
+    if (now < settledAt) {
+      this.restingSince.set(record.sendId, since);
+      return (await this.patch(id, record, { deadlineAt: new Date(settledAt).toISOString() })) ?? record;
+    }
+    this.restingSince.delete(record.sendId);
+    return await this.settle(id, record, 'unaccounted', reason);
+  }
+
+  /** Why an open send is given up as unconfirmed at a pane at rest, or `undefined` while there is something to wait for. */
+  private async unprovenAtRest(
+    id: SessionId,
+    record: SendRecord,
+    now: number,
+  ): Promise<SendUnaccountedReason | undefined> {
+    // A send the harness is proven to hold blocks nobody, and one nothing was typed for is the queue's own to type.
+    if (record.fate !== 'accepted' || record.untyped === true) return undefined;
+    // Past the hold ceiling `holdOff` ends it, in its own words.
+    if (now - Date.parse(record.acceptedAt) >= this.settings.holdLimitMs) return undefined;
+    if (now - this.typedSince(record) < this.settings.restLimitMs) return undefined;
+    const pane = await this.ports.terminal.observe(id).catch(() => undefined);
+    if (pane === undefined || !paneAtRest(pane)) return undefined;
+    const hold = await this.paneHold(id, record);
+    if (hold === 'nowhere') return 'landing_unconfirmed';
+    return hold === 'composer' ? 'typed_not_submitted' : undefined;
   }
 
   /** Pushes the look out rather than counting it against an attempt, up to the hold ceiling. */
