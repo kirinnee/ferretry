@@ -625,9 +625,9 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     item =>
       !onTopicIds.has(item.id) && (topicsFailure !== undefined || item.topic === undefined || item.onTheirs === true),
   );
-  const onNone = listed.some(item => item.onTheirs === true) ? 'on no topic of yours' : 'on no topic';
+  const onNone = listed.some(item => item.onTheirs === true) ? 'with no topic of yours' : 'with no topic';
   const place = (item: OwnItem): string =>
-    item.onTheirs === true ? ` · on ${typed(plain(item.topic ?? '', 20))}` : '';
+    item.onTheirs === true ? ` · linked to ${typed(plain(item.topic ?? '', 20))}` : '';
   const noTopic = listed.filter(item => item.state === 'open');
   // What he answered and the ferret has not dealt with, newest first: his words are read from each item (a late or failed read leaves them out).
   const answeredNoTopic = listed.filter(item => item.state === 'answered').slice(0, OWN_ANSWERED);
@@ -724,10 +724,10 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const summary =
     // A page that did not read every topic says so in its first count: it never claims a full one.
     `${partial ? `${topics.length} of ${mine.length}${listIncomplete ? '+' : ''} open topics read` : plural(topics.length, 'open topic')}, ` +
-    `${plural(itemsTotal, 'open item')} on ${partial ? 'those' : 'them'}` +
+    `${plural(itemsTotal, 'open item')} linked to ${partial ? 'those' : 'them'}` +
     `${owed === 0 ? '' : `, ${owed} answered by him and waiting on YOU`}` +
     `${gotItsTotal === 0 ? '' : `, ${plural(gotItsTotal, 'Got it')} answered`}` +
-    `${old.length === 0 ? '' : `; ${plural(old.length, 'old-kind item')} on no topic`}` +
+    `${old.length === 0 ? '' : `; ${plural(old.length, 'old-kind item')} with no topic`}` +
     `${noTopic.length === 0 ? '' : `; ${plural(noTopic.length, 'open item')}${topicsFailure === undefined ? ` ${onNone}` : ''}`}` +
     `${oldAnswered.length === 0 ? '' : `; ${plural(oldAnswered.length, 'old-kind item')} he answered`}.`;
   // What it asks beside another question stands right under it, never cut: a page is often read by its first lines alone.
@@ -1005,11 +1005,11 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   if (unread > 0) notes.push(`${plural(unread, 'item')} shown by title only (could not be read in time).`);
   if (omittedOpen > 0)
     notes.push(
-      `Not listed: ${plural(omittedOpen, 'open item')} on the topics above, counted only (the page holds at most ${ALL_MAX_BYTES / 1024} KB): \`fy topic show <id>\` reads a topic.`,
+      `Not listed: ${plural(omittedOpen, 'open item')} linked to the topics above, counted only (the page holds at most ${ALL_MAX_BYTES / 1024} KB): \`fy topic show <id>\` reads a topic.`,
     );
   if (byChoiceShown > 0)
     notes.push(
-      `${plural(byChoiceShown, 'item')} on the topics further down ${byChoiceShown === 1 ? 'is' : 'are'} shown by title only, to keep this page short: \`fy topic agenda show <id>\` reads one.`,
+      `${plural(byChoiceShown, 'item')} linked to the topics further down ${byChoiceShown === 1 ? 'is' : 'are'} shown by title only, to keep this page short: \`fy topic agenda show <id>\` reads one.`,
     );
   if (listIncomplete) notes.push('The topic list goes on past what was read: `fy topic ls`.');
   if (snapshot === undefined) notes.push('Your old-kind board was not read: `fy agenda ls`.');
@@ -1028,7 +1028,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     !listIncomplete
   )
     notes.unshift(
-      'You hold no open topics or items. You answer to the owner: put the result on an item (`fy agenda add --file f`). Work that goes on stands on a topic (`fy topic new --file t.yaml`).',
+      'You hold no open topics or items. You answer to the owner: put the result on an item (`fy agenda add --file f`). Work that goes on gets a topic (`fy topic new --file t.yaml`).',
     );
   // The last thing read before the answer is written: where that answer goes. (A helper never gets here: its page is one line.)
   notes.push(

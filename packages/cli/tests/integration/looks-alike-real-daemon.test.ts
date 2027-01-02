@@ -151,7 +151,7 @@ describe('an item on the topic of another ferret of the project', () => {
       new RegExp(`${id} .*· fx-birch's, not the lead's`, 'u'),
     );
     expect(await ran('fx-amber', 'agenda', 'all')).toContain(`${id}  fx-birch's, nothing for you to do`);
-    expect(await ran('fx-birch', 'agenda', 'all')).toMatch(new RegExp(`${id} .*· on ${shop}`, 'u'));
+    expect(await ran('fx-birch', 'agenda', 'all')).toMatch(new RegExp(`${id} .*· linked to ${shop}`, 'u'));
 
     // The lead cannot put its topic away over that question; the refusal names it.
     const kept = await refused('fx-amber', 'topic', 'close', shop, '--why', 'the shop is ready');

@@ -55,7 +55,8 @@ export interface Archivable {
   mayDeleteBySetting?(deleteAfter: Duration | undefined): Promise<boolean>;
   due(action: RetentionAction, cutoff: Instant, limit: number): Promise<readonly RetentionCandidate[]>;
   archive(id: string): Promise<RetentionOutcome>;
-  remove(id: string): Promise<RetentionOutcome>;
+  /** `bySetting`: the age rule asks, and no person has just said it, so the plugin may hold back more. */
+  remove(id: string, bySetting?: true): Promise<RetentionOutcome>;
 }
 
 export type RetentionOutcome =

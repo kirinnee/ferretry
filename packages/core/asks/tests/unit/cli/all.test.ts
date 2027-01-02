@@ -218,7 +218,7 @@ describe('fy agenda all', () => {
   test('names the item answered while the ferret was busy, and every topic and item, with first lines and times', async () => {
     const { client } = world(SIX);
     const page = await agendaAll(client, options());
-    expect(page).toContain('6 open topics, 8 open items on them, 1 answered by him and waiting on YOU');
+    expect(page).toContain('6 open topics, 8 open items linked to them, 1 answered by him and waiting on YOU');
     expect(page).toMatch(/A107 {2}\[choice\] {2}ANSWERED by him, your turn/u);
     expect(page).toContain('his answer: choose "keep" "but only for a week"');
     expect(page).toContain('A110');
@@ -418,7 +418,7 @@ describe('fy agenda all', () => {
   test('old-kind items on no topic come after the topics, the same way', async () => {
     const { client } = world(SIX.slice(0, 1), snapshot([humanItem('A7', 'approve the deploy')], { sessionId: ME }));
     const page = await agendaAll(client, options());
-    expect(page).toContain('1 old-kind item on no topic');
+    expect(page).toContain('1 old-kind item with no topic');
     expect(page.indexOf('Old-kind items (no topic):')).toBeGreaterThan(page.indexOf('#T101'));
     expect(page).toContain('#T101');
     expect(page).toContain('A7  approve the deploy  · asked, no answer yet');
@@ -739,12 +739,12 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(itemReads(calls)).toBeGreaterThan(0);
     // None of them is "not read in time", and every topic keeps its counts: the page says how many there are.
     // The counts come from the topic read alone: 39 topics of three open items, and the one answered item he gave.
-    expect(page).toContain('40 open topics, 117 open items on them, 1 answered by him and waiting on YOU');
+    expect(page).toContain('40 open topics, 117 open items linked to them, 1 answered by him and waiting on YOU');
     expect(page).not.toContain('Not read in time');
     expect(page).not.toContain('could not be read in time');
     // What was left with its title on purpose says so, with the command that reads one.
     expect(page).toMatch(
-      /\d+ items? on the topics further down (?:is|are) shown by title only, to keep this page short: /u,
+      /\d+ items? linked to the topics further down (?:is|are) shown by title only, to keep this page short: /u,
     );
   });
 
@@ -881,8 +881,8 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).toContain('A2990');
     expect(page).toContain('his answer: choice "go ahead"');
     expect(page).toContain('A2991  [Request]');
-    expect(page).not.toContain('Not shown: 1 answered item on no topic');
-    expect(page).not.toContain('Not shown: 1 more open items on no topic');
+    expect(page).not.toContain('Not shown: 1 answered item with no topic');
+    expect(page).not.toContain('Not shown: 1 more open items with no topic');
     // The count of what was left out is never lower than the truth: every open item that no line names is in "Not listed".
     expect(page).toMatch(/Not listed: \d+ open items/u);
   });
@@ -1257,8 +1257,8 @@ describe('items that no topic holds (topics off, or an item that stands on none)
       ],
     }));
     const page = await run(crowded, { own: [...answered, ...open] });
-    expect(page).toMatch(/Not shown: \d+ more open items on no topic/u);
-    expect(page).toMatch(/Not shown: \d+ answered items? on no topic/u);
+    expect(page).toMatch(/Not shown: \d+ more open items with no topic/u);
+    expect(page).toMatch(/Not shown: \d+ answered items? with no topic/u);
   });
 
   test('with topics off the page does not fail: it lists every open item and says topics are off', async () => {
@@ -1273,7 +1273,7 @@ describe('items that no topic holds (topics off, or an item that stands on none)
     expect(page).toContain('A201  Which day?  · asked, no answer yet');
     expect(page).toContain('A202  Wait for me  · put on Later by him');
     expect(page).toContain('; 2 open items.');
-    expect(page).not.toContain('2 open items on no topic');
+    expect(page).not.toContain('2 open items with no topic');
     expect(page).toContain('Topics are off on this machine');
     expect(page).not.toContain('You hold no open topics or items');
   });
@@ -1300,7 +1300,7 @@ describe('items that no topic holds (topics off, or an item that stands on none)
     expect(off).toContain('A501  [Request]  May I deploy?  · asked, no answer yet');
     const on = await run(SIX, { own: [{ id: 'A502', title: 'May I delete?', request: true }] });
     expect(on).toContain('A502  [Request]  May I delete?');
-    expect(on).toContain('1 open item on no topic');
+    expect(on).toContain('1 open item with no topic');
   });
 
   test('says how the agenda switch stands now, under its first line; an older daemon says nothing of it', async () => {
@@ -1339,11 +1339,11 @@ describe('items that no topic holds (topics off, or an item that stands on none)
         { id: 'A302', title: 'Mine, on someone else’s topic', topic: 'A999' },
       ],
     });
-    expect(page).toContain('Open items on no topic:');
+    expect(page).toContain('Open items with no topic:');
     expect(page).toContain('A301  Alone');
     expect(page).not.toContain('A302');
     expect(page.match(/A110/gu)?.length).toBe(1);
-    expect(page).toContain('1 open item on no topic');
+    expect(page).toContain('1 open item with no topic');
   });
 
   test('with topics on and every item on a topic the page is the one it always was, and the item list adds no read of an item', async () => {
@@ -1486,7 +1486,7 @@ describe('items that stand on another ferret’s topic', () => {
         ],
       },
     ]);
-    expect(page).toContain('1 open topic, 1 open item on them.');
+    expect(page).toContain('1 open topic, 1 open item linked to them.');
     expect(page).toContain("    A71  fx-birch's, nothing for you to do: Their question 1");
     expect(page).toContain('…and 2 more of other ferrets: fy topic items T5');
     // Answered: it is that ferret's turn, so this page says nothing of it.
@@ -1510,9 +1510,9 @@ describe('items that stand on another ferret’s topic', () => {
         { id: 'A73', title: 'On an own topic that was put away', topic: 'A8' },
       ],
     );
-    expect(page).toContain('1 open item on no topic of yours');
-    expect(page).toMatch(/A71 {2}Which till\? .*· on T5/u);
-    expect(page).toMatch(/A72 {2}Which door\? · on T5 .*his answer: choice "oak"/u);
+    expect(page).toContain('1 open item with no topic of yours');
+    expect(page).toMatch(/A71 {2}Which till\? .*· linked to T5/u);
+    expect(page).toMatch(/A72 {2}Which door\? · linked to T5 .*his answer: choice "oak"/u);
     expect(page).not.toContain('put away');
   });
 });

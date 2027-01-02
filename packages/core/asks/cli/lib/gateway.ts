@@ -15,6 +15,7 @@ import {
 import { AgendaListReadSchema } from '@ferretry/core-asks/contract/list-read';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
+import { type OpenItems, OpenItemsSchema } from '../../contract/v2/open-items.ts';
 import type { DocumentPutResult, IAgendaGateway, OpenCount } from './ports.ts';
 
 const PutAnswerSchema = z.strictObject({
@@ -84,6 +85,14 @@ export class RouteAgendaGateway implements IAgendaGateway {
       .call('GET /v1/ferrets/:ferretId/agenda', { params: { ferretId }, query: { count: 'open' } })
       .catch(() => undefined);
     return OpenCountSchema.safeParse(answer).data;
+  }
+
+  /** An older daemon answers with the whole board, and a read may fail: both are "not read", which the list says. */
+  async openItems(ferretId: string): Promise<OpenItems | undefined> {
+    const answer = await this.client
+      .call('GET /v1/ferrets/:ferretId/agenda', { params: { ferretId }, query: { list: 'open' } })
+      .catch(() => undefined);
+    return OpenItemsSchema.safeParse(answer).data;
   }
 
   async readDocument(ferretId: string, id: string): Promise<AskDocumentRead> {

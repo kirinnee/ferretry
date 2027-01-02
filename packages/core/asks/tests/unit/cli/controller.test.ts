@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
 import { AsksController } from '../../../cli/lib/controller.ts';
 import {
   agentItem,
@@ -73,6 +74,21 @@ describe('asks controller reads', () => {
     should(out.messages[0]).startWith(`1 open item in ${SESSION}`);
   });
 
+  it('should ask no list of the machine agenda, and say so when that of a ferret could not be read', async () => {
+    const out = new CapturingOutput();
+    const gateway = new RecordingAgendaGateway(snapshot([]), snapshot([]), undefined);
+    const controller = new AsksController(gateway, out, SESSION);
+
+    await controller.list({ session: MACHINE_AGENDA_ID });
+    await controller.list({});
+
+    should(gateway.listed).deepEqual([SESSION]);
+    should(out.messages[0]).equal('Nothing on the agenda.');
+    should(out.messages[1]).equal(
+      'The items written on the agenda could not be read now, so this list is not whole. Run it again.',
+    );
+  });
+
   it('should render the resolution audit', async () => {
     // Arrange
     const { controller, out } = build(SESSION);
@@ -94,7 +110,7 @@ describe('asks controller reads', () => {
     should(gateway.counted).deepEqual([]);
 
     // Assert
-    should(JSON.parse(String(out.messages[0]))).deepEqual(JSON.parse(JSON.stringify(board)));
+    should(JSON.parse(String(out.messages[0]))).deepEqual({ ...JSON.parse(JSON.stringify(board)), openItems: [] });
     should(JSON.parse(String(out.messages[1]))).deepEqual(JSON.parse(JSON.stringify(board)));
   });
 });

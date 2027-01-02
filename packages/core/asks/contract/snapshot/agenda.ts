@@ -1827,6 +1827,8 @@ export const AgendaActionRequestSchema = z
        */
       attachments: BoardReopenAttachmentsSchema.optional(),
     }),
+    /** The owner gives an item that has no ferret to the ferret this board is of (`topics/orphans.ts`). */
+    z.strictObject({ action: z.literal('give'), id: AgendaIdSchema }),
     /** Tick or untick one step of an open item: never resolves it, never pushes, never messages the ferret. */
     z.strictObject({
       action: z.literal('progress'),

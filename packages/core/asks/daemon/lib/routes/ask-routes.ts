@@ -35,6 +35,7 @@ import {
 import {
   AskConflictError,
   AskForbiddenError,
+  type AskRow,
   encodeOffset,
   AskNotFoundError,
   AskQueryError,
@@ -55,6 +56,7 @@ import {
   type AskKind,
   type RaiseInput,
   shownNoMore,
+  isOwner,
 } from '../../../contract/v2/index.ts';
 import { lintAgendaWriting } from '../agenda/writing-lint.ts';
 import type { AsksService } from '../service.ts';
@@ -71,7 +73,7 @@ import {
 } from '../background-raise.ts';
 import type { SubFerretDirectory } from '../sub-ferret/index.ts';
 import { parseBody } from './body.ts';
-import { openCount } from './open-count.ts';
+import { openItems } from './open-items.ts';
 import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
 import { NOT_ABOVE } from '../topics/closing-items.ts';
 import { type Cover, coverOf, type FerretReach, onBoard, projectedRow } from './visibility.ts';
@@ -120,6 +122,8 @@ export interface AskRouteContext {
     by: string,
     input: { readonly why?: string },
   ) => Promise<{ readonly closed: boolean; readonly notes: readonly string[] }>;
+  /** The owner gives an item without a ferret to one. */
+  readonly give?: (ref: never, ferret: string, meta: { requestId: string }) => Promise<void>;
   readonly finishAgenda?: (
     ref: never,
     result: string,
@@ -306,6 +310,15 @@ async function boardOf(ctx: AskRouteContext, service: AsksService, call: Call, f
   );
   return snapshotOf(ferret, visible(open), shownClosed, now, updatedAt, dismissers, notes);
 }
+
+/** Who raised a listed row and about whom, in the store's own words. */
+const raisedOf = ({ raiser, raisedBy, from, about }: AskRow): Parameters<typeof coverOf>[3] => ({
+  raiser: raiser ?? '',
+  raised_by: raisedBy,
+  from_ferret: from ?? null,
+  about_kind: about.kind,
+  about_ref: 'ref' in about ? about.ref : null,
+});
 
 const servedList = (call: Call, snapshot: AgendaSnapshot) =>
   readsAgendaHeaders(call.request.headers) ? agendaListSnapshot(snapshot) : snapshot;
@@ -569,6 +582,16 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
 
   const snapshotFor = async (call: Call, ferret: string) => await boardOf(ctx, service, call, ferret, clock.now());
 
+  /** The open items of `ferret` as the caller may read them. A ferret that may not read this board reads an empty one. */
+  const openFor = async (call: Call, ferret: string) =>
+    (await mayRead(ctx, call, ferret))
+      ? await openItems(
+          query => asks.find(query),
+          ferret,
+          async row => await coverOf(ctx.reach, ferretOf(call), ferret, raisedOf(row)),
+        )
+      : { items: [], open: 0, putOff: 0 };
+
   /** A write by a ferret is to its own board only; the owner and a device write any board. */
   const requireOwnBoard = (call: Call, ferret: string): void => {
     const caller = ferretOf(call);
@@ -578,13 +601,12 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
 
   const list: RouteHandler = guarded(async call => {
     const ferret = pathFerret(call);
-    // `?count=open`: the number alone, for what a command says after an act. A ferret that may not read this board reads an empty one.
-    if (queryValue(call.request, 'count') === 'open')
-      return jsonResponse(
-        (await mayRead(ctx, call, ferret))
-          ? await openCount(query => asks.find(query), ferret, ferretOf(call) !== undefined)
-          : { open: 0, putOff: 0 },
-      );
+    // `?list=open`: every open item of the ferret, for `fy agenda ls`. `?count=open`: how many that are, for what a command says after an act.
+    const wantsList = queryValue(call.request, 'list') === 'open';
+    if (wantsList || queryValue(call.request, 'count') === 'open') {
+      const { items, ...count } = await openFor(call, ferret);
+      return jsonResponse(wantsList ? { items, ...count } : count);
+    }
     const build = async (): Promise<ApiResponse> =>
       jsonResponse(servedList(call, listedBoard(await snapshotFor(call, ferret))));
     // A ferret reads a board cut by whose asks it may see (lineage), which no store version names: only the owner's and a
@@ -797,6 +819,12 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         );
     }
     if (request.action === 'add') return await add(call, ferret, request, meta);
+    if (request.action === 'give') {
+      if (!isOwner(by) || ctx.give === undefined)
+        throw new NoEffectError(403, 'only the owner gives an item to a ferret', 'forbidden');
+      await ctx.give(request.id as never, ferret, meta);
+      return jsonResponse(await snapshotFor(call, ferret));
+    }
     const row = await service.row(request.id);
     // Visibility FIRST: a stranger's ask answers like an absent one, whatever the verb.
     const found = await readable(ctx, call, ferret, row);
