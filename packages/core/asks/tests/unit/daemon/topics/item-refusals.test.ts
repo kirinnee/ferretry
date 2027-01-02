@@ -196,7 +196,10 @@ describe('rewriting an item', () => {
     // The words are written, the item stays, and the ferret reads where.
     expect([moved.status, jsonBody(moved)]).toMatchObject([
       200,
-      { changed: true, hint: expect.stringContaining(`^${id} stays on #T${topic.slice(1)}, not #T${other.slice(1)}`) },
+      {
+        changed: true,
+        hint: expect.stringContaining(`^${id} stays linked to #T${topic.slice(1)}, not #T${other.slice(1)}`),
+      },
     ]);
     // The answer may be lost on its way: the same request again says it too.
     expect(jsonBody(await send('PUT', `/v1/agendas/${id}`, once, body))).toEqual(jsonBody(moved));

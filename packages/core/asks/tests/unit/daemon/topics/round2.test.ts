@@ -11,7 +11,7 @@ import {
   oneOffProducerKey,
 } from '../../../../contract/v2/index.ts';
 import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
-import { openCount } from '../../../../daemon/lib/routes/open-count.ts';
+import { openItems } from '../../../../daemon/lib/routes/open-items.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { asksArchivable } from '../../../../daemon/lib/retention/index.ts';
 import { withTopics } from '../../../../daemon/lib/retention/topics-archivable.ts';
@@ -354,7 +354,15 @@ describe('an agenda round is open, answering, then answered (class A)', () => {
 
   test('an item written on the Agenda is in the number a command says after an act, open or put off; the topic it stands on is not', async () => {
     const asks = rig.service().view('asks');
-    const counted = async () => await openCount(query => asks.find(query), LEAD, true);
+    const counted = async () => {
+      const { items, ...count } = await openItems(
+        query => asks.find(query),
+        LEAD,
+        async () => 'plain',
+      );
+      expect(items.some(item => item.type === 'topic')).toBe(false);
+      return count;
+    };
     const before = await counted();
     const topic = await makeTopic();
     expect(await counted()).toEqual(before);

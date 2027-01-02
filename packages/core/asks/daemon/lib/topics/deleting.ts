@@ -53,7 +53,7 @@ export async function deleteTopic(
   if (joined !== undefined) throw new AskRefusedError(joined, 'invalid');
   if (ferret !== undefined && (await programWaits(ctx, row.id)))
     throw new AskRefusedError(
-      `${ref} holds a question the program waits on (a plan, a design or a watch): the answer comes first; fy topic close ${ref} puts the topic away and the question stays`,
+      `the program waits on a question linked to ${ref} (about a plan, a design or a watch): the answer comes first; fy topic close ${ref} puts the topic away and the question stays`,
       'invalid',
     );
   const mine =
