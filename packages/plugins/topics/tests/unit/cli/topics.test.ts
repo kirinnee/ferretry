@@ -427,11 +427,57 @@ describe('fy topic items', () => {
     expect(empty.calls[0]?.init?.query).toEqual({ topic: 'A1' });
   });
 
-  test('says whose an item is that another ferret put there', async () => {
-    const theirs = { id: 'A9', title: 'Which till?', state: 'open', action: 'choice', from: 'fx-birch' };
-    const r = run({}, { 'GET /v1/agendas': { agendas: [theirs] } });
+  test("says whose EVERY item is, from the side of the ferret that reads: yours, another ferret's, or no ferret yet", async () => {
+    const item = (id: string, whose?: string) => ({
+      id,
+      title: `Item ${id}`,
+      state: 'answered',
+      action: 'choice',
+      ...(whose === undefined ? {} : { whose }),
+    });
+    const r = run({}, { 'GET /v1/agendas': { agendas: [item('A9', 'fx-birch'), item('A8', 'f1'), item('A7')] } });
     expect(await r.verb('topic items <id>', ['T1'], {})).toBe(0);
-    expect(r.out[0]).toBe("A9  [open, choice]  Which till?  · fx-birch's, not the lead's");
+    expect(r.out[0]?.split('\n')).toEqual([
+      "A9  [answered, choice]  Item A9  · fx-birch's, nothing for you to do",
+      'A8  [answered, choice]  Item A8  · yours',
+      'A7  [answered, choice]  Item A7  · no ferret yet',
+    ]);
+  });
+
+  test('at the owner\'s terminal nobody is "you": it says whose an item is, and that no ferret has it', async () => {
+    const mine = { id: 'A9', title: 'Which till?', state: 'open', action: 'choice', whose: 'fx-birch' };
+    const none = { id: 'A8', title: 'Which lamp?', state: 'open', action: 'choice' };
+    const r = run({}, { 'GET /v1/agendas': { agendas: [mine, none] } }, true);
+    expect(await r.verb('topic items <id>', ['T1'], {})).toBe(0);
+    expect(r.out[0]?.split('\n')).toEqual([
+      "A9  [open, choice]  Which till?  · fx-birch's",
+      'A8  [open, choice]  Which lamp?  · no ferret yet',
+    ]);
+  });
+
+  test('`topic show` marks each item of its list from the side of the reader', async () => {
+    const agendas = [
+      {
+        id: 'A9',
+        title: 'Theirs',
+        state: 'answered',
+        waiting: 'ferret',
+        action: 'choice',
+        urgency: 1,
+        at: 'x',
+        whose: 'fx-birch',
+      },
+      { id: 'A8', title: 'Mine', state: 'open', waiting: 'owner', action: 'choice', urgency: 1, at: 'x', whose: 'f1' },
+      { id: 'A7', title: 'Nobody', state: 'answered', waiting: 'ferret', action: 'choice', urgency: 1, at: 'x' },
+    ];
+    const r = run({}, { 'GET /v1/topics/:id': { ...TOPIC_READ, agendas } });
+    expect(await r.verb('topic show <id>', ['T1'], {})).toBe(0);
+    const shown = JSON.parse(r.out[0] ?? '{}') as { agendas: { id: string; mark: string }[] };
+    expect(shown.agendas.map(each => [each.id, each.mark])).toEqual([
+      ['A9', "fx-birch's, nothing for you to do"],
+      ['A8', 'yours'],
+      ['A7', 'no ferret yet'],
+    ]);
   });
 
   test('says where the closed ones go on, and takes the id to go on from', async () => {
