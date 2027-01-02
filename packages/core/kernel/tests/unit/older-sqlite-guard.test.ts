@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { preparedOnOlder } from '../support/older-sqlite-guard.ts';
+import { preparedOnOlder, takeRefused } from '../support/older-sqlite-guard.ts';
 
 let db: Database;
 beforeEach(() => {
@@ -15,6 +15,8 @@ describe.skipIf((process.env.FY_OLDER_SQLITE ?? '') === '')('each statement of a
     const sql = 'SELECT (SELECT i.id FROM items i ORDER BY f.k = i.owner DESC LIMIT 1) AS item FROM items f';
     for (const send of [() => db.query(sql), () => db.prepare(sql), () => db.run(sql), () => db.exec(sql)])
       expect(send).toThrow('no such column: f.k');
+    // Taken here: one that stands at the end of the run makes the whole run red.
+    expect(takeRefused()).toEqual([sql]);
   });
 
   test('one it reads goes on to the real database, and is counted once', () => {

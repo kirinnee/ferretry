@@ -47,12 +47,20 @@ async function load(): Promise<Older | undefined> {
   return older;
 }
 const older = await load();
-/** One line at the end of a run, so that nobody has to believe it: which SQLite it was, and how much it read. */
-if (older !== undefined && process.env.CI === 'true')
+/**
+ * The end of a run. In CI one line says which SQLite it was and how much it read, so that nobody has to believe it. A refusal that nobody took
+ * ({@link takeRefused}) is red here: a program that catches the error of its store would else leave its row green.
+ */
+if (older !== undefined)
   afterAll(() => {
-    if (fine.size + refused.size > 0)
+    if (process.env.CI === 'true' && fine.size + refused.size > 0)
       console.log(
         `SQLite ${older.version.libVersion} prepared ${fine.size} different statements of these tests, and refused ${refused.size} that the newer one reads`,
+      );
+    const unheard = takeRefused();
+    if (unheard.length > 0)
+      throw new Error(
+        `SQLite ${OLDER_SQLITE} refused ${unheard.length} statement(s) of these tests, as on a Mac:\n${unheard.slice(0, 5).join('\n\n')}`,
       );
   });
 
@@ -61,6 +69,12 @@ const fine = new Set<string>();
 const refused = new Set<string>();
 const databases = new Map<string, OlderDatabase>();
 
+/** What it refused and the newer one reads, since this was last asked: a row that sends such a one on purpose takes it. */
+export const takeRefused = (): readonly string[] => {
+  const all = [...refused];
+  refused.clear();
+  return all;
+};
 /** How many different statements the older SQLite has prepared in this process. */
 export const preparedOnOlder = (): number => fine.size;
 
