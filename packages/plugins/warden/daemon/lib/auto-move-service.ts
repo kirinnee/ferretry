@@ -1774,7 +1774,7 @@ export class WardenAutoMoveService {
     this.lastNumbersMs = nowMs;
     const held = await this.askNumbers(ids);
     const read = ids.filter(id => !held.includes(id));
-    // Nobody was asked: no try, so nothing is written of it and nothing is concluded from it. The next look asks again.
+    // Nobody was asked: no try, so nothing is written of it and nothing is concluded from it. It is asked again a minute later.
     if (read.length === 0) return { paused: 'minute' };
     this.ports.journal.record('fleet.warden_move_number_read', {
       sessionId: subject.id,
