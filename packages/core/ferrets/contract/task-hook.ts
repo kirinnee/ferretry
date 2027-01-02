@@ -67,7 +67,8 @@ s/\\\n//g
 s/(<<-?[[:blank:]]*)'([A-Za-z_][A-Za-z_0-9]*)'/\1\2/g
 s/(<<-?[[:blank:]]*)"([A-Za-z_][A-Za-z_0-9]*)"/\1\2/g
 s/('[^']*'|"[^"\\]*(\\.[^"\\]*)*"|\\.)/Q/g`;
-// The closing N comes by a replacement: a Mac's sed ends the text of its `a` command without a new line.
+// The closing N comes by a replacement: a Mac's sed ends the text of its `a` command without a new line. It is made of the kept line, and nothing is
+// trimmed: asked for `^` or `$` of a text that holds new lines, a Mac's sed lost all after the first one, every word with it. The look skips a blank row.
 const SHELL_TOKENS = String.raw`h
 s/^/L/
 p
@@ -75,14 +76,13 @@ g
 s/([^[:space:];&|(){}<>]+|<<-?|[;&|(){}<>])/\
 W\1\
 /g
-s/^[[:blank:]]*//
-s/[[:blank:]]*$//
-s/$/\
-N/
+p
+x
+s/.*/N/
 p`;
 
 const LOOK = String.raw`
-state=start; candidate=; found=; skip=; docs=; body=; comment=; git_folder=; uncertain=
+seen=; text=; words=; state=start; candidate=; found=; skip=; docs=; body=; comment=; git_folder=; uncertain=
 new_commit() (
   [ -z "$uncertain" ] || exit 1
   [ -z "$git_folder" ] || cd "$git_folder" || exit 1
@@ -113,6 +113,7 @@ while IFS= read -r row; do
   literal=
   case $row in
     L*)
+      seen=1; case $row in L*[![:space:]]*) text=1 ;; esac
       body=
       if [ -n "$docs" ]; then
         body=1; line=\${row#L}; delimiter=\${docs%%'
@@ -131,6 +132,7 @@ while IFS= read -r row; do
     V*) literal=1 ;;
     *) continue ;;
   esac
+  words=1
   [ -z "$body$comment" ] || continue
   word=\${row#?}
   if [ "$skip" = heredoc ]; then
@@ -175,7 +177,10 @@ while IFS= read -r row; do
   esac
 done
 finish
-[ -z "$found" ] || printf 'yes\n'`.replaceAll('\\${', '${');
+# A text with no word in it was not read: a tool of this computer answered otherwise than the look expects, and that is said, never taken for "nothing here".
+if [ -n "$found" ]; then printf 'yes\n'
+elif [ -z "$words" ] && { [ -n "$text" ] || [ -z "$seen" ]; }; then printf 'unread\n'
+fi`.replaceAll('\\${', '${');
 
 const INSPECT = [
   `LC_ALL=C sed -E ${quote(JSON_TOKENS)} | { ${SELECT_COMMAND}\n} | {`,
@@ -194,6 +199,8 @@ const INSPECT = [
 ].join('\n');
 
 const AWAY = '{"systemMessage":"Ferretry did not answer, so this went through without a look at its task."}';
+const UNREAD =
+  '{"systemMessage":"Ferretry could not read this command, so it went through without a look at its task."}';
 
 /**
  * Only the daemon's written no stops a command. A harness reads exit 2 as "blocked", and 2 is also what a shell ends with when it cannot
@@ -214,13 +221,10 @@ const askText = (event: 'prompt' | 'hand-over', systemPath?: string): string =>
           'input=; while IFS= read -r line || [ -n "$line" ]; do input="$input$line\n"; done',
           '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0',
           'case $input in *commit*|*push*|*create*) ;; *) exit 0 ;; esac',
-          // A function, not text inside $( ): bash 3.2, a Mac's sh, ends a $( ) at the first bracket of a `case`.
-          `inspect() {\n${INSPECT}\n}`,
-          `look=$(printf '%s\\n' "$input" | inspect)`,
-          '[ "$look" = yes ] || exit 0',
         ]),
     '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0',
     'token="${FY_SESSION_TOKEN:-}"; home="${FY_HOME:-}"',
+    `said=${quote(AWAY)}`,
     `away() { ${
       event === 'prompt'
         ? ':'
@@ -230,10 +234,18 @@ const askText = (event: 'prompt' | 'hand-over', systemPath?: string): string =>
             "  ''|*[!A-Za-z0-9_-]*) ;;",
             `  *) (set -C; : > "$home/${FERRET_SESSIONS_FOLDER}/$session/task-hook-away") || exit 0 ;;`,
             'esac',
-            `printf '%s\\n' ${quote(AWAY)}`,
+            'printf \'%s\\n\' "$said"',
           ].join('\n')
     }; exit 0; }`,
     '[ -n "$token" ] && [ -n "$home" ] || exit 0',
+    ...(event === 'prompt'
+      ? []
+      : [
+          // A function, not text inside $( ): bash 3.2, a Mac's sh, ends a $( ) at the first bracket of a `case`.
+          `inspect() {\n${INSPECT}\n}`,
+          `look=$(printf '%s\\n' "$input" | inspect)`,
+          `case $look in yes) ;; unread) said=${quote(UNREAD)}; away ;; *) exit 0 ;; esac`,
+        ]),
     'command -v curl >/dev/null 2>&1 || away',
     'case "$token" in *[!A-Za-z0-9_-]*) away ;; esac',
     `answer=$({ printf 'header = "Authorization: Bearer %s"\\n' "$token" | curl --disable --config - --unix-socket "$home/run/fyd.sock" --url http://localhost/v1/ferrets/hook-ask --request POST --header 'Content-Type: application/json' --data '{"event":"${event}"}' --connect-timeout 1 --max-time 2 --silent --write-out '\\n%{http_code}'; }) || away`,

@@ -22,7 +22,9 @@ runs:
     - name: Install dependencies
       shell: bash
       run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
+    # Each check runs whatever the one before it said: one red must not hide the rest. The run is red all the same.
     - name: Kernel darwin tests (root-rename-ffi)
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         FY_MODEL_CATALOG: 'off'
@@ -31,6 +33,7 @@ runs:
         FY_UPDATE_CHECK: 'off'
       run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 300 bun test --config=bunfig.int.toml --timeout 120000 packages/core/kernel/tests/integration/host/root-rename-ffi.test.ts
     - name: Kernel darwin tests (root-remove-bracket)
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         FY_MODEL_CATALOG: 'off'
@@ -39,6 +42,7 @@ runs:
         FY_UPDATE_CHECK: 'off'
       run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 300 bun test --config=bunfig.int.toml --timeout 120000 packages/core/kernel/tests/integration/host/root-remove-bracket.test.ts
     - name: Kernel darwin tests (node-fs-held-folder, the real mkdirat)
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         FY_MODEL_CATALOG: 'off'
@@ -47,6 +51,7 @@ runs:
         FY_UPDATE_CHECK: 'off'
       run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 300 bun test --config=bunfig.int.toml --timeout 120000 packages/core/kernel/tests/integration/host/node-fs-held-folder.test.ts
     - name: Kernel darwin tests (node-fs-noreplace, the real exclusive rename)
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         FY_MODEL_CATALOG: 'off'
@@ -55,6 +60,7 @@ runs:
         FY_UPDATE_CHECK: 'off'
       run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 300 bun test --config=bunfig.int.toml --timeout 120000 packages/core/kernel/tests/integration/host/node-fs-noreplace.test.ts
     - name: Accounts darwin tests (ssh-agent-peer, the real fcntl flags and LOCAL_PEERPID)
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         FY_MODEL_CATALOG: 'off'
@@ -64,6 +70,7 @@ runs:
       run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 300 bun test --config=bunfig.int.toml --timeout 120000 packages/plugins/accounts/tests/integration/daemon/ssh-agent-peer.test.ts
     # The SHIPPED files (dist/bin, which the smoke before this step downloaded): a ferret asks, the owner answers, the answer is read back.
     - name: Asks with the shipped program (own-agenda, a question asked, answered and read back)
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         FY_MODEL_CATALOG: 'off'
@@ -76,10 +83,12 @@ runs:
     # Bun takes the system's own SQLite on a Mac, older than the one it brings on Linux, and a statement only the newer one reads is refused whole.
     # These files send every statement of the asks store over its real tables.
     - name: Say which SQLite this Mac brings
+      if: ${{ !cancelled() }}
       shell: bash
       run: |
         ./scripts/ci/in-devshell.sh bun -e 'import { Database } from "bun:sqlite"; console.log(new Database(":memory:").query("SELECT sqlite_version() AS sqlite").get())'
     - name: Asks darwin tests (every statement of the store, on Apple's SQLite)
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         FY_MODEL_CATALOG: 'off'
@@ -89,6 +98,7 @@ runs:
       run: ./scripts/ci/in-devshell.sh timeout --kill-after=15 600 bun test --config=bunfig.unit.toml --timeout 60000 packages/core/asks/tests/unit/daemon
     # Shell text a harness runs before every command: it stands on `sed`, and Apple's reads labels and brackets another way than GNU's.
     - name: Harness darwin tests (task-hook, the shell a harness runs, with the devshell's sed and with the system's own)
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         FY_MODEL_CATALOG: 'off'
