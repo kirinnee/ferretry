@@ -2774,10 +2774,6 @@ export class WardenAutoMoveService {
         next = unmarked(next);
         await this.ports.ledger.write(next);
       };
-      if ((await this.ports.agentOf(id).catch(() => undefined)) !== asked.from) {
-        await gaveUp('the ferret is on another login now');
-        continue;
-      }
       // After Ferretry started again the card drawn last is not kept in memory: it is made anew from the ferret and from what the question says.
       const view = fleet.find(each => each.config.id === id);
       const kept = this.lastCard.get(id);
@@ -2786,7 +2782,7 @@ export class WardenAutoMoveService {
         kept ??
         (made === undefined ? undefined : { subject: made, because: asked.because ?? 'the ferret is at its limit' });
       if (lastOf === undefined) {
-        await gaveUp('the ferret could not be read, so the card is not drawn once more');
+        await gaveUp('the ferret could not be read, so the question is not drawn once more');
         continue;
       }
       const failed = this.justFailed.get(id);
