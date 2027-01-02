@@ -361,6 +361,12 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
       if (read === undefined) throw new ApiError(503, 'the moves are not running', 'plugin_unavailable');
       return await read.blocking(ferret);
     },
+    moveRefusal: async (ferret, runtime, keep) => {
+      if (!warden) throw new ApiError(403, NOT_THE_WARDEN_JOBS, 'forbidden');
+      const moves = service.core.ports.agentJobs;
+      if (moves === undefined) throw new ApiError(503, 'the moves are not running', 'plugin_unavailable');
+      return await moves.refusal(ferret, runtime, keep);
+    },
     stopBackgroundJobs: async (ferret, stillMay) => {
       if (!warden) throw new ApiError(403, NOT_THE_WARDEN_JOBS, 'forbidden');
       const jobs = service.core.ports.agentJobs;
