@@ -28,14 +28,35 @@ const BLOB = JSON.stringify({
   claudeAiOauth: { accessToken: 'fake', refreshToken: 'fake', expiresAt: NOW + 48 * HOUR },
 });
 
-function world() {
+const CODEX_SUBJECT = {
+  id: 'work',
+  resolution: {
+    harness: 'codex',
+    store: 'ferretry',
+    canonicalFile: '/fy/fleet/credentials/work/auth.json',
+    ownedDirectory: '/fy/fleet/credentials/work',
+  } as StoredCredentialResolution,
+};
+const segment = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url');
+const CODEX_BLOB = JSON.stringify({
+  last_refresh: new Date(NOW).toISOString(),
+  tokens: {
+    access_token: `${segment({ alg: 'none' })}.${segment({ exp: NOW / 1_000 + 120 })}.sig`,
+    refresh_token: 'fake',
+    account_id: 'fake',
+  },
+});
+
+function world(harness: 'claude' | 'codex' = 'claude') {
+  const renewed = Promise.withResolvers<void>();
   const now = {
     at: NOW,
     maker: 12 as number | undefined,
     statusLine: undefined as { at: number; used: number } | undefined,
   };
   let requests = 0;
-  const facts = () => localCredentialFacts('claude', { outcome: 'found', blob: BLOB }, 'fp');
+  const facts = () =>
+    localCredentialFacts(harness, { outcome: 'found', blob: harness === 'codex' ? CODEX_BLOB : BLOB }, 'fp');
   const status = new CredentialStatusService({
     local: async () => facts(),
     passiveUsage: async () =>
@@ -57,12 +78,17 @@ function world() {
         local: facts(),
       };
     },
-    refresh: { refresh: async () => ({ outcome: 'unavailable', reason: 'no' }) },
+    refresh: {
+      refresh: async () => {
+        await renewed.promise;
+        return { outcome: 'unavailable', reason: 'no' };
+      },
+    },
     heads: new InMemoryCredentialStatusStore(),
     now: () => now.at,
     usageIntervalMs: 60_000,
   });
-  return { now, status, requests: () => requests };
+  return { now, status, renewed, subject: harness === 'codex' ? CODEX_SUBJECT : SUBJECT, requests: () => requests };
 }
 
 const others = {
@@ -84,6 +110,42 @@ describe('a move has the number read itself', () => {
       should(read.usage.fiveHour.usedPercent).equal(10);
       should(read.held).be.undefined();
     });
+
+  it('asks itself after work that asked nobody: the clock’s pass inside the half minute of a Check now, and a second Check now', async () => {
+    for (const joined of ['the clock', 'a Check now'] as const) {
+      const w = world();
+      await w.status.checkNow(SUBJECT);
+      w.now.at = NOW + 10 * SECOND;
+      w.now.maker = 55;
+      const before = w.requests();
+      const running = others[joined](w.status);
+      const read = await w.status.readForMove(SUBJECT);
+      await running;
+      should(w.requests()).equal(before + 1);
+      should(read.usage.fiveHour.usedPercent).equal(55);
+      should(read.held).be.undefined();
+    }
+  });
+
+  it('asks itself after a renewal that was under way', async () => {
+    const codex = world('codex');
+    const renewing = codex.status.renewCodex(codex.subject, new AbortController().signal);
+    const read = codex.status.readForMove(codex.subject);
+    should(codex.requests()).equal(0);
+    codex.renewed.resolve();
+    await renewing;
+    should((await read).usage.fiveHour.usedPercent).equal(12);
+    should(codex.requests()).equal(1);
+  });
+
+  it('takes a read that was under way for its own, and many moves that waited are one request', async () => {
+    const w = world();
+    const check = w.status.checkNow(SUBJECT);
+    const moves = await Promise.all(Array.from({ length: 5 }, () => w.status.readForMove(SUBJECT)));
+    await check;
+    should(w.requests()).equal(1);
+    for (const move of moves) should([move.usage.fiveHour.usedPercent, move.held]).eql([12, undefined]);
+  });
 
   it('is held by another move alone, for a minute, and says that nobody was asked', async () => {
     const w = world();

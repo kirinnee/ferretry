@@ -770,7 +770,7 @@ export class FleetCredentialsService {
   /**
    * The free usage read of these logins, asked for by the Warden just before it moves a ferret off a login near its limit (the
    * numbers of its targets). Never rejects: a login that is not here, or whose read fails, keeps its last known word. The
-   * limit (once in half a minute for each login) is the status service's, and the terminal's own sign-in is never read by it.
+   * limit (once a minute for each login, for moves alone) is the status service's, and the terminal's own sign-in is never read by it.
    */
   async observeForMove(ids: readonly string[]): Promise<readonly string[]> {
     let entries: readonly CredentialEntry[];

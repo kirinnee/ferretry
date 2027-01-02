@@ -802,7 +802,7 @@ export const HOST_FILE_READ_MS = 10 * 60 * 1_000;
 export const ASK_AGAIN_MS = 30 * 1_000;
 
 /** A move has the maker asked about one login at most this often; a last read that brought no number does not count. */
-export const MOVE_READ_MS = 60 * 1_000;
+const MOVE_READ_MS = 60 * 1_000;
 
 /** A move's wish for a number. `held`: nobody was asked, because another move asked less than {@link MOVE_READ_MS} ago, so it was no try. */
 export type MoveRead = CredentialStatusView & { readonly held?: true };
@@ -1240,6 +1240,9 @@ export class CredentialStatusService {
   /** When a move last had the maker asked about each login: the one read that holds the next move. */
   readonly #moveAskedAt = new Map<string, number>();
 
+  /** How many times the maker has answered, or failed to, about each login: what tells a true read from work that asked nobody. */
+  readonly #makerAnswers = new Map<string, number>();
+
   /** Whether the last read of each login brought a number: a read that brought none does not hold back a person's Check now. */
   readonly #broughtNumber = new Map<string, boolean>();
 
@@ -1266,21 +1269,24 @@ export class CredentialStatusService {
    */
   async readForMove(subject: CredentialSubject): Promise<MoveRead> {
     if (subject.resolution.store === 'host') return await this.#view(subject, false);
-    const clock = this.#afterClock(subject.id);
-    if (clock !== undefined) await clock;
+    // Whatever runs for this login is waited for, and it is this wish's answer only when the MAKER answered in it: a renewal, or a read that
+    // was held back, asked nobody, and a move that took it for a try would leave a ferret at its limit.
+    const answers = this.#makerAnswers.get(subject.id) ?? 0;
+    for (let running = this.#flight.running(subject.id); running !== undefined; ) {
+      await running.catch(() => undefined);
+      if ((this.#makerAnswers.get(subject.id) ?? 0) !== answers) return await this.#view(subject, false);
+      running = this.#flight.running(subject.id);
+    }
     const now = this.ports.now();
     const asked = this.#moveAskedAt.get(subject.id);
     const tooSoon =
       asked !== undefined && asked <= now && now - asked < MOVE_READ_MS && !this.#lastBroughtNothing(subject.id);
-    // A read that is under way is joined: its answer is this wish's answer.
-    if (tooSoon && !this.#flight.busy(subject.id)) return { ...(await this.#view(subject, false)), held: true };
-    // Marked before anything waits, so two moves together are one read.
+    if (tooSoon) return { ...(await this.#view(subject, false)), held: true };
+    // Marked and begun with no wait between, so a second move finds this read running.
     this.#moveAskedAt.set(subject.id, now);
-    // A read of the clock this wish waited for is its answer, when it brought a number.
-    const again = clock === undefined || this.#lastBroughtNothing(subject.id);
     return await this.#flight.run(
       subject.id,
-      async () => await this.#view(subject, false, await this.#readStored(subject, again)),
+      async () => await this.#view(subject, false, await this.#readStored(subject, true)),
     );
   }
 
@@ -1379,6 +1385,7 @@ export class CredentialStatusService {
     } catch {
       read = undefined;
     }
+    this.#makerAnswers.set(id, (this.#makerAnswers.get(id) ?? 0) + 1);
     const result = read?.result ?? { usageBased: true, ok: false, credentialSignal: 'inconclusive' };
     const at = this.ports.now();
     const head = (await this.ports.heads.read(id)) ?? {};
