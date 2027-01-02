@@ -27,6 +27,7 @@ async function world() {
     },
     clear: async () => 1,
   };
+  const moved: string[] = [];
   const built: { half?: ReturnType<NonNullable<typeof agenda.build>> } = {};
   const implementation = {
     ...agenda,
@@ -38,7 +39,7 @@ async function world() {
   const host = await testHost({
     plugins: [implementation],
     gate: gateLikeAdmission(),
-    fakes: { asks: store.view('agenda'), ferrets },
+    fakes: { asks: Object.assign(store.view('agenda'), { ferretMoved: async (ferret: string) => void moved.push(ferret) }), ferrets },
     uses: { access },
   });
   const changed = async (payload: { ferret: string; state: string; previous?: string; change: string }) => {
@@ -49,7 +50,7 @@ async function world() {
   };
   const modes = () => host.state('agenda').files.get('modes.json');
   const warnings = () => host.logs.filter(entry => entry.level === 'warn').map(entry => entry.message);
-  return { host, store, ferrets, buzzed, changed, modes, warnings };
+  return { host, store, ferrets, buzzed, changed, modes, moved, warnings };
 }
 
 describe('ferret.changed', () => {
@@ -61,6 +62,17 @@ describe('ferret.changed', () => {
     expect(buzzed[0]?.title).toBe('builder is stopped · 1 needs you');
     expect(buzzed[0]?.body).toContain('Ship it?');
     expect(buzzed[0]?.tag).toContain('f1');
+  });
+
+  test('Asks hears of a ferret that stops, starts or goes away, and of no other change', async () => {
+    const { changed, moved } = await world();
+    await changed({ ferret: 'f1', state: 'working', previous: 'idle', change: 'state' });
+    await changed({ ferret: 'f1', state: 'idle', previous: 'idle', change: 'renamed' });
+    expect(moved).toEqual([]);
+    await changed({ ferret: 'f1', state: 'stopped', previous: 'idle', change: 'stopped' });
+    await changed({ ferret: 'f1', state: 'starting', previous: 'stopped', change: 'state' });
+    await changed({ ferret: 'f2', state: 'stopped', change: 'archived' });
+    expect(moved).toEqual(['f1', 'f1', 'f2']);
   });
 
   test('a turn that was announced only when it was over (began and ended at once) rings once for the item it left', async () => {

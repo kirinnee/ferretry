@@ -184,6 +184,8 @@ export const AskFullSchema = AskRowSchema.extend({
    * stored; absent for an ordinary answer, so a page draws nothing more than "Answered".
    */
   delivery: z.string().min(1).max(2_048).optional(),
+  /** What the owner wrote last on an open question of the program that is theirs to answer again: its ferret asked anew since. Absent otherwise. */
+  wrote: z.string().min(1).max(2_048).optional(),
   version: z.number().int().positive(),
   raiseKey: z.string().optional(),
 });
