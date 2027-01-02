@@ -4,8 +4,8 @@
  *
  *  - THE ANSWER REACHES BOTH. Whatever the owner says on an item is one `deliver` row of the outbox, and there are two commits that write one
  *    (`service.ts`). {@link besideTheAnswer} adds the message for each standing ferret to that same commit, whatever road the answer took.
- *  - It is TOLD: the message is the other ferret's, never the owner's word, so nothing of the standing ferret is approved by it. The answer may
- *    start the standing ferret as one to its own item would, for it gave its question up for this very answer; every other word is held and starts nobody.
+ *  - It is TOLD: the message is the other ferret's, never the owner's word, so nothing of the standing ferret is approved by it. It is HELD: it waits for the standing ferret to run, and
+ *    starts nobody, a stopped one included, whatever was said.
  *  - An item that only TELLS (a Got it that waits for its press) stands with another that tells, and with a question too: what it found lies in a tab before
  *    the owner answers, and it asks nothing that the answer could be taken for. A question never stands with one that only tells: the Got it there would be
  *    no answer to it ({@link standsWith}).
@@ -165,20 +165,6 @@ interface Outgoing {
 const and = (names: readonly string[]): string =>
   names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) as string}`;
 
-/**
- * What an answer's message carries to start its ferret when that is stopped (`drainer.ts`): the question it gave up would have started it. No word of the owner
- * or of the other ferret is in the line, for it does not come as that ferret's.
- */
-export const wakes = (
-  mine: string,
-  other: string,
-  name: string,
-  at: string,
-): { readonly wake: string; readonly at: string } => ({
-  wake: `${mine} was answered with ${other}, which it stood with. What was said comes as a message of ${name}; to read it now: fy topic agenda show ${other.slice(1)}`,
-  at,
-});
-
 /** One message for each ferret whose questions stand there: which of them, whose item it is, and the owner's words with the question they were said to. */
 export function toldBeside(
   standing: readonly StandingItem[],
@@ -218,7 +204,6 @@ export function toldBeside(
           ferret,
           text: `${heads[said.what]}\n\n${said.text}`,
           hold: true,
-          ...(said.what === 'answered' && !tells ? wakes(refs, other, there.name, said.at) : {}),
           from: there.ferret,
         }),
       };

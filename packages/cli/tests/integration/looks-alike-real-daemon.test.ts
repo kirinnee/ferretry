@@ -148,7 +148,7 @@ describe('an item on the topic of another ferret of the project', () => {
 
     // The lead's lists say whose it is, and its page that it has nothing to do.
     expect(await ran('fx-amber', 'topic', 'items', shop)).toMatch(
-      new RegExp(`${id} .*· fx-birch's, not the lead's`, 'u'),
+      new RegExp(`${id} .*· fx-birch's, nothing for you to do`, 'u'),
     );
     expect(await ran('fx-amber', 'agenda', 'all')).toContain(`${id}  fx-birch's, nothing for you to do`);
     expect(await ran('fx-birch', 'agenda', 'all')).toMatch(new RegExp(`${id} .*· on ${shop}`, 'u'));

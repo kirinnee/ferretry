@@ -299,8 +299,6 @@ async function settleJoined(ctx: TopicsContext, id: number, force: boolean, late
           : await asks.replyText(on, { answer }, word.by, on.title);
         const [text = words] = (await ctx.deps.mask?.([words])) ?? [];
         const what = word.effect === 'dismiss' ? 'put away' : asksBack(word) ? 'asked something back on' : 'answered';
-        const name = (await ctx.deps.nameOf?.(endFerret).catch((): undefined => undefined)) ?? 'another ferret';
-        const startsIt = stands !== undefined && stands.tells !== true && word.effect !== 'dismiss' && !asksBack(word);
         const how = stands === undefined ? 'was joined into it' : 'stood with it';
         return {
           statements:
@@ -316,13 +314,7 @@ async function settleJoined(ctx: TopicsContext, id: number, force: boolean, late
                 ferret,
                 hold: true,
                 from: endFerret,
-                // Only a real answer to a question that stood, and that asks something, starts a stopped ferret, as before; all else waits until it runs again.
-                ...(startsIt
-                  ? {
-                      at: word.at,
-                      wake: `${askReference(idText(id))} was answered with ${askReference(idText(on.id))}, which it stood with. What was said comes as a message of ${name}; to read it now: fy topic agenda show ${idText(on.id)}`,
-                    }
-                  : {}),
+                // Held: it waits until the ferret runs, and starts nobody.
                 text: `The owner ${what} ${askReference(idText(on.id))}, and your ${askReference(idText(id))} ${how}. This is told to you, and nothing is asked twice.\n\n${text}`,
               }),
             },
