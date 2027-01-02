@@ -57,6 +57,7 @@ import { isMenuRow } from '@ferretry/std/claude-box';
 import { composerTransport, lonePasteOf, PASTE_PLACEHOLDER_PATTERN } from './composer.ts';
 import { readTallBox, tallTailEndsPayload } from './tall-box.ts';
 import type { ComposerInk } from './composer-ink.ts';
+import { paneShowsCommandPanel } from './harness-dialog.ts';
 import { paneShowsQuestionForm, paneShowsStartupWait } from './pane.ts';
 
 /**
@@ -534,6 +535,8 @@ export function paneHoldOf(visible: string, cursor: ComposerCursor, text: string
   // A folded box that is not exactly ours (a person's word beside it, a width we did not count) holds SOMETHING: it is never
   // "absent", and only `absent` may lead to typing the payload again.
   if (readTallBox(visible) !== undefined) return 'unknown';
+  // A command's panel stands where the box was: what it hides cannot be said, and the command echoed above it is no draft.
+  if (paneShowsCommandPanel(visible)) return 'unknown';
   const composer = readComposer(visible, cursor);
   if (composer !== undefined && composer.placeholder !== true) {
     // Under Codex's `Waiting for startup` line the drawn text is held by the HARNESS, which has taken it and
