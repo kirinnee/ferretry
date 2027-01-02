@@ -59,7 +59,8 @@ const world = async (
   watched?: () => readonly string[],
 ) => {
   const ferrets = new FakeFerrets();
-  ferrets.add({ id: NOVA, name: 'nova', folder: '/work/f1', state: 'working' });
+  // Nova is a person's own ferret: it hears the Board for itself (the hearing rule), so does Lumen when it leads Nova.
+  ferrets.add({ id: NOVA, name: 'nova', folder: '/work/f1', state: 'working', mode: 'interactive' });
   const time = { now: () => '2026-11-06T09:00:00.000Z' as Instant };
   const talk = fakeConversation({ now: () => time.now() });
   /** What the real Asks reads back of an agenda item; the stand-in keeps none. */
@@ -149,14 +150,15 @@ const world = async (
   const underLumen = () => {
     led = true;
     ferrets.add({ id: SKY, name: 'sky', folder: '/work/f8', state: 'idle' });
-    ferrets.add({ id: LUMEN, name: 'lumen', folder: '/work/f9', state: 'idle', parent: SKY });
-    ferrets.add({ id: NOVA, name: 'nova', folder: '/work/f1', state: 'working', parent: LUMEN });
+    ferrets.add({ id: LUMEN, name: 'lumen', folder: '/work/f9', state: 'idle', parent: SKY, mode: 'interactive' });
+    ferrets.add({ id: NOVA, name: 'nova', folder: '/work/f1', state: 'working', parent: LUMEN, mode: 'auto' });
   };
   /** Nova (or the one that started it) ended: by itself, or because the owner stopped it. */
   const ends = (cause: 'completed' | 'stopped', ferret = NOVA) => {
     const [name, parent] = ferret === NOVA ? ['nova', led ? LUMEN : undefined] : ['lumen', SKY];
     ferrets.add({
       ...{ id: ferret, name, folder: `/work/${ferret}`, state: 'stopped', cause: { kind: cause } as never },
+      ...{ mode: ferret === NOVA && led ? ('auto' as const) : ('interactive' as const) },
       ...(parent === undefined ? {} : { parent }),
     });
     if (cause === 'stopped')
@@ -323,20 +325,20 @@ describe('a tiny job', () => {
     await w.host.stop();
   });
 
-  test('its ferret ended by itself: it is started once and asked, and no item is raised', async () => {
+  test('its ferret ended by itself: it has said it is done, so it is not started or asked, and the result stands on the task with no item', async () => {
     const w = await world('act');
     await w.stage('done', 'the old list is thrown away');
     w.ends('completed');
     await w.sweep();
     await w.sweep();
-    expect(w.ferrets.resumes).toEqual([{ ferret: NOVA }]);
-    expect((await w.read()).filter(text => text.includes('no item of yours tells the owner'))).toHaveLength(1);
-    // It ends again and did nothing: it is not started for the same thing a second time.
-    w.ends('completed');
+    expect(w.ferrets.resumes).toEqual([]);
+    expect(await w.read()).toEqual([]);
+    expect(await w.toRead()).toEqual(['It is finished.\n\nnova says: the old list is thrown away']);
+    // Nor later: it stays put, and is put on the task once.
     await w.tenMinutes();
     await w.sweep();
-    expect(w.ferrets.resumes).toHaveLength(1);
-    expect(await w.toRead()).toEqual(['It is finished.\n\nnova says: the old list is thrown away']);
+    expect([w.ferrets.resumes, await w.read()]).toEqual([[], []]);
+    expect(await w.toRead()).toHaveLength(1);
     expect(w.items()).toHaveLength(0);
     await w.host.stop();
   });
@@ -353,17 +355,16 @@ describe('a tiny job', () => {
     expect(more).toEqual([]);
     expect(asked).toContain(`nova finished &${w.id} (Fix the typing mistake), which the owner asked for`);
     expect(asked).toContain("nova's last words: the old list is thrown away");
-    // It does nothing for ten minutes: the one above it, and after ten more the task.
+    // It does nothing for ten minutes: the result stands on the task, and nobody above it is asked.
     await w.tenMinutes();
-    expect([(await w.read(LUMEN)).length, (await w.read(SKY)).length, (await w.toRead()).length]).toEqual([1, 1, 0]);
-    expect((await w.read(SKY))[0]).toContain(`nova finished &${w.id}`);
+    expect([(await w.read(LUMEN)).length, (await w.read(SKY)).length, (await w.toRead()).length]).toEqual([1, 0, 1]);
     await w.tenMinutes();
-    expect([(await w.read(LUMEN)).length, (await w.read(SKY)).length, (await w.toRead()).length]).toEqual([1, 1, 1]);
+    expect([(await w.read(LUMEN)).length, (await w.read(SKY)).length, (await w.toRead()).length]).toEqual([1, 0, 1]);
     expect(w.items()).toHaveLength(0);
     await w.host.stop();
   });
 
-  test('the one that is to be asked was stopped by the owner: the one above is asked at once, and it is not started', async () => {
+  test('the one that is to be asked was stopped by the owner: the result stands on the task at once, nobody above it is asked, and it is not started', async () => {
     const w = await world('act');
     w.underLumen();
     await w.stage('done', 'the old list is thrown away');
@@ -371,7 +372,7 @@ describe('a tiny job', () => {
     w.ends('stopped', LUMEN);
     await w.sweep();
     expect([w.ferrets.resumes, await w.read(LUMEN)]).toEqual([[], []]);
-    expect(await w.read(SKY)).toHaveLength(1);
+    expect([(await w.read(SKY)).length, (await w.toRead()).length]).toEqual([0, 1]);
     expect(w.items()).toHaveLength(0);
     await w.host.stop();
   });
@@ -389,6 +390,7 @@ describe('a tiny job', () => {
       state: 'working',
       stateAt: now() as never,
       parent: SKY,
+      mode: 'interactive',
     });
     await w.quiet();
     expect(await w.read(LUMEN)).toHaveLength(1);
@@ -403,11 +405,12 @@ describe('a tiny job', () => {
       state: 'idle',
       stateAt: now() as never,
       parent: SKY,
+      mode: 'interactive',
     });
     await w.sweep();
     expect(await w.read(SKY)).toHaveLength(0);
     await w.tenMinutes();
-    expect(await w.read(SKY)).toHaveLength(1);
+    expect([(await w.read(SKY)).length, (await w.toRead()).length]).toEqual([0, 1]);
     await w.host.stop();
   });
 

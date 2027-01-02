@@ -2,13 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { type AgendaRaise, AskAnsweredV2, type AsksApiV2, type RaiseMeta } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
-import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
 import { requiredSections, type Task, toReadOf, triageDepth } from '../../../contract/index.ts';
 import { triage } from '../../unit/work/fixtures.ts';
-import { as, boot, makeTask } from './harness.ts';
+import { as, boot, makeTask, PersonsFerrets } from './harness.ts';
 
 /**
  * THE BOARD RAISES NOTHING BY ITSELF, one row for each thing it used to ask the owner and each way its ferret can be: the owner's agenda holds no item of the Board, whoever it is about
@@ -28,7 +28,7 @@ const okay = (answer: Answer): void => expect(answer.status === 200 ? 'ok' : ans
 /** What outlives the daemon: the agenda, the ferrets and what was said to them, the clock. */
 const outside = (agenda = true, asksFirst = true) => {
   const clock = fixedClock('2026-12-08T12:00:00.000Z');
-  const ferrets = new FakeFerrets();
+  const ferrets = new PersonsFerrets();
   Object.assign(ferrets, { rosterComplete: async () => true });
   ferrets.add({ id: LEAD, name: 'sky', folder: '/work/f0' });
   ferrets.add({ id: FERRET, name: 'nova', folder: FOLDER });
@@ -254,10 +254,13 @@ interface Ends {
 }
 const ends = (hears: Ends['hears'], left: boolean): Ends => ({ hears, left });
 const left = (hears: Ends['hears']): Ends => ends(hears, true);
-/** Nobody did anything about it, so the task has it, whoever was told. A ferret that is archived is started for work, not for a notice. */
+/**
+ * Nobody did anything about it, so the task has it, whoever was told. A ferret that is archived is started for work, not for a notice, and one that
+ * ended by itself has said it is done: it is no hearer any more, and nobody above it is told in its place.
+ */
 const TO_KNOW: Readonly<Record<Setting, Ends>> = {
   'it runs and does nothing about it': left('itself'),
-  'it ended by itself': left('itself'),
+  'it ended by itself': left('nobody'),
   'it ended long ago and is archived': left('nobody'),
   'it was stopped': left('nobody'),
   'there is no record of it': left('nobody'),
