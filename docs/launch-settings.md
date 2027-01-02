@@ -682,6 +682,8 @@ items and the messages it still owes a reply to. The **fixed layer** puts two mo
   the file `<session folder>/turns/turn-001.md` (the first turn; `fy logs --turn` does not find it), then what each plugin adds, then
   `fy transcript <session> --tail` and `fy reply <id> <text>`. The only value it reads is
   `FY_SESSION_ID`; it prints no credential and always exits 0. **Core names no plugin.** Each plugin that is on hands in its own lines as `compaction` launch parts (`CompactionExtras`), as many as it has things to read again, each with its place in the list; a plugin that is off says nothing. Board adds the task (a lead and a sub-ferret alike), Agenda the owner's rules (both) and the topics and open items (a lead whose agenda mode is on). While Agenda is on the hook also asks `fy agenda all` and prints that page in place of those lines; with it off no page is asked for.
+  **A part can bring one list of everything instead** (`CompactionExtras.list`; the map does, [map.md](map.md)): then the summary is asked with its words, the
+  `compact` and `clear` groups hold one command for each part of that list, and the lines above are printed only when the first command gives nothing.
 
 - `SessionStart` with the matcher `clear` prints the same page after a `/clear` (which keeps nothing, not even a summary), opening
   with "Your context was cleared…" instead of "You were just compacted…". It is a second group beside the `compact` one and nothing

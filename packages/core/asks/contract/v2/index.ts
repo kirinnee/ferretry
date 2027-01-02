@@ -68,6 +68,7 @@ export * from './document.ts';
  * Non-API symbols a consumer still reads (the reference grammar, the agenda-context hook, the list snapshot). They live in
  * files the contract keeps; re-exported here so a v2 consumer imports nothing from the barrel. Never copy them.
  */
+export { nextStepTeller } from '../snapshot/next-step.ts';
 export {
   ASK_REFERENCE_SIGIL,
   ASK_REFERENCE_SIGIL_CLASS,

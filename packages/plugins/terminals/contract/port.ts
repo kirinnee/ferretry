@@ -75,6 +75,14 @@ export type PaneBrowserStill =
   | { readonly still: true }
   | { readonly still: false; readonly why: 'gone' | 'tool-running' | 'not-proved' };
 
+/** A background job of a ferret that runs now, by its name: its command is never in it. */
+export interface NamedJob {
+  readonly id: string;
+  readonly name: string;
+  /** When it started, as an instant. */
+  readonly startedAt: string;
+}
+
 /**
  * Whether a person has a ferret's OWN pane open right now (the Warden's "held" read for an interactive ferret): the app's
  * Console, which polls the pane's live snapshot while it is on screen, or any non-control `tmux attach` client on the
@@ -98,6 +106,8 @@ export interface BridgeRequest {
 export interface TerminalsApi {
   /** The terminals one ferret holds. */
   of(ferret: FerretId): Promise<readonly TerminalView[]>;
+  /** The jobs (`fy job`) a ferret has running now, the newest first. Rejects when the keeper cannot be asked: no answer is never "none". Additive. */
+  runningJobs?(ferret: FerretId): Promise<readonly NamedJob[]>;
   /** Who holds terminals across the machine, against its limit. */
   holders(): Promise<TerminalHoldersView>;
   /**
