@@ -89,6 +89,14 @@ const LINE = fleetOf(
   { id: 'top', teammate: 'Top' },
 );
 
+/** The same line with a ferret a person drives at the top: the chain line of a stop has one hearer. */
+const PERSON_ABOVE = fleetOf(
+  { id: 'worker', parent: 'lead', status: 'stopped' },
+  { id: 'lead', parent: 'boss', teammate: 'Lead' },
+  { id: 'boss', parent: 'top', teammate: 'Boss' },
+  { id: 'top', teammate: 'Top', mode: 'interactive' },
+);
+
 describe('an open point', () => {
   test('is written once per key and numbered from 1, never reusing a number', () => {
     const first = reportStop(EMPTY_STOPS, StopSchema.parse(stopOf()), T0);
@@ -1478,13 +1486,6 @@ describe('no login has room: ONE ferret above hears it, once', () => {
       { id: 'boss', parent: 'top', teammate: 'Boss' },
       { id: 'top', teammate: 'Top', ...(autonomousTop ? {} : { mode: 'interactive' as const }) },
     );
-  /** The line of the stopped `worker`: a person's ferret at the top, so there is one hearer. */
-  const PERSON_ABOVE = fleetOf(
-    { id: 'worker', parent: 'lead', status: 'stopped' },
-    { id: 'lead', parent: 'boss', teammate: 'Lead' },
-    { id: 'boss', parent: 'top', teammate: 'Boss' },
-    { id: 'top', teammate: 'Top', mode: 'interactive' },
-  );
   const look = async (r: Rig, minutes: number) => {
     r.clock.now = T0 + minutes * MIN;
     await r.service.tick();
@@ -1681,12 +1682,12 @@ describe('the chain facts live in their own file: stops.json keeps the shape of 
 
   test('A: after a restart over the same files the facts are back: the same lines to the leads, and no second item for the owner', async () => {
     const { state, store } = world();
-    const first = rig(LINE, store());
+    const first = rig(PERSON_ABOVE, store());
     await first.service.report(chainStop());
     await look(first, 1);
-    expect(first.told.map(each => each.lead).sort()).toEqual(['boss', 'top']);
+    expect(first.told.map(each => each.lead)).toEqual(['top']);
 
-    const again = rig(LINE, store());
+    const again = rig(PERSON_ABOVE, store());
     await look(again, 2);
     expect(again.told.map(each => each.sendId).sort()).toEqual(first.told.map(each => each.sendId).sort());
     // the owner has an item of their own for it (ownerHasItem): the stop climbs, and the joint item holds no line for it
@@ -1701,7 +1702,7 @@ describe('the chain facts live in their own file: stops.json keeps the shape of 
 
   test('B: the stops.json that was written is accepted by the LIVE strict schema, with no chain fact in it', async () => {
     const { state, store } = world();
-    const r = rig(LINE, store());
+    const r = rig(PERSON_ABOVE, store());
     await r.service.report(chainStop());
     await look(r, 1);
 
@@ -1715,7 +1716,7 @@ describe('the chain facts live in their own file: stops.json keeps the shape of 
     const { state, notes, store } = world();
     await store().write(EMPTY_STOPS as never);
     state.folder.plant(WARDEN_STOP_CHAINS, 'rubbish');
-    const r = rig(LINE, store());
+    const r = rig(PERSON_ABOVE, store());
 
     await r.service.report(chainStop());
     await look(r, 1);
@@ -1754,7 +1755,7 @@ describe('the chain facts live in their own file: stops.json keeps the shape of 
       points: { 'warden:stuck:worker': open().points['warden:stuck:worker']! },
     } as never);
     expect(fileOf(state, 'stop-chains.json')).not.toContain('warden:stuck:worker');
-    const r = rig(LINE, store());
+    const r = rig(PERSON_ABOVE, store());
     await r.service.report(chainStop());
     expect(fileOf(state, 'stop-chains.json')).toContain('ended|login-a|3');
     // ... and an entry whose stop is gone leaves at the next write
