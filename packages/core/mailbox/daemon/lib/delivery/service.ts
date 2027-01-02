@@ -28,7 +28,9 @@ import {
   showsOwnText,
   strandablePointer,
   strandableText,
+  strandedRow,
   strandedSend,
+  type StrandedRow,
 } from '../../../contract/index.ts';
 import { heldForTyping, isOpenSend, type SendRetractionProof } from '../../../contract/index.ts';
 import type { SendInterruptCauses } from '../../../contract/index.ts';
@@ -309,7 +311,17 @@ interface Party {
   readonly sender: SendTarget | undefined;
 }
 
+/** The attempt of a send that was typed while the pane drew nothing of it. */
+interface UnshownTyping {
+  readonly sendId: string;
+  readonly attemptAt: string;
+  readonly text: string;
+}
+
 export class SessionSendService {
+  /** The last message typed into each session's box and never shown there ({@link stillUnshown}). Lost with a restart, and then {@link strandedRow} is what is left. */
+  private readonly unshown = new Map<SessionId, UnshownTyping>();
+
   constructor(
     private readonly ports: SessionSendPorts,
     private readonly settings: SessionSendSettings,
@@ -927,6 +939,11 @@ export class SessionSendService {
       deadlineAt: undefined,
       retryable: undefined,
     });
+    this.unshown.set(id, {
+      sendId: record.sendId,
+      attemptAt: record.attemptAt ?? record.acceptedAt,
+      text: record.matchText ?? record.message,
+    });
     await this.ports.repository.journal(id, 'control.send_unaccounted', {
       sendId: record.sendId,
       reason: 'landing_unconfirmed',
@@ -938,6 +955,37 @@ export class SessionSendService {
         'sent. It may still appear: press Enter on it, clear it, or retry',
       record.sendId,
     );
+  }
+
+  /** Whether the last message typed into this box was not shown there, as far as anyone has looked ({@link stillUnshown} looks). */
+  typedUnshown(id: SessionId): boolean {
+    return this.unshown.has(id);
+  }
+
+  /**
+   * The message that was typed into this session's box and has not been shown there, while it may still come: NOTHING ELSE IS
+   * TYPED BEHIND IT. The box only looks empty, and the harness would draw both as one line.
+   *
+   * It ends when that send is proven, seen in the box, cancelled or typed again, when the box shows any text at all, when the
+   * pane is gone, and at the latest `unshownHoldMs` after the typing: a message that was really lost must not stop the others.
+   */
+  private async stillUnshown(id: SessionId, pane: SendPaneObservation): Promise<UnshownTyping | undefined> {
+    const typing = this.unshown.get(id);
+    if (typing === undefined) return undefined;
+    const age = Date.parse(this.ports.clock.now()) - Date.parse(typing.attemptAt);
+    const record = (await this.ports.ledger.list(id)).find(entry => entry.sendId === typing.sendId);
+    const waits =
+      pane.alive &&
+      !pane.dead &&
+      pane.draft === undefined &&
+      age < this.settings.unshownHoldMs &&
+      record?.fate === 'unaccounted' &&
+      record.unaccountedReason === 'landing_unconfirmed' &&
+      record.typedNotSent !== true &&
+      (record.attemptAt ?? record.acceptedAt) === typing.attemptAt;
+    if (waits) return typing;
+    this.unshown.delete(id);
+    return undefined;
   }
 
   /**
@@ -1061,8 +1109,18 @@ export class SessionSendService {
     const result = await this.ports.serial.run(id, async () => {
       const pane = await this.ports.terminal.observe(id);
       await this.noteRewinds(id, pane);
+      const unshown = await this.stillUnshown(id, pane);
+      if (unshown !== undefined) return { kind: 'stuck' as const, sendId: unshown.sendId, tried: false };
       if (pane.draft === undefined) return { kind: 'clear' as const };
-      const stranded = strandedSend(pane.draft, await this.ports.ledger.list(id));
+      const records = await this.ports.ledger.list(id);
+      const stranded = strandedSend(pane.draft, records);
+      const row = stranded === undefined ? strandedRow(pane.draft, records) : undefined;
+      if (row !== undefined) {
+        const outcome = await this.enterOwnRow(id, row, 'queue', STRANDED_ENTER_LIMIT, pane);
+        return outcome === 'submitted'
+          ? { kind: 'clear' as const }
+          : { kind: 'stuck' as const, sendId: row.sends[0]?.sendId ?? '', tried: outcome !== 'refused' };
+      }
       // A delivered pointer nothing proves the harness took back is a person's to deal with (&B153): a recall.
       if (stranded === undefined || !(await takenBack.oursInTheBox(this.ports, id, stranded)))
         return { kind: 'foreign' as const };
@@ -1118,7 +1176,15 @@ export class SessionSendService {
       return { outcome: 'refused', record };
     const pane = observed ?? (await this.ports.terminal.observe(id));
     const draft = !this.finishable(pane) || heldForTyping(pane, 'daemon') ? undefined : pane.draft;
-    if (draft === undefined || !showsOwnText(draft, text)) return { outcome: 'refused', record };
+    if (draft === undefined) return { outcome: 'refused', record };
+    if (!showsOwnText(draft, text)) {
+      const row = strandedRow(draft, records);
+      if (row === undefined || !row.sends.some(each => each.sendId === record.sendId))
+        return { outcome: 'refused', record };
+      const outcome = await this.enterOwnRow(id, row, by, limit, pane);
+      const after = (await this.ports.ledger.list(id)).find(entry => entry.sendId === record.sendId);
+      return { outcome, record: after ?? record };
+    }
     // The same uniqueness every caller gets: when another unsettled send could equally be what the box holds
     // (two pastes whose placeholders read alike), neither is provably this one, and nothing is pressed.
     if (strandedSend(draft, records)?.sendId !== record.sendId) return { outcome: 'refused', record };
@@ -1126,6 +1192,38 @@ export class SessionSendService {
     if (retracted && !takenBack.showsWholeTakenBack(draft, text)) return { outcome: 'refused', record };
     const counted = await this.ports.ledger.settle(id, record.sendId, takenBack.countedEnter(record));
     return await this.finishStranded(await this.require(id), counted ?? record, by);
+  }
+
+  /**
+   * ONE verified Enter for a box that holds several messages of ours joined ({@link strandedRow}), under the caller's lock and
+   * every condition of {@link enterOwnText}. It goes in once, as the one line it is: the Enter is counted on each of them before
+   * the key, the box must hold exactly these words, and each is open again once they left, for the transcript to prove.
+   */
+  private async enterOwnRow(
+    id: SessionId,
+    row: StrandedRow,
+    by: 'send' | 'daemon' | 'queue' | 'warden',
+    limit: number,
+    pane: SendPaneObservation,
+  ): Promise<StrandedEnterOutcome> {
+    if (!this.finishable(pane) || heldForTyping(pane, 'daemon') || (await this.sendRefusedByPolicy(id)))
+      return 'refused';
+    // One that is open WITH evidence is a repaired rewind the tracker has not settled: nothing proves its words are ours now.
+    if (row.sends.some(each => each.evidence !== undefined || (each.submitNudges ?? 0) >= limit)) return 'refused';
+    const counted: SendRecord[] = [];
+    for (const each of row.sends)
+      counted.push((await this.ports.ledger.settle(id, each.sendId, takenBack.countedEnter(each))) ?? each);
+    const outcome = await this.ports.terminal.submitComposer(id, row.text, true, 'daemon');
+    for (const each of counted) {
+      await this.ports.repository.journal(id, 'control.send_resubmitted', {
+        sendId: each.sendId,
+        outcome,
+        by,
+        reason: 'typed joined to another message of ours but not submitted',
+      });
+      if (outcome === 'submitted') await this.entered(await this.require(id), each);
+    }
+    return outcome;
   }
 
   /** Whether `authorizeSend` would refuse a send to this session now (a held structured question, a quarantine). */
@@ -1194,13 +1292,19 @@ export class SessionSendService {
     except?: string,
   ): Promise<{ readonly target: SendTarget; readonly pane: SendPaneObservation }> {
     await this.noteRewinds(target.id, pane);
+    const unshown = await this.stillUnshown(target.id, pane);
+    if (unshown !== undefined && unshown.sendId !== except) throw composerOccupiedRefusal(unshown.text);
     if (pane.draft === undefined) return { target, pane };
     const draft = pane.draft;
     const records = (await this.ports.ledger.list(target.id)).filter(record => record.sendId !== except);
     const stranded = this.finishable(pane) ? strandedSend(draft, records) : undefined;
-    if (stranded === undefined) throw composerOccupiedRefusal(draft);
-    const finished = await this.enterOwnText(target.id, stranded, 'send', STRANDED_ENTER_LIMIT, pane);
-    if (finished.outcome !== 'submitted') throw composerOccupiedRefusal(draft);
+    const row = stranded === undefined ? strandedRow(draft, records) : undefined;
+    if (stranded === undefined && row === undefined) throw composerOccupiedRefusal(draft);
+    const finished =
+      row !== undefined
+        ? await this.enterOwnRow(target.id, row, 'send', STRANDED_ENTER_LIMIT, pane)
+        : (await this.enterOwnText(target.id, stranded as SendRecord, 'send', STRANDED_ENTER_LIMIT, pane)).outcome;
+    if (finished !== 'submitted') throw composerOccupiedRefusal(draft);
     this.ports.tracking.track(target.id);
     return { target: await this.require(target.id), pane: await this.ports.terminal.observe(target.id) };
   }
