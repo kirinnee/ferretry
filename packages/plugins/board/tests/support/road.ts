@@ -6,7 +6,10 @@ export interface RoadWorld {
   now: number;
   /** Those that run or may be started; any other cannot hear. */
   readonly hears: Set<string>;
+  /** The leads of a ferret, nearest first: where a word that is not for the ferret itself begins, and what the Asks read. */
   readonly above: Record<string, readonly string[]>;
+  /** Who hears news of a ferret's work when that is not the ferret itself; an entry with no ferret is nobody. */
+  readonly hearer?: Record<string, string | undefined>;
   readonly names: Record<string, string>;
   readonly warned: string[];
 }
@@ -18,8 +21,11 @@ export const roadRig = (world: RoadWorld) => {
     kept.find(each => each.task === task && each.text === text && each.at >= Date.parse(since))?.at;
   const start = (): Road => ({
     look: oneRoad({
-      hears: async ferret => ferret,
-      above: async ferret => world.above[ferret] ?? [],
+      hears: async (ferret, beyond) => {
+        const from = beyond ? world.above[ferret]?.[0] : ferret;
+        if (from === undefined) return undefined;
+        return world.hearer !== undefined && from in world.hearer ? world.hearer[from] : from;
+      },
       nameOf: async ferret => world.names[ferret] ?? ferret,
       deaf: async ferret => !world.hears.has(ferret),
       notedAt,

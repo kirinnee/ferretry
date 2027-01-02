@@ -5,7 +5,7 @@ import type { TaskId } from '../../../contract/index.ts';
 import type { RoadWord } from '../../../daemon/lib/work/one-road.ts';
 import { roadWiring } from '../../../daemon/one-road-wiring.ts';
 
-/** The road over the ports of the Board: who can hear, who is above, and since when a ferret can have read what it was sent. */
+/** The road over the ports of the Board: who hears (one ferret, by the rule), who can hear, and since when a ferret can have read what it was sent. */
 const NOVA = ferretId('f-nova');
 const LUMEN = ferretId('f-lumen');
 const SINCE = '2026-12-24T10:00:00.000Z';
@@ -32,7 +32,6 @@ const world = (
       },
     }),
     helpers: { leadOf: async (ferret: string) => (ferret === 'f-mote' ? NOVA : undefined) } as never,
-    above: async ferret => (ferret === NOVA ? [LUMEN] : []),
     story: {
       at: async (_task, text) => story.find(each => each.text === text)?.at,
       has: async (_task, { begins, ends }) => story.some(({ text }) => text.startsWith(begins) && text.endsWith(ends)),
@@ -74,24 +73,24 @@ describe('the one road over the board', () => {
     should([w.sent, w.texts]).eql([['f-nova road.result:F1:1 true'], ['tell it for f-mote']]);
   });
 
-  it('should pass one that is gone, or that the Board may not start, and not one it may', async () => {
+  it('should leave it on the task when its ferret is gone, or the Board may not start it, and tell nobody above it in its place', async () => {
     const gone = world(undefined);
-    await gone.look();
-    should(gone.sent).eql(['f-lumen road.result:F1:1 true']);
+    should(await gone.look()).equal('left');
+    should(gone.sent).eql([]);
     const stopped = { state: 'stopped', cause: { kind: 'completed' } };
     const refused = world(stopped, { deaf: [NOVA] });
-    await refused.look();
-    should(refused.sent).eql(['f-lumen road.result:F1:1 true']);
+    should(await refused.look()).equal('left');
+    should(refused.sent).eql([]);
     const may = world(stopped);
     await may.look();
     should(may.sent).eql(['f-nova road.result:F1:1 true']);
-    // For a mere line it is not started, and the one above, which runs, hears it.
+    // For a mere line it is not started, and it stands on the task: no other ferret hears it instead.
     const line = world(stopped);
     await line.road.look([{ ...line.word(), startsNobody: true }]);
-    should(line.sent).eql(['f-lumen road.result:F1:1 false']);
+    should(line.sent).eql([]);
   });
 
-  it('should ask nobody, and nobody above, while not all ferrets are read', async () => {
+  it('should ask nobody, and tell nobody, while not all ferrets are read', async () => {
     for (const w of [
       world(undefined, { complete: false }),
       world({ state: 'stopped', cause: { kind: 'completed' } }, { complete: false, deaf: [NOVA] }),
@@ -119,18 +118,18 @@ describe('the one road over the board', () => {
     await long.look();
     should(long.sent).have.length(1);
     long.state.now += MINUTE;
-    await long.look();
-    should(long.sent).have.length(2);
+    should(await long.look()).equal('left');
+    should(long.sent).have.length(1);
     // A clock that was put back keeps nobody waiting for as long as that.
     const back = world({ state: 'idle', stateAt: '2027-01-01T00:00:00.000Z' });
     await back.look();
     back.state.now += 10 * MINUTE;
-    await back.look();
-    should(back.sent).have.length(2);
+    should(await back.look()).equal('left');
+    should(back.sent).have.length(1);
     const rest = world({ state: 'idle' });
     await rest.look();
     rest.state.now += 10 * MINUTE;
-    await rest.look();
-    should(rest.sent).have.length(2);
+    should(await rest.look()).equal('left');
+    should(rest.sent).have.length(1);
   });
 });
