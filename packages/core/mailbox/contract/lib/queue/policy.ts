@@ -1,4 +1,5 @@
 import type { InteractionMode } from '../../ferret-types.ts';
+import { isAutomatic } from '../../automatic-message.ts';
 import type { PeerMessageLabel } from '../../peer-messages.ts';
 import type { QueuedMessage } from '../../wire-send.ts';
 import { laneOf } from './lane.ts';
@@ -13,6 +14,10 @@ import type { QueueCoalesceSettings } from './settings.ts';
  * nine Warden notices typed into the same pane; under this order it would have gone first.
  */
 const SENDER_RANK: Readonly<Record<SendSenderKind, number>> = { human: 0, agent: 1, daemon: 2 };
+
+/** A script's message goes as the owner's do, at once and alone, but behind every one the owner typed. */
+const rankOf = (message: Pick<QueuedMessage, 'sender' | 'by'>): number =>
+  SENDER_RANK[message.sender] + (isAutomatic(message.by) ? 0.5 : 0);
 
 /**
  * A daemon notice to an INTERACTIVE session is never typed into it: that session is the owner's own chat,
@@ -30,7 +35,7 @@ export function deliveryOrder(messages: readonly QueuedMessage[], mode: Interact
     .filter(message => message.state === 'queued' && !boardOnly(message, mode))
     .toSorted(
       (left, right) =>
-        SENDER_RANK[left.sender] - SENDER_RANK[right.sender] ||
+        rankOf(left) - rankOf(right) ||
         Date.parse(left.enqueuedAt) - Date.parse(right.enqueuedAt) ||
         (accepted.get(left.id) ?? 0) - (accepted.get(right.id) ?? 0),
     );
@@ -146,13 +151,14 @@ function flurryPlan(
     return undefined;
   if (routeSend(view.target, view.pane) !== 'busy') return undefined;
   const arrival = new Map(messages.map((message, index) => [message.id, index]));
-  const riders = waiting
-    .filter(message => message.sender !== 'daemon')
-    .toSorted(
-      (left, right) =>
-        Date.parse(left.enqueuedAt) - Date.parse(right.enqueuedAt) ||
-        (arrival.get(left.id) ?? 0) - (arrival.get(right.id) ?? 0),
-    );
+  // A script's message shares a turn with other scripts' alone: each opens with its own line, and nothing says where the last one ends, so words the
+  // owner typed behind it would be read as the script's.
+  const others = waiting.filter(message => message.sender !== 'daemon' && !isAutomatic(message.by));
+  const riders = (others.length > 0 ? others : waiting.filter(message => isAutomatic(message.by))).toSorted(
+    (left, right) =>
+      Date.parse(left.enqueuedAt) - Date.parse(right.enqueuedAt) ||
+      (arrival.get(left.id) ?? 0) - (arrival.get(right.id) ?? 0),
+  );
   const due = riders.filter(
     message =>
       message.sender === 'human' ||
@@ -206,7 +212,7 @@ const COMMAND = /^\s*[/!]/u;
  */
 function ownersUpToNow(waiting: readonly QueuedMessage[], view: PlanView): DeliveryPlan | undefined {
   if (view.waitsForTurn !== true) return undefined;
-  const owners = waiting.filter(message => message.sender === 'human');
+  const owners = waiting.filter(message => message.sender === 'human' && !isAutomatic(message.by));
   const last = owners.findLastIndex(message => message.interrupt === true);
   const now = owners[last];
   if (now === undefined) return undefined;

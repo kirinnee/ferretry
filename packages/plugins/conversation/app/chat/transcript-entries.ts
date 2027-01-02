@@ -1,4 +1,4 @@
-import type { HandoffPointer } from '@ferretry/core-mailbox/contract';
+import type { AutomaticSource, HandoffPointer } from '@ferretry/core-mailbox/contract';
 import type { TranscriptImageMarker } from '../../contract/index.ts';
 import type { SessionStatus } from '@ferretry/core-ferrets/contract';
 import type { LedgerBlockPlacement } from './ledger-placement.ts';
@@ -85,6 +85,8 @@ export interface TranscriptEntry {
   readonly send?: LedgerSendRecord;
   /** The agent a `user` row came from, when another session sent it rather than the person. */
   readonly peer?: PeerFrom;
+  /** Where a `user` row comes from when nobody typed it: a script's message, its first line taken off `text`. */
+  readonly automatic?: AutomaticSource;
   /** The hand-off document a `user` row points at: the person's message is in that file, and `text`
    *  is only the pointer the agent was typed. */
   readonly handoff?: HandoffPointer;
