@@ -7,8 +7,9 @@ import { parseSync } from 'oxc-parser';
 // have no lead and nobody would be asked (docs/pack-mode.md). `config/program-starts.tsv` names every file of the daemon
 // that starts a program and says whose words it runs; a start that is not in it is red here until somebody has looked.
 //
-// What counts as a start: `run`, `runBytes` or `start` on something called `…spawn`, `Bun.spawn`, and a call of
-// `node:child_process`. A port handed on under another name is not seen here: its own file is, where it starts.
+// What counts as a start: `run`, `runBytes` or `start` on something called `…spawn`, `Bun.spawn`, a call of
+// `node:child_process`, and a `StdioClientTransport` of the MCP kit. A file that takes a start from `node:child_process`
+// and only hands it on under another name counts as one. A port handed on so is seen in its own file, where it starts.
 
 const ROOT = join(import.meta.dir, '../../../../../..');
 const TABLE = 'config/program-starts.tsv';
@@ -33,8 +34,8 @@ function lastName(node: Node | undefined): string {
 
 /** How many programs the text starts. */
 function startsIn(file: string, text: string): number {
-  if (!/spawn|child_process/iu.test(text)) return 0;
-  const ofNode = /from '(?:node:)?child_process'/u.test(text);
+  if (!/spawn|child_process|StdioClientTransport/iu.test(text)) return 0;
+  const ofNode = /^import (?!type )[^;]*? from '(?:node:)?child_process'/mu.test(text);
   let found = 0;
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) {
@@ -52,10 +53,11 @@ function startsIn(file: string, text: string): number {
         else if (on === 'Bun' && /^spawn(?:Sync)?$/u.test(method)) found += 1;
       } else if (ofNode && NODE_CALLS.has(nameOf(callee))) found += 1;
     }
+    if (node.type === 'NewExpression' && nameOf(asNode(node.callee)) === 'StdioClientTransport') found += 1;
     for (const each of Object.values(node)) visit(each);
   };
   visit(parseSync(file, text).program);
-  return found;
+  return found === 0 && ofNode ? 1 : found;
 }
 
 /** The daemon's own code: no test, no page, no command line of `fy`, no script. */
@@ -75,6 +77,10 @@ test('a start is seen however the port is reached', () => {
   expect(count("kernel.spawn?.run('uname', []); spawn().runBytes('git', []); Bun.spawn(['ps']);")).toBe(3);
   expect(count('class A { #spawn; go() { this.#spawn.run(program, args); } }')).toBe(1);
   expect(count("import { execFile } from 'node:child_process'; execFile('id');")).toBe(1);
+  // Taken from Node and handed on under another name.
+  expect(count("import { spawn } from 'node:child_process'; const go = (start = spawn) => start('id');")).toBe(1);
+  expect(count("import type { ChildProcess } from 'node:child_process'; let child: ChildProcess;")).toBe(0);
+  expect(count('const link = new StdioClientTransport({ command });')).toBe(1);
   expect(count('wardenSpawner.list(); timer.start(); // spawn.run(x)')).toBe(0);
 });
 

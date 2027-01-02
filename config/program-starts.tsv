@@ -23,6 +23,7 @@ packages/core/kernel/host/adapters/tied-watch.ts	2	ours	-	-
 packages/core/kernel/host/adapters/update-host.ts	1	ours	-	-
 packages/core/kernel/host/hosted/adapters/reading.ts	2	ours	-	-
 packages/core/kernel/host/hosted/adapters/scope.ts	1	ours	-	-
+packages/core/kernel/host/hosted/adapters/spawn.ts	1	ours	-	-
 packages/core/kernel/host/hosted/lib/supervisor.ts	1	ours	-	-
 packages/core/kernel/host/link/adapters/linked-ferrets-real.ts	3	ours	-	-
 packages/core/vault/daemon/adapters/secrets/kernel-secret-child-runner.ts	1	named	packages/core/vault/daemon/index.ts packages/core/vault/daemon/lib/secrets/use.ts	-
@@ -67,6 +68,7 @@ packages/plugins/connections/daemon/adapters/tunnel/ferretry-cloudflared.ts	2	ou
 packages/plugins/copilot/daemon/harness.ts	1	ours	-	-
 packages/plugins/dsh/daemon/lib/install.ts	2	ours	-	-
 packages/plugins/dsh/daemon/lib/verify.ts	2	ours	-	-
+packages/plugins/ferretry-harness/agent/mcp/adapters/connection.ts	1	none	inside the ferret’s own program: it has its own credential	-
 packages/plugins/ferretry-harness/agent/modes/free/adapters/bash-runner.ts	1	none	inside the ferret’s own program: it has its own credential	-
 packages/plugins/ferretry-harness/agent/tools/bash.ts	1	none	inside the ferret’s own program: it has its own credential	-
 packages/plugins/ferretry-harness/agent/tools/search.ts	1	none	inside the ferret’s own program: it has its own credential	-
@@ -86,7 +88,7 @@ packages/plugins/logins/daemon/adapters/harness-login/login-child.ts	1	ours	-	-
 packages/plugins/logins/daemon/adapters/harness-login/port-holders.ts	1	ours	-	-
 packages/plugins/logins/daemon/adapters/token-login/pty-child.ts	1	ours	-	-
 packages/plugins/logins/daemon/features/20-credentials.feature.ts	1	ours	-	-
-packages/plugins/loops/daemon/lib/rounds/adapters.ts	5	named	packages/plugins/loops/daemon/lib/rounds/adapters.ts	its own settings win over the repository’s
+packages/plugins/loops/daemon/lib/rounds/adapters.ts	5	named	packages/plugins/loops/daemon/lib/rounds/adapters.ts	no hook and no watcher at its checkout
 packages/plugins/loops/daemon/lib/watch/probes.ts	1	named	packages/plugins/loops/daemon/lib/watch/probes.ts	-
 packages/plugins/mcp/daemon/adapters/git-repo-facts.ts	1	ours	-	closed list
 packages/plugins/mcp/daemon/adapters/probe.ts	1	named	packages/plugins/mcp/daemon/index.ts	-

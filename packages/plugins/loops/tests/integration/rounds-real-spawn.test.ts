@@ -216,6 +216,8 @@ describe('a checkpoint runs on the exact commit, whatever the folder does', () =
       if (!snapshot.ok) throw new Error(snapshot.error);
       expect(existsSync(mark)).toBe(false);
       await snapshot.value.close();
+      // Taking it away is a git of ours too.
+      expect(existsSync(mark)).toBe(false);
     },
   );
 
