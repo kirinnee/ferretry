@@ -131,6 +131,13 @@ describe('an existing item read as a topic', () => {
     expect(await listed(await raise({ kind: 'notice' }))).not.toHaveProperty('whose');
   });
 
+  test('an item the program made about a ferret is that ferret’s, so no list says "no ferret yet" of it', async () => {
+    const listed = async (id: string) => (await topics.agendasOf(Number(id.slice(1)), undefined)).agendas[0];
+    const about = await raise({ kind: 'notice', about: { kind: 'ferret', ref: 'f9' } });
+    expect(await listed(about)).toMatchObject({ id: about, whose: 'f9' });
+    expect(await listed(await raise({ kind: 'notice', about: { kind: 'machine' } }))).not.toHaveProperty('whose');
+  });
+
   test('an unknown id is not found, and an agenda is not read as a topic', async () => {
     expect(await topics.readTopic('A99999' as never, { existing: true })).toBeUndefined();
     expect(await topics.readAgenda('A99999' as never, { existing: true })).toBeUndefined();
