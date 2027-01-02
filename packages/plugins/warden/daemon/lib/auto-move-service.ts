@@ -234,6 +234,20 @@ const anyStruckNow = (memory: AutoMoveMemory, nowMs: number): boolean =>
 const limitPassed = (subject: Pick<AutoMoveSubject, 'trigger' | 'resetAt'>, nowMs: number): boolean =>
   subject.trigger === 'rate_limited' && subject.resetAt !== undefined && subject.resetAt <= nowMs;
 
+/** The reset a question about a limit was asked for: its key begins with `r<ms>`. */
+const resetOfKey = (raiseKey: string | undefined): number | undefined => {
+  const episode = raiseKey === undefined ? undefined : proposalOfKey(raiseKey)?.episode;
+  const match = episode === undefined ? null : /^r(\d{10,})/u.exec(episode);
+  return match === null ? undefined : Number(match[1]);
+};
+
+const omitWorked = (
+  proposed: NonNullable<AutoMoveSessionMemory['proposed']>,
+): NonNullable<AutoMoveSessionMemory['proposed']> => {
+  const { workedSince: _since, ...rest } = proposed;
+  return rest;
+};
+
 /** How long a ferret sent to a login counts against it, whatever its own number says yet. */
 const PLACED_KEPT_MS = 10 * 60_000;
 /** A login with less than this left (the default floor) has "nothing left": it takes no place on a card, and a ferret with no other is a notice. */
@@ -262,12 +276,16 @@ function keepLimitLogin(
   approval: AutoMoveSessionMemory['proposed'],
   was: AutoMoveSessionMemory['proposed'],
 ): AutoMoveSessionMemory['proposed'] {
-  return approval === undefined ||
-    approval.limitLogin !== undefined ||
-    was?.limitLogin === undefined ||
-    (was.askId !== undefined && was.askId !== approval.askId)
-    ? approval
-    : { ...approval, limitLogin: was.limitLogin };
+  if (approval === undefined || was === undefined || (was.askId !== undefined && was.askId !== approval.askId))
+    return approval;
+  // What the Warden wrote down with the question, and Asks does not know, stays with it: the login the limit is on, that it was asked AT a limit, and
+  // since when its ferret has worked.
+  return {
+    ...approval,
+    ...(approval.limitLogin === undefined && was.limitLogin !== undefined ? { limitLogin: was.limitLogin } : {}),
+    ...(was.atLimit === true ? { atLimit: true as const } : {}),
+    ...(approval.workedSince === undefined && was.workedSince !== undefined ? { workedSince: was.workedSince } : {}),
+  };
 }
 
 /** How long the next question says that an earlier Yes ran out. */
@@ -703,16 +721,43 @@ export class WardenAutoMoveService {
     let next = memory;
     for (const [id, session] of Object.entries(memory.sessions)) {
       const asked = session.proposed;
+      // Only a question asked AT a limit (its words say so; one for a ferret that is only NEAR its limit stays as it was, and so does one that says nothing).
       if (
         asked === undefined ||
         asked.rejected === true ||
         asked.trigger !== 'rate_limited' ||
-        asked.limitLogin !== undefined
+        asked.limitLogin !== undefined ||
+        asked.atLimit !== true
       )
         continue;
       const view = fleet.find(each => each.config.id === id);
-      if (view === undefined || view.state.status === 'rate_limited') continue;
+      if (view === undefined) continue;
+      // It reads "at its limit" again (a job ended and the limit answered): the proof of work starts over, and the question stays.
+      if (view.state.status === 'rate_limited') {
+        if (asked.workedSince !== undefined)
+          next = withSession(next, id, current =>
+            current.proposed === undefined
+              ? current
+              : { ...current, proposed: omitWorked(current.proposed) },
+          );
+        continue;
+      }
       if ((await this.ports.agentOf(id).catch(() => undefined)) !== asked.from) continue;
+      // The limit is over by its reset (read from the question's own key), or by five minutes of work: a ferret at its limit reads "running" for some
+      // seconds after a job ends, and a question the owner is reading must not go and come back as a new one.
+      const resetAt = resetOfKey(asked.raiseKey);
+      if (resetAt === undefined || resetAt > nowMs) {
+        const since = asked.workedSince === undefined ? undefined : instantMs(asked.workedSince);
+        if (since === undefined) {
+          next = withSession(next, id, current =>
+            current.proposed === undefined
+              ? current
+              : { ...current, proposed: { ...current.proposed, workedSince: isoFromMs(nowMs) } },
+          );
+          continue;
+        }
+        if (nowMs - since < WORKED_ON_PROOF_MS) continue;
+      }
       await this.ports.withdraw(id, asked.from, asked.askId).catch(() => undefined);
       const seen = await this.ports.approvals(id, asked.from, 0, asked.askId).catch(() => undefined);
       if (seen === undefined) continue;
@@ -2312,6 +2357,10 @@ export class WardenAutoMoveService {
       at: isoFromMs(nowMs),
       from: proposal.from,
       ...(limitLogin === undefined ? {} : { limitLogin }),
+      // Asked AT a limit (its words do not say it is only near one, and no card after a failed move): written with the question.
+      ...(proposal.trigger === 'rate_limited' && limitLogin === undefined && !nearBecause(because)
+        ? { atLimit: true as const }
+        : {}),
       trigger: proposal.trigger,
       raiseKey,
       because,

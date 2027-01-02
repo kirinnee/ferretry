@@ -545,6 +545,10 @@ export interface AutoMoveSessionMemory {
     readonly because?: string;
     readonly reading?: string;
     readonly rejectedAt?: string;
+    /** Since when its ferret has worked without reading "at its limit" again (an ISO instant); five minutes of it are the proof that the limit is over. */
+    readonly workedSince?: string;
+    /** Written down WITH the question when it was asked: its ferret stood AT its limit (not only near it). Only such a question is taken back when the limit is over. */
+    readonly atLimit?: true;
     /** What asked: a trigger, or `verdict` (an investigation's MOVE, which is not tied to a limit). */
     readonly trigger: WardenAutoMoveTrigger | 'verdict';
     readonly from: string;
@@ -879,6 +883,8 @@ const AutoMoveMemorySchema = z.object({
           because: z.string().min(1).optional(),
           reading: z.string().min(1).optional(),
           rejectedAt: Instant.optional(),
+          workedSince: Instant.optional(),
+          atLimit: z.literal(true).optional(),
         })
         .optional(),
       resumed: z.string().min(1).optional(),
