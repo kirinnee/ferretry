@@ -17,6 +17,7 @@
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { REQUEST_ROW_SQL } from '../../../contract/v2/request-rows.ts';
 import { MAX_WAITING } from '../../../contract/v2/requests.ts';
+import { replyAtSql } from '../replies.ts';
 import type { Plan } from '../store/queries.ts';
 
 const OFFERED = '#offered';
@@ -238,7 +239,8 @@ export const planLone = (ferret: string): Plan => ({
 /**
  * Puts every question that ask `id` touches where it belongs, in this order: what it held and holds no longer is let go; when it is a question that is over,
  * its item goes back to its ferret (only an item that asks nothing else) and its offer ends; then each offered question that stands nowhere goes onto
- * the open item of its ferret that shows its thing, or is about its task ({@link nearest}); a ferret above that one has it only when its own has none. `freed`: the open questions `id` held before this write. `overdue`: let go of them whatever it shows.
+ * the open item of its ferret that shows its thing, or is about its task ({@link nearest}), but never by its task alone onto one the owner replied to, which is
+ * with its ferret (`replies.ts`): another question would put before them what they answered; a ferret above that one has it only when its own has none. `freed`: the open questions `id` held before this write. `overdue`: let go of them whatever it shows.
  */
 export function settleHung(id: number, freed: readonly number[], overdue = false): Statement[] {
   const list = JSON.stringify(freed);
@@ -269,7 +271,8 @@ export function settleHung(id: number, freed: readonly number[], overdue = false
       sql: `INSERT INTO raise_keys (raiser, raise_key, ask_id) SELECT '${ON}', CAST(placed.question AS TEXT), placed.item FROM (
               SELECT f.ask_id AS question, f.raise_key = q.about_ref || substr(f.raise_key, instr(f.raise_key, '/')) AS own, (${nearest(
                 'f.raise_key',
-                `i.from_ferret = substr(f.raise_key, 1, instr(f.raise_key, '/') - 1) AND i.state = 'open' AND i.kind = 'agenda' AND i.raised_by = 'agent' AND (?3 = 0 OR i.id <> ?1) AND f.raise_key IN (${shown('i.id')})`,
+                `i.from_ferret = substr(f.raise_key, 1, instr(f.raise_key, '/') - 1) AND i.state = 'open' AND i.kind = 'agenda' AND i.raised_by = 'agent' AND (?3 = 0 OR i.id <> ?1) AND f.raise_key IN (${shown('i.id')})
+                AND (${replyAtSql('i')} IS NULL OR f.raise_key IN (${shownInTab('i.id')}))`,
               )}) AS item
               FROM raise_keys f JOIN asks q ON q.id = f.ask_id
               WHERE f.raiser = '${OFFERED}' AND q.state = 'open' AND NOT EXISTS (SELECT 1 FROM raise_keys o WHERE o.raiser = '${ON}' AND o.raise_key = CAST(f.ask_id AS TEXT))
@@ -297,6 +300,12 @@ export function settleHung(id: number, freed: readonly number[], overdue = false
       params: [],
     },
     ...settleShown(id),
+    // Its ferret wrote on it and a yes still waits there: that is something to press, whatever else the words ask. Not while it is with its ferret after a reply.
+    {
+      sql: `UPDATE asks SET waiting = 'owner' WHERE id = ?1 AND state = 'open' AND waiting = 'ferret' AND kind = 'agenda'
+              AND EXISTS (SELECT 1 FROM raise_keys h JOIN asks q ON q.id = h.ask_id WHERE ${held('?1')} AND q.state = 'open') AND ${replyAtSql('asks')} IS NULL`,
+      params: [id],
+    },
   ];
 }
 
