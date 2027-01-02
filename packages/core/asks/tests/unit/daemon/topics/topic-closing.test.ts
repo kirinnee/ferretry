@@ -654,6 +654,8 @@ describe('the lead is told that the owner closed its topic', () => {
       publish: { changed: () => undefined },
       activity: ((key: string) =>
         key === 'board' ? { runningOn: async () => 0 } : { active: async () => [] }) as never,
+      // Every ferret here is a person's own, so each one hears what is done to its own topics.
+      ferretFacts: async () => ({ ended: false, mode: 'interactive' }),
       tell: async (to, text, sendId) => {
         if (refuse) throw new Error('nobody there');
         told.push({ to, text, sendId });

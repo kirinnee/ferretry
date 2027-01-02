@@ -16,6 +16,7 @@ interface Facts {
   readonly stoppedAt?: string;
   readonly project?: string;
   readonly parent?: string;
+  readonly mode?: 'auto' | 'interactive';
 }
 interface Told {
   readonly ferret: string;
@@ -30,13 +31,20 @@ let facts: Record<string, Facts> = {};
 let told: Told[] = [];
 let failTell = false;
 const clock = { now: () => new Date(now).toISOString() };
+// A person's own ferret unless a row says otherwise: it hears what is done to its own things.
 const stopped = (hours: number, more: Partial<Facts> = {}): Facts => ({
   ended: false,
   project: 'garden',
+  mode: 'interactive',
   stoppedAt: new Date(START - hours * HOUR).toISOString(),
   ...more,
 });
-const living = (more: Partial<Facts> = {}): Facts => ({ ended: false, project: 'garden', ...more });
+const living = (more: Partial<Facts> = {}): Facts => ({
+  ended: false,
+  project: 'garden',
+  mode: 'interactive',
+  ...more,
+});
 
 beforeAll(async () => {
   rig = await asksRig();
