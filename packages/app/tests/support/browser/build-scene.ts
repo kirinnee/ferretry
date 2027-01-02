@@ -238,6 +238,7 @@ const bundleOf = async (
       ...privateThemePacks,
     ],
     banner: legacyThemeBanner,
+    minify: true, define: { "process.env.NODE_ENV": JSON.stringify("production") }, jsx: { development: false },
     metafile: true,
   });
   if (!result.success) throw new Error(`❌ ${label} did not build:\n${result.logs.join('\n')}`);
