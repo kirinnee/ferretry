@@ -1,0 +1,67 @@
+/**
+ * AN ITEM THE OWNER REPLIED TO IS WITH ITS FERRET (`AskRow.reply`): `awaiting` until the reply is proved to stand in a turn of that ferret, `working` from
+ * then on, and gone with the ferret's next write on the item. Nothing is stored for it, the store holds all of it:
+ *
+ * - WHEN THEY REPLIED: the time of their answer; on an item that is still open and rests with its ferret, their newest words, if nothing was written on it since.
+ * - WHETHER IT ARRIVED: an answer and a line wait in the outbox until their ferret's own record shows them (`drainer.ts`), and their row goes then. One that was
+ *   given up (the ferret is gone, or it was typed and never confirmed) is not working: the item's own line says what became of it.
+ *
+ * A bare Got it on what only tells is no reply: it says that they read it, and nothing waits for a ferret.
+ */
+import type { AskRow } from '../../contract/v2/find.ts';
+import { isHarnessPromptKey } from '../../contract/v2/harness-prompt.ts';
+import type { AskDb } from './store/rows.ts';
+
+/** The fixed part of the two lines an item says when its answer was given up. */
+export const GONE_FIXED = ' is gone, so your answer did not arrive.';
+export const LOST_FIXED = ' may not have your answer:';
+
+const isTheirs = (column: string): string => `(${column} = 'host' OR ${column} LIKE 'device:%')`;
+
+/** When the owner replied, over a row of `asks` (`ask`: its name in the query); NULL where the item is not with a ferret after a reply. */
+export const replyAtSql = (ask: string): string => `(CASE
+    WHEN ${ask}.state = 'answered' THEN CASE WHEN ${ask}.raised_by = 'agent' AND ${ask}.from_ferret IS NOT NULL AND ${ask}.close_reason IS NULL AND ${ask}.kind <> 'notice'
+      AND ${isTheirs(`${ask}.answered_by`)} AND NOT (json_extract(${ask}.answer_json, '$.effect') = 'done' AND json_extract(${ask}.answer_json, '$.text') IS NULL
+        AND EXISTS (SELECT 1 FROM ask_objects o WHERE o.ask_id = ${ask}.id AND o.action = 'got-it')) THEN ${ask}.closed_at END
+    WHEN ${ask}.state = 'open' AND ${ask}.waiting = 'ferret' AND ${ask}.kind <> 'topic' THEN (SELECT max(m.at) FROM ask_messages m WHERE m.ask_id = ${ask}.id AND ${isTheirs('m.who')}
+      AND m.at >= coalesce((SELECT v.at FROM ask_versions v WHERE v.ask_id = ${ask}.id ORDER BY v.v DESC LIMIT 1), ${ask}.raised_at))
+  END)`;
+
+/** Whether a reply of theirs on the row of `asks` has not arrived: it waits in the outbox, or the item says that it was given up. `'0'` follows `'/'`. */
+const NOT_ARRIVED_SQL = `(EXISTS (SELECT 1 FROM outbox w WHERE w.effect_id > 'more:A' || asks.id || '/' AND w.effect_id < 'more:A' || asks.id || '0')
+    OR EXISTS (SELECT 1 FROM outbox w WHERE w.effect_id = 'deliver:' || (SELECT t.answer_id FROM ask_acts t WHERE t.ask_id = asks.id ORDER BY t.seq DESC LIMIT 1))
+    OR EXISTS (SELECT 1 FROM ask_messages l WHERE l.ask_id = asks.id AND l.who = 'asks' AND l.at >= ${replyAtSql('asks')}
+      AND (l.text LIKE '%${GONE_FIXED}%' OR l.text LIKE '%${LOST_FIXED}%')))`;
+
+/** What a read needs to say it; each part is a lookup by key. */
+export const REPLY_COLUMNS = `${replyAtSql('asks')} AS reply_at, (${replyAtSql('asks')} IS NOT NULL AND ${NOT_ARRIVED_SQL}) AS reply_waits`;
+
+export interface ReplyFacts {
+  readonly reply_at?: string | null;
+  readonly reply_waits?: number | null;
+}
+
+/** The ferret that reads what the owner types on an item: its own, else the one it is about, else the one in whose chat it stands. */
+export const readerOf = (
+  row: Pick<AskDb, 'from_ferret' | 'about_kind' | 'about_ref'> & { readonly chat?: string | null },
+): string | undefined =>
+  row.from_ferret ?? (row.about_kind === 'ferret' ? row.about_ref : undefined) ?? row.chat ?? undefined;
+
+/** The field of a row, or nothing: no reply stands, or no ferret is there to read it. */
+export function replyOf(row: ReplyFacts & Parameters<typeof readerOf>[0]): Pick<AskRow, 'reply'> {
+  const ferret = readerOf(row);
+  if (row.reply_at == null || ferret === undefined) return {};
+  return { reply: { ferret, state: row.reply_waits === 1 ? 'awaiting' : 'working', at: row.reply_at } };
+}
+
+/** What a login, a code and a password are raised by: nobody types words into them. */
+const NO_READER: readonly string[] = ['logins', 'accounts', 'vault'];
+
+/**
+ * Whether a ferret can read words typed on this item now. Not while it stands in a dialog of its harness, which takes keys and no message; a sign-in and a
+ * secret are no conversation, and a topic asks nothing.
+ */
+export const readsWords = (row: Pick<AskDb, 'kind' | 'raised_by' | 'raiser' | 'raise_key'>): boolean =>
+  row.kind !== 'topic' &&
+  row.kind !== 'input' &&
+  !(row.raised_by === 'daemon' && (NO_READER.includes(row.raiser) || isHarnessPromptKey(row.raise_key)));

@@ -65,7 +65,7 @@ import {
 import { endOf, followedTopic } from './joining.ts';
 import { createTopic, replaceTopic } from './topic-writes.ts';
 import { ontoItsTwin, refusedAsAsked } from './twin.ts';
-import { asksTheOwner, lastAnswered, turnAfter, waitsForThem } from './new-need.ts';
+import { asksTheOwner, turnAfter } from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
 import { NO_TOPIC, type NewObjectWrite, requireSameTopic } from './no-topic.ts';
 
@@ -462,11 +462,7 @@ export async function replaceAgenda(
         row.raised_by === 'agent' && asked === undefined && lastAction !== undefined
           ? turnAfter(
               row,
-              waitsForThem(
-                asksTheOwner(lastAction),
-                reply?.answer ?? stored.rounds[lastAnswered(stored.rounds) - 1]?.reply?.answer,
-                undefined,
-              ),
+              asksTheOwner(lastAction),
             )
           : undefined;
       return { write, reopen: movesOn, turn, wake: parent?.kind === 'topic' ? parent.id : undefined };
