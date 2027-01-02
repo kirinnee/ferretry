@@ -149,6 +149,35 @@ message and each picture once after them.
   text, banner included, because its schema is strict and a new field would break an older app reading
   a newer daemon; the app lifts the sender off the banner itself.
 
+## Messages nobody typed
+
+A message a script sends with `fy send` opens with ONE line that says so, and the message follows under it:
+
+```text
+[automatic message · from a script of nova · not typed by the owner]
+The build is green.
+```
+
+| Where `fy send` ran                                                     | Whose it is                       | What the line says             |
+| ----------------------------------------------------------------------- | --------------------------------- | ------------------------------ |
+| A ferret's own shell, or a script it left running there                 | That ferret's                     | The ferret's banner, as ever   |
+| A terminal or a job in a ferret's hand, or a command run for it         | That ferret's, to itself too      | `from a script of nova`        |
+| Anywhere else, by a program with no terminal at all (a timer, a service) | Nobody's that Ferretry knows of  | `from a script on this computer` |
+| A terminal in a person's hand, or one outside Ferretry                  | The person's, a piped text too    | No line                        |
+
+- `fy` says which terminal it runs in and whether it has one at all (`sentFrom`); the daemon looks whose hand that terminal is in
+  (`scriptBehind`). It is a **label and proves nothing**: it only ever takes the owner's name off a message. Nothing is refused for it: where
+  nobody can say whose terminal it is, the message goes as the person's.
+- **It waits for nothing.** It starts a stopped ferret like a message the owner typed, and it goes behind everything the owner typed. Scripts'
+  messages share a turn with each other alone, never with the owner's words.
+- A command of the agent's own program (`/compact`, `!ls`) gets no line, because it works only as the first thing in the box.
+- One function writes the line and one reads it (`automaticMessage`, `parseAutomaticMessage` in the Mailbox's contract). A message that only
+  speaks of such a line is the person's. The queue and the send ledger keep the message WITHOUT the line, and whose it is as data:
+  `by: {kind: 'owner', feature: 'Script', name: 'nova'}`.
+- **In the chat** it stands on the left like another ferret's message, headed "Automatic · script of Nova"; the line itself is not shown. The Queue
+  page names it the same way. It is no word of the owner's for anything that reads those (a task, a rule, a call).
+- A terminal with no name (an older version opened it) counts as the person's until it is opened anew.
+
 ## Notices from Ferretry itself
 
 **No tag and no footer, on anything** (the owner, 2026-10-30: "there should not be any append or prepend on

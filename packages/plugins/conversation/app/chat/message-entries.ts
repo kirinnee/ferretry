@@ -27,6 +27,8 @@ export function messageEntries(entry: TranscriptEntry): readonly TranscriptEntry
           },
     ];
   }
+  if (message.kind === 'automatic')
+    return [{ ...unlabelled, kind: 'user', text: message.body, automatic: message.source }];
   if (message.kind === 'handoff') return [{ ...entry, text: message.text, handoff: message.pointer }];
   return [
     message.kind === 'notice'

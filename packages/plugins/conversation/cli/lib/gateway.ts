@@ -58,6 +58,8 @@ export class ClientConversationGateway implements SendGateway, AnswerGateway, Co
     private readonly client: Pick<PluginClient, 'call'>,
     private readonly mintRequestId: () => string = randomUUID,
     private readonly attachments?: AttachmentSource,
+    /** What `fy` says of where a send was made (`sentFrom`): nothing for a ferret's own. */
+    private readonly from: Readonly<Record<string, string>> = {},
   ) {}
 
   async send(ferret: string, request: SendRequest): Promise<SendResult> {
@@ -67,6 +69,7 @@ export class ClientConversationGateway implements SendGateway, AnswerGateway, Co
         ...at(ferret),
         body: { ...request, sendId },
         headers: requestIdHeader(sendId),
+        ...(Object.keys(this.from).length === 0 ? {} : { query: this.from }),
       }),
     );
   }
