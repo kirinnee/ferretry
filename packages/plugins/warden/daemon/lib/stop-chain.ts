@@ -23,7 +23,7 @@ import { isTerminalStatus, type WardenSessionView } from './types.ts';
  * ferret that is not in the records does not exist, and one that ended, or whose login ended (it cannot take a passive line), is not there.
  * `lead` is the lead a plugin named for the stop: the first ferret's line begins there, as the ladder's own line does.
  */
-export function hearerReader(
+function hearerReader(
   fleet: ReadonlyMap<string, WardenSessionView>,
   stopped: { readonly id: string; readonly lead?: string },
 ): HearerReader {
