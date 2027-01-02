@@ -1,3 +1,4 @@
+import { TERMINAL_NAME_ENV } from '@ferretry/core-ferrets/contract';
 import { configItemVerbs, implementCli, MCP_ITEM_KEYS, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { CHANNEL_LAUNCH_ENV, TOOLS_SERVER_INSTRUCTIONS } from '@ferretry/plugin-runtimes/contract';
 import { milliseconds } from '@ferretry/std';
@@ -29,7 +30,11 @@ export default implementCli(manifest, {
       confirm,
       keys: MCP_ITEM_KEYS,
     });
-    const servers = new McpServersController(clientServersGateway(client), io, env?.FY_SESSION_ID);
+    const servers = new McpServersController(
+      clientServersGateway(client, env?.[TERMINAL_NAME_ENV]),
+      io,
+      env?.FY_SESSION_ID,
+    );
     const token = new McpTokenController(client, io, env?.FY_SESSION_ID);
     return {
       verbs: {

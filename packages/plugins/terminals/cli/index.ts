@@ -1,10 +1,12 @@
 import { endpointsClient, implementCli } from '@ferretry/kernel/manifest';
+import { TERMINAL_NAME_ENV } from '@ferretry/core-ferrets/contract';
 import { TerminalsEndpoints } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { ambientTmuxEnvironment, BunTmuxAttachProcess, ExactTmuxAttacher } from './adapters/attach/tmux-attacher.ts';
 import { TerminalToolsClient } from './lib/agent-tools/client.ts';
 import { TerminalVerbs } from './lib/agent-tools/controller.ts';
 import { UsageError, Words } from './lib/args.ts';
+import { saysTerminal } from './lib/says-terminal.ts';
 import { AttachController } from './lib/attach/controller.ts';
 import { RealJobProcess, RealJobSignals, RealJobTimers } from './adapters/jobs/process-ports.ts';
 import { JobVerbs } from './lib/jobs/controller.ts';
@@ -16,7 +18,7 @@ import { TerminalSlotsController } from './lib/terminal-slots/controller.ts';
  */
 export default implementCli(manifest, {
   build: ({ client, io, env }) => {
-    const api = endpointsClient(TerminalsEndpoints, client);
+    const api = endpointsClient(TerminalsEndpoints, saysTerminal(client, env?.[TERMINAL_NAME_ENV]));
     const jobs = new JobVerbs(api, io, {
       self: new RealJobProcess(),
       signals: new RealJobSignals(),

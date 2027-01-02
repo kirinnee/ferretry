@@ -84,6 +84,7 @@ packages/core/kernel/tests/unit/host-config/setting-names.test.ts
 packages/core/kernel/tests/unit/host-config/settings-hold-after-update.test.ts
 packages/core/kernel/tests/unit/host-config/settings-hold-own-writers.test.ts
 packages/core/kernel/tests/unit/host/launch-guard.test.ts
+packages/core/kernel/tests/unit/host/program-starts.test.ts
 packages/core/kernel/tests/unit/public-web/permission.test.ts
 packages/core/kernel/tests/unit/testing/test-daemon-usage.test.ts
 packages/core/vault/tests/unit/daemon/saved-logins-reach.test.ts
