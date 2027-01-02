@@ -45,13 +45,18 @@ export function world(
   const shelf = options.shelf ?? { rows: [] };
   const raised: BypassQuestion[] = [];
   const told: { ferret: string; text: string; id: string }[] = [];
+  /** The open questions a ferret asked once more. */
+  const again: string[] = [];
   const ran: ApiRequest[] = [];
   const timers: { ms: number; fn: () => void }[] = [];
   let apply:
     | ((answer: ApplyingBypass) => Promise<'applied' | { readonly did: string } | { readonly refused: string }>)
     | undefined;
   let count = 0;
-  const state = { standing: options.standing ?? ('here' as 'here' | 'away' | 'ended' | 'gone') };
+  const state = {
+    standing: options.standing ?? ('here' as 'here' | 'away' | 'ended' | 'gone'),
+    askedAgainFails: false,
+  };
   const asks: HeldRequestAsks = {
     raise: async (input, { raiseKey }) => {
       raised.push(input);
@@ -74,6 +79,11 @@ export function world(
       next: null,
     }),
     show: async id => shelf.rows.find(row => row.id === id),
+    askedAgain: async id => {
+      again.push(id);
+      if (state.askedAgainFails) throw new Error('the store is busy');
+      return true;
+    },
     registerSource: source => {
       apply = source.apply;
     },
@@ -139,7 +149,7 @@ export function world(
     }
     await Bun.sleep(0);
   };
-  return { way, refused, press, tick, raised, told, ran, shelf, state, stop };
+  return { way, refused, press, tick, raised, told, ran, shelf, state, again, stop };
 }
 
 export const ALLOW = { effect: 'choose', choice: 'Allow' } as const;

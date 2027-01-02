@@ -113,6 +113,8 @@ export interface HeldRequestAsks {
     input: { readonly reason: 'approved' | 'refused' | 'withdrawn' | 'source-gone'; readonly note?: string },
     meta: { readonly requestId: string },
   ): Promise<void>;
+  /** The ferret asks the same question anew: after words of the owner on it, it is theirs to answer again. */
+  askedAgain?(ref: string): Promise<boolean>;
   /** Hears the owner's answer to what the kernel raised, before it is recorded: a refusal leaves the item open and is what the owner is told. */
   registerSource?(source: {
     readonly apply: (

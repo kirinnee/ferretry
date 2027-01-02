@@ -16,6 +16,7 @@ import { ferretOf } from '../../lib/ask-answer.ts';
 import { manyFlags } from '../../lib/group-asks.ts';
 import { refusedFirst } from '../../lib/refused-first.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
+import { repliedWords } from '../../lib/with-ferret.ts';
 import { CLOSED_QUERY, countLabel, doneOf, type InboxFilter, inboxRows, olderNotices } from '../../lib/places.ts';
 import type { RequestsFeed } from './requests-feed.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
@@ -106,7 +107,10 @@ export function InboxPlace({
   const { offered, answer, refusedOf, kept, fresh } = useRowAnswers({ runtime, shown: topics.shown, onStale });
   const rows =
     filter === 'done'
-      ? doneOf(closed.list.rows, open.list.held ? [] : open.list.rows)
+      ? doneOf(closed.list.rows, [
+          ...(open.list.held ? [] : open.list.rows),
+          ...(requests.list.held ? [] : requests.list.rows),
+        ])
       : refusedFirst(inboxRows(open.list.rows, filter), kept);
   const piled = filter === 'updates' ? olderNotices(rows) : filter === 'needs' ? manyFlags(rows) : [];
   const pile = filter === 'updates' ? OLDER : FLAGS;
@@ -148,7 +152,9 @@ export function InboxPlace({
       waitsFor={row.snoozedUntil === undefined ? undefined : waits.waits.find(each => each.ask === row.id)?.on.short}
       answer={filter === 'done' ? undefined : offered(row)}
       answeredBy={answeredWord(row, open.names)}
-      from={ferretLabel(open.names, ferretOf(row))}
+      // Only Done holds a row with a reply: its words name the ferret themselves.
+      from={row.reply === undefined ? ferretLabel(open.names, ferretOf(row)) : undefined}
+      replied={row.reply === undefined ? undefined : repliedWords(row.reply, ferretLabel(open.names, ferretOf(row)))}
       held={showing.list.held}
       key={row.id}
       menu={doorOf(row)}

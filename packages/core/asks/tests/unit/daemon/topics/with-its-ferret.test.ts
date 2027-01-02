@@ -442,6 +442,65 @@ describe('a yes that a command waits for', () => {
     expect((await rig.service().show(id))?.wrote).toBe('And on a tablet?');
   });
 
+  test('a question its ferret cannot bring back keeps its words off it and stays theirs', async () => {
+    const id = (await rig
+      .service()
+      .view('mcp')
+      .raise(
+        {
+          kind: 'permission',
+          title: 'Use the MCP servers of this project?',
+          why: 'Two are named in its files.',
+          raisedBy: 'daemon',
+          about: { kind: 'ferret', ref: WREN },
+          urgency: 2,
+        } as never,
+        { requestId: crypto.randomUUID() } as never,
+      )) as AskId;
+    expect(await refusal(write(id, 'What do they do?'))).toContain('they stay yours');
+    expect(await needsThem()).toEqual([id]);
+  });
+
+  test('a yes to a plan is asked again on an item of its ferret that names the task', async () => {
+    const question = (await topics.raiseAgenda(
+      'board',
+      {
+        agenda: {
+          title: 'Approve the spec: the fence',
+          premise: 'The fence.',
+          context: '',
+          whereWeAre: 'Nothing is built yet.',
+          rounds: [
+            {
+              action: {
+                type: 'choice',
+                options: [
+                  { id: 'approve', label: 'Approve' },
+                  { id: 'not-now', label: 'Not now' },
+                ],
+                recommended: 'approve',
+                why: 'Approve only if it is what you want.',
+              },
+              after: 'Work starts.',
+            },
+          ],
+          links: { tasks: ['F1'], artifacts: [] },
+        },
+        urgency: 1,
+      } as never,
+      { requestId: crypto.randomUUID(), raiseKey: 'board.spec:F1:v1' },
+      WREN,
+    )) as AskId;
+    later();
+    await write(question, 'Why wood and not metal?');
+    await deliver();
+    expect(await needsThem()).toEqual([]);
+    later();
+    const own = await make(TOLD, { title: 'Why wood', links: { tasks: ['F1'] } });
+    expect(await needsThem()).toEqual([own]);
+    expect((await rowOf(own))?.acts).toBe(1);
+  });
+
   test('only who raised it brings it back, and nothing that is over or unknown', async () => {
     const id = await raise();
     later();
@@ -547,7 +606,7 @@ describe('a ferret that stands stopped works on nothing', () => {
     later();
     const stopped = now();
     rig.published.changed.length = 0;
-    await rig.service().ferretStands(WREN, stopped);
+    await rig.service().ferretStands(WREN, async () => stopped);
     expect(rig.published.changed).toEqual([{ ask: before }]);
     expect((await rowOf(before))?.reply).toBeUndefined();
     expect((await rig.service().show(before))?.reply).toBeUndefined();
@@ -555,7 +614,7 @@ describe('a ferret that stands stopped works on nothing', () => {
     expect(await withFerret()).toEqual([]);
     expect(await rig.service().ferretsReplied()).toEqual([WREN]);
     // Said again it changes nothing.
-    await rig.service().ferretStands(WREN, stopped);
+    await rig.service().ferretStands(WREN, async () => stopped);
     expect(rig.published.changed).toHaveLength(1);
 
     later();
@@ -563,21 +622,76 @@ describe('a ferret that stands stopped works on nothing', () => {
     expect((await rowOf(after))?.reply?.state).toBe('awaiting');
     expect(await withFerret()).toEqual([after]);
 
-    await rig.service().ferretStands(WREN, undefined);
+    await rig.service().ferretStands(WREN, async () => undefined);
     expect([...(await withFerret())].sort()).toEqual([before, after].sort());
     // Archived: no later answer counts.
-    await rig.service().ferretStands(WREN, FOR_GOOD);
+    await rig.service().ferretStands(WREN, async () => FOR_GOOD);
     expect(await withFerret()).toEqual([]);
+  });
+
+  test('an open item they wrote on says that its ferret was stopped, is asked of nobody, and is with it again once it runs', async () => {
+    const own = await make(COLOUR);
+    const program = (await rig
+      .service()
+      .view('git-accounts')
+      .raise(
+        {
+          kind: 'task',
+          title: 'Look at the gate of wren',
+          why: 'All is green.',
+          raisedBy: 'daemon',
+          about: { kind: 'ferret', ref: WREN },
+          urgency: 2,
+        } as never,
+        { requestId: crypto.randomUUID() } as never,
+      )) as AskId;
+    later();
+    for (const id of [own, program]) await write(id, 'Is the white one washable?');
+    await deliver();
+    expect(await rig.service().ferretsReplied()).toEqual([WREN]);
+    later();
+    await rig.service().ferretStands(WREN, async () => now());
+    for (const id of [own, program]) {
+      expect(await rowOf(id)).toMatchObject({ state: 'open', reply: { ferret: WREN, state: 'stopped' } });
+      expect((await read(id))?.reply?.state).toBe('stopped');
+    }
+    expect(await needsThem()).toEqual([]);
+    // Words after the stop start it: they are on their way.
+    later();
+    await write(own, 'And the green one?');
+    expect((await rowOf(own))?.reply?.state).toBe('awaiting');
+    await rig.service().ferretStands(WREN, async () => undefined);
+    expect((await rowOf(program))?.reply?.state).toBe('working');
+  });
+
+  test('a stop and a start told at once end as the last one says, and a look that fails stops no later one', async () => {
+    const id = await make(COLOUR);
+    later();
+    await press(id, 'white');
+    await deliver();
+    later();
+    let read = (_at: string | undefined): void => undefined;
+    const slow = rig.service().ferretStands(WREN, async () => await new Promise(resolve => void (read = resolve)));
+    const quick = rig.service().ferretStands(WREN, async () => undefined);
+    await Bun.sleep(0);
+    read(now());
+    await Promise.all([slow, quick]);
+    expect((await rowOf(id))?.reply?.state).toBe('working');
+    await expect(
+      rig.service().ferretStands(WREN, async () => await Promise.reject(new Error('the ferrets cannot be read'))),
+    ).rejects.toThrow('cannot be read');
+    await rig.service().ferretStands(WREN, async () => now());
+    expect((await rowOf(id))?.reply).toBeUndefined();
   });
 
   test('a list that reads only what changed hears of a stop, and a ferret that holds no answer writes nothing', async () => {
     const id = await make(COLOUR);
-    await rig.service().ferretStands(WREN, now());
+    await rig.service().ferretStands(WREN, async () => now());
     expect(await rig.service().ferretsReplied()).toEqual([]);
     later();
     await press(id, 'white');
     const { version } = await rig.service().find('agenda', { state: ['answered'] });
-    await rig.service().ferretStands(WREN, FOR_GOOD);
+    await rig.service().ferretStands(WREN, async () => FOR_GOOD);
     const delta = await rig.service().find('agenda', { state: ['answered'], since: version } as never);
     expect(delta.rows.map(row => [row.id, row.reply])).toEqual([[id, undefined]]);
   });

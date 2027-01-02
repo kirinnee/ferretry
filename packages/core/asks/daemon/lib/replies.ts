@@ -6,11 +6,12 @@
  * - WHETHER IT ARRIVED: an answer and a line wait in the outbox until their ferret's own record shows them (`drainer.ts`), and their row goes then.
  * - WHAT IS NO REPLY: one that was given up (the ferret is gone, or it was typed and never confirmed), one that waits because its ferret is stopped, and one
  *   whose ferret was stopped or archived since (`stopped.ts`). The item's own line says what became of it. An answered item is over then; an open one is the
- *   owner's again, which the line's own write does (`service.ts`).
+ *   owner's again, which the line's own write does (`service.ts`). One that is open while its ferret stands stopped keeps its reply, and says `stopped`.
  *
  * A bare Got it on what only tells is no reply: it says that they read it, and nothing waits for a ferret.
  */
 import type { Statement } from '@ferretry/kernel/worker-db';
+import { canAskAnew } from '../../contract/v2/asked-anew.ts';
 import type { AskRow } from '../../contract/v2/find.ts';
 import { isHarnessPromptKey } from '../../contract/v2/harness-prompt.ts';
 import { clipText } from '../../contract/v2/text.ts';
@@ -63,18 +64,23 @@ export const askedAnew = (id: number): Statement => ({
 const NOT_ARRIVED_SQL = `(EXISTS (SELECT 1 FROM outbox w WHERE w.effect_id > 'more:A' || asks.id || '/' AND w.effect_id < 'more:A' || asks.id || '0')
     OR EXISTS (SELECT 1 FROM outbox w WHERE w.effect_id = 'deliver:' || (SELECT t.answer_id FROM ask_acts t WHERE t.ask_id = asks.id ORDER BY t.seq DESC LIMIT 1)))`;
 
-/** What a read needs to say it; each part is a lookup by key. */
-export const REPLY_COLUMNS = `${replyAtSql('asks')} AS reply_at, ${NOT_ARRIVED_SQL} AS reply_waits`;
+/** The ferret a row of `asks` names ({@link readerOf}, but for the chat it stands in). */
+const READER_SQL = "coalesce(asks.from_ferret, CASE asks.about_kind WHEN 'ferret' THEN asks.about_ref END)";
 
-/** The items a ferret answered for that count as with it, whether it stands stopped or not, newest first: what a stop or a start of it changes on a list. */
+/** What a read needs to say it; each part is a lookup by key. */
+export const REPLY_COLUMNS = `${replyAtSql('asks')} AS reply_at, ${NOT_ARRIVED_SQL} AS reply_waits,
+  (state = 'open' AND ${stoppedSinceSql(READER_SQL, replyAtSql('asks'))}) AS reply_stopped`;
+
+/** The items they replied on that count as with it, whether it stands stopped or not, newest first: what a stop or a start of it changes on a list. */
 export const planWithFerret = (ferret: string): Plan => ({
-  sql: `SELECT id FROM asks WHERE from_ferret = ?1 AND state = 'answered' AND ${replyAtSql('asks', false)} IS NOT NULL ORDER BY raised_at DESC, id DESC LIMIT 200`,
+  sql: `SELECT id FROM asks WHERE id IN (SELECT id FROM asks WHERE from_ferret = ?1 UNION SELECT id FROM asks WHERE about_kind = 'ferret' AND about_ref = ?1)
+          AND +state IN ('open', 'answered') AND ${READER_SQL} = ?1 AND ${replyAtSql('asks', false)} IS NOT NULL ORDER BY raised_at DESC, id DESC LIMIT 200`,
   params: [ferret],
 });
 
-/** Every ferret that an answered item counts as with. */
+/** Every ferret that an item counts as with. */
 export const planFerretsReplied: Plan = {
-  sql: `SELECT DISTINCT from_ferret AS ferret FROM asks WHERE state = 'answered' AND ${replyAtSql('asks')} IS NOT NULL LIMIT 2000`,
+  sql: `SELECT DISTINCT ${READER_SQL} AS ferret FROM asks WHERE state IN ('open', 'answered') AND ${READER_SQL} IS NOT NULL AND ${replyAtSql('asks')} IS NOT NULL LIMIT 2000`,
   params: [],
 };
 
@@ -88,6 +94,7 @@ export const givenUp = (id: number, effectId: string): Statement => ({
 export interface ReplyFacts {
   readonly reply_at?: string | null;
   readonly reply_waits?: number | null;
+  readonly reply_stopped?: number | null;
 }
 
 /** The ferret that reads what the owner types on an item: its own, else the one it is about, else the one in whose chat it stands. */
@@ -100,7 +107,8 @@ export const readerOf = (
 export function replyOf(row: ReplyFacts & Parameters<typeof readerOf>[0]): Pick<AskRow, 'reply'> {
   const ferret = readerOf(row);
   if (row.reply_at == null || ferret === undefined) return {};
-  return { reply: { ferret, state: row.reply_waits === 1 ? 'awaiting' : 'working', at: row.reply_at } };
+  const state = row.reply_stopped === 1 ? 'stopped' : row.reply_waits === 1 ? 'awaiting' : 'working';
+  return { reply: { ferret, state, at: row.reply_at } };
 }
 
 /** The most letters one message of an item holds. */
@@ -109,14 +117,12 @@ const MAX_KEPT = 2_048;
 export const keptWords = (words: string): string =>
   words.length > MAX_KEPT ? `${clipText(words, MAX_KEPT - 1)}…` : words;
 
-/** What a login, a code and a password are raised by: nobody types words into them. */
-const NO_READER: readonly string[] = ['logins', 'accounts', 'vault'];
-
 /**
- * Whether a ferret can read words typed on this item now. Not while it stands in a dialog of its harness, which takes keys and no message; a sign-in and a
- * secret are no conversation, and a topic asks nothing.
+ * Whether words typed on this item go with it to its ferret now. Not while that stands in a dialog of its harness, which takes keys and no message; not on a
+ * question of the program's that the ferret cannot bring back (`asked-anew.ts`); a secret is no conversation, and a topic asks nothing.
  */
 export const readsWords = (row: Pick<AskDb, 'kind' | 'raised_by' | 'raiser' | 'raise_key'>): boolean =>
   row.kind !== 'topic' &&
   row.kind !== 'input' &&
-  !(row.raised_by === 'daemon' && (NO_READER.includes(row.raiser) || isHarnessPromptKey(row.raise_key)));
+  (row.raised_by !== 'daemon' ||
+    (canAskAnew({ raiser: row.raiser, raiseKey: row.raise_key }) && !isHarnessPromptKey(row.raise_key)));
