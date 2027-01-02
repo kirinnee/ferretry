@@ -67,26 +67,24 @@ describe('a notice nobody takes, with no Warden there', () => {
     return rig;
   };
 
-  it('should wake its ferret once more, then its lead, and then stand on the item of the owner', async () => {
+  it('should wake its ferret once more, and then stand on the item of the owner: its lead is not told in its place', async () => {
     const { world, pass } = await start();
     await pass(12);
     expect(world.said.map(each => each.to)).toEqual(['lead', 'lead']);
     expect(world.said[1]?.text).toContain('(told before, not taken yet)');
-    await pass(10);
-    expect(world.said.map(each => each.to)).toEqual(['lead', 'lead', 'boss']);
-    expect(world.said[2]?.text).toContain('your ferret :lead was told and did not take it');
     expect(world.items).toEqual([]);
     await pass(11);
+    expect(world.said.map(each => each.to)).toEqual(['lead', 'lead']);
     expect(world.items).toMatchObject([
       {
         about: 'nobody',
         lines: [
           {
             n: 1,
-            title: 'PR 12 of app waits: :boss does not answer',
+            title: 'PR 12 of app waits: :lead does not answer',
             name: 'PR 12 of app',
             line: expect.stringMatching(
-              /^\[Pull request 12 of acme\/app\]\(.*\) for “Water the garden” has red checks\. :boss was told on .* P[SD]T and has not answered\.$/u,
+              /^\[Pull request 12 of acme\/app\]\(.*\) for “Water the garden” has red checks\. :lead was told on .* P[SD]T and has not answered\.$/u,
             ),
           },
         ],
@@ -94,7 +92,7 @@ describe('a notice nobody takes, with no Warden there', () => {
     ]);
     const writes = world.itemWrites;
     await pass(300);
-    expect(world.said).toHaveLength(3);
+    expect(world.said).toHaveLength(2);
     expect(world.itemWrites).toBe(writes);
   });
 
@@ -123,18 +121,22 @@ describe('a notice nobody takes, with no Warden there', () => {
     expect(world.said.map(each => each.to)).toEqual(['lead', 'lead']);
   });
 
-  it('should go straight up from a ferret that never gets the message', async () => {
+  it('should go straight to the owner from a ferret that never gets the message: nobody above it is told', async () => {
     const { world, pass } = await start();
     world.deaf.add('lead');
     await pass(12);
-    expect(world.said.map(each => each.to)).toEqual(['lead', 'boss']);
+    expect(world.said.map(each => each.to)).toEqual(['lead']);
+    expect(world.file.open[0]?.told.map(each => each.step)).toEqual(['first', 'owner']);
+    expect(world.items).toHaveLength(1);
   });
 
-  it('should go straight up from a ferret somebody stopped', async () => {
+  it('should go straight to the owner from a ferret somebody stopped: nobody above it is told', async () => {
     const { world, pass } = await start();
     world.stopped.add('lead');
     await pass(4);
-    expect(world.said.map(each => each.to)).toEqual(['boss']);
+    expect(world.said).toEqual([]);
+    expect(world.file.open[0]?.told).toMatchObject([{ step: 'first', to: 'lead', unheard: true }, { step: 'owner' }]);
+    expect(world.items).toHaveLength(1);
   });
 
   it('should be the owner’s at once where nobody is left at all', async () => {
@@ -160,7 +162,7 @@ describe('a notice nobody takes, with no Warden there', () => {
     const { world, notices, pass } = noticesWorld({}, { reader: 'boss' });
     await notices.reconcile([look({ follower: 'reader' }, [seen('merged', 'c', { once: true })])]);
     await pass(60);
-    expect(world.said.map(each => each.to)).toEqual(['reader', 'reader', 'boss']);
+    expect(world.said.map(each => each.to)).toEqual(['reader', 'reader']);
     expect(world.file.open[0]?.taken?.by).toBe('nobody');
     expect(world.items).toEqual([]);
   });
@@ -225,15 +227,17 @@ describe('with a Warden there', () => {
     await watched(20);
     expect(world.said).toHaveLength(1);
     expect(await notices.way.due()).toEqual([{ n: 1, ferret: 'lead', next: 'again' }] as never);
-    await notices.way.go([{ n: 1, next: 'lead' }]);
+    await notices.way.go([{ n: 1, next: 'again' }]);
     await notices.settled();
-    expect(world.said.map(each => each.to)).toEqual(['lead', 'boss']);
-    await notices.way.go([{ n: 1, next: 'lead' }]);
+    expect(world.said.map(each => each.to)).toEqual(['lead', 'lead']);
+    await notices.way.go([{ n: 1, next: 'again' }]);
     await notices.settled();
     expect(world.said).toHaveLength(2);
     await watched(12);
-    await notices.way.go([{ n: 1, next: 'again' }]);
+    // There is no step between the same ferret once more and the owner: a lead is not told after it.
+    await notices.way.go([{ n: 1, next: 'lead' }]);
     await notices.settled();
+    expect(world.said.map(each => each.to)).toEqual(['lead', 'lead']);
     expect(await notices.way.left()).toMatchObject([{ n: 1 }]);
     expect(world.items).toEqual([]);
   });
