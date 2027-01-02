@@ -19,6 +19,7 @@ import {
   unswipedChoices,
 } from '@ferretry/core-asks/contract';
 import { describeAnswer } from './answer.ts';
+import type { OpenItem, OpenItems } from '@ferretry/core-asks/contract/v2';
 import type { OpenCount } from './ports.ts';
 import { agendaOrdinal, agendaReference } from './reference.ts';
 
@@ -59,17 +60,6 @@ function answersLine(item: AgendaItem): string {
   const swipes = answers.map(answer => `${ARROWS[answer.direction]} ${agendaAnswerText(answer.label, answers.length)}`);
   const rest = unswipedChoices(item).map(option => `"${compact(option.label, OPTION_WIDTH)}"`);
   return `answers: ${swipes.join(' · ')}${rest.length === 0 ? '' : ` · also ${rest.join(' | ')}`}`;
-}
-
-/**
- * Oldest first — the order the listing header has always claimed.
- *
- * kteam printed that header and then rendered whatever order the daemon happened to send, so the
- * promise was decorative. Ties break on the item ordinal, which is monotonic per session.
- */
-function oldestFirst(left: AgendaItem, right: AgendaItem): number {
-  if (left.waitingSince !== right.waitingSince) return left.waitingSince < right.waitingSince ? -1 : 1;
-  return agendaOrdinal(left.id) - agendaOrdinal(right.id);
 }
 
 /** Newest first: a resolution audit is read from the most recent entry back. */
@@ -262,29 +252,58 @@ function parseErrorWarning(snapshot: AgendaListSnapshot): string | undefined {
   return `Warning: ${entries} on this agenda could not be read; the list below may be incomplete.`;
 }
 
-/** The line under the list: the items a ferret raised itself are read by fy agenda all, with Topics on or off. */
-const OWN_ITEMS_POINTER = 'Items you raised yourself are listed by fy agenda all.';
-
 /** How many items stand open in a ferret, and how many are put off: the Agenda's own number, never the board's `count`. */
 const openWords = (open: OpenCount, ferret: string): string =>
   `${pluralItems(open.open)} in ${ferret}${open.putOff === 0 ? '' : `, ${open.putOff} put off`}`;
 
-/** The open agenda as a human reads it, under the Agenda's own number (left out when it could not be read). */
-export function renderAgendaList(snapshot: AgendaListSnapshot, now?: string, open?: OpenCount): string {
-  const warning = parseErrorWarning(snapshot);
-  const preamble = warning === undefined ? [] : [warning];
-  // The list is the board's snapshot: an item a ferret raised on its own (on a topic or none) stands in agenda all, not here.
-  // So "nothing" is said only when the Agenda has nothing either.
-  if (snapshot.items.length === 0) {
-    const some = open !== undefined && open.open + open.putOff > 0;
-    const said = some ? openWords(open, snapshot.sessionId) : 'Nothing on the agenda.';
-    return [...preamble, said, OWN_ITEMS_POINTER].join('\n');
-  }
+/** Whose move an item of the list is. */
+const turnWords = ({ waiting, snoozedUntil, reply }: OpenItem): string =>
+  waiting === 'ferret'
+    ? `${reply === undefined ? '' : 'the owner replied, '}ferret's turn`
+    : waiting === 'snoozed'
+      ? `put off by the owner${snoozedUntil === undefined ? '' : ` until ${snoozedUntil}`}`
+      : "owner's turn";
 
-  const head = open === undefined ? `Open items in ${snapshot.sessionId}` : openWords(open, snapshot.sessionId);
-  const header = `${head} — oldest first`;
-  const body = [...snapshot.items].sort(oldestFirst).flatMap(item => itemLines(item, now));
-  return [...preamble, header, ...body, OWN_ITEMS_POINTER].join('\n');
+/** An item written on the Agenda, in two lines: the whole of it is one `show` away. What the program asks about the ferret is the owner's alone. */
+const shortLines = (item: OpenItem): string[] => [
+  `  ${agendaReference(item.id)}  [${item.raisedBy === 'daemon' ? 'Ferretry' : item.type === 'agenda' ? 'item' : item.type}]  ${compact(item.title)}`,
+  `${INDENT}${turnWords(item)}${item.raisedBy === 'daemon' ? '. Ferretry asks it about this ferret: the owner alone answers it, the ferret cannot close it' : ''}`,
+  `${INDENT}whole: fy agenda show ${item.id}`,
+];
+
+/** What the list says when the Agenda could not be asked: the board alone leaves out every item written there. */
+const UNREAD = 'The items written on the agenda could not be read now, so this list is not whole. Run it again.';
+
+/**
+ * The open agenda as a human reads it: every open item of the ferret, oldest first, the same rows the app lists in its chat, under their number.
+ * `open`: those rows; `unread`: they could not be read; `undefined`: there are none to ask for (the machine's own agenda).
+ */
+export function renderAgendaList(snapshot: AgendaListSnapshot, now?: string, open?: OpenItems | 'unread'): string {
+  const warning = parseErrorWarning(snapshot);
+  const unread = open === 'unread';
+  const preamble = [...(warning === undefined ? [] : [warning]), ...(unread ? [UNREAD] : [])];
+  const rows = open === undefined || unread ? undefined : open;
+  const whole = new Map(snapshot.items.map(item => [item.id as string, item]));
+  const listed = new Set(rows?.items.map(item => item.id as string) ?? []);
+  // The board's own detail where it has one; what stands on the board alone is never left out.
+  const body = [
+    ...(rows?.items ?? []).map(item => {
+      const known = whole.get(item.id);
+      return {
+        id: item.id,
+        at: item.at as string,
+        lines: known === undefined ? shortLines(item) : itemLines(known, now),
+      };
+    }),
+    ...snapshot.items
+      .filter(item => !listed.has(item.id))
+      .map(item => ({ id: item.id, at: item.waitingSince as string, lines: itemLines(item, now) })),
+  ].sort((left, right) =>
+    left.at === right.at ? agendaOrdinal(left.id) - agendaOrdinal(right.id) : left.at < right.at ? -1 : 1,
+  );
+  if (body.length === 0) return [...preamble, ...(unread ? [] : ['Nothing on the agenda.'])].join('\n');
+  const head = rows === undefined ? `Open items in ${snapshot.sessionId}` : openWords(rows, snapshot.sessionId);
+  return [...preamble, `${head} — oldest first`, ...body.flatMap(item => item.lines)].join('\n');
 }
 
 /** One item as `agenda show` prints it: the open item's full brief, or the line its resolution left. */

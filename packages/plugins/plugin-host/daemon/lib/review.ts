@@ -127,7 +127,8 @@ export function reviewAsk(facts: ReviewFacts): RaiseInput {
       'Open Settings › Plugins, read the diff and press Approve (it asks for your passkey). A ferret cannot approve.',
     context: `${prefix}${fenced(diff, 'diff')}`,
     urgency: 2,
-    about: { kind: 'machine' },
+    // The ferret that saved it has the question in its list; the owner alone answers it.
+    about: facts.changedBy === undefined ? { kind: 'machine' } : { kind: 'ferret', ref: facts.changedBy },
     raisedBy: 'daemon',
   };
 }

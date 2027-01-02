@@ -143,9 +143,9 @@ describe('fy agenda item verbs', () => {
   });
 
   it('agenda ls and history read this ferret’s board, not the owner’s roll-up', async () => {
-    // The list asks for the Agenda's own number beside it; this stand-in has none, and the command is as good.
+    // The list asks for the rows of the Agenda beside it; this stand-in has none, and the command says so and ends well.
     for (const [verb, beside] of [
-      ['ls', ['GET /v1/ferrets/f1/agenda?count=open']],
+      ['ls', ['GET /v1/ferrets/f1/agenda?list=open']],
       ['history', []],
     ] as const) {
       const { world: w, transport, io } = world();

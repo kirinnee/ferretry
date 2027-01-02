@@ -102,7 +102,7 @@ describe('fy agenda add --file (one door)', () => {
     expect(own.out.join('')).toContain('item A13 created (A13.v1)');
     const named = rig({ file: FILE });
     await named.verb('agenda add', [], { file: 'f.yaml' });
-    expect(named.out.join('')).toContain('item A13 created on #T12 (A13.v1)');
+    expect(named.out.join('')).toContain('item A13 created, linked to #T12 (A13.v1)');
   });
 
   test('what the daemon adds stands under that line, and nothing else of the answer is printed', async () => {

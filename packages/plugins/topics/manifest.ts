@@ -18,7 +18,7 @@ import { ITEM_TOPIC_PAGE_SLOT, TOPICS, TOPICS_MODE_CHANGED_AUDIT } from './contr
  * this plugin's too, at the address it always had; what another plugin knows of a topic it draws there itself, in a slot.
  */
 const AUDIT = {
-  skip: 'a topic change is recorded on the topic itself; the item it holds records its own answers',
+  skip: 'a topic change is recorded on the topic itself; an item linked to it records its own answers',
 } as const;
 const GUARD = {
   none: 'ask words a ferret, the daemon or the owner wrote; an input holds its prompt, never the value typed',
@@ -159,7 +159,7 @@ export default definePlugin({
         ],
       }),
       verb('topic show <id>', {
-        summary: 'print a topic and the items open on it (--changes: what its last rewrite changed)',
+        summary: 'print a topic and the open items linked to it (--changes: what its last rewrite changed)',
         args: [ID],
         options: [
           { flag: '--yaml', help: 'print the whole document as the file `put` takes back' },
@@ -233,7 +233,7 @@ export default definePlugin({
         options: [],
       }),
       verb('topic items <id>', {
-        summary: 'list the items on a topic, newest first',
+        summary: 'list the items linked to a topic, newest first',
         args: [ID],
         options: [
           { flag: '--state <state>', help: 'only this state, like open or closed' },

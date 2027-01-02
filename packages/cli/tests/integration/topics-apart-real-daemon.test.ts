@@ -48,7 +48,7 @@ describe('topics on', () => {
     await daemon?.dispose();
   });
 
-  it('a topic made, an item on it listed by fy topic items, and the old list says where it went', async () => {
+  it('a topic made, an item linked to it listed by fy topic items and by fy agenda ls', async () => {
     const t = await daemon.fy('ta-lead', [
       'topic',
       'new',
@@ -73,10 +73,19 @@ describe('topics on', () => {
     const old = await daemon.fy('ta-lead', ['topic', 'agenda', 'ls', '--topic', topic]);
     expect(old.code).toBe(2);
     expect(old.err).toContain('fy topic items');
-    // the list is the board's own, so an item on a topic is not in it: it says where the ferret's own items are read
+    // the list is the ferret's: an item with a topic stands in it beside one with none, and the number counts both
+    const none = await daemon.fy('ta-lead', [
+      'agenda',
+      'add',
+      '--file',
+      await file('n.yaml', ITEM('').replace('car', 'van')),
+    ]);
+    expect([none.code, none.err]).toEqual([0, '']);
     const ls = await daemon.fy('ta-lead', ['agenda', 'ls']);
     expect(ls.code).toBe(0);
-    expect(ls.out).toContain('listed by fy agenda all');
+    expect(ls.out).toContain('2 open items in ta-lead');
+    expect(ls.out).toContain('Where to park the car');
+    expect(ls.out).toContain('Where to park the van');
     const all = await daemon.fy('ta-lead', ['agenda', 'all']);
     expect(all.out).toContain('Where to park the car');
   });
@@ -114,8 +123,8 @@ describe('topics off', () => {
     expect([shown.code, shown.err]).toEqual([0, '']);
     const ls = await daemon.fy('tb-lead', ['agenda', 'ls']);
     expect(ls.code).toBe(0);
-    // the list is the board's own: it says where the ferret's own items are read, a verb that exists with Topics off
-    expect(ls.out).toContain('listed by fy agenda all');
+    expect(ls.out).toContain('1 open item in tb-lead');
+    expect(ls.out).toContain('Where to park the car');
     const all = await daemon.fy('tb-lead', ['agenda', 'all']);
     expect(all.code).toBe(0);
     expect(all.out).toContain('Where to park the car');

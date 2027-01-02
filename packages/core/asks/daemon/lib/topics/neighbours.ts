@@ -78,8 +78,8 @@ export const noNeighbourSentence = async (
   (await neighbours(ctx, by, topic.raiser))
     ? undefined
     : (await sharedProjectOf(ctx, by)) === undefined
-      ? `#T${String(topic.id)} is another ferret's topic, and you work in no project this machine knows of, so your item cannot stand on it: make your own (\`newTopic: "<its title>"\` instead of \`topic:\`)`
-      : `#T${String(topic.id)} is no topic of a ferret of your project, so your item cannot stand on it: name one of your project (\`topic:\`), or make your own (\`newTopic: "<its title>"\` instead of \`topic:\`)`;
+      ? `#T${String(topic.id)} is another ferret's topic, and you work in no project this machine knows of, so your item cannot link to it: make your own (\`newTopic: "<its title>"\` instead of \`topic:\`)`
+      : `#T${String(topic.id)} is no topic of a ferret of your project, so your item cannot link to it: name one of your project (\`topic:\`), or make your own (\`newTopic: "<its title>"\` instead of \`topic:\`)`;
 
 /** Every saved secret in these texts replaced by its marker: what a ferret reads of another ferret's words. */
 export const maskedTexts = async (ctx: TopicsContext, texts: readonly string[]): Promise<readonly string[]> =>

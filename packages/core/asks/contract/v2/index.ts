@@ -22,6 +22,7 @@ export * from './item-talk.ts';
 export { NOT_NEEDED, NOTHING_FOLLOWS, tidyItem } from './item-tidy.ts';
 export * from './item-words.ts';
 export * from './open-beside.ts';
+export * from './open-items.ts';
 export { whoseMark } from './whose-mark.ts';
 export * from './links.ts';
 export * from './receipts.ts';
