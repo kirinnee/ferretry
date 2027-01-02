@@ -203,7 +203,7 @@ asks for `sudo` or a password.
 - **Restart policy.** Linux: `Restart=on-failure` with `RestartPreventExitStatus=78`, so a crash returns and a final stop does not.
   macOS: `KeepAlive` on `Crashed` only (launchd cannot prevent by status), so a final stop stays stopped, and so does a plain bug exit.
 - **On a Mac, an older worker may still be ending** when the new one is loaded, and loading is refused until it is gone. So it is tried again
-  for up to 25 seconds, unless there was no older one. Not tried on a real Mac.
+  for up to 25 seconds, unless there was no older one. Seen once on a real Mac: installing again took some five seconds, and the new one linked.
 - **Uninstall removes only what install wrote.** Each file starts with a marker line; a file at that path without it is left alone and
   said so. The key file and the machine's registration are untouched: remove the machine in the app to forget it.
 - **Linux and logging out.** A user unit runs while you are logged in, or while lingering is on; `fyw install` tells you the one command
@@ -349,9 +349,10 @@ A shell on the worker that the person sees under Terminals, watches, types into 
 - A terminal has no end to what it prints. Over a slow link the oldest is left out, a line says so, and the screen is drawn anew. While one is open,
   everything from that worker goes in small pieces and in turns, the terminal first: over 40 KB a second a typed line is answered after four to five
   seconds beside a command that prints without end. Commands there are slower for that time, and much slower beside a phone screen. The first
-  terminal opened while such a command already runs comes once what was on its way is through: about a minute over such a link, and after two it is
-  given up. A yes pressed beside it waits 50 seconds, which can be too short: the page then says that the computer did not answer, nothing was
-  allowed, and it can be pressed again once the command is over.
+  terminal opened while such a command already runs comes once what was on its way is through: about half a minute over such a link, and after two
+  minutes it is given up. A yes pressed beside it is taken after about a minute, and within some six seconds while a terminal is open there. Over a
+  slower link it may be given up: the page then says that the computer did not answer, nothing more than before is allowed, and it can be pressed
+  again once the command is over.
 
 ### On the wire
 
