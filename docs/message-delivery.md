@@ -1307,7 +1307,7 @@ A switch pressed for a running ferret must reach it, and it is not worth one of 
 delivery: 'with-next' }`): it is written to the send ledger as a passive receipt (as the Warden's notice to a lead is), typed by nobody, and stands
 under the next message to that ferret in the same delivery, whoever sends it.
 
-- `From Ferretry, not from the owner: Agenda is OFF for you. …`: one line under the words. The row keeps the sender's own words in `message` and the
+- `[automatic message · from Ferretry · not typed by the owner] Agenda is OFF for you. …`, below the words. The row keeps the sender's own words in `message` and the
   note in `passiveBlock`, so it is never recorded as theirs; the app takes it off the bubble (`withoutCarriedNotes`, one place for both ends).
 - Conversation leaves one too: a ferret that drew in its chat in Mermaid or fy-render, which show as code, is told ONCE what to write instead
   (`DRAWING_NOTES`, `daemon/turns/lib/old-drawings.ts`; looked at when a round ends, by the fences of its messages, so a text about Mermaid says nothing).

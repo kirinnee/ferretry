@@ -1,4 +1,4 @@
-import { splitFerretryNotice } from '@ferretry/core-mailbox/contract';
+import { automaticSourceOf, splitFerretryNotice } from '@ferretry/core-mailbox/contract';
 import { decidedLine, isToldLine } from '../chat/decided-line.ts';
 import { openingSentences, saidToFerret } from '../chat/notice-words.ts';
 import type { LedgerSendRecord } from '../chat/send-ledger.ts';
@@ -10,6 +10,8 @@ import type { LedgerSendRecord } from '../chat/send-ledger.ts';
 export const ferretryFeatureOf = (record: LedgerSendRecord | undefined): string | undefined => {
   const by = record?.queue?.by ?? record?.by;
   if (by?.kind === 'ferretry') return by.feature;
+  const source = automaticSourceOf(by);
+  if (source?.kind === 'ferretry') return source.part;
   return record !== undefined && isToldLine(record) && decidedLine(record) === undefined ? 'Agenda' : undefined;
 };
 

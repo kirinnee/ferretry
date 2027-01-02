@@ -1,3 +1,4 @@
+import { withItsLine } from '@ferretry/plugin-conversation/contract';
 import { describe, it } from 'bun:test';
 import type { BoardSkip, TaskResponse, TaskRef } from '../../../contract/index.ts';
 import should from 'should';
@@ -139,6 +140,10 @@ describe('mutatingWork', () => {
     // Act + Assert
     should(mutatingWork(events, 'zz')).eql([]);
     should(mutatingWork(older, 'zz')).eql([]);
+    // As it is typed, below the line that says who sent it, and as Claude Code records what was pasted.
+    const typed = withItsLine({ kind: 'ferretry', feature: 'Board' }, boardCheckMessage('zz'));
+    for (const opener of [typed, `<pasted_content id="1">\n${typed}\n</pasted_content id="1">`])
+      should(mutatingWork([owner(opener), call('Edit', {})], 'zz')).eql([]);
   });
 });
 

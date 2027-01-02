@@ -135,7 +135,9 @@ export function TranscriptRow({
         rhythm={rhythm}
       />
     );
-  const source = entry.handoff === undefined ? automaticOf(entry) : undefined;
+  // Ferretry's own sentences have rows of their own below: only a script's is drawn as its message.
+  const behind = entry.handoff === undefined ? automaticOf(entry) : undefined;
+  const source = behind?.kind === 'ferretry' ? undefined : behind;
   if (source !== undefined && entry.kind === 'ledger' && entry.ledger !== undefined)
     return (
       <LedgerActionsHost
@@ -199,7 +201,10 @@ export function TranscriptRow({
     return <BoardMessageRow entry={entry} rhythm={rhythm} text={entry.text} />;
   const instructions = entry.kind === 'user' ? parseInstructionsUpdate(entry.text, entry.send?.queue?.by) : null;
   if (instructions !== null) return <InstructionsUpdateRow entry={entry} rhythm={rhythm} update={instructions} />;
-  const ferretryFeature = entry.kind === 'user' ? ferretryRowFeature(entry.send) : undefined;
+  const ferretryFeature =
+    entry.kind === 'user'
+      ? (ferretryRowFeature(entry.send) ?? (behind?.kind === 'ferretry' ? (behind.part ?? 'Notice') : undefined))
+      : undefined;
   if (ferretryFeature !== undefined)
     return <FerretryMessageRow entry={entry} feature={ferretryFeature} rhythm={rhythm} text={entry.text} />;
   if (entry.kind === 'user' && entry.send !== undefined && isFerretryNoticeSend(entry.send))
@@ -390,7 +395,7 @@ function HandoffRow({
       <BoardMessageRow
         entry={entry}
         rhythm={rhythm}
-        text={reading.state === 'read' ? reading.handoff.message : entry.text}
+        text={reading.state === 'read' ? stripFraming(reading.handoff.message).body : entry.text}
       />
     );
   const instructions =
@@ -404,6 +409,15 @@ function HandoffRow({
   // Its record says a script sent it before the document is read, and the document's own first line says it where no record does.
   const automatic = reading.state === 'read' ? parseAutomaticMessage(reading.handoff.message) : undefined;
   const script = automatic?.source ?? automaticOf(entry);
+  if (script?.kind === 'ferretry' && reading.state === 'read')
+    return (
+      <FerretryMessageRow
+        entry={entry}
+        feature={script.part ?? 'Notice'}
+        rhythm={rhythm}
+        text={reading.handoff.message}
+      />
+    );
   if (script !== undefined)
     return (
       <AutomaticMessageRow
