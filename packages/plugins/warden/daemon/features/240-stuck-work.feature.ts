@@ -2,6 +2,7 @@ import { milliseconds, minutes } from '@ferretry/std';
 import { StateStuckWork } from '../adapters/stuck-work.ts';
 import { stuckRowSourcesOf } from '../lib/stuck-work-rows.ts';
 import { StuckWorkSweep } from '../lib/stuck-sweep.ts';
+import { syncStuckItems } from '../lib/stuck-sync.ts';
 import { cardUnmoved } from '../lib/stuck-unmoved.ts';
 import { isoFromMs } from '../lib/time.ts';
 import { BINARY } from './shared.ts';
@@ -13,7 +14,7 @@ const FIRST_LOOK_MS = 30_000;
 
 /**
  * THE WAY UP (`lib/stuck-work.ts`): a stale task or a resting agenda item whose ferret does not move is told to
- * the ferret's lead once, and a period later is a row of the ONE quiet machine item "Stuck work". Its own timer and its own small
+ * the ferret's lead once, and a period later is a row of that ferret's quiet item "Stuck work". Its own timer and its own small
  * state file: the sweep, the board and Agenda are not touched, and a look that fails changes nothing and is taken again.
  */
 export default {
@@ -60,7 +61,14 @@ export default {
       write: async memory => await store.write(memory),
       // The gate's refusal (OfflineRefusedError, the internet is down) is read by the sweep: nothing is listed or counted for it.
       nudge: async (ferret, message) => await remedies.nudge(ferret, message, 'lead-only'),
-      sync: async (item, announce) => await agenda.standingStuck(item, announce),
+      sync: async (rows, joined) => {
+        const ferrets = new Set((await fleetNow()).map(view => view.config.id as string));
+        await syncStuckItems(rows, joined, {
+          there: ferret => ferrets.has(ferret),
+          standing: async () => await agenda.stuckFerrets(),
+          keep: async (ferret, item, announce) => await agenda.standingStuck(ferret, item, announce),
+        });
+      },
       now: () => isoFromMs(kernel.clock.nowMs()),
       clientName: BINARY,
       log: (type, data) => kernel.log.info(type, data),

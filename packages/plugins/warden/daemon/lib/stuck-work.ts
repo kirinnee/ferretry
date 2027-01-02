@@ -108,6 +108,8 @@ export interface StuckRow {
   readonly name: string;
   readonly line: string;
   readonly since: string;
+  /** The ferret this row is about, so it stands on that ferret; absent when no ferret can be named (then it stands on the machine). */
+  readonly ferret?: string;
 }
 
 /** ONE message to a ferret nobody leads about its own tasks, or to a live lead about everything below it that is due, and the rows those things become when it cannot be typed. */
@@ -172,7 +174,7 @@ interface Stuck {
 const withoutListed = ({ listed: _listed, ...kept }: StuckSeen): StuckSeen => kept;
 
 /** The ferret a task is for: its assignee, else its owner (Board's rule). */
-const taskFerret = (view: Pick<TaskView, 'owner' | 'assignee'>): string => view.assignee ?? view.owner;
+export const taskFerret = (view: Pick<TaskView, 'owner' | 'assignee'>): string => view.assignee ?? view.owner;
 
 const stuckTasks = (tasks: readonly TaskView[], held: boolean): readonly Stuck[] =>
   tasks.flatMap(view => {
@@ -276,6 +278,7 @@ const rowOf = (
     name: thing.title,
     line: lineOf(thing.ref, thing.title, `: ${facts}${toldWords(thing, seen, fleet)}`),
     since: seen.since,
+    ferret: thing.ferret,
   };
 };
 

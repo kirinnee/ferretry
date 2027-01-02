@@ -1,5 +1,5 @@
 import { minutes } from '@ferretry/std';
-import { lookAtPullNotices, pullNoticeRows } from '../lib/pull-notices.ts';
+import { holdersOf, lookAtPullNotices, pullNoticeRows } from '../lib/pull-notices.ts';
 import { stuckRowSourcesOf } from '../lib/stuck-work-rows.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -14,7 +14,13 @@ export default {
   id: 'pull-notices',
   register: ({ host, kernel, fleetNow, late, currentConfig }) => {
     const way = () => host.board()?.pullNotices;
-    stuckRowSourcesOf(kernel).add({ rows: async () => pullNoticeRows((await way()?.left()) ?? []) });
+    stuckRowSourcesOf(kernel).add({
+      rows: async () => {
+        const left = (await way()?.left()) ?? [];
+        const board = host.board();
+        return pullNoticeRows(left, board === undefined ? undefined : await holdersOf(left, board));
+      },
+    });
     let running: Promise<void> | undefined;
     const look = (stopped: () => boolean): void => {
       if (running !== undefined || stopped()) return;

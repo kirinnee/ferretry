@@ -1,11 +1,10 @@
 /**
  * ONE LOOK AT STUCK WORK: reads the stale tasks, the resting agenda items and the fleet, plans the way up (`stuck-work.ts`), writes
- * what it saw and is about to do BEFORE anybody is told, types the lead message, and keeps the ONE quiet machine item current
- * (`stuck-item.ts`). Every failure is tried again at the next look and never throws; a look that could not read something proves
+ * what it saw and is about to do BEFORE anybody is told, types the lead message, and keeps the quiet "Stuck work" items current
+ * (`stuck-sync.ts`). Every failure is tried again at the next look and never throws; a look that could not read something proves
  * nothing and changes nothing. All the world arrives through {@link StuckSweepPorts}.
  */
 import { OfflineRefusedError } from './offline-guard.ts';
-import { stuckItem, type StuckItem } from './stuck-item.ts';
 import type { RememberedTask } from './stuck-unmoved.ts';
 import { planStuckWork, type RestingItem, type StuckMemory, type StuckRow } from './stuck-work.ts';
 import type { TaskView } from '@ferretry/plugin-board/contract';
@@ -34,8 +33,11 @@ export interface StuckSweepPorts {
   readonly write: (memory: StuckMemory) => Promise<void>;
   /** Types a message to a ferret; throws when it could not be typed. */
   readonly nudge: (ferret: string, message: string) => Promise<void>;
-  /** Keeps the ONE item current (`undefined` closes it); throws when the Agenda refuses it. */
-  readonly sync: (item: StuckItem | undefined, announce: boolean) => Promise<void>;
+  /**
+   * Keeps the "Stuck work" items current (one for each ferret with rows, and the machine's for the rest: `stuck-sync.ts`); throws when the Agenda refuses one.
+   * `joined`: the rows that were not on an item at the last look.
+   */
+  readonly sync: (rows: readonly StuckRow[], joined: readonly StuckRow[]) => Promise<void>;
   readonly now: () => string;
   readonly clientName: string;
   readonly log: (type: string, data: Readonly<Record<string, string | number | boolean | null | undefined>>) => void;
@@ -127,7 +129,7 @@ export class StuckWorkSweep {
     if (unsent) await ports.write({ firstLook: plan.memory.firstLook, things });
     // Rows that were not on the item at the last look are news: an item the owner closed is raised again for them alone.
     const joined = rows.filter(row => before[row.key]?.listed === undefined);
-    const reason = await ports.sync(stuckItem(rows), joined.length > 0).then(
+    const reason = await ports.sync(rows, joined).then(
       () => undefined,
       (error: unknown) => reasonOf(error),
     );

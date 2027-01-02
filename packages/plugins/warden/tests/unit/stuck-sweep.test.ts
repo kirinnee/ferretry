@@ -3,8 +3,8 @@ import should from 'should';
 import type { TaskView } from '@ferretry/plugin-board/contract';
 import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
 import { StuckWorkSweep, type StuckSweepPorts } from '../../daemon/lib/stuck-sweep.ts';
-import type { StuckItem } from '../../daemon/lib/stuck-item.ts';
-import type { RestingItem, StuckMemory } from '../../daemon/lib/stuck-work.ts';
+import { stuckItem, type StuckItem } from '../../daemon/lib/stuck-item.ts';
+import type { RestingItem, StuckMemory, StuckRow } from '../../daemon/lib/stuck-work.ts';
 import { taskView as baseTaskView } from './board-fixtures.ts';
 import { session } from './sweep-harness.ts';
 
@@ -30,6 +30,8 @@ interface Rig {
   readonly events: string[];
   readonly writes: StuckMemory[];
   readonly items: { item: StuckItem | undefined; announce: boolean }[];
+  /** What each sync was handed: every row with the ferret it is about, and the rows that joined. */
+  readonly synced: { rows: readonly StuckRow[]; joined: readonly StuckRow[] }[];
   readonly logs: { type: string; data: Readonly<Record<string, unknown>> }[];
   clock: number;
   stored: StuckMemory | undefined;
@@ -40,6 +42,7 @@ const rig = (over: Partial<StuckSweepPorts> & { tasks?: TaskView[]; restingItems
     events: [],
     writes: [],
     items: [],
+    synced: [],
     logs: [],
     clock: 0,
     stored: undefined,
@@ -63,9 +66,10 @@ const rig = (over: Partial<StuckSweepPorts> & { tasks?: TaskView[]; restingItems
     nudge: async () => {
       state.events.push('nudge');
     },
-    sync: async (item, announce) => {
+    sync: async (rows, joined) => {
       state.events.push('sync');
-      state.items.push({ item, announce });
+      state.items.push({ item: stuckItem(rows), announce: joined.length > 0 });
+      state.synced.push({ rows, joined });
     },
     now: () => at(state.clock),
     clientName: 'fy',
@@ -318,6 +322,37 @@ describe('one look at stuck work', () => {
 
     // Assert
     should(subject.logs[0]?.data.reason).equal('it was refused');
+  });
+
+  it('should hand the sync each row with the ferret it is about, and the rows that joined', async () => {
+    // Arrange
+    const resting = rig({
+      tasks: [],
+      restingItems: [{ id: 'a1', ref: '^A1', title: 'Which port?', ferret: 'cy' }],
+      fleet: async () => [],
+    });
+    const held = rig({
+      nudge: async () => {
+        throw new Error('a dialog is open');
+      },
+      fleet: async () => [session({ id: 'worker', status: 'running' })],
+    });
+    await resting.sweep.look();
+    await held.sweep.look();
+    resting.clock = 61;
+    held.clock = DUE;
+
+    // Act
+    await resting.sweep.look();
+    await held.sweep.look();
+
+    // Assert
+    const item = resting.synced.at(-1);
+    should(item?.rows.map(row => [row.key, row.ferret])).eql([['item:a1', 'cy']]);
+    should(item?.joined.map(row => row.key)).eql(['item:a1']);
+    const task = held.synced.at(-1);
+    should(task?.rows.map(row => [row.key, row.ferret])).eql([['task:F1', 'worker']]);
+    should(task?.joined.map(row => row.key)).eql(['task:F1']);
   });
 
   it('should list a resting agenda item whose ferret has ended', async () => {
