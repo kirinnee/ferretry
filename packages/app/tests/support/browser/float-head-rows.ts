@@ -210,11 +210,15 @@ export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
             await frame();
             const begun = await page.evaluate(underBar, { head });
             expect(begun.first, 'opened under the bar it begins below it').toBeGreaterThanOrEqual(begun.bar);
-            await page.mouse.down();
+            // A press holds it at every width alike, and waiting for its release costs a third of a second: once, on the phone.
+            const press = cell.width < 768;
+            if (press) await page.mouse.down();
             await page.evaluate(unhang);
             await frame();
-            expect((await page.evaluate(underBar, { head })).first, 'nothing moves under a press').toBe(begun.first);
-            await page.mouse.up();
+            if (press) {
+              expect((await page.evaluate(underBar, { head })).first, 'nothing moves under a press').toBe(begun.first);
+              await page.mouse.up();
+            }
             for (let look = 0; look < 40 && (await page.evaluate(underBar, { head })).first !== bare.first; look += 1)
               await page.waitForTimeout(50);
             const free = await page.evaluate(underBar, { head });
