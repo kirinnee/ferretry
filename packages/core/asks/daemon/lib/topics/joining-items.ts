@@ -67,6 +67,7 @@ import {
 } from './joined-words.ts';
 import { mark, numberOf, type StoredAgenda } from './service-parts.ts';
 import { type ObjectDb, type ObjectWrite, planObject, rewriteObject, sizeProblem } from './statements.ts';
+import { tellHearer, tellTo } from './hearer.ts';
 import { tellWhileStopped } from './tidied-while-stopped.ts';
 import { tidyFact, tidyFactOf, tidyFactsOf, writeTidy } from './tidy.ts';
 
@@ -542,15 +543,14 @@ async function joinOne(ctx: TopicsContext, by: string, fromId: number, asked: nu
           tab: false,
           notes: [stays],
           until,
+          // Both items stay open: only the ferret that keeps the item they go together with hears of it.
           tell: async () =>
-            await tellLeads(
-              ctx,
-              ferret,
-              [from.row, into.row],
-              `beside:${String(fromId)}:${at}`,
-              () =>
-                `${refOf(fromId)} and ${refOf(intoId)} go together now (${byName}${why === undefined ? '' : `: ${why}`}). ${refOf(fromId)} stays as it is.`,
-            ),
+            await tellHearer(ctx, into.row.from_ferret, {
+              text: `${refOf(fromId)} and ${refOf(intoId)} go together now (${byName}${why === undefined ? '' : `: ${why}`}). ${refOf(fromId)} stays as it is.`,
+              sendId: told => `beside:${String(fromId)}:${at}:${told}`,
+              actor: ferret,
+              tidy: ferret,
+            }),
         },
       };
     }
@@ -644,12 +644,26 @@ async function joinedNow(
       tab: gained !== undefined,
       notes,
       until: fact.until,
-      tell: async () =>
-        await tellLeads(ctx, ferret, [from.row, into.row], `item-joined:${String(fromId)}:${at}`, lead =>
-          lead === into.row.from_ferret && lead !== from.row.from_ferret
-            ? `${refOf(fromId)} was joined into your ${refOf(intoId)} by ${byName}${why === undefined ? '' : `: ${why}`}. Its words stand in a tab: read ${refOf(intoId)} again before you write it.`
-            : `${refOf(fromId)} was joined into ${refOf(intoId)} by ${byName}${why === undefined ? '' : `: ${why}`}. Write there from now on.`,
-        ),
+      tell: async () => {
+        const sendId = (told: string) => `item-joined:${String(fromId)}:${at}:${told}`;
+        const [actor, tidy] = [ferret, ferret];
+        // Its own question ends by the join: that ferret itself is told where to write, whoever stands above it.
+        await tellTo(ctx, from.row.from_ferret, {
+          text: `${refOf(fromId)} was joined into ${refOf(intoId)} by ${byName}${why === undefined ? '' : `: ${why}`}. Write there from now on.`,
+          sendId,
+          actor,
+          tidy,
+        });
+        // The item that stays is the only news: its ferret hears of it, and only when that is another ferret than the one just told.
+        if (into.row.from_ferret !== from.row.from_ferret)
+          await tellHearer(ctx, into.row.from_ferret, {
+            text: `${refOf(fromId)} was joined into your ${refOf(intoId)} by ${byName}${why === undefined ? '' : `: ${why}`}. Its words stand in a tab: read ${refOf(intoId)} again before you write it.`,
+            sendId,
+            actor,
+            tidy,
+            except: from.row.from_ferret ?? undefined,
+          });
+      },
     },
   };
 }
@@ -783,14 +797,14 @@ export async function unjoinItem(ctx: TopicsContext, by: string, ref: AskRef): P
       item: idText(id),
       from: idText(into.row.id),
       notes: [...notes],
+      // Only the ferret whose item comes back on its own hears of it: the one that kept the other item has nothing to do.
       tell: async () =>
-        await tellLeads(
-          ctx,
-          ferret,
-          [from.row, into.row],
-          `item-unjoined:${String(id)}:${now}`,
-          () => `${refOf(id)} stands on its own again: the join with ${refOf(into.row.id)} was taken back.`,
-        ),
+        await tellHearer(ctx, from.row.from_ferret, {
+          text: `${refOf(id)} stands on its own again: the join with ${refOf(into.row.id)} was taken back.`,
+          sendId: told => `item-unjoined:${String(id)}:${now}:${told}`,
+          actor: ferret,
+          tidy: ferret,
+        }),
     });
     if (fact === undefined) {
       const topic = keys.beside?.topic;
@@ -945,14 +959,12 @@ async function sayAtEnd(
     ctx.deps.publish.changed({ ask: end });
     // The ferret that asked there hears of it too, where it is another one.
     if (from.row.from_ferret !== ferret && asker === null)
-      await tellLeads(
-        ctx,
-        undefined,
-        [from.row],
-        `item-said:${String(id)}:${stamp.requestId}`,
-        () =>
-          `The owner wrote on ${refOf(id)}, which was joined into ${askReference(end)}: it stands there, and went to its ferret.`,
-      );
+      await tellHearer(ctx, from.row.from_ferret, {
+        text: `The owner wrote on ${refOf(id)}, which was joined into ${askReference(end)}: it stands there, and went to its ferret.`,
+        sendId: told => `item-said:${String(id)}:${stamp.requestId}:${told}`,
+        // The ferret the words went to has them whole already.
+        except: ferret ?? undefined,
+      });
     return sent;
   }
   throw moving();

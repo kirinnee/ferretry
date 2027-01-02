@@ -49,7 +49,7 @@ const usable = (ferret: string | null | undefined): ferret is string =>
  * stands above it. Nobody is told when `ferret` is the owner or the one that did it. A hearer that was stopped reads the one line for all that was
  * done meanwhile (`tidied-while-stopped.ts`). A failure to tell never undoes what was done.
  */
-async function tellTo(ctx: TopicsContext, ferret: string | null | undefined, news: News): Promise<void> {
+export async function tellTo(ctx: TopicsContext, ferret: string | null | undefined, news: News): Promise<void> {
   if (ctx.deps.tell === undefined || !usable(ferret) || ferret === news.actor || ferret === news.except) return;
   try {
     if (await tellWhileStopped(ctx, ferret, news.tidy)) return;
