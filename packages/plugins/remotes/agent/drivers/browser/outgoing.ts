@@ -8,8 +8,8 @@
  *   terminal on the same link comes after all that was sent before it.
  */
 
-/** A piece that took longer than this to be taken says that too much was on its way. */
-const SOON_MS = 700;
+/** A piece that took longer than this to be taken says that too much was on its way. Over a line whose own way is longer, pictures come slower. */
+const SOON_MS = 500;
 export const WINDOW_MIN_CHARS = 16 * 1024;
 const WINDOW_MAX_CHARS = 1024 * 1024;
 const PIECE_MAX_CHARS = 8 * 1024;

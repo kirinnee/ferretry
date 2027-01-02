@@ -116,12 +116,13 @@ describe('a page that moves, looked at over 40 KB a second', () => {
     await it.drawing(40_000);
     const terminal = it.base.started[0];
     const took: number[] = [];
-    for (const word of ['one', 'two', 'three', 'four']) {
+    for (let at = 0; at < 24; at += 1) {
+      const word = `word${at};`;
       terminal?.say(1, word);
       took.push(await it.drawing(10_000, () => it.typed().endsWith(word)));
-      await it.drawing(700);
+      await it.drawing(700 + 100 * (at % 7));
     }
-    expect(Math.max(...took)).toBeLessThanOrEqual(1_500);
+    expect(Math.max(...took)).toBeLessThanOrEqual(1_000);
     it.say('{"id":7,"ok":true}\n');
     expect(await it.drawing(10_000, () => it.lines.includes('{"id":7,"ok":true}'))).toBeLessThanOrEqual(6_000);
     await it.drawing(15_000);
