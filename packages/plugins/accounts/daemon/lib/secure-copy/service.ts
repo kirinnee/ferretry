@@ -505,6 +505,7 @@ export class SecureCopyService implements InputSealedPort {
     const [program] = source.argv;
     const from: CopyOrigin = { kind: 'command', program: programOf(program ?? '') };
     const outcome = await this.ports.runner.run({
+      ferret: sessionId,
       command: source.argv,
       cwd,
       env: {},

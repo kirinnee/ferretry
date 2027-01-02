@@ -27,7 +27,11 @@ export type SecretApiClient = Pick<PluginClient, 'call'>;
  * inside rendering instead of as a stated failure. NONE of the four answers carries a value.
  */
 export class RouteSecretGateway implements SecretGateway {
-  constructor(private readonly client: SecretApiClient) {}
+  /** @param terminal the name of the terminal this is typed in, when it has one. */
+  constructor(
+    private readonly client: SecretApiClient,
+    private readonly terminal?: string,
+  ) {}
 
   async list(): Promise<SecretList> {
     return SecretListSchema.parse(await this.client.call('GET /v1/secrets'));
@@ -62,7 +66,11 @@ export class RouteSecretGateway implements SecretGateway {
 
   async use(request: SecretUseRequest): Promise<SecretUseResult> {
     return SecretUseResultSchema.parse(
-      await this.client.call('POST /v1/secrets/use', { body: SecretUseRequestSchema.parse(request) }),
+      await this.client.call('POST /v1/secrets/use', {
+        body: SecretUseRequestSchema.parse(request),
+        // A start in the command is of whoever holds this terminal, as a start typed here is (docs/pack-mode.md).
+        ...(this.terminal === undefined ? {} : { query: { terminal: this.terminal } }),
+      }),
     );
   }
 }

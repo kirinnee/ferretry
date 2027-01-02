@@ -5,7 +5,7 @@ import { ASKER } from './support/top-level-world.ts';
 
 /**
  * A START IN A COMMAND FERRETRY RUNS IS THE START OF WHOEVER IT RUNS FOR (docs/pack-mode.md), through the real `fy` and a real daemon: a job's rows
- * run `fy` in the job, the Vault's run it in the command. A terminal has a file of its own (`start-in-a-terminal-real-daemon.test.ts`).
+ * run `fy` in the job, the Vault's and a secure copy's run it in the command. A terminal has a file of its own (`start-in-a-terminal-real-daemon.test.ts`).
  */
 setDefaultTimeout(240_000);
 
@@ -47,4 +47,25 @@ it('a start in a command the Vault runs for a ferret is that ferret’s too, and
   expect(its.fresh.map(row => [row.parent, row.birth])).toEqual([[ASKER.id, 'agent']]);
   const mine = await seen(async () => await world.daemon.fy('owner', command));
   expect(mine.fresh.map(row => [row.parent, row.birth])).toEqual([[undefined, 'person']]);
+});
+
+it('a start in the command of a secure copy is the ferret’s that copies', async () => {
+  const call = {
+    name: 'secure_copy',
+    arguments: {
+      name: 'rake',
+      source: { kind: 'command', argv: ['sh', '-c', await lineOf(START_LINE)], timeoutSeconds: 60 },
+    },
+  };
+  const said = [
+    { id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {} } },
+    { id: 2, method: 'tools/call', params: call },
+  ].map(message => `${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  const its = await seen(
+    async () => await world.daemon.run(ASKER.id, [...FY_COMMAND, 'mcp', 'serve'], await yardOf(), {}, said.join('')),
+  );
+  expect(
+    its.fresh.map(row => [row.parent, row.birth]),
+    its.said,
+  ).toEqual([[ASKER.id, 'agent']]);
 });
