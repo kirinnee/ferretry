@@ -181,7 +181,8 @@ machine may be registered without a key here, and to remove it in the app.
 - **A drop dials again**, after a drop of the link, a restart of the daemon or the rendezvous (`4404`), no network, or a reboot (the
   service below starts it again). The wait is `min(60 s, 1 s · 2ⁿ)` with jitter in its upper half, so many workers that lost one
   rendezvous together do not come back in the same second. A link that stayed up **30 s** starts the schedule over; one that came
-  up and dropped at once does not, so a flapping daemon is dialled less often, not more.
+  up and dropped at once does not, so a flapping daemon is dialled less often, not more. After several restarts in a
+  row a worker can therefore be away for up to a minute.
 - **It stops for good, says why in one sentence, and never dials again** on exactly these:
   - `4403` — the machine was removed in the app (heard on an open link, or as the refusal of the first dial after a reboot). Another dial
     would be a refused proof against the daemon that removed it. Register again with a new code to use the machine again.
@@ -189,6 +190,9 @@ machine may be registered without a key here, and to remove it in the app.
     two copies fight for ever. One copy per machine.
   - an unusable key file (exposed, damaged, gone). Waiting does not fix it; the sentence says what does.
 - Anything else (`4429` the daemon is full, `4408`, `4400`, a refused hello) is retried on the same schedule, and the log line names the reason.
+- **A stop is heard at any moment**, also while it dials: a link that still comes of that dial is left at once and serves nothing. What ferrets
+  run there ends first (five seconds before it is killed). Then the program goes, whatever the line does: about 6 seconds after its last
+  word at the latest, 11 while a browser is still ending. A second Ctrl-C ends it at once.
 - **Exit status.** `0` after a stop by signal; `78` (`EXIT_FINAL`) after any of the three stops above and after a refused setting; `1` for a bug.
   The service definitions below stop restarting on `78`.
 
@@ -204,6 +208,8 @@ asks for `sudo` or a password.
   machine (`fyw register` first) and carries `FYW_HOME` / `FYW_NAME` from the shell that installed it, so the service finds the same key.
 - **Restart policy.** Linux: `Restart=on-failure` with `RestartPreventExitStatus=78`, so a crash returns and a final stop does not.
   macOS: `KeepAlive` on `Crashed` only (launchd cannot prevent by status), so a final stop stays stopped, and so does a plain bug exit.
+- **On a Mac, an older worker may still be ending** when the new one is loaded, and loading is refused until it is gone. So it is tried again
+  for up to 25 seconds, unless there was no older one. Seen once on a real Mac: installing again took some five seconds, and the new one linked.
 - **Uninstall removes only what install wrote.** Each file starts with a marker line; a file at that path without it is left alone and
   said so. The key file and the machine's registration are untouched: remove the machine in the app to forget it.
 - **Linux and logging out.** A user unit runs while you are logged in, or while lingering is on; `fyw install` tells you the one command
@@ -298,7 +304,11 @@ For that ferret **and the ferrets it started**, on that one worker, until its ti
 - One question waits for each ferret and worker. After a No it is not asked again for ten minutes.
 - **It ends** with its time, with End in the app, with the ferret's chosen end (not with a crash, a restart or a move to another login),
   when the phone it came from or the worker is removed, and when the worker's program starts again. Ended while the worker was away, it ends there
-  at the next link, for the daemon names then whose grants still run.
+  at the next link, for the daemon names then whose grants still run. The daemon looks at its start, too, whether the two devices are still paired;
+  a list of devices it cannot read ends the yes of a phone.
+- **After an older Ferretry ran in between** (going back without the copy), a yes that has hours left stands again, as after a restart. The older
+  one runs nothing under it, and what ran on the worker ended with its link. It cannot end the yes either: stop `fyw` on that computer if it
+  matters, and press End after updating again.
 - **Its end ends what runs there:** the process groups and everything that carries the mark the worker put into their environment, first
   asked, after five seconds killed. A second small process (`fyw __keep`) does it when the worker itself is killed hard.
 - **Not found:** a program that left its group AND emptied its environment, and work given to a service that was already running (a service
@@ -343,7 +353,13 @@ A shell on the worker that the person sees under Terminals, watches, types into 
 - **No stored secret goes there**, as far as it can be seen: a paste, or what a tool types, is looked through and not sent when it holds one.
   **Typed letter by letter it is not found.** A question for a password (`terminal_request_input`) is refused for such a terminal: this machine can not
   see who would read it there. The person types it into the terminal.
-- A terminal has no end to what it prints. Over a slow link the oldest is left out, a line says so, and the screen is drawn anew.
+- A terminal has no end to what it prints. Over a slow link the oldest is left out, a line says so, and the screen is drawn anew. While one is open,
+  everything from that worker goes in small pieces and in turns, the terminal first: over 40 KB a second a typed line is answered after four to five
+  seconds beside a command that prints without end. Commands there are slower for that time, and much slower beside a phone screen. The first
+  terminal opened while such a command already runs comes once what was on its way is through: about half a minute over such a link, and after two
+  minutes it is given up. A yes pressed beside it is taken after about a minute, and within some six seconds while a terminal is open there. Over a
+  slower link it may be given up: the page then says that the computer did not answer, nothing more than before is allowed, and it can be pressed
+  again once the command is over.
 
 ### A web page
 
@@ -561,7 +577,9 @@ fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all
   side. In a source checkout the program is Node over the source entry (a wrapper named by `FYW_BROWSER_PROGRAM`).
 - **A real window on Linux needs the user's own display.** The worker has no private X server: a `window` or stealth launch on a Linux
   worker with no `DISPLAY` refuses in a sentence, and headless works anywhere.
-- **Commands: what is not done.** A command has no input. **Not tried:
+- **Web pages under a yes: the process of Chrome that fetches stands outside its sandbox**, as Chrome has it on Linux. What shows a page and what
+  draws it stand inside.
+- **Commands: what is not done.** A command has no input (a terminal has). **Not tried:
   Safari, real phones and a worker on macOS.** The passkey was pressed in Chrome only, and the worker ran on Linux only. On macOS there is no
   `/proc`, so an end finds the process groups and not what left them. The worker and its commands run as one user, so a command can read the worker's own key file; a second
   user for them is the next step.

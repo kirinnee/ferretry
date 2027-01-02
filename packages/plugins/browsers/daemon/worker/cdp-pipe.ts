@@ -55,7 +55,6 @@ export class CdpPipeTransport {
   private readonly decoder = new TextDecoder();
   private sending = true;
   private reading = true;
-  private readonly waiting: (() => void)[] = [];
   private readonly writer: CdpPipeWriter;
   private readonly maxMessageChars: number;
   private readonly nextTask: (run: () => void) => void;
@@ -97,7 +96,7 @@ export class CdpPipeTransport {
         this.ended('Chrome sent a DevTools message that is not a JSON object');
         return;
       }
-      this.inTurn(() => this.onmessage?.(message));
+      this.nextTask(() => this.onmessage?.(message));
     }
     if (this.buffer.length > this.maxMessageChars) this.ended('Chrome sent an oversized DevTools message');
   }
@@ -109,18 +108,7 @@ export class CdpPipeTransport {
     this.buffer = '';
     this.close();
     // Behind what Chrome still said before its end.
-    this.inTurn(() => this.onclose?.(reason));
-  }
-
-  private inTurn(work: () => void): void {
-    this.waiting.push(work);
-    if (this.waiting.length === 1) this.nextTask(() => this.turn());
-  }
-
-  private turn(): void {
-    // The next one is asked for first: one that throws must not hold up those behind it.
-    if (this.waiting.length > 1) this.nextTask(() => this.turn());
-    this.waiting.shift()?.();
+    this.nextTask(() => this.onclose?.(reason));
   }
 }
 

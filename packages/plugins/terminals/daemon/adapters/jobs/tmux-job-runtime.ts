@@ -1,3 +1,4 @@
+import { TERMINAL_NAME_ENV } from '@ferretry/core-ferrets/contract';
 import type { LoginShellPort } from '../../lib/terminal/login-shell.ts';
 import type { TmuxCommandPort, TmuxCommandResult } from '../../lib/tmux/contracts.ts';
 import { executeThroughServerExit } from '../../lib/tmux/server-race.ts';
@@ -41,6 +42,8 @@ export class TmuxJobRuntime implements JobRuntimePort {
     private readonly agentEnvironment: AgentEnvironment = async () => ({}),
     /** Ferretry's own `pkill` and `killall` first on the `PATH` of a limited job (an agent's); never refuses a start. */
     private readonly ownKill: OwnKillPath = NO_OWN_KILL,
+    /** A job's own name: a start in it is a start of whoever started the job (docs/pack-mode.md). */
+    private readonly nameOf?: (owner: string, id: string) => string,
   ) {}
 
   async start(input: Parameters<JobRuntimePort['start']>[0]): Promise<RunningJob> {
@@ -64,7 +67,10 @@ export class TmuxJobRuntime implements JobRuntimePort {
         ? await this.limits.command(input.owner, wrapper, { terminal: true })
         : ((await this.limits?.personCommand?.(wrapper)) ?? wrapper);
     const base = { ...(await this.environment()), ...agent };
-    const environment = this.ownKill.into(folder, base);
+    const environment = {
+      ...this.ownKill.into(folder, base),
+      ...(this.nameOf === undefined ? {} : { [TERMINAL_NAME_ENV]: this.nameOf(input.owner, input.id) }),
+    };
     const result = await this.tmux.execute([
       'new-session',
       '-d',

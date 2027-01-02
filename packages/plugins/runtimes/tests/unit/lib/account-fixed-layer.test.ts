@@ -792,7 +792,6 @@ describe('Pack mode teaching', () => {
       '`zz status --subtree` instead of asking them',
       'Delegate screenshot review to a sub-ferret and keep only its verdict.',
       '`zz stop children',
-      'If interactive, ask the owner: `zz new --top-level --why',
     ])
       should(teaching).containEql(step);
     for (const code of [
@@ -805,6 +804,8 @@ describe('Pack mode teaching', () => {
     ])
       should(teaching).containEql(code);
     should(teaching).not.containEql('fy ');
+    // A start with no lead is no part of Pack mode: a ferret finds it in the help of the command, and the owner is asked each time.
+    should(teaching.toLowerCase()).not.containEql('top-level');
     should(teaching.length).be.below(1200);
   });
 });

@@ -6,12 +6,12 @@ import { deviceKeyHandle } from './device-key.ts';
 import { keptAlive } from './keep-alive.ts';
 import { identityPath, KeyFileError, loadIdentity } from './key-file.ts';
 import { openLink, refusedForCommands, type RunningLink } from './link.ts';
-import { linkPipe } from './pipe.ts';
+import { type LinkPipe, linkPipe } from './pipe.ts';
 import { FileKeyRotation } from './rotate.ts';
 
 export interface CommandsLane {
   readonly offer: CommandsOffer;
-  readonly serve: (lane: ByteLink) => () => void;
+  readonly serve: (lane: ByteLink, small: LinkPipe['small']) => () => void;
   /** The `pages` lane: browsers under the same yes. Returns what to call when the link ends. */
   readonly servePages?: (lane: ByteLink) => () => void;
   /** Tells once this worker can say more of itself than {@link offer} did, so that it links again. Returns what stops the telling. */
@@ -146,7 +146,7 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
               if (!over) link.leave();
             });
             const stops = [
-              commands.serve(lane),
+              commands.serve(lane, wire?.small ?? (() => undefined)),
               commands.servePages?.(pages),
               commands.untilMore?.(() => link.leave()),
             ];

@@ -1,6 +1,6 @@
 import type { FerretId, KernelPorts, SecretResolver } from '@ferretry/kernel/contract';
 import { SecretOwnerReveal, secretRevealRoute } from './lib/secrets/owner-reveal.ts';
-import type { FerretState } from '@ferretry/core-ferrets/contract';
+import { commandNameOf, type FerretState } from '@ferretry/core-ferrets/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
 import { implementDaemon, type Needer, neederMayReach, perNeeder } from '@ferretry/kernel/manifest';
 import { err, ok, type Result } from '@ferretry/std';
@@ -218,6 +218,7 @@ export default implementDaemon(manifest, {
       recipes,
       masks,
       { limits, proof: programProof, refusals: limitRefusals },
+      ferret => commandNameOf(kernel.identity.daemonId, ferret),
     );
     const mints = new MintLedger({
       read: async () => {

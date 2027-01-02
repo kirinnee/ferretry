@@ -8,6 +8,12 @@ const CHUNK_BYTES = 32 * 1024;
  * is full (`OUTBOX_MAX_BYTES`), never in the shared queue where it would also delay every other lane.
  */
 export const HIGH_WATER_BYTES = 256 * 1024;
+/**
+ * Both, while a live terminal is open on the link. The session has up to 32 records on their way whatever their size, and what a terminal
+ * prints comes after all of them: with big ones it stands still for a minute over a slow link. The price is speed over a long one.
+ */
+export const SMALL_CHUNK_BYTES = 3 * 1024;
+export const SMALL_WATER_BYTES = 16 * 1024;
 /** How long a refused writer waits before it is told to try again (the session does not say when credit returns). */
 export const RETRY_MS = 25;
 
@@ -33,6 +39,7 @@ export function linkPipe(ports: LinkPipePorts) {
   const closed = new Set<() => void>();
   let retry: (() => void) | undefined;
   let over = false;
+  let [chunkBytes, waterBytes] = [CHUNK_BYTES, HIGH_WATER_BYTES];
   const later = (): number => {
     retry ??= ports.after(RETRY_MS, () => {
       retry = undefined;
@@ -44,8 +51,8 @@ export function linkPipe(ports: LinkPipePorts) {
     bufferedBytes: () => (over ? Number.POSITIVE_INFINITY : ports.queued()),
     write: bytes => {
       if (over || bytes.length === 0) return 0;
-      if (ports.queued() >= HIGH_WATER_BYTES) return later();
-      const chunk = bytes.subarray(0, CHUNK_BYTES);
+      if (ports.queued() >= waterBytes) return later();
+      const chunk = bytes.subarray(0, chunkBytes);
       ports.send(chunk);
       return chunk.length;
     },
@@ -67,6 +74,10 @@ export function linkPipe(ports: LinkPipePorts) {
   };
   return {
     pipe,
+    /** Little at a time from now on, for every lane; or as before. */
+    small: (on: boolean) => {
+      [chunkBytes, waterBytes] = on ? [SMALL_CHUNK_BYTES, SMALL_WATER_BYTES] : [CHUNK_BYTES, HIGH_WATER_BYTES];
+    },
     feed: (bytes: Uint8Array) => {
       if (!over) for (const listener of [...data]) listener(bytes);
     },
@@ -78,3 +89,5 @@ export function linkPipe(ports: LinkPipePorts) {
     },
   };
 }
+
+export type LinkPipe = ReturnType<typeof linkPipe>;

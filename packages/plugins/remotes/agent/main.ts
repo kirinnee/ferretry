@@ -243,7 +243,7 @@ function commandsHere(env: Env, directory: string, deviceId: string, name: strin
       const said = pages;
       return {
         offer: { user, reaches: await owner.reaches(), can: said === undefined ? CAN : [...CAN, said] },
-        serve: lane => server.serve(lane),
+        serve: (lane, small) => server.serve(lane, small),
         servePages: lane => browsers.serve(lane),
         untilMore: ready => {
           const heard = (): void => {
@@ -293,6 +293,9 @@ const sleep = (delayMs: number, signal: AbortSignal): Promise<void> =>
     );
   });
 
+/** The browsers that run here, by identity; one that is ending stands in it until it is gone. */
+const browserIdentities = new Map<string, import('./drivers/browser/driver.ts').DriverChild>();
+
 /** `run`: dial, hold the link, dial again after a drop; stop for good on a removal, a replacement or an unusable key. */
 async function runCommand(args: readonly string[], env: Env): Promise<number> {
   const directory = keyDirectory(env);
@@ -306,13 +309,17 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
   const commands = asked.includes(COMMANDS_OFFER) ? commandsHere(env, directory, identity.deviceId, name) : undefined;
   const android = createAndroidDriver(androidSystem(env));
   const apple = createAppleDriver(appleSystem());
-  const browserIdentities = new Map<string, import('./drivers/browser/driver.ts').DriverChild>();
   const timer = (delayMs: number, run: () => void): (() => void) => {
     const handle = setTimeout(run, delayMs);
     return () => clearTimeout(handle);
   };
   const stop = new AbortController();
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => stop.abort());
+  for (const signal of ['SIGINT', 'SIGTERM'] as const)
+    process.on(signal, () => {
+      // Asked twice, it goes now. What still runs under a yes is the keeper's, as after any hard end.
+      if (stop.signal.aborted) process.exit(0);
+      stop.abort();
+    });
   const ended = await stayConnected({
     signal: stop.signal,
     sleep,
@@ -390,6 +397,7 @@ function installPorts(env: Env): InstallPorts {
           done({ code: error === null ? 0 : typeof error.code === 'number' ? error.code : 1, stderr }),
         ),
       ),
+    pause: async ms => await new Promise(done => setTimeout(done, ms)),
     read: readText,
     write: (path, text) => {
       mkdirSync(dirname(path), { recursive: true });
@@ -432,6 +440,14 @@ async function run(argv: readonly string[], env: Env): Promise<number> {
   return command === '--help' || command === 'help' ? 0 : 64;
 }
 
+/**
+ * How long the program may stand after its last word. Everything is ended or being ended by then: what ran under a yes has five seconds before it is
+ * killed, and the keeper goes on with the rest. Only a line whose other side never says good-bye would hold it longer.
+ */
+const GONE_AFTER_MS = 6_000;
+/** The same with a browser still ending: it has ten seconds before it is killed. */
+const GONE_WITH_BROWSERS_MS = 11_000;
+
 try {
   const refusal = secretMemoryRefusal();
   if (refusal !== undefined) throw new InstallRefusal(refusal);
@@ -443,3 +459,4 @@ try {
   // An unusable key file or a refused setting is final (no service manager should restart into the same sentence); a bug restarts.
   process.exitCode = reason instanceof KeyFileError || reason instanceof InstallRefusal ? EXIT_FINAL : 1;
 }
+setTimeout(() => process.exit(), browserIdentities.size === 0 ? GONE_AFTER_MS : GONE_WITH_BROWSERS_MS).unref();

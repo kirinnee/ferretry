@@ -88,7 +88,6 @@ describe('CdpPipeTransport', () => {
       } catch (error) {
         should((error as Error).message).equal('the first one fails');
       }
-      should(tasks.length).be.belowOrEqual(1);
       await Promise.resolve();
     }
 

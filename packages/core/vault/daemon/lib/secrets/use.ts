@@ -40,6 +40,7 @@ import {
   type SecretUseBoundary,
   type SecretUseResult,
 } from '../../../contract/index.ts';
+import { TERMINAL_NAME_ENV } from '@ferretry/core-ferrets/contract';
 import { isAbsolute } from 'node:path';
 import type { ChildEnvironments } from './child-environments.ts';
 import { earnedRecipes, resolveChildEnvironment } from './policy.ts';
@@ -148,6 +149,8 @@ export class SecretUseService {
     private readonly recipes: SecretRecipes = NO_RECIPES,
     private readonly masks?: TextRedactor,
     private readonly limited: UseLimits = NO_USE_LIMITS,
+    /** What a ferret's command is called, so a start in it is that ferret's (docs/pack-mode.md); a name, never a credential. */
+    private readonly nameOf?: (ferret: string) => string,
   ) {}
 
   /** Opens the masks for one run; an unavailable declared source is a typed refusal, not a raw failure. */
@@ -210,6 +213,10 @@ export class SecretUseService {
       throw new SecretUseError('secret_limited', why);
     }
     const environment = resolveChildEnvironment(named, asked, lookupFor(values, caller, noted));
+    const its: Readonly<Record<string, string>> =
+      boundary !== undefined || caller.ferret === undefined || this.nameOf === undefined
+        ? {}
+        : { [TERMINAL_NAME_ENV]: this.nameOf(caller.ferret) };
     // Keep the injected snapshot even if the vault rotates during the child. It joins current,
     // contributed and typed values BEFORE any of them can rewrite the original output.
     const injected = [
@@ -236,7 +243,7 @@ export class SecretUseService {
         ...(boundary === undefined ? {} : { boundary }),
         command,
         cwd: request.cwd,
-        env: this.environments.mint(environment),
+        env: this.environments.mint({ ...environment, ...its }),
         ...(environment.PATH === undefined ? {} : { path: environment.PATH }),
         timeoutMs: request.timeoutMs,
         maxOutputBytes: MAX_SECRET_USE_OUTPUT_BYTES,
