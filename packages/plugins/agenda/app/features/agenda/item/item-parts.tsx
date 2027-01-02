@@ -854,7 +854,12 @@ export function ItemParts({
             tabs={entries.map(({ members: _members, ...entry }) => entry)}
           />
           {alone ? <h2 className="fy-ask-part__label">{nameOf(tab)}</h2> : null}
-          {original === undefined ? bar : null}
+          {/* A page with no such button there keeps its room free: a press on a tab moves nothing in this row, and no button comes up under the finger. */}
+          {original === undefined && bar !== null ? (
+            bar
+          ) : alone ? null : (
+            <div aria-hidden="true" className="fy-item__full-room" data-item-full-room="" />
+          )}
         </div>
       )}
       {listedGroup === undefined || listedGroup.kind !== 'group' ? null : (

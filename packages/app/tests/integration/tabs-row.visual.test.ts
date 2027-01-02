@@ -31,13 +31,19 @@ describe('a row of many tabs', () => {
             const selected = document.querySelector<HTMLElement>('.fy-item .kt-page-tab[aria-selected="true"]');
             const box = list?.getBoundingClientRect();
             const at = selected?.getBoundingClientRect();
+            // An arrow lies over the row's end: in sight is what stands under none.
+            const edge = (end: string) =>
+              document.querySelector(`.fy-item [data-page-tabs-arrow="${end}"]`)?.getBoundingClientRect();
+            const [from, to] = [edge('start')?.right ?? box?.left ?? 0, edge('end')?.left ?? box?.right ?? 0];
             return {
               overflows: (list?.scrollWidth ?? 0) > (list?.clientWidth ?? 0) + 1,
               left: Math.round(list?.scrollLeft ?? 0),
+              wide: list?.clientWidth,
               start: arrow('start'),
               end: arrow('end'),
               dots: names.some(each => getComputedStyle(each).textOverflow === 'ellipsis'),
-              inSight: box !== undefined && at !== undefined && at.left >= box.left - 1 && at.right <= box.right + 1,
+              on: selected?.textContent,
+              inSight: at !== undefined && at.left >= from - 1 && at.right <= to + 1,
             };
           });
         // Opening an item moves no box around the row: the sheet still stands at its top.
@@ -71,21 +77,40 @@ describe('a row of many tabs', () => {
         await page.locator('.fy-item .kt-page-tabs__list').getByRole('tab', { name: 'Part 16', exact: true }).click();
         await page.waitForTimeout(500);
         const last = await read();
+        expect(last.on, 'the pressed tab is the chosen one').toBe('Part 16');
+        expect(
+          [wheeled.wide, last.wide],
+          'an arrow more in the middle and the button on a page to read took no room from the row',
+        ).toEqual([first.wide, first.wide]);
         expect(last.inSight, 'the chosen tab is in sight').toBe(true);
         expect(last.end, 'nothing more waits beyond the last').toBe(false);
         // The row is hidden in full screen: it comes back with the same tab whole in sight; by Escape in the wide window, by the button on a phone.
+        // The item stands at its top, and nothing is read on inside: the whole page stands as it did after it. (Its short page gets the length of a long one,
+        // else there is nothing to scroll.) The line of who read on: `full-screen-line.visual.test.ts`; every way out: the agenda's `item-round.test.tsx`.
+        const stands = () =>
+          page.evaluate(() => ({
+            down: Math.round(document.querySelector('.fy-ask-sheet')?.scrollTop ?? -1),
+            row: Math.round(document.querySelector('.fy-item .kt-page-tabs__list')?.getBoundingClientRect().top ?? -1),
+          }));
+        await page.evaluate(() => {
+          const text = document.querySelector<HTMLElement>('.fy-item__panel');
+          if (text !== null) text.style.minHeight = '4000px';
+        });
+        const before = await stands();
+        expect(before.down, 'the item at its top').toBe(0);
         await page.locator('[data-item-full="off"]').click();
         await page.waitForSelector('[data-reading-full]');
         await page.waitForTimeout(100);
         await (cell.width === 390 ? page.locator('[data-item-full="on"]').click() : page.keyboard.press('Escape'));
         await page.waitForSelector('[data-reading-full]', { state: 'detached' });
-        // An arrow that comes back takes its room a moment later: right is what two looks in a row say, and a slow machine gets its time.
+        // Right is what two looks in a row say, and a slow machine gets its time.
         for (let right = 0, looks = 0; right < 2 && looks < 20; looks += 1) {
           await page.waitForTimeout(100);
           const now = await read();
           right = now.inSight && !now.end ? right + 1 : 0;
         }
         expect(await read(), 'after full screen').toMatchObject({ inSight: true, end: false });
+        expect(await stands(), 'nothing read on: the page stands as it did').toEqual(before);
         await page.locator('.fy-item .kt-page-tab[aria-selected="true"]').focus();
         // The first again by key: in sight at the other end.
         await page.keyboard.press('Home');
