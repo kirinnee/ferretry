@@ -158,8 +158,9 @@ export class OutboxDrainer {
     try {
       let mayStart = !target.hold && effect.attempts <= START_TRIES;
       // The time a stop is compared with: an answer's own act, or the time a `tell` was told (a Board line told to a running, busy ferret that was
-      // stopped AFTER it must not be typed again as the owner's own message, which would start it). A row with neither starts as it always did.
-      const answeredAt = mayStart ? ((await this.#answeredAt(effect.effectId)) ?? target.at) : undefined;
+      // stopped AFTER it must not be typed again as the owner's own message, which would start it). A row with neither starts as it always did. The row's
+      // own time first: an answer that is handed to a ferret later (`handedOver`) says when that was.
+      const answeredAt = mayStart ? (target.at ?? (await this.#answeredAt(effect.effectId))) : undefined;
       // An ANSWER whose time cannot be read cannot be compared with a stop that came after it: this try may not start the ferret (a running one still
       // gets it, a stopped one is a plain refusal, looked at again next time).
       if (mayStart && answeredAt === undefined && effect.effectId.startsWith('deliver:')) mayStart = false;

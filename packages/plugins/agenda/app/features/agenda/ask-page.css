@@ -210,6 +210,25 @@
   padding-inline-end: var(--gap-sm);
   content: '·' / '';
 }
+/* The ferret's name is a press to its chat: a whole finger high, in a line that stays as low as its words. */
+.fy-ask-state__ferret {
+  position: relative;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.fy-ask-state__ferret::after {
+  position: absolute;
+  inset: -0.75rem -0.5rem -0.5rem;
+  content: '';
+}
+/* No ferret: the press that gives it one, in the same line, and what was refused under it. */
+.fy-ask-give {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
 .fy-ask-parts {
   display: flex;
   flex-direction: column;

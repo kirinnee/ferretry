@@ -55,6 +55,9 @@ import {
   type AskKind,
   type RaiseInput,
   shownNoMore,
+  type AskId,
+  AskIdSchema,
+  isOwner,
 } from '../../../contract/v2/index.ts';
 import { lintAgendaWriting } from '../agenda/writing-lint.ts';
 import type { AsksService } from '../service.ts';
@@ -123,6 +126,8 @@ export interface AskRouteContext {
     by: string,
     input: { readonly why?: string },
   ) => Promise<{ readonly closed: boolean; readonly notes: readonly string[] }>;
+  /** The owner gives an item without a ferret to one. */
+  readonly give?: (ref: AskId, ferret: string, meta: { requestId: string }) => Promise<void>;
   readonly finishAgenda?: (
     ref: never,
     result: string,
@@ -787,6 +792,15 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     // The verbs of the old board are not verbs of this build: refused as an invalid request (never reaching a handler), whatever the body says.
     if (raw.action !== undefined && REMOVED_ACTIONS.has(raw.action))
       throw new NoEffectError(400, `"${raw.action}" is not a verb of this build`, 'invalid_request');
+    // The owner gives an item that has no ferret to this one. Read here and not in the contract's union: a shape there closes every open page.
+    if (raw.action === 'give') {
+      const id = AskIdSchema.safeParse((raw as { readonly id?: unknown }).id);
+      if (!id.success) throw new NoEffectError(400, 'name the item to give, like A12', 'invalid_request');
+      if (!isOwner(by) || ctx.give === undefined)
+        throw new NoEffectError(403, 'only the owner gives an item to a ferret', 'forbidden');
+      await ctx.give(id.data, ferret, meta);
+      return jsonResponse(await snapshotFor(call, ferret));
+    }
     const parsed = AgendaActionRequestSchema.safeParse(raw);
     if (!parsed.success)
       throw new NoEffectError(

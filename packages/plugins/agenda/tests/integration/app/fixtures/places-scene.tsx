@@ -7,6 +7,7 @@
  *   ?cut=1                             the open read has more behind it (the group counts say "n+")
  *   ?notices=1                         notices that wait for a Got it, that only tell, and older ones; what the page sends is in `window.noticesSent`
  *   ?stale=1                           an agenda's round changes after its row was drawn (a tap is refused: "This changed.")
+ *   ?item=1&deck=1                    the same item as a card of the deck
  *   ?item=1&wide=readable|balanced     one open item instead of the list, at this conversation width (none: full)
  *   ?topic=1[&panel=1]                a topic page's Decisions tab and its "What changed" line (panel=1: 400 px wide in any window)
  *   ?theme=studio-light|studio-dark|watercolour-light|watercolour-dark (with ?style=paint for the Paint theme)
@@ -18,6 +19,7 @@ import { RouterProvider } from '@ferretry/app/testing/router';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { TopicPage as TopicPageHost } from '../../../support/app/topic-page-host.tsx';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
+import { Deck } from '../../../../app/features/deck/deck.tsx';
 import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
 import type { AgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';
 import { AgendaAnswers } from '../../../../app/lib/ask-answers.ts';
@@ -440,7 +442,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
     throw Object.assign(new Error('not an agenda'), { status: 404, code: 'not_found' });
   if (route === 'GET /v1/agenda/asks/:ask')
     return {
-      ...row(60, { type: 'agenda', title: ITEM_TITLE, from: undefined }),
+      ...row(60, { type: 'agenda', title: ITEM_TITLE }),
       why: ITEM_TITLE,
       howToResolve: 'Where shall it stand this year?',
       version: 1,
@@ -602,7 +604,17 @@ if (root !== null)
       params.get('item') === '6' ? (
       <RouterProvider>
         <div className="fy-main" style={{ height: '100vh' }}>
-          <AskPage ask={ITEM.id} onBack={() => undefined} onItem={() => undefined} runtime={runtime} />
+          {params.get('deck') === '1' ? (
+            <Deck
+              onClose={() => undefined}
+              place="Inbox"
+              rows={[row(60, { type: 'agenda', title: ITEM_TITLE })] as never}
+              runtime={runtime}
+              start={[row(60, { type: 'agenda', title: ITEM_TITLE })] as never}
+            />
+          ) : (
+            <AskPage ask={ITEM.id} onBack={() => undefined} onItem={() => undefined} runtime={runtime} />
+          )}
         </div>
       </RouterProvider>
     ) : (
