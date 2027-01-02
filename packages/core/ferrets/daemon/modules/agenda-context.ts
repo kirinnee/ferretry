@@ -18,6 +18,7 @@ export function ferretsAgendaContext(
   registry: FerretRegistry,
   ready: () => Promise<void>,
   archived: (ferret: FerretId) => Promise<FerretSummary | undefined> = async () => undefined,
+  typedIn?: AgendaFerretsContext['typedIn'],
 ): AgendaFerretsContext {
   const sessionOf = (record: {
     readonly id: FerretId;
@@ -70,5 +71,6 @@ export function ferretsAgendaContext(
       await ready();
       return registry.list().map(record => record.id);
     },
+    ...(typedIn === undefined ? {} : { typedIn }),
   };
 }

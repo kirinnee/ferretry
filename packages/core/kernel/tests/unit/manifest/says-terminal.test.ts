@@ -1,7 +1,7 @@
 /** Every call about a terminal or a job says in which terminal it was typed, and beside what it says already (docs/agent-tools.md). */
 import { expect, test } from 'bun:test';
-import type { PluginClient } from '@ferretry/kernel/manifest';
-import { saysTerminal } from '../../../cli/lib/says-terminal.ts';
+import type { PluginClient } from '../../../manifest/index.ts';
+import { saysTerminal } from '../../../manifest/says-terminal.ts';
 
 test('a call says the terminal it was typed in, and none from any other shell', async () => {
   const sent: unknown[] = [];

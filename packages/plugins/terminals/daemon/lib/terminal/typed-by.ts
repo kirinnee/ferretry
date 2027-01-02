@@ -1,6 +1,5 @@
-import { isCommandName, parseTerminalName, TERMINAL_QUERY, type TerminalHand } from '@ferretry/core-ferrets/contract';
-import { ferretOf } from '@ferretry/core-gate/contract';
-import { ApiError, type CallContext, queryValue } from '@ferretry/kernel/contract';
+import { type TerminalHand, typedIn } from '@ferretry/core-ferrets/contract';
+import { ApiError, type CallContext } from '@ferretry/kernel/contract';
 
 interface TypedByPorts {
   /** The id of this Ferretry: the name of another one's terminal is no name here. */
@@ -33,30 +32,4 @@ export async function personsAct(call: CallContext, ports: TypedByPorts): Promis
       "This terminal is a ferret's, and only a person may do that: do it from a terminal you opened yourself.",
       'forbidden',
     );
-}
-
-/**
- * Said by this computer's own token alone, which is what `fy` speaks with in a terminal: from a device, a warden or anybody else the word is not
- * read at all, so none of them makes a terminal look like a ferret's (`ownership.ts`: derived, not declared).
- */
-async function typedIn(call: CallContext, ports: TypedByPorts): Promise<string | undefined> {
-  if (ferretOf(call) !== undefined || call.credential?.tokenClass !== 'admin') return undefined;
-  const name = queryValue(call.request, TERMINAL_QUERY)?.trim() ?? '';
-  const named = parseTerminalName(name);
-  if (named?.daemon !== ports.daemonId) return undefined;
-  if (isCommandName(named)) return named.owner;
-  const hand = await ports.handOf(name).catch(() => {
-    throw new ApiError(
-      409,
-      'Nothing was done: Ferretry could not look whose terminal this was typed in. Try again.',
-      'terminal_unread',
-    );
-  });
-  if (hand === undefined)
-    throw new ApiError(
-      409,
-      'Nothing was done: Ferretry does not know the terminal this was typed in any more, so it cannot tell for whom. Open a new terminal in Ferretry, or one outside it, and do it there.',
-      'terminal_unknown',
-    );
-  return hand.by === 'ferret' ? hand.ferret : undefined;
 }

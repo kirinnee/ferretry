@@ -48,6 +48,7 @@ import { ruleRoutes } from './lib/routes/rule-routes.ts';
 import { questionRoutes } from './lib/routes/question-routes.ts';
 import { requestRoutes } from './lib/routes/request-routes.ts';
 import { splitObjectRoutes, topicRoutes } from './lib/routes/topic-routes.ts';
+import { typedCalls } from './lib/routes/typed-calls.ts';
 import { AsksService } from './lib/service.ts';
 import { AsksStore } from './adapters/store/asks-store.ts';
 import { lazyDb } from './adapters/store/lazy-db.ts';
@@ -383,6 +384,7 @@ export default implementDaemon(manifest, {
     // The topic object's six routes are the Topics plugin's to mount (its manifest declares them); the handlers are built here, over the one
     // service, and given to that plugin's view alone; the two that join items go to the Agenda plugin's the same way. The agenda's other routes stay Asks'.
     const objectRoutes = splitObjectRoutes(
+      typedCalls(
       topicRoutes(
         topics,
         (caller, body, meta, near) => requests.create(caller, body, meta, undefined, { near }),
@@ -391,6 +393,9 @@ export default implementDaemon(manifest, {
         agendaOn,
         topicsOn,
         refuseRaise,
+      ),
+        context.typedIn,
+        ['POST /v1/agendas/:id/answer', 'PUT /v1/agendas/:id/ticks'],
       ),
     );
     const places = new PlacesReader({
@@ -409,6 +414,7 @@ export default implementDaemon(manifest, {
             subFerrets: context.subFerrets,
             focus: context.focus,
             reach: context.reach,
+            typedIn: context.typedIn,
             agendaOn,
             refuseRaise,
             finishAgenda: (ref, result, meta, ack) => topics.finishAgenda(ref, result, meta, ack),
@@ -431,15 +437,15 @@ export default implementDaemon(manifest, {
           },
           context.reach,
         ),
-        ...questionRoutes({
+        ...typedCalls(questionRoutes({
           find: (query, raiser = 'asks') => v2.find(raiser, query),
           show: ref => v2.show(ref),
           readAgenda: (ref, options) => topics.readAgenda(ref, options),
           ferretsOf: context.ferretsOf,
           tasksOf: context.tasksOf,
           waitingAbout: (tasks, limit) => v2.waitingAbout('asks', tasks, limit),
-        }),
-        ...ruleRoutes(rules),
+        }), context.typedIn),
+        ...typedCalls(ruleRoutes(rules), context.typedIn),
       },
       provides: {
         places,
