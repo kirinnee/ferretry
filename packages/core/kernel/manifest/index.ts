@@ -6,6 +6,7 @@ export * from './held-reads.ts';
 export * from './implement.ts';
 export * from './types.ts';
 export * from './reach.ts';
+export * from './says-terminal.ts';
 export * from './settings-groups.ts';
 export * from './settables.ts';
 export * from './setting-words.ts';

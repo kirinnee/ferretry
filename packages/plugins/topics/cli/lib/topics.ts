@@ -10,6 +10,7 @@ import {
   TopicUnjoinResultSchema,
   askReference,
   changesText,
+  whoseMark,
   topicChanges,
   topicReference,
 } from '@ferretry/core-asks/contract/v2';
@@ -49,9 +50,9 @@ interface TopicRow {
 /** How many topics that are not the ferret's own `topic ls` names ("look first" needs the titles, and an item may go on one that fits). */
 const SHOWN_OTHERS = 20;
 
-/** Said beside an item that another ferret put on the topic. */
-const whose = (item: { readonly from?: string }): string =>
-  item.from === undefined ? '' : `  · ${item.from}'s, not the lead's`;
+/** Said beside EVERY item, from the side of the one who reads: whose it is, never unmarked (`whoseMark`). */
+const whose = (item: { readonly whose?: string }, reader: string | undefined): string =>
+  `  · ${whoseMark(reader, item.whose)}`;
 
 /** The page `topic ls` asks for (the route's most), and the most pages it reads before it says the list goes on. */
 const LIST_PAGE = 200;
@@ -111,7 +112,12 @@ export class TopicsController {
             'A topic is written whole: send every tab you keep. `etag` is the read-before-write token: leave it.',
             '`goal` is what the topic is for (one line, at most 200 characters); `goal: ""` takes it away.',
           ])
-        : JSON.stringify(read, null, 2),
+        : JSON.stringify(
+            // Each item of the list says whose it is from the side of the reader, as every other list does (`whoseMark`).
+            { ...read, agendas: read.agendas.map(each => ({ ...each, mark: whoseMark(this.ferret, each.whose) })) },
+            null,
+            2,
+          ),
     );
   }
 
@@ -268,11 +274,12 @@ export class TopicsController {
       for (const topic of mine) {
         lines.push(`${topicReference(topic.id)}  ${topic.title}`);
         const read = (await this.client.call('GET /v1/agendas', { query: { topic: topic.id, state: 'open' } })) as {
-          agendas: readonly { id: string; title: string; action: string; from?: string }[];
+          agendas: readonly { id: string; title: string; action: string; whose?: string }[];
           next?: string;
         };
         if (read.agendas.length === 0) lines.push('  no open items');
-        for (const item of read.agendas) lines.push(`  ${item.id}  [${item.action}]  ${item.title}${whose(item)}`);
+        for (const item of read.agendas)
+          lines.push(`  ${item.id}  [${item.action}]  ${item.title}${whose(item, this.ferret)}`);
         if (read.next !== undefined)
           lines.push(`  more: fy topic items ${typed(topic.id)} --state open --before ${read.next}`);
       }
@@ -317,10 +324,12 @@ export class TopicsController {
     const read = (await this.client.call('GET /v1/agendas', {
       query: { topic, ...(state === undefined ? {} : { state }), ...(before === undefined ? {} : { before }) },
     })) as {
-      agendas: readonly { id: string; title: string; state: string; action: string; from?: string }[];
+      agendas: readonly { id: string; title: string; state: string; action: string; whose?: string }[];
       next?: string;
     };
-    const rows = read.agendas.map(row => `${row.id}  [${row.state}, ${row.action}]  ${row.title}${whose(row)}`);
+    const rows = read.agendas.map(
+      row => `${row.id}  [${row.state}, ${row.action}]  ${row.title}${whose(row, this.ferret)}`,
+    );
     this.io.success(
       read.agendas.length === 0
         ? 'no items'

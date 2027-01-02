@@ -45,6 +45,7 @@ export * from './run.ts';
 export * from './route.ts';
 export * from './secrets.ts';
 export * from './ferret-marks.ts';
+export * from './terminal-name.ts';
 export * from './session.ts';
 export * from './snapshot.ts';
 export * from './socket.ts';

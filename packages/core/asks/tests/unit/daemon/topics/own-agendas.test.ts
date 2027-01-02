@@ -219,4 +219,22 @@ describe('GET /v1/agendas?ferret= over the real store', () => {
     const listed = await topics.agendasOf(Number(topic.id.slice(1)), undefined);
     expect(listed.agendas.map(each => String(each.id))).toContain(made.id);
   });
+
+  test("a list of the items of a topic says whose each is, also the lead's own, and leaves it out for an item no ferret made", async () => {
+    on = true;
+    const topic = await makeTopic('Whose is it');
+    const lead = await makeAgenda(topic.id, 'The lead asks');
+    const nobody = good(
+      await send('POST', '/v1/agendas', human, {
+        agenda: agenda(topic.id, 'The owner wrote it'),
+        newItem: { reason: 'a different question from the others' },
+      }),
+    ) as { id: string };
+    const listed = await topics.agendasOf(Number(topic.id.slice(1)), undefined);
+    const whose = (id: string) => listed.agendas.find(each => String(each.id) === id);
+    expect(whose(lead.id)).toMatchObject({ whose: LEAD });
+    expect(whose(lead.id)).not.toHaveProperty('from');
+    expect(whose(nobody.id)).toBeDefined();
+    expect(whose(nobody.id)).not.toHaveProperty('whose');
+  });
 });

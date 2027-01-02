@@ -53,6 +53,8 @@ export interface RealDaemon {
   readonly home: string;
   /** The last lines of the daemon's log that warn, for the message of a row that fails. */
   warnings(): Promise<string>;
+  /** Stops the daemon, does what is to happen while none runs, and starts it on the same home. */
+  again(between?: () => Promise<void>): Promise<void>;
   /** Stops the daemon and removes its home. */
   dispose(): Promise<void>;
   /** One owner request to the daemon's HTTP API (the admin bearer from the home's own token file), for what the CLI does not say. */
@@ -297,6 +299,11 @@ export async function bootRealDaemon(
   const daemon: RealDaemon = {
     home,
     dispose,
+    again: async (between = async () => undefined) => {
+      await stop(child);
+      await between();
+      ({ child, url, admin } = await start());
+    },
     warnings: async () =>
       (await readFile(join(home, 'logs/fyd.log'), 'utf8').catch(() => ''))
         .split('\n')

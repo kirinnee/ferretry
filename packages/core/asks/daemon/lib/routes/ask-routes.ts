@@ -74,6 +74,7 @@ import { parseBody } from './body.ts';
 import { openCount } from './open-count.ts';
 import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
 import { NOT_ABOVE } from '../topics/closing-items.ts';
+import { asTypist, type TypedIn, typedCalls } from './typed-calls.ts';
 import { type Cover, coverOf, type FerretReach, onBoard, projectedRow } from './visibility.ts';
 
 /** The actions of the old board that no longer exist: refused before any handler (the schema still names some of them). */
@@ -95,6 +96,8 @@ export interface AskRouteContext {
   readonly subFerrets: SubFerretDirectory;
   readonly focus: { focusOf(ferret: string): Promise<{ readonly id: string } | null> };
   readonly reach: FerretReach;
+  /** The ferret in whose terminal a call was typed: what is written there is its own. Absent: everybody is who the token says. */
+  readonly typedIn?: TypedIn;
   /** The near check on a ferret's add. On unless a rig that raises one item many times says `false`. */
   readonly near?: boolean;
   /** An item that was joined into another: what a ferret that acts on it reads (where to write now), and what the owner still says on it, taken there. */
@@ -749,9 +752,21 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     });
   });
 
-  const apply: RouteHandler = guarded(async call => {
-    const ferret = pathFerret(call);
-    const raw = await parseBody(call.request, z.looseObject({ action: z.string().optional() }));
+  /** An act on an item that is the ferret's in whose terminal it was typed; an answer there stays what it is from any shell. */
+  const actor = async (given: Call, raw: { readonly action?: string | undefined }): Promise<Call> => {
+    if (raw.action === 'snooze' || raw.action === 'unsnooze') return given;
+    const typist = await asTypist(given, ctx.typedIn);
+    if (raw.action !== 'resolve' || typist === given) return typist;
+    // Done is its own act on its own item; with a choice in it, or on another's item, it is an answer.
+    const { id, response } = raw as { readonly id?: unknown; readonly response?: unknown };
+    const row = response === undefined && typeof id === 'string' ? await service.row(id) : undefined;
+    return row?.from_ferret != null && row.from_ferret === ferretOf(typist) ? typist : given;
+  };
+
+  const apply: RouteHandler = guarded(async given => {
+    const ferret = pathFerret(given);
+    const raw = await parseBody(given.request, z.looseObject({ action: z.string().optional() }));
+    const call = await actor(given, raw);
     const by = actorId(call);
     // A ferret writes its own board only. ONE act is the exception: a dismiss on another ferret's board is a close by a lead, decided by the
     // Topics part (who may, what stays, the line and the Undo); every other verb on that board stays refused here, as before.
@@ -1055,7 +1070,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     return jsonResponse({ etag, changed, ...(warnings.length === 0 ? {} : { warnings }) });
   });
 
-  return {
+  const routes = {
     'GET /v1/ferrets/:ferretId/agenda/:id': item,
     'GET /v1/ferrets/:ferretId/agenda': list,
     'POST /v1/ferrets/:ferretId/agenda': apply,
@@ -1065,4 +1080,6 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     'GET /v1/ferrets/:ferretId/agenda/:id/versions': versions,
     'GET /v1/ferrets/:ferretId/agenda/:id/versions/:version': version,
   } as const;
+  // The one that acts on an item settles who types by what it does (`actor`).
+  return ctx.typedIn === undefined ? routes : typedCalls(routes, ctx.typedIn, ['POST /v1/ferrets/:ferretId/agenda']);
 }

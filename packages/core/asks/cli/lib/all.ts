@@ -2,6 +2,7 @@ import { agendaState, type AgendaItem } from '@ferretry/core-asks/contract';
 import { AgendaListReadSchema } from '@ferretry/core-asks/contract/list-read';
 import type { FerretQuestions } from '../../contract/v2/questions.ts';
 import { topicReference } from '../../contract/snapshot/ask-reference.ts';
+import { whoseMark } from '../../contract/v2/whose-mark.ts';
 import { clipText } from '../../contract/v2/text.ts';
 import { describeAnswer } from './answer.ts';
 import { type Rule, RulesReadSchema } from '../../contract/rules.ts';
@@ -105,6 +106,8 @@ interface Summary {
   readonly closeReason?: string;
   /** Another ferret's item on this topic. */
   readonly from?: string;
+  /** The ferret whose item it is; absent when none made it. */
+  readonly whose?: string;
 }
 interface TopicReadShape {
   readonly topic: {
@@ -166,8 +169,8 @@ interface TopicView {
   /** Open items not listed, and answered ones not listed: two counts, they are not the same thing. */
   readonly openMore: number;
   readonly answeredMore: number;
-  /** Open items another ferret put on the topic: named, and nothing for this one to do. */
-  readonly theirs: readonly { readonly id: string; readonly title: string; readonly from: string }[];
+  /** Items that are no work of this ferret's: another ferret's open ones, and those of no ferret (`whose` absent), marked from the reader's side. */
+  readonly theirs: readonly { readonly id: string; readonly title: string; readonly whose?: string }[];
   /** More closed items exist than the topic read lists, so an answered one may be beyond them. */
   readonly moreClosed: boolean;
 }
@@ -549,12 +552,19 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   mine.forEach((row, index) => {
     const read = readsById.get(row.id);
     if (read === undefined) return;
-    const theirs = read.agendas.flatMap(({ id, title, state, from }) =>
-      from === undefined || state !== 'open' ? [] : [{ id, title: plain(title, 100), from: plain(from, 60) }],
+    // An item is the reader's only when its own ferret is the reader: one of another ferret, and one of NO ferret, is named and is no turn of this one's.
+    const yours = (each: Summary): boolean => each.whose === ferret;
+    const theirs = read.agendas.flatMap(({ id, title, state, whose, closeReason }) =>
+      whose === ferret ||
+      (whose === undefined
+        ? !(state === 'open' || (state === 'answered' && closeReason === undefined))
+        : state !== 'open')
+        ? []
+        : [{ id, title: plain(title, 100), ...(whose === undefined ? {} : { whose: plain(whose, 60) }) }],
     );
-    const open = read.agendas.filter(each => each.state === 'open' && each.from === undefined);
+    const open = read.agendas.filter(each => each.state === 'open' && yours(each));
     const answeredAll = read.agendas.filter(
-      each => each.from === undefined && each.state === 'answered' && each.closeReason === undefined,
+      each => yours(each) && each.state === 'answered' && each.closeReason === undefined,
     );
     const gotIts = answeredAll.filter(each => each.action === 'got-it');
     const answeredNow = answeredAll.filter(each => each.action !== 'got-it');
@@ -798,7 +808,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const theirLines = (view: TopicView): string[] => {
     const lines = view.theirs
       .slice(0, THEIRS_PER_TOPIC)
-      .map(item => `    ${item.id}  ${item.from}'s, nothing for you to do: ${item.title}`);
+      .map(item => `    ${item.id}  ${whoseMark(ferret, item.whose)}: ${item.title}`);
     const more = view.theirs.length - THEIRS_PER_TOPIC;
     if (more > 0) lines.push(`    …and ${more} more of other ferrets: fy topic items ${typed(view.id)}`);
     return lines;
