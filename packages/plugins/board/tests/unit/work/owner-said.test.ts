@@ -52,6 +52,9 @@ describe('what the owner wrote about a task', () => {
     expect(await ledger([{ message: GO, ...old }]).ownerOn('f1', task())).toEqual([]);
     const wish = `Show the time first on the small cards. ${GO}`;
     expect(await ledger([{ message: wish, ...old }]).ownerOn('f1', task())).toEqual([wish]);
+    // What a script sent in his name, nobody typed.
+    const script = { kind: 'owner', feature: 'Script', name: 'nova' };
+    expect(await ledger([{ message: GO, by: script }]).ownerOn('f1', task())).toEqual([]);
     // A ferret's one word hides nothing of his.
     const both = [
       { message: wish, ...old },

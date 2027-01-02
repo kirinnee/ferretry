@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { parsePeerEnvelope } from '../../../contract/cleanup/plumbing.ts';
 import { isPersonsRow, notThePersonsWords } from '../../../contract/not-the-person.ts';
 
 // The texts Asks writes for a reply, as plain words (a plugin's tests do not import another half's contract).
@@ -13,4 +14,10 @@ test("an answer and words about an item are Ferretry's relay, never the person's
     expect(isPersonsRow({ kind: 'user', text })).toBe(false);
   }
   expect(isPersonsRow({ kind: 'user', text: 'Please stop, I am talking' })).toBe(true);
+});
+
+test('a script’s message, which nobody typed, is not the person’s, and its words are read without the line above them', () => {
+  const text = '[automatic message · from a script of nova · not typed by the owner]\nThe build is green.';
+  expect(notThePersonsWords(text)).toBe(true);
+  expect(parsePeerEnvelope(text)).toEqual({ body: 'The build is green.' });
 });

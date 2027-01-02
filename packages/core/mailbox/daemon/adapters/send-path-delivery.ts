@@ -1,6 +1,6 @@
 import { AGENT_ORIGIN, type LaunchOrigin, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import type { QueueDelivery, QueueTransport } from '../lib/queue/index.ts';
-import { OWNER_FIRST_MS } from '../../contract/index.ts';
+import { OWNER_FIRST_MS, withItsLine } from '../../contract/index.ts';
 import type {
   DeliveryView,
   HandOver,
@@ -211,7 +211,7 @@ export function requestOf(delivery: QueueDelivery): Omit<SendMessageRequest, 'id
           {
             queueId: member.id,
             senderReference: member.sender === 'human' ? '' : (member.from as string),
-            text: member.text,
+            text: withItsLine(member.by, member.text),
             replyExpected: member.replyExpected === true,
             ...(member.interrupt === true ? { interrupt: true as const } : {}),
             ...(member.label === undefined ? {} : { label: member.label }),
