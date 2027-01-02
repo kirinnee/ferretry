@@ -51,9 +51,13 @@ describe('who hears', () => {
     expect(await whoHears('ed', read)).toEqual({ hearer: 'ada', because: 'interactive-above' });
   });
 
-  test('a ferret nobody knows and a lead that cannot be read end the walk', async () => {
+  test('a lead that cannot be read ends the walk, and the nearest lead that was read is the hearer', async () => {
     const { read } = world({ cy: { mode: 'auto', parent: 'gone' } });
-    expect(await whoHears('ed', read)).toEqual({ hearer: undefined, because: 'nobody' });
+    expect(await whoHears('ed', read)).toEqual({ hearer: 'cy', because: 'nearest-lead' });
+  });
+
+  test('a ferret nobody knows hears nothing', async () => {
+    const { read } = world();
     expect(await whoHears('nobody-knows', read)).toEqual({ hearer: undefined, because: 'nobody' });
   });
 
