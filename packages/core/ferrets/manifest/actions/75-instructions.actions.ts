@@ -5,11 +5,12 @@ import { fragment } from '../kit.ts';
 
 export default fragment({
   routes: [
-    // The text of one part (agenda, work, topics), for a ferret started without it: `fy instructions --text <part>`.
+    // The text of one part (agenda, work, topics), for a ferret started without it: `fy instructions --text <part>`; `changed`: the rules reworded since it read them.
     route('GET /v1/instructions/:part', {
       minimum: 'authenticated',
       caller: 'any',
       noStore: true,
+      // `changed` also notes that the ferret has read them. The reason below is part of the published route, so it says so when that changes anyway.
       audit: { skip: 'a read of Ferretry’s own instruction text: it changes nothing' },
       guard: { none: 'Ferretry’s own instruction text for one part; never a value' },
     }),
@@ -35,7 +36,7 @@ export default fragment({
         { flag: '--json', help: 'print the report as JSON' },
         {
           flag: '--text <part>',
-          help: 'print the text of one part (agenda, work or topics) as this computer has it now',
+          help: 'print the text of one part (agenda, work or topics) as this computer has it now; changed: the rules that were changed since you read them',
         },
       ],
     }),

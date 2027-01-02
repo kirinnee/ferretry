@@ -101,6 +101,8 @@ export interface LateBindings {
   settingsTool?: ToolHandler;
   /** Ferretry's own pkill and killall as a launch part every ferret gets (the own-kill feature). */
   ownKill?: LaunchPartSource;
+  /** The rules that were reworded since a ferret read them (the changed-rules feature): `fy instructions --text changed` prints them. */
+  changedRules?: Pick<import('../lib/ferrets/changed-rules.ts').ChangedRules, 'read'>;
   /** The `own-kill` doctor row, set by the feature of that name. */
   ownKillDoctor?: DoctorRun;
 }
