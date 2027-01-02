@@ -1,6 +1,6 @@
 import {
   type InteractionMode,
-  isScripts,
+  isAutomatic,
   type QueueAuthor,
   type SendResult,
   type SendSenderKind,
@@ -74,7 +74,7 @@ export class QueueingSends {
     const sender: SendSenderKind =
       request.origin === 'daemon' ? 'daemon' : request.senderReference !== undefined ? 'agent' : this.kind;
     const by =
-      request.retryOf === undefined && !isScripts(request.by)
+      request.retryOf === undefined && !isAutomatic(request.by)
         ? this.authorOf(sender)
         : (request.by ?? this.authorOf(sender));
     // The direct path has no queue item to say who sent it, so it carries the sender itself: otherwise the

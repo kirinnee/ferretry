@@ -2,7 +2,7 @@ import { expect, it } from 'bun:test';
 import {
   type AutomaticSource,
   automaticMessage,
-  isScripts,
+  isAutomatic,
   parseAutomaticMessage,
   withItsLine,
 } from '../../../contract/index.ts';
@@ -57,9 +57,19 @@ it('stands in front of a script’s message alone, and of no command', () => {
     undefined,
     { kind: 'owner' },
     { kind: 'owner', feature: 'Asks' },
-    { kind: 'ferretry', feature: 'Script' },
   ]) {
-    expect(isScripts(by)).toBe(false);
+    expect(isAutomatic(by)).toBe(false);
     expect(withItsLine(by, 'Done.')).toBe('Done.');
   }
+});
+
+it('what Ferretry words itself opens with the line too, once; the owner’s own words and answers never do', () => {
+  const line = (part: string) => `[automatic message · from Ferretry (${part}) · not typed by the owner]\n`;
+  expect(withItsLine({ kind: 'ferretry', feature: 'Board' }, 'It is ready')).toBe(`${line('Board')}It is ready`);
+  expect(withItsLine({ kind: 'owner', feature: 'Lessons' }, 'It is on')).toBe(`${line('Lessons')}It is on`);
+  expect(withItsLine({ kind: 'owner', feature: 'Settings' }, '[ferretry] It ended')).toBe(
+    `${line('Settings')}It ended`,
+  );
+  for (const by of [undefined, { kind: 'owner' }, { kind: 'owner', feature: 'Asks' }, { kind: 'ferret', name: 'nova' }])
+    expect(withItsLine(by, 'paint it')).toBe('paint it');
 });

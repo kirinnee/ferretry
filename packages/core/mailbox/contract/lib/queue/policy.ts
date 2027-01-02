@@ -1,5 +1,5 @@
 import type { InteractionMode } from '../../ferret-types.ts';
-import { isScripts } from '../../automatic-message.ts';
+import { isAutomatic } from '../../automatic-message.ts';
 import type { PeerMessageLabel } from '../../peer-messages.ts';
 import type { QueuedMessage } from '../../wire-send.ts';
 import { laneOf } from './lane.ts';
@@ -17,7 +17,7 @@ const SENDER_RANK: Readonly<Record<SendSenderKind, number>> = { human: 0, agent:
 
 /** A script's message goes as the owner's do, at once and alone, but behind every one the owner typed. */
 const rankOf = (message: Pick<QueuedMessage, 'sender' | 'by'>): number =>
-  SENDER_RANK[message.sender] + (isScripts(message.by) ? 0.5 : 0);
+  SENDER_RANK[message.sender] + (isAutomatic(message.by) ? 0.5 : 0);
 
 /**
  * A daemon notice to an INTERACTIVE session is never typed into it: that session is the owner's own chat,
@@ -153,8 +153,8 @@ function flurryPlan(
   const arrival = new Map(messages.map((message, index) => [message.id, index]));
   // A script's message shares a turn with other scripts' alone: each opens with its own line, and nothing says where the last one ends, so words the
   // owner typed behind it would be read as the script's.
-  const others = waiting.filter(message => message.sender !== 'daemon' && !isScripts(message.by));
-  const riders = (others.length > 0 ? others : waiting.filter(message => isScripts(message.by))).toSorted(
+  const others = waiting.filter(message => message.sender !== 'daemon' && !isAutomatic(message.by));
+  const riders = (others.length > 0 ? others : waiting.filter(message => isAutomatic(message.by))).toSorted(
     (left, right) =>
       Date.parse(left.enqueuedAt) - Date.parse(right.enqueuedAt) ||
       (arrival.get(left.id) ?? 0) - (arrival.get(right.id) ?? 0),
@@ -212,7 +212,7 @@ const COMMAND = /^\s*[/!]/u;
  */
 function ownersUpToNow(waiting: readonly QueuedMessage[], view: PlanView): DeliveryPlan | undefined {
   if (view.waitsForTurn !== true) return undefined;
-  const owners = waiting.filter(message => message.sender === 'human' && !isScripts(message.by));
+  const owners = waiting.filter(message => message.sender === 'human' && !isAutomatic(message.by));
   const last = owners.findLastIndex(message => message.interrupt === true);
   const now = owners[last];
   if (now === undefined) return undefined;
