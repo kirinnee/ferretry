@@ -11,6 +11,7 @@ import {
   DIALOG_KEYS,
   dialogCursorMoves,
   paneBlockingDialog,
+  paneShowsCommandPanel,
   parseHarnessDialog,
   readDialogFrame,
 } from '../../../../daemon/lib/tmux/harness-dialog.ts';
@@ -347,6 +348,30 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
   // A full page with one answer (2.1.353, a login that is not Anthropic's own): Enter continues, Esc cancels.
   'claude-2.1.353-auto-mode-notice-120': AUTO_MODE_NOTICE,
   'claude-2.1.353-auto-mode-notice-80': AUTO_MODE_NOTICE,
+  // A screen one of its own commands opened, where the input box was: nothing to choose here, Esc closes it. The last is a small pane
+  // whose footer wraps and whose heading has run off the top.
+  'claude-2.1.353-panel-cost-80': { harness: 'claude', kind: 'other', title: 'Settings', options: [], escape: 'close' },
+  'claude-2.1.353-panel-mcp-80': { harness: 'claude', kind: 'other', title: 'MCP servers', options: [], escape: 'close' },
+  'claude-2.1.353-panel-model-80': { harness: 'claude', kind: 'other', title: 'Select model', options: [], escape: 'cancel' },
+  'claude-2.1.353-panel-rewind-80': { harness: 'claude', kind: 'other', title: 'Rewind', options: [], escape: 'cancel' },
+  'claude-2.1.327-panel-model-60': { harness: 'claude', kind: 'other', title: 'A screen of Claude Code', options: [], escape: 'cancel' },
+  'claude-2.1.327-panel-rewind-80': { harness: 'claude', kind: 'other', title: 'Rewind', options: [], escape: 'cancel' },
+  'claude-2.1.353-panel-tasks-80': { harness: 'claude', kind: 'other', title: 'Background', options: [], escape: 'close' },
+  'claude-2.1.353-panel-add-dir-80': { harness: 'claude', kind: 'other', title: 'Add directory to workspace', options: [], escape: 'cancel' },
+  // The one whose rows are answers.
+  'claude-2.1.353-panel-login-80': {
+    harness: 'claude',
+    kind: 'other',
+    title: 'Login',
+    body: 'Claude Code can be used with your Claude subscription or billed based on API\nusage through your Console account.\nSelect login method:',
+    options: [
+      opt(1, 'Claude account with subscription · Individual, Team, or Enterprise'),
+      opt(2, 'Anthropic Console account · API usage billing'),
+      opt(3, '3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI'),
+    ],
+    escape: 'cancel',
+    selected: 1,
+  },
   'codex-0.170.0-sign-in': {
     harness: 'codex',
     kind: 'sign-in',
@@ -1198,5 +1223,47 @@ describe('a Codex list longer than its window (0.170.0, 0.180.0: a lone arrow st
       const closed = frame.replace('enter select · esc back', '› Ask Codex to do anything');
       should([name, paneShowsOpenPicker(closed)]).deepEqual([name, false]);
     }
+  });
+});
+
+describe('a screen one of Claude’s own commands opened (2.1.327, 2.1.353)', () => {
+  const PANELS = Object.keys(EXPECTED).filter(name => name.includes('-panel-'));
+  const footer = '  ←/→ to switch · esc to close';
+
+  it('is never read where the input box stands, under a heading that is not one of theirs, or by words alone', () => {
+    const quoted = ['● The screen ends so:', footer, '', RULE, '❯ ', RULE, '  ? for shortcuts'].join('\n');
+    const boxed = [RULE, '❯ a draft', RULE, footer].join('\n');
+    const words = [RULE, '  Settings', '', '  press esc to close'].join('\n');
+    const stranger = [RULE, '  Edit settings', '', footer].join('\n');
+    const headless = ['  some words', '', '  enter to view · esc to close'].join('\n');
+
+    should([quoted, boxed, words, stranger, headless].map(frame => parseHarnessDialog(frame))).deepEqual(
+      Array.from({ length: 5 }, () => undefined),
+    );
+  });
+
+  it('leaves Claude’s question form to its own reader', () => {
+    const form = (...hints: string[]): string => [RULE, '  Which one?', '', ...hints].join('\n');
+
+    should(parseHarnessDialog(form('  Enter to select · ↑/↓ to navigate · Esc to cancel'))).be.undefined();
+    should(parseHarnessDialog(form('  Enter to select · ↑/↓ to navigate ·', '  Esc to cancel'))).be.undefined();
+  });
+
+  it('reads a footer wrapped over four rows, and no longer one', () => {
+    const wrapped = (rows: number): string =>
+      [RULE, '  Settings', '', ...Array.from({ length: rows - 1 }, () => '  ←/→ to switch ·'), '  esc to close'].join('\n');
+
+    should(parseHarnessDialog(wrapped(4))?.title).equal('Settings');
+    should(parseHarnessDialog(wrapped(5))).be.undefined();
+  });
+
+  it('blocks the pane by its name and is no list to pick from, and another dialog is no such screen', () => {
+    for (const name of PANELS) {
+      const frame = fixture(name);
+      should([name, paneBlockingDialog(frame) !== undefined, paneShowsCommandPanel(frame)]).deepEqual([name, true, true]);
+      should([name, promptIsReady(frame), idlePromptShown(frame)]).deepEqual([name, false, false]);
+    }
+    for (const name of ['claude-2.1.353-auto-mode-notice-80', 'claude-2.1.281-mcp-servers', 'codex-0.145.0-update'])
+      should([name, paneShowsCommandPanel(fixture(name))]).deepEqual([name, false]);
   });
 });

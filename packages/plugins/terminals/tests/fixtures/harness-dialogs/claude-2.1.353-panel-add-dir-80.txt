@@ -1,0 +1,20 @@
+  ⎿  No changes
+
+❯ /resume
+  ⎿  Resume cancelled
+
+❯ /export
+  ⎿  Export cancelled
+
+❯ /add-dir
+
+────────────────────────────────────────────────────────────────────────────────
+  Add directory to workspace
+
+  Claude Code will be able to read files in this directory and make edits when
+  auto-accept edits is on.
+
+  Directory path
+  > ../other-project
+
+  enter to add · esc to cancel
