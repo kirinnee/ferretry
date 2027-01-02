@@ -7,12 +7,13 @@ import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
+import { findAll } from '../../daemon/ask-reads.ts';
 import { daemonNotices, wardenAsks } from '../support/asks.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 import { taskView } from '../unit/board-fixtures.ts';
 
 /**
- * The way up through the real subsystem: a task whose ferret has ended and that the board calls stale is a row of the ONE quiet
+ * The way up through the real subsystem: a task whose ferret has ended and that the board calls stale is a row of that ferret's quiet
  * "Stuck work" item, but not before the first hour after the Warden's first look, and the item closes when the task moves.
  */
 
@@ -65,7 +66,11 @@ const world = (stuck: () => readonly TaskView[], withBoard = true, pullNotices?:
       await fake.clock.advance(30_000);
       for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
     }
-    return (await daemonNotices(asks)).map(notice => notice.title);
+    // The item of a ferret stands on that ferret; the machine item holds only what no ferret can be named for.
+    const onNora = (await findAll(asks, { in: 'ferret:nora', state: ['open'] })).filter(
+      ask => ask.raisedBy === 'daemon',
+    );
+    return [...(await daemonNotices(asks)), ...onNora].map(notice => notice.title);
   };
   const said = (): readonly string[] => fake.logged.filter(line => line.includes('stuck') || line.includes('unread'));
   return { subsystem, pass, said };
@@ -113,7 +118,7 @@ const TWO = /^“.+” and 1 more are stuck$/u;
 const has = (titles: readonly string[], title: RegExp): boolean => titles.some(each => title.test(each));
 
 describe('the way up for stuck work, through the real subsystem', () => {
-  it('should say nothing in the first hour, raise one quiet item after it, and close it when the tasks move', async () => {
+  it('should say nothing in the first hour, raise one quiet item on its ferret after it, and close it when the tasks move', async () => {
     // Arrange
     let tasks: readonly TaskView[] = [stale('F1'), stale('F2')];
     const { subsystem, pass, said } = world(() => tasks);

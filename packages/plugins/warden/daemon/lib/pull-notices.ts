@@ -4,8 +4,8 @@
  *
  * Pure.
  */
-import type { PullNoticeDue, PullNoticeLeft, PullNoticesWay } from '@ferretry/plugin-board/contract';
-import type { StuckRow } from './stuck-work.ts';
+import type { BoardApi, PullNoticeDue, PullNoticeLeft, PullNoticesWay } from '@ferretry/plugin-board/contract';
+import { type StuckRow, taskFerret } from './stuck-work.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
 /** Whether a message would help nobody: its account is spent or signed out, or it stands before a question. */
@@ -24,15 +24,32 @@ export const pullNoticeStep = (
   return due.next === 'again' && view !== undefined && cannotWork(view) ? 'lead' : due.next;
 };
 
-/** What is left for the owner, as rows of the one item "Stuck work". */
-export const pullNoticeRows = (left: readonly PullNoticeLeft[]): readonly StuckRow[] =>
-  left.map(each => ({
-    key: `pull-notice:${String(each.n)}`,
-    title: each.title,
-    name: each.name,
-    line: each.line,
-    since: each.since,
-  }));
+/** The ferret that holds the task each pull request hangs on (its assignee, else its owner). A pull request with no task, or a task the Board no longer has, has no entry. */
+export const holdersOf = async (
+  left: readonly PullNoticeLeft[],
+  board: Pick<BoardApi, 'card'>,
+): Promise<ReadonlyMap<string, string>> => {
+  const tasks = [...new Set(left.flatMap(each => each.task ?? []))];
+  const cards = await Promise.all(tasks.map(async task => [task, await board.card(task)] as const));
+  return new Map(cards.flatMap(([task, card]) => (card === undefined ? [] : [[task, taskFerret(card)] as const])));
+};
+
+/** What is left for the owner, as rows of "Stuck work": each on the ferret that holds its task, else (no ferret named) on the machine. */
+export const pullNoticeRows = (
+  left: readonly PullNoticeLeft[],
+  holders: ReadonlyMap<string, string> = new Map(),
+): readonly StuckRow[] =>
+  left.map(each => {
+    const ferret = each.task === undefined ? undefined : holders.get(each.task);
+    return {
+      key: `pull-notice:${String(each.n)}`,
+      title: each.title,
+      name: each.name,
+      line: each.line,
+      since: each.since,
+      ...(ferret === undefined ? {} : { ferret }),
+    };
+  });
 
 export interface PullNoticesLookPorts {
   /** The Board's way up; absent while the Board is off, or is one that has none. */

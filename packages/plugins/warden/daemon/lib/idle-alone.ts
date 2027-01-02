@@ -256,6 +256,8 @@ export interface IdleAloneRow {
   readonly name: string;
   readonly line: string;
   readonly since: string;
+  /** The ferret that stopped: the row stands on it. */
+  readonly ferret: string;
 }
 
 export interface IdleAlonePlan {
@@ -385,6 +387,7 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
         name: callsign(child),
         line: rowWords(child, sayAgo(overMinutes), reads.endedInError, endedMs !== undefined && endedMs > pushedMs),
         since: child.state.turnStateAt ?? isoFromMs(pushedMs),
+        ferret: id,
       });
       continue;
     }

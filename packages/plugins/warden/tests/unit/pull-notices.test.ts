@@ -1,7 +1,7 @@
 /** THE WARDEN AND THE PULL REQUESTS NOBODY TOOK: it says the next step by what it knows of the ferret, and asking is its sign of life. */
 import { describe, expect, it } from 'bun:test';
 import type { PullNoticeDue, PullNoticesWay } from '@ferretry/plugin-board/contract';
-import { lookAtPullNotices, pullNoticeRows, pullNoticeStep } from '../../daemon/lib/pull-notices.ts';
+import { holdersOf, lookAtPullNotices, pullNoticeRows, pullNoticeStep } from '../../daemon/lib/pull-notices.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 
 const due = (over: Partial<PullNoticeDue> = {}): PullNoticeDue => ({
@@ -84,18 +84,53 @@ describe('one look', () => {
   });
 });
 
-it('what is left is a row of the item, by its number', () => {
-  expect(
-    pullNoticeRows([
-      { n: 4, title: 'PR 1 of app waits', name: 'PR 1 of app', line: 'acme/app#1: two checks fail.', since: 's' },
-    ]),
-  ).toEqual([
+it('what is left is a row of the item, by its number, on the ferret that holds its task', () => {
+  const left = [
+    { n: 4, title: 'PR 1 of app waits', name: 'PR 1 of app', line: 'acme/app#1: two checks fail.', since: 's' },
     {
-      key: 'pull-notice:4',
-      title: 'PR 1 of app waits',
-      name: 'PR 1 of app',
-      line: 'acme/app#1: two checks fail.',
+      n: 5,
+      title: 'PR 2 of app waits',
+      name: 'PR 2 of app',
+      line: 'acme/app#2: a check fails.',
       since: 's',
+      task: 'F7',
     },
+    {
+      n: 6,
+      title: 'PR 3 of app waits',
+      name: 'PR 3 of app',
+      line: 'acme/app#3: a check fails.',
+      since: 's',
+      task: 'F8',
+    },
+  ] as never;
+  const rows = pullNoticeRows(left, new Map([['F7', 'ada']]));
+  // a pull request with no task, or whose task names no holder, names no ferret
+  expect(rows.map(row => [row.key, row.ferret])).toEqual([
+    ['pull-notice:4', undefined],
+    ['pull-notice:5', 'ada'],
+    ['pull-notice:6', undefined],
+  ]);
+  expect(rows[0]).toEqual({
+    key: 'pull-notice:4',
+    title: 'PR 1 of app waits',
+    name: 'PR 1 of app',
+    line: 'acme/app#1: two checks fail.',
+    since: 's',
+  });
+});
+
+it('the holder of a task is its assignee, else its owner, and a task the Board no longer has has none', async () => {
+  const cards = new Map([
+    ['F7', { owner: 'ada', assignee: 'cy' }],
+    ['F8', { owner: 'bo' }],
+  ]);
+  const held = await holdersOf(
+    [{ task: 'F7' }, { task: 'F8' }, { task: 'F9' }, {}, { task: 'F7' }] as never,
+    { card: async (task: string) => cards.get(task) } as never,
+  );
+  expect([...held]).toEqual([
+    ['F7', 'cy'],
+    ['F8', 'bo'],
   ]);
 });
