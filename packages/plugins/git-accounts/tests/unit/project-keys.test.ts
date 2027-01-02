@@ -174,6 +174,8 @@ interface BootOptions {
   readonly running?: Readonly<Record<string, string>>;
   /** Those of them that work now; the others are at rest. */
   readonly working?: readonly string[];
+  /** Those of them that are stopped: Ferrets does not list them as live. */
+  readonly stopped?: readonly string[];
   /** What Conversation is asked to tell a ferret, and how it answers. */
   readonly tell?: (ferret: string, caller: unknown, request: unknown) => Promise<{ readonly ok: boolean }>;
 }
@@ -239,11 +241,18 @@ async function boot(
         ? {}
         : {
             ferrets: {
-              list: async () =>
-                Object.keys(options.running ?? {}).map(id => ({
-                  id,
-                  state: options.working?.includes(id) === true ? 'working' : 'idle',
-                })),
+              list: async (query?: { readonly live?: boolean }) =>
+                Object.keys(options.running ?? {})
+                  .filter(id => query?.live !== true || options.stopped?.includes(id) !== true)
+                  .map(id => ({
+                    id,
+                    state:
+                      options.stopped?.includes(id) === true
+                        ? 'stopped'
+                        : options.working?.includes(id) === true
+                          ? 'working'
+                          : 'idle',
+                  })),
               workFolder: async (id: string) => ({ folder: options.running?.[id] }),
               harnessFacts: shippedHarnessFacts,
             },
@@ -663,19 +672,20 @@ describe('a launch gets the project’s key', () => {
     expect(await says('.ssh-sign')).not.toContain('git-refuse-to-sign');
   });
 
-  test('the link goes while ten ferrets are at rest and one works: the ten get it with their next message, no turn for it; the one hears it now', async () => {
+  test('the link goes while ten ferrets are at rest, one works and one is stopped: the eleven that run get it with their next message and no turn, the working one too; the stopped one gets nothing', async () => {
     const told: [string, unknown, { message: string }][] = [];
     const rest = Array.from({ length: 10 }, (_, n) => `rest-${String(n)}`);
     const world = await boot(new KeyGithub(), [app({ accounts: [A] })], new SpySealed(), {
-      running: Object.fromEntries([...rest, 'busy'].map(id => [id, '/work/app'])),
+      running: Object.fromEntries([...rest, 'busy', 'down'].map(id => [id, '/work/app'])),
       working: ['busy'],
+      stopped: ['down'],
       tell: async (ferret, caller, request) => {
         told.push([ferret, caller, request as { message: string }]);
         return { ok: true };
       },
     });
     await world.connect({ id: 4242, login: 'octo-fake' });
-    for (const ferret of [...rest, 'busy']) await world.held.source?.parts({ ferret, folder: '/work/app' });
+    for (const ferret of [...rest, 'busy', 'down']) await world.held.source?.parts({ ferret, folder: '/work/app' });
     const change = async (accounts: string[], count: number) => {
       (world.projects.list[0] as Project).accounts = accounts;
       world.host.emit(ProjectAccountsChanged, { id: P1 as never });
@@ -684,16 +694,21 @@ describe('a launch gets the project’s key', () => {
         await world.host.settle();
         await new Promise(resolve => setTimeout(resolve, 1));
       }
+      await world.host.settle();
       return told.splice(0);
     };
     const waits = { kind: 'git-accounts', delivery: 'with-next' };
     const gone = await change([], 11);
-    expect(gone.map(([ferret, caller]) => [ferret, caller])).toEqual([
-      ...rest.map(ferret => [ferret, waits]),
-      ['busy', { kind: 'git-accounts' }],
-    ]);
+    // Every one of them stands under the next message, the working one too: no send of its own, no turn.
+    expect(gone.map(([ferret, caller]) => [ferret, caller])).toEqual([...rest, 'busy'].map(ferret => [ferret, waits]));
     expect(new Set(gone.map(([, , request]) => request.message))).toEqual(new Set([NO_ACCOUNT_NOW]));
-    // That it is back is worth nobody a turn.
+    // The stopped one is looked at by nobody here; and when a start that is through makes Git look at it anyway, it is still left nothing.
+    world.held.changed?.({ ferret: 'down' as never, state: 'idle', previous: 'starting', change: 'state' });
+    await world.host.settle();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await world.host.settle();
+    expect(told.map(([ferret]) => ferret)).not.toContain('down');
+    // That it is back is worth nobody a turn either.
     const back = await change([A], 11);
     expect(back.map(([ferret, caller]) => [ferret, caller])).toEqual([...rest, 'busy'].map(ferret => [ferret, waits]));
     expect(new Set(back.map(([, , request]) => request.message))).toEqual(new Set([GIT_IS_BACK]));
