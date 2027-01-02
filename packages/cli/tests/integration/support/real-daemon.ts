@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 import { FerretRecordSchema } from '../../../../core/ferrets/contract/ids.ts';
 import { FerretTokensSchema } from '../../../../core/ferrets/contract/state.ts';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
@@ -25,6 +25,18 @@ const FY = join(ROOT, 'packages/cli/bin/fy.ts');
 export const FY_COMMAND: readonly string[] = [process.execPath, FY];
 const STAMP = '2026-11-13T00:00:00.000Z';
 const READY_MS = 90_000;
+/**
+ * This process's search path for the daemon: whole folders, each once. An empty or relative entry means "the folder I am in" to a shell, so
+ * the guard that keeps a test from starting a real claude or codex refuses every start with one in it, and GitHub's machines have such a path.
+ */
+const SEARCH_PATH = [
+  ...new Set(
+    (process.env.PATH ?? '/usr/bin:/bin')
+      .split(':')
+      .filter(folder => folder.startsWith('/'))
+      .map(normalize),
+  ),
+].join(':');
 
 export interface SeededFerret {
   readonly id: string;
@@ -172,7 +184,7 @@ export async function bootRealDaemon(
       { mode: 0o600 },
     );
   const base = {
-    PATH: `${programs.length > 0 ? `${bin}:` : ''}${process.env.PATH ?? '/usr/bin:/bin'}`,
+    PATH: `${programs.length > 0 ? `${bin}:` : ''}${SEARCH_PATH}`,
     HOME: userHome,
     TMPDIR: process.env.TMPDIR ?? '/tmp',
     LANG: 'C.UTF-8',

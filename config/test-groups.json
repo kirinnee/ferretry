@@ -264,7 +264,7 @@
     {
       "name": "shard-9",
       "job": "b",
-      "prefixes": ["packages/plugins/accounts/"]
+      "prefixes": ["packages/plugins/accounts/", "packages/cli/tests/integration/helper-tools-real-daemon.test.ts"]
     },
     {
       "name": "shard-10",
