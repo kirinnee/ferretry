@@ -345,6 +345,24 @@ describe('the owner answers', () => {
     expect((await run()).answer).toMatchObject({ kind: 'refused' });
   });
 
+  test('a longer yes that was given up here and taken there opens nothing more: the older one counts, and its end ends both', async () => {
+    const { access, allow, over, pass, phone, run, state } = await started();
+    await allow(WILLOW, 'office-box', 60);
+    const asked = await access.ask(WILLOW, { ...ask, minutes: 1440 });
+    if (asked.kind !== 'asked') throw new Error(asked.kind);
+    state.yes = { kind: 'lost', sentence: 'That computer did not answer.' };
+    expect(await access.answer(asked.ask, { say: 'yes', press: PRESS, minutes: 1440, proof }, phone)).toMatchObject({
+      kind: 'refused',
+    });
+    // What runs under the older one is not ended for it.
+    expect(over).toEqual([]);
+    expect(access.mine(WILLOW).workers[0]).toMatchObject({ stands: 'may' });
+    expect((await run()).answer).toMatchObject({ kind: 'running' });
+    await pass(HOUR);
+    expect(over).toEqual([`${OFFICE} ${WILLOW}`]);
+    expect((await run()).answer).toMatchObject({ kind: 'refused' });
+  });
+
   test('a yes given at the machine itself stands by no phone: a phone that is taken away does not end it', async () => {
     const { access, host, security, written } = await started();
     await access.ask(WILLOW, ask);
