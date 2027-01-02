@@ -376,6 +376,7 @@ export class StopLadderService {
         line,
         fleet,
       );
+      console.error("DBG", point.stop.key, String(hearer), JSON.stringify(line), String(point.stop.lead));
       if (hearer === undefined) continue;
       const askedName = chainAsked(line)?.name;
       const id = JSON.stringify([hearer, key]);
@@ -410,6 +411,7 @@ export class StopLadderService {
         this.chainDone.add(id);
         for (const stop of group.stops) this.chainPointsTold.add(stop);
       } catch (error) {
+        console.error("DBGERR", error instanceof Error ? error.message : String(error));
         this.chainTried.set(id, this.ports.nowMs());
         this.ports.journal.record('fleet.warden_stop_chain_unsent', {
           lead: group.lead,
