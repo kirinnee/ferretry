@@ -8875,6 +8875,38 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
     should(r.recorded.withdrawn.length).equal(1);
   });
 
+  it('should not count a ferret that does not work (stopped, waiting for a person) as proof that its limit is over', async () => {
+    const r = subject({ withdraws: true, holdAfter: true, facts: async () => roomFor(100) });
+    const reset = NOW + 180 * MINUTE;
+    await r.sweep(NOW, config(), [limited('s1', 'rate_limited', 'claude-a-wrapper', reset)]);
+
+    for (const look of [1, 2, 3, 4, 5, 6, 7, 8])
+      await r.sweep(NOW + look * MINUTE, config(), [limited('s1', 'stopped', 'claude-a-wrapper', reset)]);
+
+    should(r.recorded.withdrawn).have.length(0);
+  });
+
+  it('should draw the card after a failure once more, with "put it back" as a pick, after the login it left has filled again', async () => {
+    const r = await pickFails(
+      { resetAt: NOW + 3 * HOUR },
+      { landsThenFails: 'the claude of the login ended at its start', landsCode: 'ended_at_start' },
+    );
+    const before = r.recorded.logins.at(-1)?.find(login => login.back === true);
+    const cards = r.recorded.proposed.length;
+    should(before?.full).equal(true);
+
+    await r.sweep(NOW + 3 * HOUR + MINUTE, config(), onB);
+
+    const after = r.recorded.logins.at(-1)?.find(login => login.back === true);
+    should(r.recorded.proposed.length).be.above(cards);
+    should(after?.wrapper).equal('claude-a-wrapper');
+    should(after?.full).equal(undefined);
+    // Once: a look after that draws nothing more
+    const drawn = r.recorded.proposed.length;
+    await r.sweep(NOW + 3 * HOUR + 2 * MINUTE, config(), onB);
+    should(r.recorded.proposed.length).equal(drawn);
+  });
+
   it('should keep the answer an owner gives in the very moment the question is taken back', async () => {
     const r = subject({ withdraws: true, holdAfter: true, answerAtWithdraw: true, facts: async () => nearlyFull() });
     const set = config({ minHeadroomPercent: 20 });

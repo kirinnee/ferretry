@@ -486,7 +486,7 @@ export function triedLine(tried: readonly MoveTargetTried[], nowMs?: number): st
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** What a person reads of a refusal: "has hit" (not "is hit") and a time in the computer's own zone (the pack writes UTC, for ferrets). */
+/** What a person reads of a refusal: "has hit" (not "is hit") and a time in Pacific time, as every other time the Warden shows (the pack writes UTC, for ferrets). */
 export function readableTried(text: string, nowMs: number): string {
   const year = new Date(nowMs).getUTCFullYear();
   return text
@@ -566,6 +566,8 @@ export interface AutoMoveSessionMemory {
     readonly rejectedAt?: string;
     /** Since when its ferret has worked without reading "at its limit" again (an ISO instant); five minutes of it are the proof that the limit is over. */
     readonly workedSince?: string;
+    /** On the card drawn after a move failed: the instant the login it left fills again. At a look after it the card is drawn once more, with "put it back" as a pick. */
+    readonly fullUntil?: string;
     /** Written down WITH the question when it was asked: its ferret stood AT its limit (not only near it). Only such a question is taken back when the limit is over. */
     readonly atLimit?: true;
     /** What asked: a trigger, or `verdict` (an investigation's MOVE, which is not tied to a limit). */
@@ -906,6 +908,7 @@ const AutoMoveMemorySchema = z.object({
           reading: z.string().min(1).optional(),
           rejectedAt: Instant.optional(),
           workedSince: Instant.optional(),
+          fullUntil: Instant.optional(),
           atLimit: z.literal(true).optional(),
         })
         .optional(),
