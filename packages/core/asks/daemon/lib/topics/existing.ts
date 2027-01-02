@@ -181,6 +181,8 @@ export const existingSummary = (row: AskDb, now: string): AgendaSummary => ({
   action: existingAction(row).type,
   urgency: row.urgency,
   at: row.raised_at,
+  // Whose it is, as every other item of a list says: an old item of a ferret is that ferret's, and only one no ferret made says nothing.
+  ...(row.from_ferret === null ? {} : { whose: row.from_ferret }),
 });
 
 /** What an old row is read as a topic with: its own pending ask is its one agenda, then the agendas written on it (read at the same id). */

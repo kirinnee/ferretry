@@ -123,6 +123,14 @@ describe('an existing item read as a topic', () => {
     expect(await topics.readTopic(id as never, { existing: false })).toBeUndefined();
   });
 
+  test("its own pending ask says whose it is: the ferret's that raised it, and none for one no ferret made", async () => {
+    const theirs = await raise({ kind: 'notice', raisedBy: 'agent', from: 'f-wren' });
+    const nobody = await raise({ kind: 'notice' });
+    const read = async (id: string) => (await topics.readTopic(id as never, { existing: true }))?.agendas[0];
+    expect(await read(theirs)).toMatchObject({ whose: 'f-wren' });
+    expect(await read(nobody)).not.toHaveProperty('whose');
+  });
+
   test('an unknown id is not found, and an agenda is not read as a topic', async () => {
     expect(await topics.readTopic('A99999' as never, { existing: true })).toBeUndefined();
     expect(await topics.readAgenda('A99999' as never, { existing: true })).toBeUndefined();
