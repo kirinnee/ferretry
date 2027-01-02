@@ -25,10 +25,15 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-/** Whether `pid` still runs (a zombie waiting to be reaped counts as ended: its state is `Z`). */
-async function running(pid: number): Promise<boolean> {
+/**
+ * Whether `pid` still runs. One that has ended and waits to be cleared away (`Z`), or is being cleared away just now (`X`), does not; and
+ * with `start`, a number that another process has got since does not either.
+ */
+async function running(pid: number, start?: string | number): Promise<boolean> {
   const stat = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => undefined);
-  return stat !== undefined && stat.slice(stat.lastIndexOf(')') + 2).split(' ')[0] !== 'Z';
+  if (stat === undefined) return false;
+  const words = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  return !['Z', 'X'].includes(words[0] ?? '') && (start === undefined || words[19] === String(start));
 }
 
 /** The kernel's own start for `pid` (field 22 of `/proc/<pid>/stat`): the oracle the runner is checked against. */
@@ -168,12 +173,12 @@ describe('TmuxRunner.identify and signalDescendant over a real tmux server', () 
     should(await runner.signalDescendant(handle, first.pid, first.start, 'SIGTERM', FERRET)).equal(true);
 
     // Assert — only that pid ended; its sibling, the pane and the outsider are untouched
-    await waitFor(async () => !(await running(first.pid)), 'the signalled process to end');
+    await waitFor(async () => !(await running(first.pid, first.start)), 'the signalled process to end');
     should(await running(second.pid)).equal(true);
     should(await running(rootPid)).equal(true);
     should(await running(outsider.pid)).equal(true);
     should(await runner.signalDescendant(handle, second.pid, second.start, 'SIGKILL', FERRET)).equal(true);
-    await waitFor(async () => !(await running(second.pid)), 'the SIGKILLed process to end');
+    await waitFor(async () => !(await running(second.pid, second.start)), 'the SIGKILLed process to end');
     // A pid that has ended is no descendant any more.
     should(await runner.signalDescendant(handle, first.pid, first.start, 'SIGTERM', FERRET)).equal(false);
   });
@@ -181,7 +186,8 @@ describe('TmuxRunner.identify and signalDescendant over a real tmux server', () 
 
 describe('TmuxRunner.endDescendants over a real tmux server', () => {
   /** A job that ignores SIGTERM and starts a helper that does too, beside one plain job; each writes its number down. */
-  const STUBBORN = 'trap "" TERM; sh -c \'trap "" TERM; while :; do sleep 0.2; done\' & while :; do sleep 0.2; done';
+  const HELPER = 'trap "" TERM; while :; do sleep 0.2; done';
+  const STUBBORN = `trap "" TERM; sh -c '${HELPER}' & while :; do sleep 0.2; done`;
 
   it.skipIf(!linux)(
     'should end a job with all it started, also one that will not hear it, and nothing beside it',
@@ -198,17 +204,23 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
         readonly start: number;
         readonly argv: string;
       }[] = [];
+      // By their whole command: until a shell's child has become its own command, it is a copy that bears the words of the shell.
+      const jobOf = () => tree.find(row => row.ppid === rootPid && row.argv === `sh -c ${STUBBORN}`);
+      const helperOf = () => tree.find(row => row.ppid === jobOf()?.pid && row.argv === `sh -c ${HELPER}`);
+      const besideOf = () => tree.find(row => row.ppid === rootPid && row.argv === 'sleep 301');
       await waitFor(async () => {
         const read = await host.tree(rootPid);
         tree = read.kind === 'read' ? read.rows : [];
-        const job = tree.find(row => row.ppid === rootPid && row.argv.startsWith('sh -c'));
-        return job !== undefined && tree.some(row => row.ppid === job.pid && row.argv.startsWith('sh -c'));
-      }, 'the job and its helper');
-      const job = tree.find(row => row.ppid === rootPid && row.argv.startsWith('sh -c'))!;
-      const helper = tree.find(row => row.ppid === job.pid && row.argv.startsWith('sh -c'))!;
-      const beside = tree.find(row => row.argv === 'sleep 301')!;
+        // The helper hears no SIGTERM from the moment its first command runs: its words are there before it has run its `trap`.
+        const deaf = tree.some(row => row.ppid === helperOf()?.pid && row.argv === 'sleep 0.2');
+        return deaf && [jobOf(), besideOf()].every(row => row !== undefined);
+      }, 'the job, its helper that hears nothing and the process beside them');
+      const job = jobOf()!;
+      const helper = helperOf()!;
+      const beside = besideOf()!;
       const outsider = Bun.spawn(['sleep', '300'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
       cleanups.push(() => void outsider.kill('SIGKILL'));
+      for (const each of [job, helper, beside]) should(await running(each.pid, each.start)).equal(true);
 
       // Act
       const left = await runner.endDescendants(
@@ -223,8 +235,8 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
       );
 
       // Assert — the job is gone with its helper; a wrong start counts as gone already and is not signalled; the rest still runs.
-      should(await running(job.pid)).equal(false);
-      should(await running(helper.pid)).equal(false);
+      should(await running(job.pid, job.start)).equal(false);
+      should(await running(helper.pid, helper.start)).equal(false);
       should(await running(beside.pid)).equal(true);
       should(await running(outsider.pid)).equal(true);
       should(await running(rootPid)).equal(true);
@@ -261,12 +273,19 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
           'x',
           AFTER(made)[at]?.[1] ?? '',
         ]);
-        let below: { readonly pid: number; readonly start: string; readonly argv: string }[] = [];
+        let below: { readonly pid: number; readonly ppid: number; readonly start: string; readonly argv: string }[] =
+          [];
         await waitFor(async () => {
           const read = await host.tree(rootPid);
           below = (read.kind === 'read' ? read.rows : []).map(row => ({ ...row, start: String(row.start) }));
-          return below.some(row => row.argv === 'sleep 302');
-        }, 'the command to run');
+          // With every shell above it: one that is just becoming its own command stands there without its words, and would not be stopped.
+          let at = below.find(row => row.argv === 'sleep 302');
+          while (at !== undefined && at.argv.includes('sleep 302') && at.ppid !== rootPid) {
+            const above = at.ppid;
+            at = below.find(row => row.pid === above);
+          }
+          return at?.argv.includes('sleep 302') === true;
+        }, 'the command to run, and every shell above it');
         const targets = below.filter(row => row.pid !== rootPid && row.argv.includes('sleep 302'));
         should(targets.length).be.aboveOrEqual(2);
         if (order === 'command first') targets.reverse();
@@ -280,7 +299,7 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
 
         // Assert
         should(left).deepEqual([]);
-        for (const { pid } of targets) should(await running(pid)).equal(false);
+        for (const { pid, start } of targets) should(await running(pid, start)).equal(false);
         await Bun.sleep(150);
         should(await Bun.file(made).exists()).equal(false);
       }
@@ -318,11 +337,15 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
       let jobs: { readonly pid: number; readonly start: string; readonly argv: string }[] = [];
       await waitFor(async () => {
         const read = await host.tree(rootPid);
-        jobs = (read.kind === 'read' ? read.rows : [])
+        const rows = read.kind === 'read' ? read.rows : [];
+        jobs = rows
           .filter(row => row.ppid === rootPid && row.argv.startsWith('sh -c trap'))
           .map(row => ({ pid: row.pid, start: String(row.start), argv: row.argv }));
-        return jobs.length === 2;
-      }, 'both jobs');
+        // A shell's words are there before it has run its `trap`; the command after the `trap` is the sign that it stands.
+        const stands = (job: (typeof jobs)[number]) =>
+          rows.some(row => row.ppid === job.pid && ['sleep 0.1', 'sleep 0.2'].includes(row.argv));
+        return jobs.length === 2 && jobs.every(stands);
+      }, 'both jobs, each with its trap');
       const deaf = jobs.find(job => !job.argv.includes('exit 0'))!;
       const other = jobs.find(job => job.argv.includes('exit 0'))!;
 
@@ -335,7 +358,7 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
 
       // Assert — never an error, which would say that nothing was stopped
       should(left).deepEqual([deaf.pid]);
-      should(await running(other.pid)).equal(false);
+      should(await running(other.pid, other.start)).equal(false);
     });
 
   it.skipIf(!linux)('should fail when it cannot name what to end: no signal went out', async () => {
@@ -377,7 +400,7 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
 
       // Assert — only a sure answer says that a process is gone
       should(left).deepEqual([first.pid]);
-      should(await running(first.pid)).equal(false);
+      should(await running(first.pid, first.start)).equal(false);
     },
   );
 
