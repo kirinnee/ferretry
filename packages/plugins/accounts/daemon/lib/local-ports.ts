@@ -101,6 +101,8 @@ export interface BrowserCopyPort {
 
 /** What a use child is asked to do, once every reference has been resolved. */
 export interface SecretChildSpec {
+  /** The ferret it runs for. */
+  readonly ferret: string;
   readonly command: readonly string[];
   readonly cwd: string;
   /** The child's environment, INCLUDING the resolved secret values. It exists only here. */

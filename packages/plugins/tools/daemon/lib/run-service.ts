@@ -21,12 +21,14 @@ export interface ToolRunServiceDeps {
   /** `cwd` as a folder the kernel will start a child in, held inside the ferret's own work folder; `undefined` when it is not one. */
   readonly fence: (ferret: string, workFolder: string, cwd: string) => SpawnOptions['cwd'] | undefined;
   /** The shared piece: {@link import('./run-command.ts').runToolCommand}. */
-  readonly run: (command: ToolCommand, expectedPackage?: ToolPackage) => Promise<ToolCommandResult>;
+  readonly run: (command: ToolCommand, expectedPackage?: ToolPackage, terminal?: string) => Promise<ToolCommandResult>;
 }
 
-/** Who is calling: a ferret (on its own credential) or a person. */
+/** Who is calling: a ferret (on its own credential), or a person or a terminal, which may be in a ferret's hand. */
 export interface ToolRunCaller {
   readonly ferret?: string;
+  /** The name of the terminal it was typed in, where no ferret is known: for the starts in the command, and for nothing else. */
+  readonly terminal?: string;
 }
 
 const plain = (path: string): string => (path.length > 1 ? path.replace(/\/+$/u, '') : path);
@@ -89,6 +91,7 @@ export class ToolRunService {
         ...(caller.ferret === undefined ? {} : { ferret: caller.ferret }),
       },
       found.package,
+      caller.terminal,
     );
     if (!answer.ran) return { refused: answer.refused.slice(0, 1000) };
     return {

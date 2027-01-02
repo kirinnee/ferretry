@@ -42,6 +42,7 @@ function checker(
     probe,
     launchEnvironment: async runtime => (runtime === 'claude-work' ? launch : {}),
     baseEnvironment: () => ({ PATH: '/usr/bin', HOME: '/home/me' }),
+    commandName: ferret => ({ FY_TERMINAL: `its/${ferret}` }),
     ...(sealEnvironment === undefined ? {} : { sealEnvironment }),
     credential: async subject => {
       bearers.push(subject);
@@ -94,6 +95,40 @@ describe('McpCheckService', () => {
     should(result.elapsedMs).be.above(0);
   });
 
+  it('should give a command the name of the ferret that asked, and none when a person asks', async () => {
+    // Arrange
+    const probe = new FakeProbe();
+    const { inventory, service } = checker(probe);
+    const id = await idOf(inventory, 'scratch', 'user');
+
+    // Act
+    await service.check(id, 's1', 's2');
+    await service.check(id, 's1');
+
+    // Assert
+    const names = probe.specs.map(spec => (spec.transport === 'stdio' ? Object.entries(spec.env) : []));
+    should(names[0]).containEql(['FY_TERMINAL', 'its/s2']);
+    should(names[1]?.map(([name]) => name)).not.containEql('FY_TERMINAL');
+  });
+
+  it('should give a command typed in a terminal that terminal’s name, never over a ferret’s own, and nothing that is no name', async () => {
+    // Arrange
+    const probe = new FakeProbe();
+    const { inventory, service } = checker(probe);
+    const id = await idOf(inventory, 'scratch', 'user');
+
+    // Act
+    await service.check(id, 's1', undefined, 'its/f1/t1');
+    await service.check(id, 's1', 's2', 'its/f1/t1');
+    await service.check(id, 's1', undefined, 'no name; at all');
+
+    // Assert
+    const names = probe.specs.map(spec =>
+      spec.transport === 'stdio' ? new Map(Object.entries(spec.env)).get('FY_TERMINAL') : 'not stdio',
+    );
+    should(names).deepEqual(['its/f1/t1', 'its/s2', undefined]);
+  });
+
   it('should not run a project command nobody approved, and say why', async () => {
     // Arrange
     const probe = new FakeProbe();
@@ -134,7 +169,7 @@ describe('McpCheckService', () => {
     const sealedHandle = { names: ['PATH', 'HOME', 'API_KEY'] } as never;
     const sealed: Record<string, string>[] = [];
     const probe = new FakeProbe({ tools: [] });
-    const { inventory, service } = checker(probe, { API_KEY: '\${secret:WORK_KEY}' }, async env => {
+    const { inventory, service } = checker(probe, { API_KEY: '${secret:WORK_KEY}' }, async env => {
       sealed.push({ ...env });
       return { ok: true, env: sealedHandle };
     });
@@ -144,7 +179,7 @@ describe('McpCheckService', () => {
 
     // Assert — the reference went to the Vault as text, and the probe got the handle, not a map.
     should(result.outcome).equal('connected');
-    should(sealed[0]?.API_KEY).equal('\${secret:WORK_KEY}');
+    should(sealed[0]?.API_KEY).equal('${secret:WORK_KEY}');
     const spec = probe.specs[0];
     should(spec?.transport === 'stdio' && spec.env === sealedHandle).be.true();
   });
@@ -152,7 +187,7 @@ describe('McpCheckService', () => {
   it('should not start a command whose secret is not stored, and name the secret', async () => {
     // Arrange
     const probe = new FakeProbe({ tools: [] });
-    const { inventory, service } = checker(probe, { API_KEY: '\${secret:WORK_KEY}' }, async () => ({
+    const { inventory, service } = checker(probe, { API_KEY: '${secret:WORK_KEY}' }, async () => ({
       ok: false,
       unknown: ['WORK_KEY'],
     }));
@@ -169,7 +204,7 @@ describe('McpCheckService', () => {
   it('should say so, and start nothing, when a secret is named and this machine cannot open secrets', async () => {
     // Arrange
     const probe = new FakeProbe({ tools: [] });
-    const { inventory, service } = checker(probe, { API_KEY: '\${secret:WORK_KEY}' });
+    const { inventory, service } = checker(probe, { API_KEY: '${secret:WORK_KEY}' });
 
     // Act
     const result = await service.check(await idOf(inventory, 'scratch', 'user'), 's1');
@@ -193,6 +228,7 @@ describe('McpCheckService', () => {
       launchEnvironment: async (runtime): Promise<Record<string, string>> =>
         runtime === 'claude-work' ? { KEY: '${secret:WORK_KEY}' } : {},
       baseEnvironment: () => ({}),
+      commandName: ferret => ({ FY_TERMINAL: `its/${ferret}` }),
       allowCommand: command => {
         seen.push(`allow ${command}`);
         return () => seen.push('release');
@@ -224,6 +260,7 @@ describe('McpCheckService', () => {
       launchEnvironment: async () => ({ API_KEY: '${secret:WORK_KEY}' }),
       opaqueVariables: async () => ['API_KEY'],
       baseEnvironment: () => ({}),
+      commandName: ferret => ({ FY_TERMINAL: `its/${ferret}` }),
       sealEnvironment: async () => ({ ok: true, env: { names: [] } as never }),
       credential: async () => undefined,
       redactor: { redact: async text => text },
@@ -295,6 +332,7 @@ describe('McpCheckService', () => {
         probe,
         launchEnvironment: async runtime => (runtime === 'codex-work' ? launch : {}),
         baseEnvironment: () => ({ PATH: '/usr/bin' }),
+        commandName: ferret => ({ FY_TERMINAL: `its/${ferret}` }),
         credential: async () => undefined,
         redactor: { redact: async text => text },
         now: () => 0,
@@ -390,6 +428,7 @@ describe('McpCheckService', () => {
       probe,
       launchEnvironment: async () => ({}),
       baseEnvironment: () => ({ HOME: '/home/me' }),
+      commandName: ferret => ({ FY_TERMINAL: `its/${ferret}` }),
       credential: async () => undefined,
       redactor: { redact: async text => text },
       now: () => 0,
@@ -428,6 +467,7 @@ describe('where a held sign-in is placed in the headers a project server declare
       probe,
       launchEnvironment: async () => ({}),
       baseEnvironment: () => ({}),
+      commandName: ferret => ({ FY_TERMINAL: `its/${ferret}` }),
       credential: async subject =>
         subject === mcpProjectSubject('docs', PROJECT_KEY) ? { secret: ACCESS_SECRET, variable: HELD } : undefined,
       redactor: { redact: async text => text },
@@ -543,6 +583,7 @@ describe('what a server supplies is scrubbed before it is shown', () => {
       probe,
       launchEnvironment: async () => ({}),
       baseEnvironment: () => ({ HOME: '/home/me' }),
+      commandName: ferret => ({ FY_TERMINAL: `its/${ferret}` }),
       credential: async () => undefined,
       redactor: { redact },
       now: () => 0,

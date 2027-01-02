@@ -6555,6 +6555,7 @@ int	3.4	packages/cli/tests/integration/update/standalone-transaction.test.ts
 int	0.2	packages/cli/tests/integration/update/v4-home-refusal.test.ts
 int	5.0	packages/cli/tests/integration/vault-key-birth-real-daemon.test.ts
 int	17.0	packages/cli/tests/integration/worker-commands-real-daemon.test.ts
+int	17.0	packages/cli/tests/integration/worker-phone-gone-real-daemon.test.ts
 int	17.0	packages/cli/tests/integration/worker-terminals-end-real-daemon.test.ts
 int	17.0	packages/cli/tests/integration/worker-terminals-real-daemon.test.ts
 int	1.1	packages/cli/tests/integration/world-wiring.test.ts
@@ -7722,6 +7723,7 @@ int	2.1	packages/plugins/remotes/tests/integration/main-process.test.ts
 int	0.2	packages/plugins/remotes/tests/integration/process-fault.test.ts
 int	0.2	packages/plugins/remotes/tests/integration/register.test.ts
 int	0.8	packages/plugins/remotes/tests/integration/stay-connected.test.ts
+int	11.0	packages/plugins/remotes/tests/integration/stop-process.test.ts
 int	0.6	packages/plugins/remotes/tests/integration/worker-parent-death.test.ts
 int	4.4	packages/plugins/runtimes/tests/integration/account-materialise-apply.test.ts
 int	0.2	packages/plugins/runtimes/tests/integration/adapters-host.test.ts

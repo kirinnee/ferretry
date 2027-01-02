@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   EXIT_FINAL,
   LAUNCHD_LABEL,
+  OLD_ONE_GONE_S,
   UNIT_NAME,
   InstallRefusal,
   install,
@@ -26,6 +27,7 @@ function machine(over: Partial<InstallPorts> = {}) {
       commands.push([command, ...args].join(' '));
       return { code: 0, stderr: '' };
     },
+    pause: async () => undefined,
     read: path => files.get(path),
     write: (path, text) => void files.set(path, text),
     remove: path => void files.delete(path),
@@ -112,6 +114,39 @@ describe('install and uninstall', () => {
       `launchctl bootout gui/501/${LAUNCHD_LABEL}`,
       `launchctl bootstrap gui/501 /Users/kit/Library/LaunchAgents/${LAUNCHD_LABEL}.plist`,
     ]);
+  });
+
+  /** A Mac whose older worker still ends for the first `refusals` tries. */
+  const ending = (refusals: number, takenOut = 0) => {
+    const seen = { tries: 0, pauses: [] as number[] };
+    const m = machine({
+      platform: 'darwin',
+      home: '/Users/kit',
+      uid: 501,
+      pause: async ms => void seen.pauses.push(ms),
+      exec: async (_command, [verb]) => {
+        if (verb === 'bootout') return { code: takenOut, stderr: '' };
+        seen.tries += 1;
+        return seen.tries <= refusals ? { code: 5, stderr: 'Bootstrap failed: 5' } : { code: 0, stderr: '' };
+      },
+    });
+    return { m, seen };
+  };
+
+  // 36 is "Operation now in progress": the older one is still going.
+  test.each([0, 36])('macOS: while the older one still ends (%p), the new one is tried again', async takenOut => {
+    const { m, seen } = ending(2, takenOut);
+    expect(await install(m.ports, plan)).toStartWith('Installed:');
+    expect(seen).toEqual({ tries: 3, pauses: [1_000, 1_000] });
+  });
+
+  test('macOS: refused for good is said, at once where there was no older one', async () => {
+    const long = ending(Number.POSITIVE_INFINITY);
+    await expect(install(long.m.ports, plan)).rejects.toThrow(/Bootstrap failed: 5/u);
+    expect(long.seen.pauses).toHaveLength(OLD_ONE_GONE_S);
+    const fresh = ending(Number.POSITIVE_INFINITY, 3);
+    await expect(install(fresh.m.ports, plan)).rejects.toThrow(/Bootstrap failed: 5/u);
+    expect(fresh.seen).toEqual({ tries: 1, pauses: [] });
   });
 
   test('root is refused on both, before anything is written', async () => {

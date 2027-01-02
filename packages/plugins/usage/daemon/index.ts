@@ -96,6 +96,7 @@ import { commandCostJob, COMMAND_COSTS_JOB } from './jobs/command-costs.ts';
 import { foldCommandSource } from './lib/analytics/command-cost-source.ts';
 import { FillFoldStore } from './lib/analytics/fill-fold-store.ts';
 import { spentToday } from './lib/analytics/spent-today.ts';
+import { startSizeJob } from './features/start-size/job.ts';
 import { steadyUsageReadings } from './jobs/steady-reads.ts';
 
 const PROMETHEUS_CONTENT_TYPE = 'text/plain; version=0.0.4; charset=utf-8';
@@ -573,6 +574,13 @@ export default implementDaemon(manifest, {
       packs: indexedPacks(opened.store),
     });
     readSpendCells = context.spendCells;
+    startSizeJob({
+      kernel,
+      ferrets: needs.ferrets,
+      reads: context.reads,
+      rates: effectiveRates,
+      asks: uses.asks.current,
+    });
     readWholeSpend = async (ferret, catalog) => await context.readWhole(ferret, catalog).catch(() => undefined);
 
     // A Context or Time page being read: the commands' filler gives way while one is, and for a moment after.

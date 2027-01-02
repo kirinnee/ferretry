@@ -361,12 +361,35 @@ export function defineCspSuite(slice: CspSlice): void {
    */
   const REFUSED_IN_ITS_FRAME = /The document is sandboxed and lacks the 'allow-same-origin' flag/u;
 
+  /** The message whose script reaches for the page around it, and what the browser answers it: the wall at work, whenever it comes. */
+  const ATTACK = 'ours/interactive-attacks.dh.md';
+  const REACHED_FOR_THE_PAGE =
+    /Failed to read a named property 'document' from 'Window': Blocked a frame with origin "null" from accessing a cross-origin frame/u;
+
+  /**
+   * The attack is judged when it has been made: its picture cannot load, and only then its `onerror` reaches for the page. A look before that
+   * judges nothing of it, and one just after it took the refusal for a fault of the page.
+   */
+  const expectRefused = async (visit: Visit): Promise<void> => {
+    const deadline = Date.now() + 20_000;
+    const refused = async (): Promise<boolean> =>
+      (await visit.report()).errors.some(error => REACHED_FOR_THE_PAGE.test(error));
+    while (!(await refused()) && Date.now() < deadline) await visit.page.waitForTimeout(READY_POLL_MS);
+    const around = await visit.page.evaluate(() => ({
+      title: document.title,
+      text: document.body.textContent?.includes('The page around it stands.'),
+    }));
+    expect({ refused: await refused(), ...around }).toEqual({ refused: true, title: '', text: true });
+  };
+
   const expectClean = async (visit: Visit, label: string): Promise<void> => {
     const report = await visit.report();
     const danger = await visit.page.evaluate(DANGER);
     expect({ label, csp: report.csp }).toEqual({ label, csp: [] });
     expect({ label, trustedTypes: report.trustedTypes }).toEqual({ label, trustedTypes: [] });
-    expect({ label, errors: report.errors.filter(error => !REFUSED_IN_ITS_FRAME.test(error)) }).toEqual({
+    const walls = (error: string): boolean =>
+      REFUSED_IN_ITS_FRAME.test(error) || (label === ATTACK && REACHED_FOR_THE_PAGE.test(error));
+    expect({ label, errors: report.errors.filter(error => !walls(error)) }).toEqual({
       label,
       errors: [],
     });
@@ -382,7 +405,7 @@ export function defineCspSuite(slice: CspSlice): void {
         expect(FIXTURES.length).toBe(HALF_SIZE);
       });
 
-      // The fixtures are split into PARTS parts (every PARTS-th fixture each) that are drawn AT THE SAME TIME inside ONE test. WHY ONE TEST:
+      // The fixtures are shared by PARTS parts that are drawn AT THE SAME TIME inside ONE test. WHY ONE TEST:
       // the 30-second file gate adds up the seconds of the tests of a file, and eight `it.concurrent` tests that overlap in time were
       // counted eightfold (8 x 15 s read as 120 s for a file that takes 12 to 18 s). One test shows the seconds the file really takes; the
       // work, the pages and the checks are the same. A fixture has its own context and page and is judged by the same `expectClean`; no
@@ -390,16 +413,21 @@ export function defineCspSuite(slice: CspSlice): void {
       // failure is collected with its fixture's name, and the test judges all of them together after every part has finished. The fixtures
       // really DRAWN are counted at the end, so a part that did nothing is red.
       it(`draws its fixtures in ${PARTS} parts at the same time with 0 CSP violations, 0 Trusted Types errors, 0 off-origin requests and no live author node`, async () => {
+        // Each part takes the next one that waits, so no part is left alone with the long ones at the end. The attack message is first: what it
+        // waits for passes while the others are drawn.
+        const names = FIXTURES.map(({ name }) => name);
+        const waiting = [...names.filter(name => name === ATTACK), ...names.filter(name => name !== ATTACK)];
         const parts = await Promise.all(
-          Array.from({ length: PARTS }, async (_, part) => {
+          Array.from({ length: PARTS }, async () => {
             const failures: string[] = [];
             const plain: string[] = [];
             let drawn = 0;
-            for (const { name } of FIXTURES.filter((_fixture, index) => index % PARTS === part)) {
+            for (let name = waiting.shift(); name !== undefined; name = waiting.shift()) {
               let visit: Visit | undefined;
               try {
                 visit = await open(`fixture=${encodeURIComponent(name)}`);
                 await exercise(visit.page);
+                if (name === ATTACK) await expectRefused(visit);
                 await expectClean(visit, name);
                 drawn += 1;
                 if (await visit.page.evaluate(() => document.querySelector('[data-fy-plain-note]') !== null))

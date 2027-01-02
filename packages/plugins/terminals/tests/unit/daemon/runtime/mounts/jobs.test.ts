@@ -54,6 +54,23 @@ describe('the job mount', () => {
     should(JobViewSchema.parse(jsonBody(started)).startedBy).deepEqual({ by: 'agent', sessionId: FERRET });
   });
 
+  it('should record the ferret in whose terminal a job was typed as its starter', async () => {
+    const asked: unknown[][] = [];
+    const jobs = {
+      start: async (...args: unknown[]) => {
+        asked.push(args);
+        throw new Error('far enough');
+      },
+    } as unknown as JobSubsystem;
+    const run = async (routes: ReturnType<typeof jobRouteHandlers>) =>
+      await answer(routes['POST /v1/ferrets/:ferretId/jobs'], { body: JSON.stringify({ command: 'ls' }) }).catch(
+        () => undefined,
+      );
+    await run(jobRouteHandlers(jobs, async () => 'wren-1'));
+    await run(jobRouteHandlers(jobs));
+    should(asked.map(args => args[2])).deepEqual([{ by: 'agent', sessionId: 'wren-1' }, { by: 'person' }]);
+  });
+
   it("should refuse a ferret acting on another ferret's jobs", async () => {
     const { half } = await mount();
     const other = await half.call('GET', '/v1/ferrets/f-someone-else/jobs', undefined, 'ferret');

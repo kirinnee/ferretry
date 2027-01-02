@@ -98,7 +98,10 @@ async function addKeyLogin(id: string, model: string): Promise<void> {
   expect(applied.status, applied.text).toBe(200);
   // What the Add login panel does next: read the models this key can use (a built-in runtime has none to offer without them).
   const listed = await daemon.call('POST', `/v1/logins/${id}/model-list/refresh`, {});
-  expect([listed.status, listed.json?.outcome], listed.text).toEqual([200, 'refreshed']);
+  expect(listed.status, listed.text).toBe(200);
+  // The daemon reads a new login's list by itself too. Whoever comes second finds it fresh ('current'), and that is right as well.
+  expect(['refreshed', 'current'], listed.text).toContain(listed.json?.outcome);
+  expect(listed.json?.list?.ids?.length, listed.text).toBeGreaterThan(0);
 }
 
 const runtimeNames = async (): Promise<string[]> =>

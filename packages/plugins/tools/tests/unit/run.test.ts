@@ -251,6 +251,14 @@ describe('the shared run: one install, argv only, the kernel opens the values', 
     expect(world.logs).toEqual(['Tools: ferret f1 ran aws · work (exit 0)']);
   });
 
+  test('a run typed in a terminal takes over that terminal’s name, a ferret’s own run never does, and what is no name is left out', async () => {
+    const world = probe();
+    await runToolCommand(world.deps, command(), undefined, 'its/f1/t1');
+    await runToolCommand(world.deps, command({ ferret: 'f2' }), undefined, 'its/f1/t1');
+    await runToolCommand(world.deps, command(), undefined, 'no name; at all');
+    expect(world.asked.map(asked => asked.FY_TERMINAL)).toEqual(['its/f1/t1', 'its/f2', undefined]);
+  });
+
   test('a run of a person’s says nothing of whose it is', async () => {
     const world = probe();
     await runToolCommand(world.deps, command());

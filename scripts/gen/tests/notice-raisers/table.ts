@@ -109,6 +109,10 @@ export const COVERED: Readonly<Record<string, Covered>> = {
     tests: [`${P}plugins/usage/tests/unit/notice-words.test.ts`],
     via: 'noticeWords',
   },
+  [`${P}plugins/usage/daemon/features/start-size/job.ts`]: {
+    tests: [`${P}plugins/usage/tests/unit/start-size/rule.test.ts`],
+    via: 'largerStartWords',
+  },
   'packages/core/vault/daemon/adapters/inputs/asks.ts': {
     tests: ['packages/core/vault/tests/integration/daemon/inputs/asks-sweep-race.test.ts'],
   },

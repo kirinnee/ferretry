@@ -191,7 +191,8 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   the bad-network walk (`warm-return.ts`) reads the mark at the first draw and will say "not shown to be held".
 - **Tab names** are one or two words ("Costs", "Risk plan"): the guide a ferret reads (`core/asks/cli/lib/guide.ts`) says so with two examples. A row that holds more tabs than room scrolls
   sideways (`PageTabs` with `sideways`): by the wheel (only while the row overflows, so a row that fits never takes the page's scroll), by a drag of the mouse and by an arrow at an end that
-  is drawn only while more tabs wait beyond it; the tab on show is always scrolled into sight and no name is cut with dots.
+  is drawn only while more tabs wait beyond it; the tab on show is always scrolled into sight and no name is cut with dots. The arrow lies over the row's end with a soft edge, and the room of
+  the "Full screen" button stays free on a page that has none, where another page of the item has it: nothing in the row moves by a press, and the tab on show or in focus stands beside an arrow, never under it.
 - **Full screen for a document** (a design, a spec, a plan: a tab that is the document itself). Its button is an icon and never has a row of its own: it stands at the end of the row of tabs (they slide beside it), or beside the name of the one page; over a document of a task it stands beside "Open task", both at the end of the row that names the version. In it the item's head, its parts,
   its row of tabs and, wide, the list of ferrets and the ferret's own side panel give way: one slim bar of 44 px (the page's name and "Back", 44 px high), the text (in the middle, no wider than is good to read; a design with several pages keeps its list of pages beside the text and gets the item's whole measure,
   and its own row of pages stays right under the bar), the answers in one row and the message box. Back is the bar's button, Escape and the phone's back. Going in pushes ONE history
@@ -199,7 +200,8 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   first takes that entry out, so an answer given in full screen leaves no step behind and one X is one X; a step that another layer adds (a list of pages where the browser has no close
   watcher) is not ours and does not end full screen. Escape ends full screen first; only a menu, window or list that does NOT hold the item takes it before (the sheet of an item over a page
   is a modal window itself). Nothing is unmounted, so what was typed stays, Approve stays pressable where it stood, and the same line of the text stands on top going in and out (the
-  distance of the text to the top of the sheet is kept in a layout effect: Safari has no scroll anchoring). A tab that is no document has no button, and full screen ends with its item
+  distance of the text to the top of the sheet is kept in a layout effect: Safari has no scroll anchoring); who goes in at the beginning of the text and leaves at its beginning finds the
+  page as it was, with the head and the row of tabs in sight. A tab that is no document has no button, and full screen ends with its item
   (another item never opens full by itself). The connection lines hang below this bar.
 - **`‹ 3 of 8 ›` in the head** goes to the item before and the item after (the owner, 2026-12-27), and so do the left and right arrow keys, never while a person types. The list is the
   one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the

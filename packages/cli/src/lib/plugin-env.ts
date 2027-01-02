@@ -12,7 +12,8 @@ import type { Environment } from './credential.ts';
 
 /**
  * - `FY_SESSION_ID`: the ferret this process runs inside (`fy pack`, `fy task --mine`, `fy instructions`).
- * - `FY_TERMINAL`: the name of the terminal or job it was typed in, sent with a start and with what is written to the agenda.
+ * - `FY_TERMINAL`: the name of the terminal or job it was typed in, sent with a start, with what is written to the agenda and with what Ferretry runs
+ *   or opens for one.
  * - `FY_SESSION_MODE`, `FY_SUB_FERRET`, `FY_HYPERMEDIA`, `FY_PACK`, `FY_AGENDA`, `FY_BROWSER_STEALTH`, `FY_LEARNING_PASSIVE`: the launch switches
  *   `fy instructions` reports, the same variables the runtime wrapper composed the appended prompt from.
  * - `PWD`: where `fy` was run, for a folder typed relative to it (`fy pack <folder>`). It is NOT copied from the
