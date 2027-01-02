@@ -652,17 +652,18 @@ describe('the owner typed his answer in his own words', () => {
   });
 });
 
-describe('nothing but a real answer to a question that stood starts a ferret', () => {
-  test('an answer to a question that stood starts it, as before', async () => {
+describe('no answer starts a ferret: what a question that stood is told is held until it runs', () => {
+  test('an answer to a question that stood is held, and carries no line that starts it', async () => {
     const { mine, theirs } = await pair();
     await answer(theirs);
     await unheardAnswer(mine);
     await pass();
     const [told] = await handedOf('mara', theirs);
-    expect(told).toMatchObject({ hold: true, wake: expect.any(String), at: expect.any(String) });
+    expect(told).toMatchObject({ hold: true });
+    expect(told).not.toHaveProperty('wake');
   });
 
-  test('put away, asked back, an item that only tells, and a join that did not stand: held, and no start', async () => {
+  test('put away, asked back, an item that only tells, and a join that did not stand: held too', async () => {
     const away = await pair();
     await close(away.theirs, 'device:phone', 'dismissed');
     await unheardAnswer(away.mine);

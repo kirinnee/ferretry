@@ -528,6 +528,8 @@ export interface AgendaSummary {
   readonly closeReason?: CloseReason;
   /** The ferret whose item it is, when that is not the topic's lead: it waits on that ferret, never on the lead. */
   readonly from?: string;
+  /** The ferret whose item it is, whoever leads the topic; absent when no ferret made it (the owner's own hand). What a reader marks "yours" by (`whose-mark.ts`). */
+  readonly whose?: string;
 }
 
 export interface AgendaRead {
