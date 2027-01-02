@@ -3,6 +3,7 @@ import manifest from '../manifest.ts';
 import { AnswerQuestionController, InterruptController } from './lib/answer/controller.ts';
 import { CompactAtController } from './lib/compact-at/controller.ts';
 import { CommandError } from './lib/errors.ts';
+import { sentFrom } from '@ferretry/core-ferrets/contract';
 import { ClientConversationGateway } from './lib/gateway.ts';
 import { queueCancelVerb, queueEditVerb, queueVerb } from './lib/queue/commands.ts';
 import { ClientQueueGateway } from './lib/queue/gateway.ts';
@@ -58,7 +59,7 @@ export default implementCli(manifest, {
       ...(ctx.readText === undefined ? {} : { readText: ctx.readText }),
       ...(ctx.readBytes === undefined ? {} : { readBytes: ctx.readBytes }),
     });
-    const gateway = new ClientConversationGateway(ctx.client, undefined, files);
+    const gateway = new ClientConversationGateway(ctx.client, undefined, files, sentFrom(ctx.env));
     const guarded =
       (work: (invocation: VerbInvocation) => Promise<void>): VerbHandler =>
       async invocation => {

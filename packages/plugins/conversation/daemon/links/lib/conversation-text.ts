@@ -3,7 +3,12 @@ import { CONVERSATION_EXCHANGE_TEXT_MAX, type LinkPreview } from '../../../contr
 import { CONVERSATION_EXCHANGE_COUNT } from '../../../contract/index.ts';
 
 type ConversationExchangeMessage = LinkPreview['messages'][number];
-import { parseHandoffPointer, parseMessageAttachments, readHandoffDocument } from '@ferretry/core-mailbox/contract';
+import {
+  parseAutomaticMessage,
+  parseHandoffPointer,
+  parseMessageAttachments,
+  readHandoffDocument,
+} from '@ferretry/core-mailbox/contract';
 import { replyLineOf } from '../../../contract/reply-line.ts';
 import { readVoiceMessage } from '../../../contract/voice-markers.ts';
 import { isOwnerMessage } from '../../reader/lib/transcript/owner.ts';
@@ -141,6 +146,8 @@ function spokenSource(text: string, documents: HandoffDocuments): string | undef
     if (document === undefined) return undefined;
     message = handoffDocumentMessage(document);
   }
+  // What a script or Ferretry itself sent is nobody's words.
+  if (parseAutomaticMessage(message) !== undefined) return undefined;
   const wrapped = withoutDeliveryWrappers(message).trim();
   // Voice markers are typed parts, not words: a spoken turn is its words, and the entry message says nothing about the conversation.
   const voice = readVoiceMessage(wrapped);
@@ -152,7 +159,7 @@ function spokenSource(text: string, documents: HandoffDocuments): string | undef
 /** A note of Ferretry's own (what became of an ask, a restart): a paragraph under its mark, sometimes handed over with a person's next message. */
 const withoutNotes = (source: string): string => {
   const paragraphs = source.split(/\n[ \t]*\n/u);
-  const said = paragraphs.filter(paragraph => !/^\s*\[ferretry\] /u.test(paragraph));
+  const said = paragraphs.filter(paragraph => !/^\s*\[(?:ferretry\] |automatic message · )/u.test(paragraph));
   return said.length === paragraphs.length ? source : said.join('\n\n');
 };
 

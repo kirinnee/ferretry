@@ -109,8 +109,8 @@ export const SendUnaccountedReasonSchema = z.enum([
 export const SendSenderKindSchema = z.enum(['human', 'agent', 'daemon']);
 
 /**
- * WHO A MESSAGE IS FROM, AS DATA. The owner (2026-10-30): "there should not be any append or prepend on any
- * feature". Who sent a message and which feature it came from are never text in its body: the app reads
+ * WHO A MESSAGE IS FROM, AS DATA. Who sent a message and which feature it came from are never text in its stored
+ * body (the line its ferret reads above it is put there when it is typed, `withItsLine`): the app reads
  * them from here and shows a sender chip — "Ferretry · Board", a ferret's name, nothing for the owner.
  */
 export const QueueAuthorSchema = z.strictObject({

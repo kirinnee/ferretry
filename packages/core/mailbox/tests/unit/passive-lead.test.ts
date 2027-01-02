@@ -62,7 +62,7 @@ describe('passive lead inbox', () => {
         fate: 'delivered',
       });
     expect(kept[0]).toMatchObject({ passive: true, by: { kind: 'ferretry', feature: 'Agenda' } });
-    const note = `\n\nFrom Ferretry, not from the owner: ${AGENDA_NOTES.off}`;
+    const note = `\n\n[automatic message · from Ferretry · not typed by the owner]\n${AGENDA_NOTES.off}`;
     await expect(
       keepForNext(ledger, 'f1' as never, 'x', 'Any other words.', '2026-12-26T20:00:00.000Z'),
     ).rejects.toThrow('no note');
@@ -285,7 +285,7 @@ describe('one newest note for each part', () => {
     const block = passiveBlock(kept).block;
     for (const words of [AGENDA_NOTES.off, WORK_NOTES.off, TOPICS_NOTES.off]) expect(block).toContain(words);
     expect(block).not.toContain(WORK_NOTES.on);
-    expect(block.split('From Ferretry, not from the owner:')).toHaveLength(4);
+    expect(block.split('[automatic message · from Ferretry · not typed by the owner]')).toHaveLength(4);
   });
 
   test('a Git account that is back takes the place of the word that it is gone, and of no other part’s', async () => {
