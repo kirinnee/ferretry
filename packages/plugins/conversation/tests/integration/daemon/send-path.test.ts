@@ -40,6 +40,7 @@ import {
   AGENDA_NOTES,
   DRAWING_NOTES,
   GIT_ACCOUNT_NOTES,
+  RULES_NOTES,
   carriedNoteId,
   isCarriedNoteSend,
   parseHandoffPointer,
@@ -421,6 +422,79 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
       await started().look(F1);
       await w.api().send(F1, { kind: 'owner' }, { message: 'one more', sendId: 'more' });
       expect(typed().split(DRAWING_NOTES.old)).toHaveLength(2);
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('after an update each living ferret whose rules changed is told once, under its next message and never by a turn; a second change before that is the same one line', async () => {
+    const changes: Record<string, string | undefined> = { f1: 'one' };
+    const asked: string[] = [];
+    const w = await conversation(ferrets => {
+      ferrets.add({ id: F3, state: 'stopped' });
+      ferrets.rosterWhole = true;
+      Object.assign(ferrets, {
+        tellChangedRules: async (ferret: FerretId, leave: (change: string) => Promise<boolean>) => {
+          asked.push(ferret);
+          const change = changes[ferret];
+          if (change !== undefined) expect(await leave(change)).toBe(true);
+          if (ferret === F2) throw new Error('unreadable');
+        },
+      });
+    });
+    try {
+      await w.host.runJob('changed-rules');
+      await w.host.runJob('changed-rules');
+      changes.f1 = 'two';
+      await w.host.runJob('changed-rules');
+      expect(asked, 'the ended one is not looked at, and one that fails stops nobody').toEqual([
+        F1,
+        F2,
+        F1,
+        F2,
+        F1,
+        F2,
+      ]);
+      await w.advance(120_000, 30_000);
+      expect([w.ferrets.typed, w.ferrets.documents], 'no turn').toEqual([[], []]);
+      const typed = () => w.ferrets.documents.map(entry => entry.document).join('\n');
+      await w.api().send(F1, { kind: 'owner' }, { message: '/compact', sendId: 'command' });
+      await w.api().send(F2, { kind: 'owner' }, { message: 'hello', sendId: 'other' });
+      expect(typed() + w.ferrets.typed.join('\n')).not.toContain(RULES_NOTES.changed);
+      await w.api().send(F1, { kind: 'owner' }, { message: 'the next one', sendId: 'next' });
+      await w.api().send(F1, { kind: 'owner' }, { message: 'one more', sendId: 'more' });
+      expect(typed().split(RULES_NOTES.changed)).toHaveLength(2);
+      expect((await w.row('next'))?.message, 'the words stay the sender’s').toBe('the next one');
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('a start that has not read every ferret yet tells those that are there and looks again; each has its one line, and a record that can never be read keeps it from nobody', async () => {
+    const told: string[] = [];
+    let complete = false;
+    const w = await conversation(ferrets => {
+      const list = ferrets.list.bind(ferrets);
+      Object.assign(ferrets, {
+        list: async (query: Parameters<typeof list>[0]) =>
+          (await list(query)).filter(({ id }) => complete || id !== F2),
+        rosterComplete: async () => complete,
+        tellChangedRules: async (ferret: FerretId, leave: (change: string) => Promise<boolean>) => {
+          if (await leave('one')) told.push(ferret);
+        },
+      });
+    });
+    try {
+      await expect(w.host.runJob('changed-rules')).rejects.toThrow('not every ferret is read yet');
+      await w.advance(1_000, 1_000);
+      expect(told).toEqual([F1]);
+      complete = true;
+      await w.host.runJob('changed-rules');
+      expect(told).toEqual([F1, F1, F2]);
+      for (const ferret of [F1, F2])
+        await w.api().send(ferret, { kind: 'owner' }, { message: 'the next one', sendId: `next-${ferret}` });
+      const typed = w.ferrets.documents.map(entry => entry.document).join('\n');
+      expect(typed.split(RULES_NOTES.changed)).toHaveLength(3);
     } finally {
       await w.host.stop();
     }
@@ -2519,57 +2593,54 @@ describe('an answer through the real mailbox is typed once, and only when it was
     };
     return { look, dispose: async () => await rig.dispose() };
   };
-  const WAKE = 'tell:asks:wake:stands:A9:deliver:an_70';
   const early = '2026-11-07T09:00:00.000Z';
   const late = '2026-11-07T09:45:00.000Z';
   for (const row of [
-    { when: 'sleeps since before the answer', what: 'answered', at: early, cause: 'ended', starts: true },
-    { when: 'was stopped by the owner before the answer', what: 'answered', at: early, cause: 'stopped', starts: true },
-    { when: 'was stopped by the owner after the answer', what: 'answered', at: late, cause: 'stopped', starts: false },
-    { when: 'sleeps while the owner asks something back', what: 'back', at: early, cause: 'ended', starts: false },
-    { when: 'sleeps while the owner puts it away', what: 'away', at: early, cause: 'ended', starts: false },
-    { when: 'sleeps while a line is added', what: 'more', at: early, cause: 'ended', starts: false },
+    { when: 'sleeps since before the answer', what: 'answered', at: early, cause: 'ended' },
+    { when: 'was stopped by the owner before the answer', what: 'answered', at: early, cause: 'stopped' },
+    { when: 'was stopped by the owner after the answer', what: 'answered', at: late, cause: 'stopped' },
+    { when: 'sleeps while the owner asks something back', what: 'back', at: early, cause: 'ended' },
+    { when: 'sleeps while the owner puts it away', what: 'away', at: early, cause: 'ended' },
+    { when: 'sleeps while a line is added', what: 'more', at: early, cause: 'ended' },
   ] as const)
-    test(`J7 the ferret of a question that stood with another ${row.when}: ${row.starts ? 'started once' : 'not started'}; once it runs it has the words once, as the other ferret's`, async () => {
+    test(`J7 the ferret of a question that stood with another ${row.when}: not started, by no line of ours; once it runs it has the words once, as the other ferret's`, async () => {
       const { host, ferrets, built, api, advance } = await conversation(f =>
         f.add({ id: F3, state: 'stopped', stateAt: row.at as Instant, cause: { kind: row.cause } } as never),
       );
       const { look, dispose } = await standing(built, row.what);
       await look(3, advance);
-      const started = ferrets.resumed.map(each => each.message ?? '');
-      expect(started).toEqual(row.starts ? [expect.stringContaining('^A9 was answered with ^A7')] : []);
-      expect(started.join('')).not.toContain('the sweet ones');
+      expect(ferrets.resumed).toEqual([]);
       expect(ferrets.typed).toEqual([]);
 
       ferrets.setState(F3, 'idle');
       await look(3, advance);
       // A message of one ferret to another is held a minute in the mailbox.
       await advance(62_000);
-      expect(ferrets.resumed).toHaveLength(row.starts ? 1 : 0);
+      expect(ferrets.resumed).toEqual([]);
       const { sends } = await api().sends(F3);
       const words = sends.filter(each => each.message.includes('the sweet ones'));
       expect(words).toEqual([expect.objectContaining({ from: 'f1' })]);
       expect(ferrets.typed).toHaveLength(1);
-      expect(sends.filter(each => !words.includes(each)).map(each => each.sendId)).toEqual(row.starts ? [WAKE] : []);
+      expect(sends.filter(each => !words.includes(each))).toEqual([]);
       await dispose();
       await host.stop();
     });
 
-  test('J8 the start of that ferret is refused: tried as often as for an answer of its own and no more, and once it runs it has the words once and no waking line', async () => {
+  test('J8 however often it is looked at, the ferret of that question is not started, and once it runs it has the words once and no waking line', async () => {
     const { host, ferrets, built, advance } = await conversation(f => {
       f.add({ id: F3, state: 'stopped', stateAt: early as Instant, cause: { kind: 'ended' } } as never);
       f.resumeAs = 'refuses';
     });
     const { look, dispose } = await standing(built, 'answered');
     await look(START_TRIES + 4, advance);
-    expect(ferrets.resumed).toHaveLength(START_TRIES);
+    expect(ferrets.resumed).toEqual([]);
     expect(ferrets.typed).toEqual([]);
     ferrets.resumeAs = 'carries';
     ferrets.setState(F3, 'idle');
     await look(3, advance);
     // A message of one ferret to another is held a minute in the mailbox.
     await advance(62_000);
-    expect(ferrets.resumed).toHaveLength(START_TRIES);
+    expect(ferrets.resumed).toEqual([]);
     expect(ferrets.typed).toHaveLength(1);
     await dispose();
     await host.stop();

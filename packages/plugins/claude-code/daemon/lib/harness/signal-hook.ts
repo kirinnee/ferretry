@@ -40,6 +40,7 @@ import {
   type FerretSignalKind,
 } from '@ferretry/core-ferrets/contract';
 import { CLAUDE_PROJECT_TOOLS_HOOKS } from './project-tools-hook.ts';
+import { ownPartScript } from './start-file.ts';
 import { turnDoneCommand } from './turn-done-hook.ts';
 
 /** The route the report goes to: a ferret's own, whatever its id (`POST /v1/ferrets/hook-event`). */
@@ -159,7 +160,8 @@ const conversationHook = () => ({ type: 'command', command: claudeConversationCo
 
 /**
  * Ferretry's own pkill and killall in Claude's own shell (docs/ferret-limits.md, "pkill and killall"): a SessionStart hook that
- * appends to the environment file Claude names (`CLAUDE_ENV_FILE`, a file of this session's own):
+ * writes its part into the environment file Claude names (`CLAUDE_ENV_FILE`, a file of this session's own), always ONE copy of it
+ * (`start-file.ts`):
  * - two shell FUNCTIONS that call our files by absolute path. They are read after the snapshot Claude took, so they also replace
  *   Claude's own pkill guard function. Written as `function pkill { …; }`, never `pkill() {`: an alias of the person's makes the
  *   second form a parse error in zsh and bash;
@@ -311,15 +313,16 @@ export const claudeOwnKillCommand = (): string =>
     // The look's folder is optional: a part that could not write the program leaves the variable out, and no `kill` is written.
     `k="$${OWN_KILL_LOOK_ENV}"; case $k in /*) ;; *) k= ;; esac; case $k in *[![:print:]]*) k= ;; esac; [ -r /proc/self/stat ] || k=`,
     `l=$(printf '%s' "$k" | sed "s/'/'\\\\\\\\''/g")`,
-    `{ printf 'function pkill { %s%s/pkill%s "$@"; }\\n' "$Q" "$e" "$Q"; printf 'function killall { %s%s/killall%s "$@"; }\\n' "$Q" "$e" "$Q"; printf '_fy_own_dir=%s%s%s\\n' "$Q" "$e" "$Q"; cat <<'${FRONT_END}'`,
-    ...FRONT_FUNCTION,
-    FRONT_END,
-    // The plain `kill`: only where the look's folder was named and `/proc` can be read (there is nothing to look at elsewhere).
-    `[ -z "$k" ] || { printf '_fy_own_look=%s%s%s\\n' "$Q" "$l" "$Q"; cat <<'${KILL_END}'`,
-    ...KILL_FUNCTION,
-    KILL_END,
-    '}',
-    '} >> "$CLAUDE_ENV_FILE"',
+    ...ownPartScript('own-kill', [
+      `printf 'function pkill { %s%s/pkill%s "$@"; }\\n' "$Q" "$e" "$Q"; printf 'function killall { %s%s/killall%s "$@"; }\\n' "$Q" "$e" "$Q"; printf '_fy_own_dir=%s%s%s\\n' "$Q" "$e" "$Q"; cat <<'${FRONT_END}'`,
+      ...FRONT_FUNCTION,
+      FRONT_END,
+      // The plain `kill`: only where the look's folder was named and `/proc` can be read (there is nothing to look at elsewhere).
+      `[ -z "$k" ] || { printf '_fy_own_look=%s%s%s\\n' "$Q" "$l" "$Q"; cat <<'${KILL_END}'`,
+      ...KILL_FUNCTION,
+      KILL_END,
+      '}',
+    ]),
     ') 2>/dev/null; exit 0',
   ].join('\n');
 

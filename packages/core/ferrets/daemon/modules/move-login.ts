@@ -51,14 +51,24 @@ export interface LoginMoveNeeds {
 
 const unavailable = (sentence: string): SessionMoveError => new SessionMoveError('unavailable', sentence);
 
-/** Moves ferret `id` onto the runtime `request.agent` names, which the caller has proved is not the one it is on. */
-export async function moveToLogin(
-  ctx: RestartContext,
+/** What the decision reads of a request: nothing of it says what happens to the pane. */
+type LoginMoveQuestion = Pick<
+  MoveRequest,
+  'agent' | 'model' | 'effort' | 'retune' | 'allowContextDowngrade' | 'keep' | 'conversation'
+>;
+
+/**
+ * Everything a move onto `request.agent` decides from READS ALONE, before its safety check looks at the pane: a refusal is thrown
+ * ({@link SessionMoveError}) with nothing written and nothing stopped. The move itself and the question whether it would be
+ * refused (`SessionMoveSubsystem.refusal`) both run this one function, so they can never answer differently.
+ */
+export async function decideLoginMove(
+  ctx: Pick<RestartContext, 'restart'>,
   needs: LoginMoveNeeds,
   id: SessionId,
-  request: MoveRequest,
+  request: LoginMoveQuestion,
   documents: { readonly config: SessionConfig; readonly state: SessionState },
-): Promise<SessionView> {
+) {
   const { config, state } = documents;
   const record = ctx.restart.record(id);
   if (record === undefined) throw new SessionMoveError('not_found', `no ferret ${id}`);
@@ -149,13 +159,24 @@ export async function moveToLogin(
     if (refusal !== undefined)
       throw new SessionMoveError('unresumable', `${refusal.replace(/[.\s]+$/u, '')}. Nothing was changed.`);
   }
+  return { from, target, plan, wanted, boundBefore, handle: record.handle };
+}
 
-  return await relaunchInPlace(ctx, id, request, config, {
+/** Moves ferret `id` onto the runtime `request.agent` names, which the caller has proved is not the one it is on. */
+export async function moveToLogin(
+  ctx: RestartContext,
+  needs: LoginMoveNeeds,
+  id: SessionId,
+  request: MoveRequest,
+  documents: { readonly config: SessionConfig; readonly state: SessionState },
+): Promise<SessionView> {
+  const { from, target, plan, wanted, boundBefore, handle } = await decideLoginMove(ctx, needs, id, request, documents);
+  return await relaunchInPlace(ctx, id, request, documents.config, {
     from,
     to: target,
     ...(request.retune === true ? { retune: true as const } : {}),
     ...(plan.model === undefined ? {} : { model: plan.model }),
-    handle: record.handle,
+    handle,
     conversation: wanted === undefined ? { kind: 'fresh' } : { kind: 'resume' },
     ...(boundBefore === undefined ? {} : { back: { conversation: boundBefore } }),
     onto: {

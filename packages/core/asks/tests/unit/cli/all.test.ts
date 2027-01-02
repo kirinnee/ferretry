@@ -27,6 +27,8 @@ interface Item {
   closeReason?: string;
   /** Another ferret's item on this topic. */
   whose?: string;
+  /** No ferret made it (the owner's own hand): the list says nothing of whose it is. */
+  noFerret?: true;
   answer?: { effect: string; choice?: string; text?: string; values?: Record<string, string | string[]> };
 }
 
@@ -65,6 +67,8 @@ const topicRead = (topic: Fake['topics'][number]) => ({
     ...(item.waiting === 'ferret' ? { closedAt: '2026-12-23T21:30:00.000Z' } : {}),
     ...(item.closeReason === undefined ? {} : { closeReason: item.closeReason }),
     ...(item.whose === undefined ? {} : { from: item.whose }),
+    // The daemon always says whose an item is, but for one that no ferret made.
+    ...(item.noFerret === true ? {} : { whose: item.whose ?? ME }),
   })),
   updatedAt: topic.at,
 });
@@ -1492,6 +1496,29 @@ describe('items that stand on another ferret’s topic', () => {
     // Answered: it is that ferret's turn, so this page says nothing of it.
     expect(page).not.toContain('Their question 9');
     expect(page).not.toContain('your turn');
+  });
+
+  test('an item of no ferret is marked so, whatever its state: no turn of the lead, no count, and no "your turn" or "fy agenda done" beside it', async () => {
+    const none = (n: number, waiting: Item['waiting']): Item => ({
+      id: `A${String(80 + n)}`,
+      title: `Nobody's question ${String(n)}`,
+      waiting,
+      noFerret: true,
+    });
+    const page = await pageOf([
+      {
+        id: 'A5',
+        title: 'Second shop',
+        at: '2026-12-23T09:00:00.000Z',
+        items: [{ id: 'A6', title: 'My own question', waiting: 'owner' }, none(1, 'owner'), none(2, 'ferret')],
+      },
+    ]);
+    expect(page).toContain('1 open topic, 1 open item on them.');
+    expect(page).toContain("    A81  no ferret yet: Nobody's question 1");
+    expect(page).toContain("    A82  no ferret yet: Nobody's question 2");
+    expect(page).not.toContain('your turn');
+    expect(page).not.toContain('waiting on YOU');
+    expect(page).not.toContain('fy agenda done');
   });
 
   test('three of them are all named, and nothing speaks of more', async () => {

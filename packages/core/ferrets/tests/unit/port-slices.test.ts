@@ -130,6 +130,11 @@ interface FerretsApiAtBase {
   adoptTitle?(ferret: FerretId, title: string): Promise<'adopted' | 'kept'>;
   moveKeep?(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   backgroundJobs?(ferret: FerretId): Promise<readonly AgentJob[]>;
+  moveRefusal?(
+    ferret: FerretId,
+    runtime: string,
+    keep: { readonly model: string; readonly effort?: string },
+  ): Promise<string | undefined>;
   stopBackgroundJobs?(ferret: FerretId, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
   compactAt?(ferret: FerretId, caller?: FerretId): Promise<CompactAt | undefined>;
   setCompactAt?(ferret: FerretId, value: CompactAt | undefined, caller?: FerretId): Promise<void>;
@@ -168,7 +173,7 @@ interface FerretsApiAtBase {
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
-/** Pins the pre-split interface, excluding the additive trash methods (`trashPaths` is exercised by the safe-trash tests) and the additive reads `boundConversation`, `readProjectFileAsPerson`, `workRule` and `mayHandOver`. */
+/** Pins the pre-split interface, excluding the additive trash methods (`trashPaths` is exercised by the safe-trash tests) and the additive reads `boundConversation`, `readProjectFileAsPerson`, `workRule`, `mayHandOver` and `tellChangedRules`. */
 const composedIsTheBaseInterface: Equal<
   FerretsApiAtBase,
   Omit<
@@ -195,6 +200,7 @@ const composedIsTheBaseInterface: Equal<
     | 'readProjectFileAsPerson'
     | 'workRule'
     | 'mayHandOver'
+    | 'tellChangedRules'
   >
 > = true;
 

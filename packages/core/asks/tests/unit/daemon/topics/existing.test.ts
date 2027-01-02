@@ -123,6 +123,14 @@ describe('an existing item read as a topic', () => {
     expect(await topics.readTopic(id as never, { existing: false })).toBeUndefined();
   });
 
+  test('the list of its items says whose it is, and says nobody only where no ferret asked it', async () => {
+    const listed = async (id: string) => (await topics.agendasOf(Number(id.slice(1)), undefined)).agendas[0];
+    const asked: RaiseInput = { kind: 'notice', title: 'T', why: 'Because.', raisedBy: 'agent', from: 'f9' };
+    const its = await rig.service().view('f9').raise(asked, { requestId: 'whose' });
+    expect(await listed(its)).toMatchObject({ id: its, whose: 'f9' });
+    expect(await listed(await raise({ kind: 'notice' }))).not.toHaveProperty('whose');
+  });
+
   test('an unknown id is not found, and an agenda is not read as a topic', async () => {
     expect(await topics.readTopic('A99999' as never, { existing: true })).toBeUndefined();
     expect(await topics.readAgenda('A99999' as never, { existing: true })).toBeUndefined();

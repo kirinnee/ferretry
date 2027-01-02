@@ -5,7 +5,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import { type AskId, type HungAct, hungThingOf, shownNoMore } from '../../../../contract/v2/index.ts';
-import { settleHung } from '../../../../daemon/lib/hung/statements.ts';
+import { planLone, planShowing, settleHung } from '../../../../daemon/lib/hung/statements.ts';
+import { outerNamesInOrderBy } from '../../../support/daemon/outer-names.ts';
 import { AsksSummaryDb } from '../../../../daemon/adapters/store/summary-db.ts';
 import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -740,6 +741,21 @@ describe('Later, a Got it, and who may', () => {
     await ask('F1');
     expect(await read()).toBe(false);
   });
+});
+
+test('no inner query sorts by a name of the query around it: the SQLite of macOS does not find it there, and the whole write is lost', () => {
+  const sent = [...settleHung(1, [2]), ...settleHung(1, [], true), planShowing('f-wren/spec/F1'), planLone(WREN)];
+  expect(sent.flatMap(({ sql }) => outerNamesInOrderBy(sql))).toEqual([]);
+});
+
+test.each([
+  ['f.k IN (SELECT 3) DESC', ['f']],
+  ['f.k = i.owner DESC', ['f']],
+  ['i.id DESC', []],
+  ['?1 IN (SELECT b.x FROM b WHERE b.y = i.id) DESC, i.id', []],
+])('what an inner query may sort by: %s', (order, outer) => {
+  const sql = `SELECT (SELECT i.id FROM asks i WHERE i.owner = f.owner ORDER BY ${order} LIMIT 1) AS item FROM keys f ORDER BY f.id`;
+  expect(outerNamesInOrderBy(sql)).toEqual(outer);
 });
 
 test('no statement of the acts walks a whole table', async () => {

@@ -699,11 +699,30 @@ describe('tabs', () => {
     expect(names()).toEqual(['Open task', 'Back to the item']);
     expect(text(root, '[data-item-full]')).toBe('Back');
     await click(root, '[data-item-full]');
-    // A page the ferret wrote itself has no task and no version: its one button keeps its words.
+    // A page the ferret wrote itself has no task and no version: its one button stands at the end of the row of tabs, and nothing stands over the text.
     await click(root, '[data-item-tab="own"]');
     expect(names()).toEqual(['Full screen']);
-    expect(text(root, '[data-item-full]')).toBe('Full screen');
+    expect(bar()?.textContent).toBe('');
     expect(bar()?.hasAttribute('data-over-doc')).toBe(false);
+    expect(bar()?.previousElementSibling?.querySelector('[role="tablist"]')).not.toBeNull();
+    const drawn = () =>
+      [...(root.querySelector('.fy-item__panel')?.children ?? [])].filter(each => !each.hasAttribute('hidden'));
+    expect(drawn()[0]?.textContent).toContain('Fern notes.');
+    // The same button going in and out, so the focus stays on it.
+    const button = root.querySelector('[data-item-full]');
+    await click(root, '[data-item-full]');
+    expect(text(root, '[data-item-full]')).toBe('Back');
+    expect(root.querySelector('[data-item-full]')).toBe(button);
+    await click(root, '[data-item-full]');
+    expect(root.querySelector('[data-item-full]')).toBe(button);
+  });
+
+  it('one page alone has its name and "Full screen" in one row', async () => {
+    const { root } = await draw(withTabs([{ id: 'own', title: 'Own notes', body: 'Fern notes.' }]), { children: null });
+    expect(root.querySelector('[role="tablist"]')).toBeNull();
+    const bar = root.querySelector('[data-item-full-bar]');
+    expect(bar?.previousElementSibling?.textContent).toBe('Own notes');
+    expect(bar?.parentElement?.children).toHaveLength(2);
   });
 });
 

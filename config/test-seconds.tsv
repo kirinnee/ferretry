@@ -1048,7 +1048,6 @@ unit	0.0	packages/core/ferrets/tests/unit/daemon/session/health/watched-panes.te
 unit	0.0	packages/core/ferrets/tests/unit/daemon/session/health/wedge.test.ts
 unit	0.0	packages/core/ferrets/tests/unit/daemon/session/health/zombie.test.ts
 unit	0.0	packages/core/ferrets/tests/unit/daemon/session/launch/current.test.ts
-unit	0.0	packages/core/ferrets/tests/unit/daemon/session/launch/instruction-refresh.test.ts
 unit	0.0	packages/core/ferrets/tests/unit/daemon/session/lifecycle-composition.test.ts
 unit	0.3	packages/core/ferrets/tests/unit/daemon/session/lifecycle-through-ferrets.test.ts
 unit	0.0	packages/core/ferrets/tests/unit/daemon/session/lifecycle/conversation-leases.test.ts

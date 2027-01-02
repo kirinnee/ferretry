@@ -143,7 +143,7 @@ describe('an item is written whole and read in both versions', () => {
     await makeItem(topic.id);
     const list = jsonBody(await send('GET', `/v1/agendas?topic=${topic.id}`, human)) as { agendas: object[] };
     expect(Object.keys(list.agendas[0] as object).sort()).toEqual(
-      ['action', 'at', 'id', 'state', 'title', 'urgency', 'waiting'].sort(),
+      ['action', 'at', 'id', 'state', 'title', 'urgency', 'waiting', 'whose'].sort(),
     );
   });
 
