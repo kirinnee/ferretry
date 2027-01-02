@@ -27,6 +27,7 @@ export const noticesWorld = (
     holders: {} as Record<string, string>,
     over: new Set<string>(),
     stopped: new Set<string>(),
+    /** A helper and the one ferret that hears what belongs to it (its interactive lead). */
     helpers: new Map<string, string>(),
     isUnread: false,
     isOff: false,
@@ -76,6 +77,13 @@ export const noticesWorld = (
         return world.over.has(ferret);
       },
       spokenFor: async ferret => world.helpers.get(ferret) ?? ferret,
+      // The ONE ferret that hears: the helper's hearer, else the ferret itself, else the nearest one above that is there. One look, no second step.
+      hears: async ferret => {
+        if (world.isUnread) throw new Error('not all ferrets could be read yet');
+        const line = [world.helpers.get(ferret) ?? ferret];
+        for (let next = above[line[0] as string]; next !== undefined; next = above[next]) line.push(next);
+        return line.find(each => !world.over.has(each));
+      },
       canSend: () => !world.isOff,
       send: async (to, text, sendId, task) => {
         if (world.isKilled) throw new Error('killed');
