@@ -175,6 +175,8 @@ export function proposalWords(
     limitLogin !== undefined && limitLogin !== proposal.from ? proposal.from : undefined,
   );
   const options = card?.options;
+  // The login the ferret stands on: after a move that failed it is not the login of the limit, and "keep it on" names where it stays.
+  const standsOn = limitLogin !== undefined && limitLogin !== proposal.from ? proposal.from : limit;
   const leftOut =
     card === undefined || card.leftOut < 1
       ? []
@@ -284,7 +286,7 @@ export function proposalWords(
         ? `Approve to move it now. Reject to leave it on ${clipAtWord(limit, 60)}.`
         : logins?.some(login => login.back === true && login.full !== true) === true
           ? 'Pick a login to move it now, put it back on the login it came from, or leave it where it stands.'
-          : `Pick a login to move it now, or "${LEAVE_HERE}" to keep it on ${clipAtWord(limit, 60)}.`,
+          : `Pick a login to move it now, or "${LEAVE_HERE}" to keep it on ${clipAtWord(standsOn, 60)}.`,
   };
 }
 

@@ -288,6 +288,27 @@ describe('the words of a card drawn from where a ferret stands', () => {
     should(words.details?.join(' ')).not.containEql('claude-b-wrapper');
   });
 
+  it('should say in the way to resolve the login the ferret STANDS on, not the login of the limit, when the login it left is full', () => {
+    const drawn: MoveProposal = { ...proposal, from: 'claude-b-wrapper', to: 'claude-c-wrapper' };
+    const words = proposalWords(
+      drawn,
+      'Willow',
+      'claude-a-wrapper hit its limit',
+      undefined,
+      0,
+      'claude-b-wrapper did not start',
+      undefined,
+      [
+        { wrapper: 'claude-c-wrapper', room: '40% left', best: true as const },
+        { wrapper: 'claude-a-wrapper', room: 'full', mark: 'put it back', back: true as const, full: true as const },
+      ],
+      'claude-a-wrapper',
+    );
+
+    should(words.howToResolve).containEql('to keep it on claude-b-wrapper');
+    should(words.howToResolve).not.containEql('claude-a-wrapper');
+  });
+
   it('should say the LOGIN that ended, not the one the ferret stands on, and put it back instead of leaving it', () => {
     const drawn: MoveProposal = {
       ...proposal,
