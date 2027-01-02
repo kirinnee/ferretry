@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
+import { mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AskId } from '@ferretry/core-asks/contract/v2';
@@ -7,9 +8,11 @@ import { StubAsksV2, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/tes
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import { heardInterrupt } from '../../cli/adapters/interrupt.ts';
 import { openOutFile } from '../../cli/adapters/out-file.ts';
+import { ownTerminal, wordOf } from '../../cli/adapters/own-terminal.ts';
 import { AddedNames } from '../../daemon/adapters/added-names.ts';
 import { asksOf } from '../../daemon/adapters/asks.ts';
 import { ferretsOf } from '../../daemon/adapters/ferrets.ts';
+import { paneWords } from '../../daemon/adapters/pane-words.ts';
 import { HELPER, LAB, OFFICE, OTHER, WILLOW } from '../support/world.ts';
 
 /** What this plugin says to the parts beside it: the agenda, the ferrets, the paired devices, the disk and the signals of the process. */
@@ -50,6 +53,81 @@ describe('the file the output goes to', () => {
     await nowhere.close();
     await expect(openOutFile(join(root, 'no', 'such', 'folder'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
+});
+
+describe('the word of a pane', () => {
+  let root = '';
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), 'pane-words-'));
+  });
+  afterAll(async () => await rm(root, { recursive: true }));
+  /** The one tree of files it writes, on a real disk, as its definition says. */
+  const state = {
+    pathOf: (_def: unknown, name = '') => join(root, name),
+    write: async (def: { mode?: number }, text: unknown, name = '') =>
+      await writeFile(join(root, name), String(text), { mode: def.mode }),
+    remove: async (_def: unknown, name = '') => await rm(join(root, name)),
+    list: async () => await readdir(root),
+  };
+
+  test('is new each time, for this user alone, and gone once it was read', async () => {
+    const words = paneWords(state as never);
+    const [one, two] = [await words.make(), await words.make()];
+    expect(one.word).toMatch(/^[a-f0-9]{64}$/u);
+    expect(two.word).not.toBe(one.word);
+    expect(one.path).not.toContain(one.word);
+    expect((await stat(one.path)).mode & 0o777).toBe(0o600);
+    expect(await wordOf(one.path)).toBe(one.word);
+    expect(await readdir(root)).toHaveLength(1);
+    await expect(wordOf(one.path)).rejects.toMatchObject({ code: 'ENOENT' });
+    await words.drop(one.path);
+    await words.drop(two.path);
+    expect(await readdir(root)).toEqual([]);
+    await words.make();
+    await words.sweep();
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  test('a link in its place is not followed', async () => {
+    const other = join(root, 'other');
+    await writeFile(other, 'x'.repeat(64));
+    await symlink(other, join(root, 'link'));
+    await expect(wordOf(join(root, 'link'))).rejects.toMatchObject({ code: 'ELOOP' });
+  });
+});
+
+test('the terminal a pane’s program stands in: every key as it is, its size, and what is printed', () => {
+  const [input, output] = [new EventEmitter(), new EventEmitter()];
+  const [raw, printed, typed]: [boolean[], unknown[], string[]] = [[], [], []];
+  let paused = 0;
+  const pause = () => {
+    paused += 1;
+  };
+  Object.assign(input, { isTTY: true, setRawMode: (on: boolean) => raw.push(on), pause });
+  Object.assign(output, { columns: 120, rows: 40, write: (bytes: unknown) => printed.push(bytes) });
+  const terminal = ownTerminal(input as never, output as never);
+  let sized = 0;
+  terminal.onTyped(bytes => typed.push(new TextDecoder().decode(bytes)));
+  terminal.onSize(() => {
+    sized += 1;
+  });
+  terminal.raw();
+  input.emit('data', Buffer.from('\u0003'));
+  output.emit('resize');
+  terminal.print('red');
+  expect([raw, typed, sized, printed, terminal.size()]).toEqual([
+    [true],
+    ['\u0003'],
+    1,
+    ['red'],
+    { cols: 120, rows: 40 },
+  ]);
+  terminal.close();
+  expect([raw, paused]).toEqual([[true, false], 1]);
+  const none = ownTerminal(Object.assign(new EventEmitter(), { pause }) as never, new EventEmitter() as never);
+  none.raw();
+  none.close();
+  expect(none.size()).toEqual({ cols: 80, rows: 24 });
 });
 
 test('each way to end this command is heard, and nothing of it is left once nobody listens', () => {

@@ -19,7 +19,7 @@ import { SessionMoveError, type SessionMoveSubsystem } from '../lib/runtime/moun
 import { sessionMoveContribution } from '../lib/runtime/mounts/session-move.ts';
 import type { RelaunchDrift } from './relaunch-settings.ts';
 import { withoutOlderModelReport } from '../lib/session/launch/index.ts';
-import { type LoginMoveNeeds, moveToLogin } from './move-login.ts';
+import { decideLoginMove, type LoginMoveNeeds, moveToLogin } from './move-login.ts';
 import { type RestartContext, type RestartNeeds, restartInPlace } from './restart-in-place.ts';
 import type { SessionDirectorySubsystem } from '../lib/session/directory/subsystem.ts';
 import { type SessionId, tryParseSessionId } from '../lib/session-id.ts';
@@ -347,6 +347,25 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
       const runtime = parts.restart.record(id)?.runtime;
       if (known !== undefined || runtime === undefined) return known;
       return launchToKeep(config, state, await parts.login.catalog(runtime).catch(() => undefined));
+    },
+    refusal: async (reference, request) => {
+      const id = existing(reference);
+      // Under the move lock, as the move itself: never an answer read halfway through a person's own move.
+      return await parts.serial.run(id, async () => {
+        try {
+          await decideLoginMove(
+            { restart: parts.restart },
+            parts.login,
+            id,
+            { ...request, allowContextDowngrade: false },
+            await subject(id),
+          );
+          return undefined;
+        } catch (error) {
+          if (!(error instanceof SessionMoveError)) throw error;
+          return error.message;
+        }
+      });
     },
     stopJobs: async (reference, stillMay) => {
       const id = existing(reference);

@@ -1073,7 +1073,7 @@
         },
         {
           "flag": "--text <part>",
-          "help": "print the text of one part (agenda, work or topics) as this computer has it now"
+          "help": "print the text of one part (agenda, work or topics) as this computer has it now; changed: the rules that were changed since you read them"
         }
       ],
       "summary": "which of its own instruction sections this ferret launched with",

@@ -2,6 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { endMarked, forgetEmpty, startCommand, whatIsLeft } from '../../agent/commands/child.ts';
 import { kept } from '../../agent/commands/keeper.ts';
 import { CommandServer } from '../../agent/commands/serve.ts';
+import { startTerminal } from '../../agent/commands/terminal.ts';
 import { FrameLink, type YesKey } from '../../contract/index.ts';
 import {
   type CommandHostFrame,
@@ -38,13 +39,14 @@ function worker(own: string) {
     processes: kept(
       {
         start: async spec => await startCommand(spec, process.env, '/tmp'),
+        open: async spec => await startTerminal(spec, process.env, '/tmp', '/bin/sh'),
         end: endMarked,
         left: whatIsLeft,
         forgetEmpty,
       },
       keeper,
     ),
-    owner: { run: async () => ({ ok: true, key: KEY }), stillKnown: () => true } as never,
+    owner: { run: async () => ({ ok: true, key: KEY, allows: ['run'] }), stillKnown: () => true } as never,
     own: `${own}${process.pid}`,
     forward: () => performance.now() + clock.ahead,
     wall: Date.now,

@@ -62,6 +62,7 @@ async function wired(
     log: { warn: (message: string, detail: unknown) => warnings.push({ message, detail }) },
     spawn: options.spawn ?? spawn,
     clock: time.clock,
+    identity: { daemonId: 'fy_daemon_here' },
     roots: { root: () => folderRoot('/w') },
     jobs: { add: (job: (typeof jobs)[number]) => jobs.push(job) },
     lifecycle: { onStop: (fn: () => unknown) => stops.push(fn) },
@@ -210,6 +211,21 @@ describe('the watch wiring hands the Warden’s decision port to the filters (E1
     await w.watches.timer.settled();
     expect(asked).toEqual(['decide']);
     expect(w.sent).toEqual([]);
+  });
+
+  test('a check a person said yes to has a name of this Ferretry and of its lead, for a start in it', async () => {
+    const ran: unknown[] = [];
+    const noting: SpawnPort = {
+      ...spawn,
+      start: (_program, _args, options) => {
+        ran.push(options?.env);
+        return probeChild('ERROR boom');
+      },
+    };
+    const w = await wired(accepting, { spawn: noting, watch: doubting });
+    await w.jobs[0]!.run();
+    await w.watches.timer.settled();
+    expect(ran).toEqual([{ FY_TERMINAL: 'fy_daemon_here/fy-lead/command' }]);
   });
 
   test('with the Warden off the same doubt wakes the lead', async () => {

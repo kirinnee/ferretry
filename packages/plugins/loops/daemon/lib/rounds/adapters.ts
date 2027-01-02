@@ -10,6 +10,7 @@ import {
   RESUME_LEFT_TO_WARDEN,
   STOP_DECLINED,
   STOP_LAUNCH_MOVED,
+  TERMINAL_NAME_ENV,
 } from '@ferretry/core-ferrets/contract';
 import { clipLines } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
@@ -378,6 +379,8 @@ export interface HostDeps {
   readonly work: (ferret: FerretId) => RootHandle;
   /** Terminals' Placement: the argv to exec so a command runs inside the ferret's limits. Absent: a command is not run. */
   readonly placement: () => PlacementApi | undefined;
+  /** What a command run for this ferret is called, so a start in it is that ferret's (docs/pack-mode.md). */
+  readonly commandName: (ferret: FerretId) => string;
 }
 
 /** `folder` as a path under the lead's work root, or `undefined` when it is not the root or inside it. */
@@ -461,6 +464,8 @@ export function commandsAdapter(host: HostDeps): RoundCommands {
       const handle: ChildHandle = host.spawn.start(program, args, {
         cwd: cwd as never,
         sealed: true,
+        // A start in it is the lead's, as in a job of its own: a name, never a credential.
+        env: { [TERMINAL_NAME_ENV]: host.commandName(lead as FerretId) },
         forFerret: lead as FerretId,
         ownGroup: true,
       });

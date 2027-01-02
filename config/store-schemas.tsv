@@ -110,6 +110,7 @@ ferrets:*/launch-references.json	json	1	0	e1685309752b1099b4ef7360133bb9ffb7d3c2
 ferrets:*/over-asked.json	json	1	0	cc50a191ffa0d96c5e93c86d3e6ac6a38a523c1bbe3ab3a4e82ae636cf3bffbf	initial
 ferrets:*/owner-stop.json	json	1	0	e9eca9889b3f88b8442c616edd9740478fed48ca3a85c6651f29c56cdbdadc70	initial
 ferrets:*/pins.json	json	1	0	6f86fe1f2f41c6f6f1fc2dd752e43e343cba79e020506ae5ff75424b3738f6bd	initial
+ferrets:*/rules-read.json	json	1	0	7764637825ddc9871d09fbaf9476f8254c16e64d57de91e3133f9e3c242ea45a	initial
 ferrets:*/start-queue.json	json	1	0	251c9062e1a1f1741709052c8da01dcfb03fb688f31cd23aff88d4bc28b6de1d	initial
 ferrets:*/state.json	json	1	0	5de4c255a0ddd2a9ac015bb506e577a3a485cb420eeca1f62e018a40b297039c	initial
 ferrets:*/waiting.json	json	1	0	db7e5fb6264c889521a94fd7fa2a7b54f8cebc2c663c1ce0da6b7202d6993c88	initial
@@ -265,5 +266,5 @@ warden:state.json	json	1	0	69014cdd8aef207438e238fe9a159020199308e39273f01e4084d
 warden:stop-chains.json	json	1	0	296f3a3abd890abb8afc6d8489887b723f29b04d9bd631e2ea0fc163dd131680	initial
 warden:stops.json	json	1	0	e4b8eeb0b28f02f50aebdc6c4dd89ef35514b2ff5fac40aa0bdc8f253ffc582a	initial
 warden:stuck-work.json	json	1	0	727d18b7e4c30a9c03a8034d714911ac37439a53e380f97b77188a6a51f6652a	initial
-worker-access:commands/*.jsonl	jsonl	1	0	6a029a06f73ede63d7d9d2258a6b9ea7505574f29156776f4a401935d992984d	initial
-worker-access:ledger.json	json	1	0	02d26e4e10f49363dbaee168daa320ed8a7e4c2fea4b92675e7362b22ef55ff9	initial
+worker-access:commands/*.jsonl	jsonl	2	0	60bbcd377c31056f9a7ef76fa67acb934801ea05cf0d73e951e9ea19dd57b98d	step 1→2
+worker-access:ledger.json	json	2	0	d4b6c2ff998c1df6fea52482e45cfae0ad77fa0c5dafd31af75d3e523387e734	step 1→2

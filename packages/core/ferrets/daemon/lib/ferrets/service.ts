@@ -30,6 +30,7 @@ import {
   movedLaunchOptions,
   unusedCompactAtDetails,
 } from './launch-options.ts';
+import { rulesReadOf } from './changed-rules.ts';
 import { launchRecordOf, type LaunchFileSize } from './launch-record.ts';
 import { collectLaunchParts, harnessProgram, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
 import { launchCredentials } from './launch-credentials.ts';
@@ -89,8 +90,6 @@ import type {
   FerretPrompt,
   MoveFailure,
   MoveOptions,
-  AgentJob,
-  StoppedAgentJobs,
   ResumeOptions,
   FerretStartedPayload,
   FerretId,
@@ -130,6 +129,7 @@ import type {
   StartDecideInput,
   StartFailure,
   LaunchRecord,
+  RulesRead,
   StartOptions,
   StartRequest,
 } from '../../../contract/index.ts';
@@ -168,6 +168,7 @@ import type { LaunchGate } from '../session/resume/types.ts';
 import type { SessionId } from '../session-id.ts';
 import type { SessionEffectAdmission } from '../session/effects/types.ts';
 import type { StartAdmission } from './start-admission.ts';
+import type { AgentJobsPort } from '../moves/agent-jobs-port.ts';
 import { SessionMoveError } from '../runtime/mounts/session-move.ts';
 import type { AgentControl, LimitsFile } from '../../../contract/index.ts';
 import { type FerretTokenDirectory, issueToken, type TokenEntry } from '../tokens/tokens.ts';
@@ -397,6 +398,11 @@ export interface FerretsPorts {
   launchRecord?: {
     write(ferret: FerretId, record: LaunchRecord): Promise<void>;
     forget(ferret: FerretId): Promise<void>;
+    /**
+     * The fingerprints of Ferretry's own rules this launch gave (`rules-read.json`), so that the ferret can be told when one is reworded. They are tied to the
+     * launch by its instant: where this fails, or is unbound, what an earlier launch left counts for nothing and the record's sizes are compared.
+     */
+    rules?(ferret: FerretId, rules: RulesRead): Promise<void>;
     /** The size of each instruction file the work folder holds (`LAUNCH_INSTRUCTION_FILES`); a missing file is absent. */
     files(ferret: FerretId): Promise<readonly LaunchFileSize[]>;
   };
@@ -423,10 +429,7 @@ export interface FerretsPorts {
   /** The moves module's read of what a move must not change (`FerretsApi.moveKeep`). Unbound: not known. */
   moveKeep?(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   /** The moves module's read of the agent's own background jobs (the Warden's, through its port). Unbound: none. */
-  agentJobs?: {
-    blocking(ferret: FerretId): Promise<readonly AgentJob[]>;
-    stop(ferret: FerretId, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
-  };
+  agentJobs?: AgentJobsPort;
   /**
    * The ferret's private session folder on the internal `sessions` root and its spawn stamp (U2). Unbound, neither
    * is done and a launch goes on as before.
@@ -3163,6 +3166,9 @@ export class FerretsService
             prompt: spec.prompt,
           }),
         );
+        await loaded
+          .rules?.(record.id, rulesReadOf({ at: launchedAt, instructions: spec.instructions, parts: spec.parts }))
+          .catch(() => undefined);
       })().catch(async () => await loaded.forget(record.id).catch(() => undefined));
     // A new conversation in place of a missing one: the old conversation id and the transcript it pointed at are no
     // longer this ferret's, so neither is kept (a later resume would name the missing one again).

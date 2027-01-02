@@ -9,14 +9,15 @@ import { directDial, pairOnLeg, WebCryptoRelayCrypto, type SocketLike } from '@f
 import { HOSTED_RELAY_DIRECTORY_ORIGIN } from '@ferretry/plugin-connections/contract';
 import { readHostedRelayFallback } from '@ferretry/plugin-connections/discovery';
 import { secretMemoryRefusal } from '@ferretry/kernel/worker';
-import { COMMANDS_OFFER, type RemoteCapability, readYesKey, yesKeyMark } from '../contract/index.ts';
+import { COMMANDS_OFFER, type RemoteCapability, readYesKey, type YesAllows, yesKeyMark } from '../contract/index.ts';
 import { advertise } from './advertise.ts';
 import { checkYes } from './commands/check.ts';
 import { endMarked, forgetEmpty, startCommand, whatIsLeft } from './commands/child.ts';
 import { KEEPER_COMMAND, keep, kept, startKeeper } from './commands/keeper.ts';
 import { addYesKey, keysToChange, OwnersYes, reachesFile, removeYesKeys, yesKeys } from './commands/owner.ts';
 import { CommandServer } from './commands/serve.ts';
-import { userHere } from './commands/user.ts';
+import { startTerminal } from './commands/terminal.ts';
+import { loginShell, userHere } from './commands/user.ts';
 import { createAndroidDriver } from './drivers/android/driver.ts';
 import { serveBrowserChannels } from './drivers/browser/driver.ts';
 import { browserCommand } from './drivers/browser/program.ts';
@@ -132,6 +133,9 @@ async function yesFromCommand(text: string, env: Env): Promise<number> {
   return 0;
 }
 
+/** What a yes to this worker can allow. The hello says it and a yes is held against it. */
+const CAN: readonly YesAllows[] = ['run', 'terminal'];
+
 /** Everything that runs commands here, or nothing when this worker was not started for them. */
 function commandsHere(env: Env, directory: string, deviceId: string, name: string) {
   const own = createHash('sha256').update(identityPath(directory)).digest('hex').slice(0, 16);
@@ -141,6 +145,7 @@ function commandsHere(env: Env, directory: string, deviceId: string, name: strin
   const owner = new OwnersYes({
     self: { worker: deviceId, name, user },
     keys,
+    can: CAN,
     check: checkYes,
     random: () => Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(16))).toString('hex'),
     forward: () => performance.now(),
@@ -153,6 +158,7 @@ function commandsHere(env: Env, directory: string, deviceId: string, name: strin
     processes: kept(
       {
         start: async spec => await startCommand(spec, env, env.HOME ?? homedir()),
+        open: async spec => await startTerminal(spec, env, env.HOME ?? homedir(), loginShell()),
         end: endMarked,
         left: whatIsLeft,
         forgetEmpty,
@@ -177,8 +183,8 @@ function commandsHere(env: Env, directory: string, deviceId: string, name: strin
         return undefined;
       }
       return {
-        offer: { user, reaches: await owner.reaches(), can: ['run'] },
-        serve: lane => server.serve(lane),
+        offer: { user, reaches: await owner.reaches(), can: CAN },
+        serve: (lane, small) => server.serve(lane, small),
       };
     },
     untilKey: (ready: () => void): (() => void) => {

@@ -1,3 +1,4 @@
+import { TERMINAL_NAME_ENV } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
 import { isDeepStrictEqual } from 'node:util';
 import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
@@ -22,6 +23,8 @@ export interface ToolRunDeps {
   readonly programs: ToolPrograms;
   /** The kernel's Vault opens an install's `${secret:NAME}` pointers for ONE child; what comes back is an opaque handle, never a value. */
   readonly environment: (env: Readonly<Record<string, string>>) => Promise<EnvironmentOpened>;
+  /** What a command run for this ferret is called. */
+  readonly commandName: (ferret: string) => string;
   readonly spawn: Pick<SpawnPort, 'run'>;
   /** Lets the kernel start exactly this program until the returned call is made. */
   readonly permit: (program: string) => () => void;
@@ -86,7 +89,10 @@ export async function runToolCommand(
   if (install.signIn === 'needed')
     return refused(`${label} waits for sign-in: sign in on the sign-in list, or install it again with --skip-sign-in`);
 
-  const opened = await deps.environment(install.secrets);
+  // A start in a ferret's command is that ferret's (docs/pack-mode.md): a name, never a credential.
+  const its: Readonly<Record<string, string>> =
+    command.ferret === undefined ? {} : { [TERMINAL_NAME_ENV]: deps.commandName(command.ferret) };
+  const opened = await deps.environment({ ...install.secrets, ...its });
   if (!opened.ok) {
     const missing = [...new Set(opened.unknown)];
     const unknown = missing.length === 0 ? 'a secret' : missing.join(', ');

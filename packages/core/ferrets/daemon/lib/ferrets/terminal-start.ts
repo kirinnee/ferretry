@@ -29,12 +29,14 @@ export async function refuseFerretsTerminal(
 ): Promise<void> {
   const name = call.request.query.get(TERMINAL_QUERY)?.[0]?.trim() ?? '';
   const named = parseTerminalName(name);
-  if (named?.daemon !== ports.daemonId || ports.handOf === undefined) return;
+  if (named?.daemon !== ports.daemonId) return;
   const its = isCommandName(named);
+  // Nothing runs terminals: nobody to ask about one. A command names its ferret itself.
+  if (!its && ports.handOf === undefined) return;
   const what = its ? 'command' : named.job ? 'job' : 'terminal';
   const hand: TerminalHand | undefined = its
     ? { by: 'ferret', ferret: named.owner }
-    : await ports.handOf(name).catch(() => {
+    : await ports.handOf?.(name).catch(() => {
         throw new ApiError(
           409,
           `Nothing was started: Ferretry could not look whose ${what} this is. Try again.`,
