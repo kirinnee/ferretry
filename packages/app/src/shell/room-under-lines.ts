@@ -50,9 +50,12 @@ const trim = ({ box, px }: Room): void => {
   const given = Number.parseFloat(box.style.paddingBlockEnd);
   const spare = box.scrollHeight - box.clientHeight - Math.max(box.scrollTop, px);
   if (!(given > 0 && spare > 0)) return;
+  // Without that way the box is shorter for a moment and takes the reader to its top.
+  const at = box.scrollTop;
   box.style.paddingBlockEnd = '';
   const own = Number.parseFloat(getComputedStyle(box).paddingBottom);
   if (given - spare > own) box.style.paddingBlockEnd = `${String(given - spare)}px`;
+  box.scrollTop = at;
 };
 
 const give = (head: HTMLElement, px: number): void => {

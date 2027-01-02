@@ -137,7 +137,7 @@
 .fy-dead__short {
   display: none;
 }
-/* ON A PHONE the bar is ONE line of 44 px: the sentence (one line), Try again, "More" and the X. The other ways wait behind "More" (a longer bar
+/* ON A PHONE the bar is ONE row of 44 px: the short words, Try again, "More" and the X. The other ways wait behind "More" (a longer bar
    only when asked for), so the bar never grows into a block over the page's own controls. */
 @media (max-width: 479.98px) {
   .fy-dead__bar {
@@ -155,18 +155,21 @@
     overflow: hidden;
     white-space: nowrap;
   }
-  /* The short words on the one line, the whole sentence under "More". The NAME gives way when it is too long for the line, never the words that
-     count ("is offline"), and nothing ends with dots. */
+  /* The short words, the whole sentence under "More". A name too long to stand beside "is offline" has a line of its own: two lines of 20 px, and the
+     bar stays 44 px. Only a name longer than a whole line gives way, never the words that count, and nothing ends with dots. */
   .fy-dead__bar:not([data-more]) .fy-dead__short {
     display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.25em;
+    line-height: 1.25;
   }
   .fy-dead__who {
     min-width: 0;
+    max-width: 100%;
     overflow: hidden;
   }
   .fy-dead__what {
     flex: none;
-    white-space: pre;
   }
   .fy-dead__bar:not([data-more]) .fy-dead__full {
     display: none;

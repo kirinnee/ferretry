@@ -17,7 +17,8 @@ const hang = (): void => {
   bar.className = 'fy-dead__bar';
   bar.setAttribute('data-test-bar', '');
   bar.innerHTML =
-    '<p class="fy-dead__line">Laptop has not answered since 3:42 PM.</p><div class="fy-dead__ways"><div class="fy-dead__row">' +
+    '<p class="fy-dead__line"><span class="fy-dead__short"><span class="fy-dead__who">seed-computer-90</span><span class="fy-dead__what"> is offline</span></span>' +
+    '<span class="fy-dead__full">seed-computer-90 has not answered since 3:42 PM.</span></p><div class="fy-dead__ways"><div class="fy-dead__row">' +
     '<button type="button" class="kt-btn" data-dead-try="">Try again</button>' +
     '<button type="button" class="kt-btn" data-dead-remove="">Remove this computer</button></div></div>' +
     '<button type="button" class="kt-btn fy-dead__more" data-dead-more="">More</button>' +
@@ -89,15 +90,20 @@ export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
           await run.shot(page, `status-float-head-${cell.name}`);
           const bar = await page.evaluate(() => {
             const box = document.querySelector('[data-test-bar]')?.getBoundingClientRect();
+            const name = document.querySelector('[data-test-bar] .fy-dead__who');
             const size = (of: string) => Math.round(document.querySelector(of)?.getBoundingClientRect().width ?? -1);
             return {
               height: Math.round(box?.height ?? -1),
               top: Math.round(box?.top ?? -1),
+              nameCut: Math.max(0, (name?.scrollWidth ?? 0) - (name?.clientWidth ?? 0)),
               x: size('[data-test-bar] [data-dead-dismiss]'),
               more: size('[data-test-bar] [data-dead-more]'),
             };
           });
-          if (cell.oneLine) expect(bar.height, 'one line').toBeLessThanOrEqual(48);
+          if (cell.oneLine) {
+            expect(bar.height, 'one row').toBeLessThanOrEqual(48);
+            expect(bar.nameCut, 'the whole name of the computer can be read').toBe(0);
+          }
           expect(bar.height).toBeGreaterThan(20);
           expect(bar.x, 'the X is there with a mouse too').toBeGreaterThanOrEqual(28);
           if (cell.width >= 768) {
@@ -152,10 +158,52 @@ export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
           await frame();
           const gone = await page.evaluate(underBar, { head });
           expect([gone.first, gone.at], 'the bar came and went and nothing moved').toEqual([still.first, still.at]);
+          if (head === '.fy-ask-head') {
+            // The same item with few words: they end far above the foot, and a pull in the empty space brings out what lies under the bar too.
+            const way = await page.evaluate(() => {
+              for (const part of document.querySelectorAll<HTMLElement>('.fy-item__panel > *'))
+                part.style.display = 'none';
+              const box = document.querySelector('.fy-ask-sheet');
+              return (box?.scrollHeight ?? -1) - (box?.clientHeight ?? 0);
+            });
+            expect(way, 'the short page does not scroll').toBe(0);
+            await page.evaluate(hang);
+            await frame();
+            const low = await page.evaluate(thumb);
+            await page.mouse.move(low.x, low.y);
+            await page.mouse.wheel(0, -4_000);
+            for (let look = 0; look < 40 && (await page.evaluate(underBar, { head })).at > 0; look += 1)
+              await page.waitForTimeout(50);
+            const short = await page.evaluate(underBar, { head });
+            expect(short.first, 'a pull brings it out on a short page too').toBeGreaterThanOrEqual(short.bar);
+            // Last, for it takes the cards out of the page: with them the tabs are not under the title, without them they are.
+            const gap = () =>
+              page.evaluate(() => {
+                const top = document.querySelector('[data-test-bar]')?.getBoundingClientRect().top ?? -1;
+                return Math.round(top - (document.querySelector('.fy-ask-head')?.getBoundingClientRect().bottom ?? 0));
+              });
+            expect(await gap(), 'right below the title').toBeLessThanOrEqual(8);
+            if ((await page.$('.fy-item .kt-page-tabs')) === null) return;
+            await page.evaluate(() => document.querySelector('.fy-item-cards')?.classList.remove('fy-item-cards'));
+            expect(await gap(), 'with the tabs right under the title, below the tabs').toBeGreaterThan(40);
+            return;
+          }
           if (head !== '.fy-inbox-head') return;
-          // An item opened from the Inbox stands in the same box: the way that box was given for the Inbox goes with the Inbox's head.
           await page.evaluate(hang);
           await frame();
+          const held = (await page.evaluate(underBar, { head })).at;
+          expect(held, 'the page is scrolled by the room').toBeGreaterThan(0);
+          // A line of the page's own comes while the bar is there, as the one about notifications does.
+          const came = await page.evaluateHandle(() => {
+            const line = document.createElement('p');
+            line.style.height = '40px';
+            document.querySelector('.fy-inbox-row')?.parentElement?.append(line);
+            return line;
+          });
+          await frame();
+          expect((await page.evaluate(underBar, { head })).at, 'the page stands still when it grows').toBe(held);
+          await came.evaluate(line => line.remove());
+          // An item opened from the Inbox stands in the same box: the way that box was given for the Inbox goes with the Inbox's head.
           await page.locator('.fy-inbox-row').first().click();
           await page.waitForSelector('.fy-ask-head');
           const lost = () =>
