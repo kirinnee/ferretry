@@ -199,7 +199,8 @@ describe('the running ferrets, over Ferrets and Conversation', () => {
 
   test('the notice is a note under the next message, never a turn and never the owner’s own words', async () => {
     const { conversation, sent } = spy();
-    const reach = new RunningFerrets(new FakeFerrets(), conversation, () => 'T1');
+    let minted = 0;
+    const reach = new RunningFerrets(new FakeFerrets(), conversation, () => `n${String(++minted)}`);
     await reach.tell('up', 'hello');
     await reach.tell('idle', 'hello');
     expect(sent.map(entry => [entry.ferret, entry.caller, entry.message])).toEqual([
@@ -207,10 +208,8 @@ describe('the running ferrets, over Ferrets and Conversation', () => {
       ['idle', { kind: 'agenda', delivery: 'with-next' }, 'hello'],
     ]);
     // Each ferret has its own note, and a later change is another one.
-    expect(new Set(sent.map(entry => entry.sendId)).size).toBe(2);
-    const later = new RunningFerrets(new FakeFerrets(), conversation, () => 'T2');
-    await later.tell('up', 'hello');
-    expect(sent[2]?.sendId).not.toBe(sent[0]?.sendId);
+    await reach.tell('up', 'hello');
+    expect(new Set(sent.map(entry => entry.sendId)).size).toBe(3);
   });
 
   test('a working ferret and a stopped one: the working one gets the note with its next message, the stopped one is sent nothing', async () => {

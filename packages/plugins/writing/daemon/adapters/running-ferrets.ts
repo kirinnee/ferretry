@@ -13,8 +13,8 @@ export class RunningFerrets implements PromptAnnouncerPort {
   constructor(
     private readonly ferrets: Pick<FerretsApi, 'list'>,
     private readonly conversation: Pick<ConversationApi, 'send'>,
-    /** The instant now, for the id of each note: the same sentence a second time is a second note. */
-    private readonly now: () => string,
+    /** A new id for each note: the same sentence a second time is a second note, and one id is one message. */
+    private readonly newId: () => string,
   ) {}
 
   async running(): Promise<readonly string[]> {
@@ -25,7 +25,7 @@ export class RunningFerrets implements PromptAnnouncerPort {
     const sent = await this.conversation.send(
       ferretId as FerretId,
       { kind: 'agenda', delivery: 'with-next' },
-      { message, sendId: carriedNoteId(`writing-${ferretId}`, this.now()) },
+      { message, sendId: carriedNoteId(`writing-${ferretId}`, this.newId()) },
     );
     if (!sent.ok) throw new Error(sent.error.message);
   }

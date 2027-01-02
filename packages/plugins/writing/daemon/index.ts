@@ -22,7 +22,7 @@ export default implementDaemon(manifest, {
   build({ kernel, needs }) {
     const store = new PromptStore(kernel.config);
     const announcer = new PromptAnnouncer(
-      new RunningFerrets(needs.ferrets, needs.conversation, () => kernel.clock.now()),
+      new RunningFerrets(needs.ferrets, needs.conversation, () => String(kernel.ids.mint('writing'))),
       () => store.text(),
       writingChangedMessage(kernel.identity.binaries.client),
     );
