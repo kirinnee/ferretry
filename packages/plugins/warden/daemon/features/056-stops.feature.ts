@@ -62,14 +62,15 @@ function register({
         throw new StopQuestionKept('the question may be with it, and nothing proves it yet');
       throw new Error('the question has no confirmed delivery');
     },
-    // The chain line of a stop with no room (`tellLeads`): the passive live-lead route of the lead teller, never a turn, never a revive.
-    tell: async (lead, message, sendId) => {
+    // The chain line of a stop with no room (`tellLeads`), never a revive: the passive live-lead route of the lead teller for an automatic
+    // hearer (no turn of its own); a ferret a person drives is refused on that road, so it gets the ordinary Warden message instead.
+    tell: async (lead, message, sendId, person) => {
       if (host.accounts?.()?.ownerHold?.(lead) !== false)
         throw new Error('the lead surface is held, or the hold cannot be read');
       if (late.outage?.offlineKnown() === true) throw new Error('offline: nothing was sent');
       const sent = await conversation.send(
         lead as FerretId,
-        { kind: 'warden', delivery: 'live-lead' },
+        person ? { kind: 'warden' } : { kind: 'warden', delivery: 'live-lead' },
         { message, sendId, label: 'action' },
       );
       if (!sent.ok || sent.value.fate !== 'delivered')
