@@ -92,7 +92,7 @@ class FakeTransport implements RemoteBrowserTransport {
   readonly actions: { readonly scope: DaemonSessionScope; readonly action: BrowserAction }[] = [];
   failure: Error | null = null;
 
-  constructor(private status: BrowserStatus) {}
+  constructor(public status: BrowserStatus) {}
 
   readStatus = async (_daemon: DaemonConnection, scope: DaemonSessionScope): Promise<BrowserStatus> => {
     this.reads.push(scope);
@@ -358,6 +358,27 @@ describe('RemoteBrowserPane composition', () => {
     expect(renderer.root.findAllByType('header')).toHaveLength(0);
     await runAsync(async () => control(renderer, 'Start browser').props.onClick());
     expect(transport.dispatched()).toEqual([{ action: 'start' }]);
+  });
+
+  it('a page of a worker computer that has closed is no stopped browser of this one', async () => {
+    const there = runningStatus();
+    const [first] = there.pages;
+    const id = 'on-office-box-ab12cd34-pg-1';
+    const transport = new FakeTransport({
+      ...there,
+      activePageId: id,
+      pages: [{ ...first, id, name: 'wiki', identity: 'on-office-box' }],
+    } as BrowserStatus);
+    const poll = pollSeam();
+    const renderer = await mountPane(
+      <RemoteBrowserPane daemon={daemonA} scope={scopeA} transport={transport} schedule={poll.schedule} />,
+    );
+    transport.status = stoppedStatus();
+    await runAsync(async () => poll.tick());
+    expect(json(renderer)).toContain('office-box');
+    expect(json(renderer)).toContain('and has closed there.');
+    expect(json(renderer)).not.toContain('Browser is stopped');
+    expect(json(renderer)).not.toContain('the persistent profile');
   });
 
   it('preserves the source loading and unavailable display treatments', async () => {

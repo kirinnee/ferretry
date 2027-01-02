@@ -446,7 +446,9 @@ export class BrowserSessionService implements BrowserSubsystem {
   async status(sessionId: string, viewer?: ViewerRef): Promise<BrowserStatus> {
     await this.requireSession(sessionId);
     const run = this.run;
-    if (run === undefined) return this.stopped(sessionId);
+    // One that is ending has no pages from the moment their close was told. It answers nothing any more, so whoever reads on that word would
+    // be refused, and is not told a second time.
+    if (run === undefined || run.closed) return this.stopped(sessionId);
     const viewed = this.viewedPage(run, sessionId, viewer);
     if (viewed !== undefined) {
       // A viewed page that closed inside Chrome cannot describe the list: ask for the list itself.

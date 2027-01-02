@@ -173,9 +173,7 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
           ) : (
             <>
               <span>This page was on {endedOn} and has closed there.</span>
-              <span>
-                Its sign-ins go with your yes, and nothing of them is kept. The ferret can open it again or ask again.
-              </span>
+              <span>Its sign-ins are taken away there. The ferret can open it again or ask again.</span>
             </>
           )}
           <Button onClick={() => void close.requestClose(endedView)} size="sm" type="button" variant="ghost">

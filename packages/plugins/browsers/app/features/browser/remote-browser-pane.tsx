@@ -15,6 +15,7 @@
  * pane is the same from a phone away from home as on the LAN.
  */
 
+import { awayComputer } from '../../../contract/away.ts';
 import type { BrowserAction, BrowserStatus } from '../../../contract/wire/browser.ts';
 import type {
   FormEvent,
@@ -258,6 +259,8 @@ export function RemoteBrowserPane({
   const changedRef = useRef<{ readonly key: string; readonly at: number }>({ key: '', at: 0 });
   const pairingRef = useRef<{ readonly connection: BrowserDaemon; readonly scope: BrowserSessionScope } | null>(null);
   const scopeEpochRef = useRef(0);
+  /** The worker computer the page on show stood on; nothing for a page of this one. */
+  const computerRef = useRef<string>(undefined);
   const keyboardOpenRef = useRef(keyboardOpen);
   keyboardOpenRef.current = keyboardOpen;
   // The newest container box, kept while a hold drops its resize, so the hold's end can send the LATEST box rather than wait for another.
@@ -282,12 +285,15 @@ export function RemoteBrowserPane({
     scopeEpochRef.current += 1;
     sizingRef.current = new Map();
     reportedRef.current = null;
+    computerRef.current = undefined;
     takeBacksRef.current = [];
     if (displayState !== 'idle') setDisplayState('idle');
   }
 
   const connection = displayConnection(displayState);
   const page = remoteBrowserPage(status);
+  const onShow = page?.pages.find(({ id }) => id === page.activePageId);
+  if (onShow !== undefined) computerRef.current = awayComputer(onShow);
   const challenge = shownChallenge(status);
   const running = status?.state === 'running';
   const connected = connection === 'connected';
@@ -692,6 +698,15 @@ export function RemoteBrowserPane({
               <p className="mb-0 mt-3 text-ui font-medium text-muted">Checking the browser…</p>
             ) : noChrome ? (
               <NoChromeCover daemonId={daemon.daemonId} client={daemon.client} />
+            ) : unavailableReason === null && computerRef.current !== undefined ? (
+              <>
+                <p className="mb-0 mt-3 text-ui font-medium text-fg">
+                  This page was on {computerRef.current} and has closed there.
+                </p>
+                <p className="mb-0 mt-1 text-meta leading-base text-muted">
+                  Its sign-ins are taken away there. The ferret can open it again or ask again.
+                </p>
+              </>
             ) : unavailableReason === null ? (
               <>
                 <p className="mb-0 mt-3 text-ui font-medium text-fg">Browser is stopped</p>

@@ -229,6 +229,8 @@ export class IdentityBrowsers implements BrowserSubsystem {
       return await this.admit(identity, async () => {
         const opened = await this.serviceOf(identity).openPage(sessionId, name, options);
         this.last.set(sessionId, identity);
+        // The name is one of this computer now: closed, it did not stand on the other.
+        this.openedAway.delete(`${sessionId} ${name}`);
         return opened;
       });
     });

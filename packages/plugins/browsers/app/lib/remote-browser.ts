@@ -678,13 +678,13 @@ export const remoteKeyRelease = (pressed: BrowserInputEvent): BrowserInputEvent 
   return { ...rest, type: 'keyUp', modifiers: 0, autoRepeat: false };
 };
 
-/** Tab copy comes from the real page, never from a client-side guess. */
 /** A page's name with the computer it stands on, where that is not this one: whoever takes it over types into that one. */
 export const withComputer = (name: string, page: BrowserPageSummary): string => {
   const computer = awayComputer(page);
   return computer === undefined ? name : `${name}, on ${computer}`;
 };
 
+/** Tab copy comes from the real page, never from a client-side guess. */
 export const remotePageLabel = (page: BrowserPageSummary): string => {
   const title = page.title.trim();
   if (title) return title;

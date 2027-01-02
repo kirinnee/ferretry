@@ -142,6 +142,9 @@ export class Tabs {
   }
 
   private readonly closedListeners = new Set<(pageId: string) => void>();
+  /** Chrome's own end, which takes its time: while a row holds it, this browser answers nothing any more, as the real one. */
+  closes: Promise<void> | undefined;
+  private closing = false;
 
   /** A person closes a tab in Chrome, without a daemon call or a fresh page snapshot. */
   chromeClose(pageId: string): void {
@@ -236,7 +239,10 @@ export class Tabs {
     back: async pageId => this.acted('back', pageId),
     forward: async pageId => this.acted('forward', pageId),
     reload: async pageId => this.acted('reload', pageId),
-    location: async pageId => this.state(pageId),
+    location: async pageId => {
+      if (this.closing && this.closes !== undefined) throw new Error('Target page, context or browser has been closed');
+      return this.state(pageId);
+    },
     copyRead: async pageId => {
       this.calls.push(`copyRead:${pageId}`);
       return this.copyAnswer;
@@ -324,6 +330,8 @@ export class Tabs {
     },
     close: async () => {
       this.calls.push('close');
+      this.closing = true;
+      await this.closes;
     },
   };
 }

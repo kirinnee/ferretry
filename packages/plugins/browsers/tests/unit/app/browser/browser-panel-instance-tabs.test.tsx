@@ -88,6 +88,7 @@ const open = async (
       closed.push(body.pageId);
       pages = pages.filter(item => item.id !== body.pageId);
     }
+    const ended = { state: 'stopped', pages: [], viewers: 0, capacity: { running: 0, maximum: 3 } };
     const status = {
       sessionId: 'session-a',
       viewport: { width: 1280, height: 800 },
@@ -104,6 +105,8 @@ const open = async (
       ...(pageState === 'error' ? { pageError: 'the page did not load' } : {}),
       canGoBack: false,
       canGoForward: false,
+      // No page is left: the daemon says that the browser has stopped.
+      ...(pages.length > 0 ? {} : ended),
     } as unknown as BrowserStatus;
     return route === ACT ? { status } : status;
   });
@@ -300,7 +303,7 @@ describe('BrowserPanel instance tabs', () => {
       await closeElsewhere(away.id);
       const words = ended()?.textContent ?? '';
       expect(words).toContain('This page was on office-box and has closed there.');
-      expect(words).toContain('nothing of them is kept');
+      expect(words).toContain('sign-ins are taken away there');
       expect(live()?.getAttribute('data-browser-live')).toBe('hidden');
       await press('[data-browser-ended] button');
       expect(ended()).toBeNull();

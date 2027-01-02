@@ -14,6 +14,7 @@ const SECRET = 'correct horse @ battery';
 function world() {
   const browsers = new Map<string, Tabs>();
   const starts: string[] = [];
+  const told = { closed: (_sessionId: string, _pageId: string): void => undefined };
   const service = (identity: string, launched: () => void) =>
     new BrowserSessionService(
       { get: async () => ({}) },
@@ -30,7 +31,7 @@ function world() {
       () => 0,
       undefined,
       undefined,
-      undefined,
+      { closed: (sessionId, pageId) => told.closed(sessionId, pageId) },
       identity,
     );
   const pages = new IdentityBrowsers({
@@ -46,7 +47,7 @@ function world() {
     secretsIn: async words => (words.some(word => word.includes(SECRET)) ? ['WIKI'] : []),
     ...over,
   });
-  return { pages, place, starts, browsers };
+  return { pages, place, starts, browsers, told };
 }
 const WIKI = { url: 'https://wiki.office.example/' };
 
@@ -79,6 +80,36 @@ describe('a browser on another computer, for one yes', () => {
     expect([typed('w1/f1'), typed('w2/f1')]).toEqual([[], ['for two']]);
     await pages.actOnPage('s1', 'one', { action: 'type', selector: '#q', text: 'for one' });
     expect([typed('w1/f1'), typed('w2/f1')]).toEqual([['for one'], ['for two']]);
+  });
+
+  test('whoever reads the pages on the word that one closed finds it gone, while its browser there still ends', async () => {
+    const { pages, place, browsers, told } = world();
+    await pages.openAt(place(), 's1', 'wiki', WIKI);
+    await pages.openPage('s1', 'docs', WIKI);
+    let ends = (): void => undefined;
+    const tabs = browsers.get(`on-office-box/${place().key}`);
+    if (tabs === undefined) throw new Error('no browser there');
+    tabs.closes = new Promise(done => {
+      ends = done;
+    });
+    const read: Promise<readonly (string | undefined)[]>[] = [];
+    told.closed = sessionId =>
+      void read.push(pages.status(sessionId).then(status => status.pages.map(({ name }) => name)));
+    const over = pages.endAt(place().key, 'The yes is over.');
+    for (let turn = 0; turn < 50 && read.length === 0; turn += 1) await Promise.resolve();
+    expect(await read[0]).toEqual(['docs']);
+    ends();
+    await over;
+    expect(read).toHaveLength(1);
+  });
+
+  test('a name that is used again on this computer no longer counts as one that stood on the other', async () => {
+    const { pages, place } = world();
+    await pages.openAt(place(), 's1', 'wiki', WIKI);
+    await pages.endAt(place().key, 'The yes is over.');
+    expect(pages.stoodOn('s1', 'wiki')).toBe('Office Box');
+    await pages.openPage('s1', 'wiki', WIKI);
+    expect(pages.stoodOn('s1', 'wiki')).toBeUndefined();
   });
 
   test('a page without a named browser never opens there, and one there never here', async () => {
