@@ -1,7 +1,7 @@
 /**
  * THE LINES THAT WAIT FOR THEIR FERRET. `judge` says whether a line after the owner's answer may be sent now: it may to one that
  * runs (the lead, or whoever has the task when the lead does not run), and to a stopped one that it may start (`line-rule.ts`). One that may not is kept, noted on the task and, where work
- * should go on, said ONCE to the ferret above it, else on the task (`line-word.ts`). `look` sends each as soon as it may.
+ * should go on, said ONCE to the one ferret that hears for it, else on the task (`line-word.ts`). `look` sends each as soon as it may.
  *
  * A stop after the answer is the newer word, and Asks looks once more before it types. GAP: a change, and an answer to a design, keep no time while they
  * wait: a ferret the owner stops while nobody can read whether it runs, or while nobody can be told of it, is started by the line all the same.
