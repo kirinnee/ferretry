@@ -74,6 +74,7 @@ function world(options: { mode?: InteractionMode; stopped?: boolean; fails?: Err
         },
         fate: async () => undefined,
         neverTyped: async () => false,
+        typedUnshown: () => false,
         clearOwnDraft: async () => ({ kind: 'foreign' }),
         mayStop: async () => true,
         recheck: async () => undefined,

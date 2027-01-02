@@ -213,14 +213,57 @@ export function sameComposerText(left: string, right: string): boolean {
  * without it only unsettled sends do, which is what the tracker's own watch wants.
  */
 export function strandableText(record: SendRecord, records?: readonly SendRecord[]): string | undefined {
-  if (record.passive === true) return undefined;
-  const pointer = strandablePointer(record);
-  if (pointer !== undefined) return pointer;
-  if (records !== undefined && record.fate === 'delivered') return retractedText(record, records);
-  if (record.held === true || record.untyped === true || !UNSETTLED.has(record.fate)) return undefined;
-  if (!INLINE_PATHS.has(record.path)) return undefined;
-  const text = record.matchText ?? record.message;
+  if (record.passive !== true && records !== undefined && record.fate === 'delivered')
+    return retractedText(record, records);
+  const text = unsettledText(record);
+  if (text === undefined || POINTER_PATHS.has(record.path)) return text;
   return squeezed(text).length >= OWN_TEXT_MIN ? text : undefined;
+}
+
+/** What an unsettled send typed, however short: its pointer, or the message itself. */
+function unsettledText(record: SendRecord): string | undefined {
+  if (record.passive === true) return undefined;
+  if (POINTER_PATHS.has(record.path)) return strandablePointer(record);
+  if (record.held === true || record.untyped === true || !UNSETTLED.has(record.fate)) return undefined;
+  return INLINE_PATHS.has(record.path) ? (record.matchText ?? record.message) : undefined;
+}
+
+/** Sends of ours the box holds joined, in the order they were typed, and their words as they stand there. */
+export interface StrandedRow {
+  readonly sends: readonly SendRecord[];
+  readonly text: string;
+}
+
+/**
+ * TWO MESSAGES OF OURS GLUED IN ONE BOX. A harness that gets no processor draws nothing, so a box that already had a message
+ * typed into it looked empty and took the next one too; when the harness woke, both stood there as one line that was no single
+ * send's text, and everything behind it waited for a person.
+ *
+ * It is ours when two or more unsettled sends, one typed right after the other, ARE the whole box: nothing before, between or
+ * after them. A short word counts inside such a row, since the row is claimed by all of its words; the row as a whole still
+ * has to reach {@link OWN_TEXT_MIN}. A clipped box or a paste's placeholder proves no row. Of several that read alike the
+ * newest is taken: the older ones would have stood in front of it.
+ */
+export function strandedRow(draft: string, records: readonly SendRecord[]): StrandedRow | undefined {
+  const shown = squeezed(draft);
+  if (shown.length < OWN_TEXT_MIN) return undefined;
+  const typed = records
+    .flatMap(record => {
+      const text = unsettledText(record);
+      return text === undefined || squeezed(text) === '' ? [] : [{ record, text, words: squeezed(text) }];
+    })
+    .sort((left, right) => lastTypedMs(left.record) - lastTypedMs(right.record));
+  for (let start = typed.length - 2; start >= 0; start -= 1) {
+    let joined = '';
+    for (let end = start; end < typed.length; end += 1) {
+      joined += typed[end]?.words ?? '';
+      if (!shown.startsWith(joined)) break;
+      if (joined !== shown || end === start) continue;
+      const row = typed.slice(start, end + 1);
+      return { sends: row.map(each => each.record), text: row.map(each => each.text).join('') };
+    }
+  }
+  return undefined;
 }
 
 /**

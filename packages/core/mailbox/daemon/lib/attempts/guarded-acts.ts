@@ -21,6 +21,7 @@ export function guardedSendActs(base: SendActs, tail: TailActGate | undefined, l
     authorize: base.authorize.bind(base),
     releaseHeld: base.releaseHeld.bind(base),
     finishOwnDraft: base.finishOwnDraft.bind(base),
+    typedUnshown: base.typedUnshown.bind(base),
     resolveDraft: base.resolveDraft.bind(base),
     retractedDraft: base.retractedDraft.bind(base),
     reattempt: async (id, sendId, options) =>

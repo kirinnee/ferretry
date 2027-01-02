@@ -447,18 +447,34 @@ function judgeSends(
   const verdicts = new Map<string, SendVerdict>();
   const ordered = [...watched].sort((left, right) => Date.parse(left.acceptedAt) - Date.parse(right.acceptedAt));
   const ended = (record: SendRecord): boolean => record.fate === 'timed_out';
+  /** Sends passed over below for a joined record. */
+  const left = new Set<string>();
+  /**
+   * A record that is, whole, several of these sends joined proves all of them ({@link judgeMerged}). Taken by the first for
+   * merely CONTAINING its words, it left the others unconfirmed though they had arrived. Asked only of a record that holds more.
+   */
+  const joined = (input: ObservedHumanInput, needle: string): boolean => {
+    if (input.channelSendId !== undefined || sameText(normalized(input.text), needle)) return false;
+    const open = ordered.filter(each => each.path !== 'channel' && verdicts.get(each.sendId)?.delivered === undefined);
+    return mergedRun(open, squeezed(input.text), Date.parse(input.observedAt), slackMs) !== undefined;
+  };
+  const enters = (record: SendRecord, needle: string, input: ObservedHumanInput): boolean =>
+    ENTERED.has(input.proof) &&
+    !taken.has(input.proofKey) &&
+    Date.parse(input.observedAt) >= evidenceSince(record, slackMs) &&
+    ownedBy(input, record) &&
+    carries(normalized(input.text), needle);
   for (const record of [...ordered.filter(each => !ended(each)), ...ordered.filter(ended)]) {
     const needle = normalized(record.matchText ?? record.message);
     const since = evidenceSince(record, slackMs);
     const after = (input: ObservedHumanInput): boolean =>
       Date.parse(input.observedAt) >= since && ownedBy(input, record);
-    const entered = inputs.find(
-      input =>
-        ENTERED.has(input.proof) &&
-        !taken.has(input.proofKey) &&
-        after(input) &&
-        carries(normalized(input.text), needle),
-    );
+    const entered = inputs.find(input => {
+      if (!enters(record, needle, input)) return false;
+      if (!joined(input, needle)) return true;
+      left.add(record.sendId);
+      return false;
+    });
     const queue = inputs.filter(
       input => !ENTERED.has(input.proof) && after(input) && sameText(normalized(input.text), needle),
     );
@@ -474,6 +490,16 @@ function judgeSends(
     });
   }
   judgeMerged(ordered, verdicts, taken, inputs, slackMs);
+  // One of the joined was proven by a record of its own after all: then the record proves the send it contains, as ever.
+  for (const record of ordered) {
+    const verdict = verdicts.get(record.sendId);
+    if (!left.has(record.sendId) || verdict === undefined || verdict.delivered !== undefined) continue;
+    const needle = normalized(record.matchText ?? record.message);
+    const entered = inputs.find(input => enters(record, needle, input));
+    if (entered === undefined) continue;
+    taken.add(entered.proofKey);
+    verdicts.set(record.sendId, { ...verdict, delivered: evidenceOf(entered, record, tierOf(record)) });
+  }
   return verdicts;
 }
 
