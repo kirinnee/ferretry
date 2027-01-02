@@ -1,4 +1,4 @@
-/** THE TOPIC AN ITEM STANDS ON, said on its page: its name, and what became of it when it is no longer open. Every name is invented. */
+/** THE TOPIC AN ITEM NAMES, said on its page: its name, and what became of it when it is no longer open. Every name is invented. */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { ItemTopicLine } from '../../../../app/features/agenda/item/item-topic-line.tsx';
@@ -46,8 +46,20 @@ const draw = async (view: ReturnType<typeof topicRead> | undefined, tidy?: unkno
 describe('the topic line on an item page', () => {
   it('names an open topic and asks nobody about a tidy-up', async () => {
     const { text, asked } = await draw(topicRead({ topic: { ...topicRead().topic, title: 'Orchard plans' } }));
-    expect(text).toBe('On the topic Orchard plans #T1.');
+    expect(text).toBe('Topic: Orchard plans #T1.');
     expect(asked).toEqual([]);
+  });
+
+  it('is a press to that topic: beside its ferret, or its own page where it has none', async () => {
+    const daemon = topicWorld().runtime.connection.daemonId;
+    for (const [lead, href] of [
+      ['ferret-1', `/d/${daemon}/ferrets/ferret-1/chat?topic=A1`],
+      [undefined, `/d/${daemon}/topic/A1`],
+    ] as const) {
+      await draw(topicRead({ lead }));
+      expect(mounted?.container.querySelector('[data-item-topic] a')?.getAttribute('href')).toBe(href);
+      await mounted?.unmount();
+    }
   });
 
   it('says a topic that ended with no line of a ferret is closed', async () => {

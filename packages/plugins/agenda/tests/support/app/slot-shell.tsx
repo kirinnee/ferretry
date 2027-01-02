@@ -33,7 +33,7 @@ const PLUGINS = ['agenda', 'board', 'loops', 'topics'] as const;
 
 export function SlotShell({ off = [], panels = {}, href, children }: SlotShellProps) {
   const everyPanel = Object.values(panels).flat();
-  const surfaces = PLUGINS.map(id => ({ id }));
+  const surfaces = PLUGINS.map(id => ({ id, manifest: {} }));
   const shell = {
     runtime: {
       surfaces,
@@ -46,6 +46,7 @@ export function SlotShell({ off = [], panels = {}, href, children }: SlotShellPr
       titleOf: (plugin: string) => plugin,
       blockedLine: () => undefined,
       pluginOff: () => false,
+      uiHidden: () => false,
       waiting: () => false,
       connection: () => ({ kind: 'connected' }),
       reach: () => ({}),
