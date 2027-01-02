@@ -6,7 +6,7 @@
  * tables of the database it was sent to, and a test that sends one the older cannot read fails with that SQLite's own words.
  *
  * Preloaded by the unit and the integration tier. The devshell names the older SQLite (`FY_OLDER_SQLITE`, nix/packages.nix); in CI a missing one is an
- * error, never a skip. A daemon a test starts is a process of its own and is not seen here.
+ * error, never a skip, and elsewhere each run says so once. A daemon a test starts is a process of its own and is not seen here.
  */
 import { Database } from 'bun:sqlite';
 import { afterAll } from 'bun:test';
@@ -30,8 +30,9 @@ const own = { query: real.query, prepare: real.prepare, run: real.run, exec: rea
 async function load(): Promise<Older | undefined> {
   const folder = process.env.FY_OLDER_SQLITE;
   if (folder === undefined || folder === '') {
-    if (process.env.CI === 'true')
-      throw new Error('FY_OLDER_SQLITE names no older SQLite: run the tests in the devshell');
+    const missing = 'FY_OLDER_SQLITE names no older SQLite: run the tests in the devshell';
+    if (process.env.CI === 'true') throw new Error(missing);
+    console.error(`${missing}. No statement of this run is tried on an older one, and a Mac may refuse it.`);
     return undefined;
   }
   const { default: start } = (await import(join(folder, 'sqlite3-node.mjs'))) as {
