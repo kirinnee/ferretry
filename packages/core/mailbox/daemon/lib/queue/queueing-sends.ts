@@ -60,7 +60,7 @@ export class QueueingSends {
     private readonly feature?: string,
   ) {}
 
-  /** Who a message is from, as data: the app's sender chip, never text in the body. */
+  /** Who a message is from, as data: the app's sender chip, and the line above it when it is typed; never text in the stored body. */
   private authorOf(sender: SendSenderKind): QueueAuthor {
     const feature = this.feature === undefined ? {} : { feature: this.feature };
     if (sender === 'agent') return { kind: 'ferret' };

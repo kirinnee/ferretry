@@ -128,7 +128,7 @@ function world(
   return { send, typed, stops, queued };
 }
 
-const UNDER = '\n\nFrom Ferretry, not from the owner: ';
+const UNDER = '\n\n[automatic message · from Ferretry · not typed by the owner] ';
 const FERRET_LINE =
   'Your step was interrupted by the ferret that sent this message, not by the owner. Go on with your work after reading this.';
 

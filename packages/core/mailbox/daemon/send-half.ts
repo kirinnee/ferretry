@@ -77,6 +77,7 @@ import {
   heldForTyping,
   TypingHeld,
   typingSenderOf,
+  automaticSourceOf,
   isAutomatic,
   withItsLine,
   withoutCarriedNotes,
@@ -703,7 +704,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // hidden by the chat as if Ferretry had said it.
     const message =
       senderId === undefined ? payloadOf(request.message) : withoutCarriedNotes(payloadOf(request.message));
-    if (senderId === undefined || senderId === ferret) return { text: withItsLine(request.by, message) };
+    if (senderId === undefined || senderId === ferret)
+      return { text: withItsLine(ferretryAuthor(request) ?? request.by, message) };
     const parsed = tryParseSessionId(senderId);
     const [from, recipient] = await Promise.all([
       parsed === undefined ? undefined : ferrets.get(parsed).catch(() => undefined),
@@ -772,6 +774,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
   /** What the ferret is told under the words after its step was cut: who did it (a ferret, the owner or Ferretry itself), as a carried note. */
   const cutWords = (request: TypedSend): string => {
     if (request.senderSessionId !== undefined) return carriedNote(CUT_NOTES.ferret);
+    if (automaticSourceOf(request.by)?.kind === 'ferretry') return carriedNote(CUT_NOTES.ferretry);
     if (isAutomatic(request.by)) return carriedNote(CUT_NOTES.script);
     const daemon = request.warden ?? request.agenda ?? request.loops ?? request.board ?? request.notice;
     return carriedNote(daemon === undefined ? CUT_NOTES.owner : CUT_NOTES.ferretry);
