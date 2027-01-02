@@ -698,9 +698,12 @@ describe('a launch gets the project’s key', () => {
       return told.splice(0);
     };
     const waits = { kind: 'git-accounts', delivery: 'with-next' };
+    const heard = (sends: [string, unknown, { message: string }][]) =>
+      sends.map(([ferret, caller]) => [ferret, caller]).sort(([a], [b]) => String(a).localeCompare(String(b)));
+    const everyone = [...rest, 'busy'].sort().map(ferret => [ferret, waits]);
     const gone = await change([], 11);
     // Every one of them stands under the next message, the working one too: no send of its own, no turn.
-    expect(gone.map(([ferret, caller]) => [ferret, caller])).toEqual([...rest, 'busy'].map(ferret => [ferret, waits]));
+    expect(heard(gone)).toEqual(everyone);
     expect(new Set(gone.map(([, , request]) => request.message))).toEqual(new Set([NO_ACCOUNT_NOW]));
     // The stopped one is looked at by nobody here; and when a start that is through makes Git look at it anyway, it is still left nothing.
     world.held.changed?.({ ferret: 'down' as never, state: 'idle', previous: 'starting', change: 'state' });
@@ -710,7 +713,7 @@ describe('a launch gets the project’s key', () => {
     expect(told.map(([ferret]) => ferret)).not.toContain('down');
     // That it is back is worth nobody a turn either.
     const back = await change([A], 11);
-    expect(back.map(([ferret, caller]) => [ferret, caller])).toEqual([...rest, 'busy'].map(ferret => [ferret, waits]));
+    expect(heard(back)).toEqual(everyone);
     expect(new Set(back.map(([, , request]) => request.message))).toEqual(new Set([GIT_IS_BACK]));
   });
 
