@@ -483,8 +483,8 @@ for (const dispatch of ['off', 'on'] as const)
       await w.sweep();
       expect(answersTold(w)).toEqual([]);
       await w.sweep();
+      // Its ferret said done, so it is over for good: nobody is told in its place, and the task has it.
       expect((await w.notes(w.id)).filter(note => note.endsWith(NOT_TOLD))).toEqual([
-        `told lead${NOT_TOLD}`,
         `no ferret did it, so it stands here${NOT_TOLD}`,
       ]);
     };

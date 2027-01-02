@@ -13,6 +13,7 @@ import {
   type BoardStore,
   type FerretParents,
   type HelperDirectory,
+  hearerOf,
   nudgeTarget,
 } from './lib/board/index.ts';
 import { ancestorsOf } from './lib/board/lineage.ts';
@@ -94,9 +95,19 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
       return read !== 'running' && (read.ended === 'completed' || read.ended === 'gone');
     },
     spokenFor: async ferret => await nudgeTarget(needs.helpers, ferret),
+    hears: async ferret => {
+      // Before all ferrets are read a missing ferret only looks as if it were gone.
+      if ((await needs.ferrets.rosterComplete?.()) === false) throw new Error('not all ferrets could be read yet');
+      return await hearerOf(needs.helpers, ferret);
+    },
     canSend: () => needs.conversation() !== undefined,
     send: async (ferret, message, sendId, task) =>
-      await needs.messages.send(ferret, message, sendId, task === undefined ? undefined : { task, start: true }),
+      await needs.messages.send(
+        ferret,
+        message,
+        sendId,
+        task === undefined ? undefined : { task, start: true, exactly: true },
+      ),
     fateOf: async (ferret, sendId) => {
       const id = FerretIdSchema.safeParse(ferret);
       if (!id.success) return { kind: 'lost' };
@@ -121,7 +132,9 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
         hand: needs.hand,
         look: needs.look,
         over: needs.over,
-        tell: async (ferret, text, key) => void (await needs.messages.send(ferret, text, key)),
+        // The ferret was named by the rule already: no second step up at the send.
+        tell: async (ferret, text, key) =>
+          void (await needs.messages.send(ferret, text, key, undefined, { exactly: true })),
         leave: needs.leave,
         warn: message => {
           // Said once while it stays so: the next beat asks again.

@@ -6,15 +6,16 @@ import { endedForGood } from './adapters/ended-for-good.ts';
 import { HandOverSender } from './adapters/hand-over-send.ts';
 import { SqliteMergeRecords } from './adapters/store/merge-records.ts';
 import type { BoardDb } from './adapters/store/lazy-db.ts';
-import type { BoardService } from './lib/board/index.ts';
+import { type BoardService, type HelperDirectory, hearerOf } from './lib/board/index.ts';
 import { TaskMerges, type TaskMergePorts } from './lib/board/merge/service.ts';
 
 export interface MergeWiringNeeds
   extends Omit<
     TaskMergePorts,
-    'records' | 'together' | 'afterWrite' | 'standing' | 'ended' | 'tell' | 'projectOf' | 'asks' | 'askAgain'
+    'records' | 'together' | 'afterWrite' | 'standing' | 'ended' | 'tell' | 'projectOf' | 'asks' | 'askAgain' | 'hears'
   > {
   readonly db: Pick<BoardDb, 'read'>;
+  readonly helpers: HelperDirectory;
   readonly service: Pick<BoardService, 'together' | 'afterWrite' | 'standing'>;
   readonly ferrets: Pick<FerretsApi, 'list' | 'get' | 'causes' | 'rosterComplete'>;
   readonly conversation: () => ConversationApi | undefined;
@@ -37,6 +38,7 @@ export const mergeWiring = (needs: MergeWiringNeeds): TaskMerges => {
     afterWrite: async (caller, task, projects) => await service.afterWrite(caller, task, projects),
     standing: async (caller, task) => await service.standing(caller, task),
     ended: async ferret => await endedForGood(ferrets, ferret, nowMs()),
+    hears: async ferret => await hearerOf(needs.helpers, ferret),
     tell: async (ferret, text, key) => {
       const live = await ferrets.list({ live: true });
       // One that does not run reads it on the task when it is started again.

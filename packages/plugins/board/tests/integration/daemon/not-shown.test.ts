@@ -345,7 +345,7 @@ describe('a plan no item shows', () => {
     await w.host.stop();
   });
 
-  test('its ferret ended by itself and nobody leads it: it is told once, and started for it; no item is raised', async () => {
+  test('its ferret ended by itself and nobody leads it: it is no hearer any more and is not started; no item is raised, and the task has it', async () => {
     const w = await world('f0');
     w.ferrets.add({
       id: ferretId('f0'),
@@ -353,13 +353,13 @@ describe('a plan no item shows', () => {
       cause: { kind: 'completed', at: '2026-12-08T12:00:00.000Z' } as never,
     });
     await w.later(11);
-    const heard = (await w.talk.sends(ferretId('f0'))).sends.map(each => each.message);
-    expect(heard.filter(each => each.includes('cannot see it'))).toHaveLength(1);
+    expect(await w.words()).toEqual([]);
+    expect((await w.talk.sends(ferretId('f0'))).sends).toEqual([]);
     expect(w.notices()).toEqual([]);
+    expect(await w.waits()).toHaveLength(1);
     await w.later(30);
-    expect(
-      (await w.talk.sends(ferretId('f0'))).sends.filter(each => each.message.includes('cannot see it')),
-    ).toHaveLength(1);
+    expect((await w.talk.sends(ferretId('f0'))).sends).toEqual([]);
+    expect(await w.waits()).toHaveLength(1);
     await w.host.stop();
   });
 

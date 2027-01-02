@@ -93,6 +93,8 @@ export interface NoticesPorts {
   readonly isOver: (ferret: string) => Promise<boolean>;
   /** Who gets a message for this ferret: its lead where it is a helper, else itself. */
   readonly spokenFor: (ferret: string) => Promise<string>;
+  /** The ONE ferret that hears news about what belongs to this ferret (`whoHears`), `undefined`: nobody. It throws while the ferrets cannot all be read. */
+  readonly hears: (ferret: string) => Promise<string | undefined>;
   /** Whether a message can be sent now at all. */
   readonly canSend: () => boolean;
   /** Sends one message as the Board, once per `sendId`; `stopped`: the ferret is stopped and is not started for it. */
@@ -308,11 +310,9 @@ export class Notices implements PullNotices {
     return found;
   }
 
-  /** The nearest one there, `from` itself or, past `skip`, those above it. */
-  private async nearestThere(from: string, skip = 0): Promise<string | undefined> {
-    const line = await this.ports.lineage(skip === 0 ? await this.ports.spokenFor(from) : from);
-    for (const ferret of line.slice(skip)) if (!(await this.ports.isOver(ferret))) return ferret;
-    return undefined;
+  /** The one ferret that hears of what belongs to `from`: one look, and the answer stands (no second step up at the send). */
+  private async nearestThere(from: string): Promise<string | undefined> {
+    return await this.ports.hears(from);
   }
 
   /** What each ferret was not told yet: all of it at once, as soon as the oldest has waited a moment. */
@@ -351,8 +351,8 @@ export class Notices implements PullNotices {
         const [fate, ferret] = [await this.fateOf(told), await this.ports.doing(told.to)];
         const over = outOfTime({ told, fate, ferret, limitMs, startedMs, nowMs });
         if (over === undefined) continue;
-        const lead = await this.nearestThere(told.to, 1);
-        steps.push({ notice, next: stepAfter(told.step, over.canWake, lead !== undefined), from: told.to, lead });
+        // Told and not taken: the same ferret once more, then the owner. Nobody above it is told after it: one hearer, once.
+        steps.push({ notice, next: stepAfter(told.step, over.canWake, false), from: told.to, lead: undefined });
       } catch {
         // Nobody can tell how that ferret is: the next beat asks again.
       }

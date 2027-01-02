@@ -9,6 +9,16 @@ import daemon from '../../../daemon/index.ts';
 import { boardTestDb } from '../../support/board-db-rig.ts';
 
 /**
+ * The ferrets of the tests: a ferret nobody started is a person's own, so it is interactive and hears the Board for itself (the hearing rule);
+ * one that another ferret started is automatic unless a row says otherwise.
+ */
+export class PersonsFerrets extends FakeFerrets {
+  override add(summary: Parameters<FakeFerrets['add']>[0]): ReturnType<FakeFerrets['add']> {
+    return super.add({ ...(summary.parent === undefined ? { mode: 'interactive' as const } : {}), ...summary });
+  }
+}
+
+/**
  * Board's daemon half over the test host, with the Asks and Ferrets fakes. The host's stand-in admission refuses a
  * ferret on an `operator` route, which Gate does not, so these tests bring a gate of their own: it admits everyone
  * and stands the caller in Gate's own fields (`actor`, `credential`), read from the `x-test-caller` header.
@@ -190,7 +200,7 @@ export const boot = async (
   const asks = options.store ?? new StubAsksV2Store();
   /** The board's own view of Asks, the caller id its `apply` hook is registered under. */
   const boardView = options.through?.(asks.view('board')) ?? asks.view('board');
-  const ferrets = new FakeFerrets();
+  const ferrets = new PersonsFerrets();
   ferrets.add({ id: ferretId('f1') });
   const databases = databasesOf();
   const clock = options.clock ?? fixedClock();

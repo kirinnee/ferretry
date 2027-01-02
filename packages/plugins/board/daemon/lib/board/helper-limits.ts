@@ -10,10 +10,17 @@
  * `leadOf` is `FerretsApi.get(ferret)?.parent`, `addressOf` is the ferret's callsign (`name`) when it has one, else its id.
  */
 
-/** The two facts the limits rest on. */
+import { type HearerFacts, whoHears } from '@ferretry/core-ferrets/contract/who-hears';
+
+/** The facts the limits and the hearing rest on. */
 export interface HelperDirectory {
   /** The ferret that started this one; `undefined` for a lead or an unknown ferret. */
   leadOf(ferret: string): Promise<string | undefined>;
+  /**
+   * What the hearing rule needs of a ferret (its lead, its mode, whether it ended); `undefined` for one that does not exist. A directory that
+   * does not know modes leaves it out: a ferret with a lead then reads as automatic and one without as interactive.
+   */
+  facts?(ferret: string): Promise<HearerFacts | undefined>;
   /** What `fy send` takes to reach a ferret: its callsign when it has one, else its id. */
   addressOf(ferret: string): Promise<string>;
 }
@@ -59,8 +66,34 @@ export const helperRefusal = async (
   return helperRefusalMessage(doing, may, address, claim);
 };
 
+/** What the hearing rule reads of a ferret from this directory. */
+export const factsOf = async (directory: HelperDirectory, ferret: string): Promise<HearerFacts | undefined> => {
+  if (directory.facts !== undefined) return await directory.facts(ferret);
+  const parent = await directory.leadOf(ferret);
+  return { mode: parent === undefined ? 'interactive' : 'auto', ...(parent === undefined ? {} : { parent }) };
+};
+
 /**
- * Who a board nudge about `ferret`'s card is typed to: its lead when it is a helper (the lead moves the card and decides
+ * The ONE ferret that hears news about something of `ferret`'s (`whoHears`): the ferret itself when it is interactive, else the first interactive one
+ * above it, else its nearest lead, else `undefined` (nobody: the news stands on the task). `beyond`: the ferret itself may not be told, so the walk
+ * starts at its lead. A directory that cannot be read throws: a send is then tried again, never dropped.
+ */
+export const hearerOf = async (
+  directory: HelperDirectory,
+  ferret: string,
+  options: { readonly beyond?: boolean } = {},
+): Promise<string | undefined> => {
+  let start = ferret;
+  if (options.beyond === true) {
+    const lead = (await factsOf(directory, ferret))?.parent;
+    if (lead === undefined) return undefined;
+    start = lead;
+  }
+  return (await whoHears(start, async each => await factsOf(directory, each))).hearer;
+};
+
+/**
+ * Who a board nudge about `ferret`'s card is typed to, for an ORDER or an answer that belongs to the work of the ferret on it: its lead when it is a helper (the lead moves the card and decides
  * what the helper does next), else the ferret itself.
  */
 export const nudgeTarget = async (directory: HelperDirectory, ferret: string): Promise<string> =>

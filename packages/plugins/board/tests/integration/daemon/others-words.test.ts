@@ -16,7 +16,7 @@ const world = async () => {
   const ferrets = new FakeFerrets();
   Object.assign(ferrets, { rosterComplete: async () => true });
   const talk = fakeConversation({ now: () => clock.now() as Instant });
-  ferrets.add({ id: LEAD, name: 'sky', folder: '/work/f0' });
+  ferrets.add({ id: LEAD, name: 'sky', folder: '/work/f0', mode: 'interactive' });
   const base = await boot({
     clock,
     pluginInventory: () => [{ id: 'agenda', version: '5.0.0', core: false, on: true }],
@@ -37,7 +37,8 @@ const world = async () => {
     /** `ended`: it ended by itself; without it the ferret runs. `parent`: another one started it. */
     nova: (over: { readonly ended?: true; readonly parent?: true }) =>
       ferrets.add({
-        ...{ id: FERRET, name: 'nova', folder: '/work/f1' },
+        // A ferret of a person hears the Board for itself; one another ferret started does not, its interactive lead does.
+        ...{ id: FERRET, name: 'nova', folder: '/work/f1', mode: over.parent === undefined ? 'interactive' : 'auto' },
         ...(over.parent === undefined ? {} : { parent: LEAD }),
         ...(over.ended === undefined
           ? {}

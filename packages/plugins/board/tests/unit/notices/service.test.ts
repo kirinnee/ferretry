@@ -78,7 +78,7 @@ describe('who hears it', () => {
     expect(world.said.map(each => each.to)).toEqual(['lead', 'boss']);
   });
 
-  it('should be the new lead of a task that changed hands, and the lead of a helper', async () => {
+  it('should be the new lead of a task that changed hands, and the interactive lead of a helper', async () => {
     const { world, notices, pass } = noticesWorld({ F1: 'lead' });
     world.helpers.set('helper', 'its-lead');
     await notices.reconcile([look({ task: 'F1' }, [seen('red')])]);
@@ -86,6 +86,27 @@ describe('who hears it', () => {
     world.owners.F1 = 'helper';
     await pass(1);
     expect(world.said.map(each => each.to)).toEqual(['lead', 'its-lead']);
+  });
+
+  it('should be told once, to one ferret, and be found again there: a helper’s notice is recorded as told to its interactive lead', async () => {
+    const { world, notices, pass } = noticesWorld({ F1: 'helper' }, { 'its-lead': 'boss' });
+    world.helpers.set('helper', 'its-lead');
+    await notices.reconcile([look({ task: 'F1' }, [seen('red')])]);
+    await pass(8);
+    // The message is found at the ferret it was sent to, so nothing is sent again for a lost record.
+    expect(world.said.map(each => each.to)).toEqual(['its-lead']);
+    expect(world.file.open[0]?.told).toMatchObject([{ step: 'first', to: 'its-lead' }]);
+    expect(world.file.open[0]?.told[0]?.heardAt).toBeDefined();
+    // The ferret answers for it, and so does nobody else that only stands above it.
+    expect((await notices.list(ferret('its-lead'))).notices).toHaveLength(1);
+  });
+
+  it('should not climb to the lead of its hearer when that one was told and took nothing: once more, then the owner', async () => {
+    const { world, notices, pass } = noticesWorld({ F1: 'lead' }, { lead: 'boss' });
+    await notices.reconcile([look({ task: 'F1' }, [seen('red')])]);
+    await pass(45);
+    expect(world.said.map(each => each.to)).toEqual(['lead', 'lead']);
+    expect(world.file.open[0]?.told.map(each => each.step)).toEqual(['first', 'again', 'owner']);
   });
 
   it('should be who holds a task that a person owns, and that one may take it', async () => {
@@ -96,6 +117,15 @@ describe('who hears it', () => {
     await pass(2);
     expect(world.said.map(each => each.to)).toEqual(['holder']);
     expect((await notices.take({ notices: [1] }, ferret('holder'))).taken).toHaveLength(1);
+  });
+
+  it('should be nobody when the rule names nobody, and the owner’s at once', async () => {
+    const { world, notices, pass } = noticesWorld({ F1: 'lead' });
+    world.over.add('lead');
+    await notices.reconcile([look({ task: 'F1' }, [seen('red')])]);
+    await pass(2);
+    expect(world.said).toEqual([]);
+    expect(world.file.open[0]?.told.map(each => each.step)).toEqual(['owner']);
   });
 
   it('should be nobody while the ferrets can not be read, and the lead right after', async () => {
