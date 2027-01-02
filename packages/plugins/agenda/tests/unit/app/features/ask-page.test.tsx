@@ -270,6 +270,16 @@ describe('reading an ask', () => {
     expect(root.querySelector('[data-ask-answer]')).toBeNull();
   });
 
+  it('shows what the owner wrote on a question its ferret asks anew, and nothing on any other', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { wrote: 'Did you look at it on a phone?' });
+    const root = await open(tableOf(world));
+    expect(root.querySelector('[data-ask-wrote]')?.textContent).toBe(
+      'You wrote: “Did you look at it on a phone?” It is asked again.',
+    );
+    expect((await open(tableOf(askWorld()))).querySelector('[data-ask-wrote]')).toBeNull();
+  });
+
   it('draws the line about the answer’s delivery under "Answered", and nothing when the ask has none', async () => {
     const line = 'wren is stopped, so your answer waits. Start it and your answer arrives.';
     const world = askWorld();

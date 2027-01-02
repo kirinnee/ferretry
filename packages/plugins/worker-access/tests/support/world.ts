@@ -80,6 +80,8 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
   const told: { ferret: string; text: string }[] = [];
   const raised: (AskWords & { id: string })[] = [];
   const closed: { ask: string; how: string }[] = [];
+  /** The open questions a ferret asked for once more. */
+  const again: string[] = [];
   const security: SecurityLine[] = [];
   const lines: Record<string, CommandLine[]> = {};
   const written: Ledger[] = [];
@@ -219,6 +221,7 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
         return `A${raised.length}`;
       },
       close: async (ask, how) => void closed.push({ ask, how }),
+      again: async ask => void again.push(ask),
       open: async ask => !closed.some(each => each.ask === ask),
       tell: async (ferret, text) => void told.push({ ferret, text }),
     },
@@ -293,6 +296,7 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
     allow,
     clock,
     closed,
+    again,
     comingBack,
     grantsOn: (to: string) => grantsOn(to),
     host,

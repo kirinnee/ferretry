@@ -394,3 +394,60 @@ describe('it does not come back by itself', () => {
     expect((await rowOf(id))?.reply).toMatchObject({ ferret: WREN });
   });
 });
+
+describe('a yes that a command waits for', () => {
+  const program = () => rig.service().view('git-accounts');
+  const raise = async (over: object = {}): Promise<AskId> =>
+    await program().raise(
+      {
+        kind: 'choice',
+        options: [{ label: 'Allow once' }, { label: 'No' }],
+        title: 'Wren wants to merge pull request 12',
+        why: 'All is green.',
+        raisedBy: 'daemon',
+        about: { kind: 'ferret', ref: WREN },
+        urgency: 2,
+        ...over,
+      } as never,
+      { requestId: crypto.randomUUID(), raiseKey: `git-accounts.gh:${crypto.randomUUID()}:1` } as never,
+    );
+
+  test('words leave it with the ferret; asked anew it is theirs again, once, with what they wrote', async () => {
+    const id = await raise();
+    expect(await program().askedAgain?.(id)).toBe(false);
+    expect((await rig.service().show(id))?.wrote).toBeUndefined();
+    later();
+    await write(id, 'Did you look at it on a phone?');
+    await deliver();
+    later(DAY);
+    expect(await needsThem()).toEqual([]);
+    expect((await rowOf(id))?.reply).toMatchObject({ ferret: WREN, state: 'working' });
+    const before = await rig.service().show(id);
+    expect(before?.wrote).toBeUndefined();
+
+    expect(await program().askedAgain?.(id)).toBe(true);
+    expect(await needsThem()).toEqual([id]);
+    expect(await withFerret()).toEqual([]);
+    const back = await rig.service().show(id);
+    expect(back).toMatchObject({ state: 'open', version: before?.version, wrote: 'Did you look at it on a phone?' });
+    expect(back?.reply).toBeUndefined();
+    expect(await program().askedAgain?.(id)).toBe(false);
+
+    later();
+    await write(id, 'And on a tablet?');
+    expect(await needsThem()).toEqual([]);
+    expect(await program().askedAgain?.(id)).toBe(true);
+    expect((await rig.service().show(id))?.wrote).toBe('And on a tablet?');
+  });
+
+  test('only who raised it brings it back, and nothing that is over or unknown', async () => {
+    const id = await raise();
+    later();
+    await write(id, 'Wait a moment.');
+    expect(await rig.service().view('board').askedAgain?.(id)).toBe(false);
+    expect(await needsThem()).toEqual([]);
+    await program().close(id, { reason: 'withdrawn' } as never, meta() as never);
+    expect(await program().askedAgain?.(id)).toBe(false);
+    expect(await program().askedAgain?.('A999' as AskId)).toBe(false);
+  });
+});

@@ -103,7 +103,7 @@ import {
 import { AskSearch, FindReader } from '../find/index.ts';
 import { planItemFacts } from '../find/plans.ts';
 import { planChatOf } from './chats/statements.ts';
-import { GONE_FIXED, keptWords, LOST_FIXED, readerOf, readsWords } from './replies.ts';
+import { askedAnew, GONE_FIXED, keptWords, LOST_FIXED, planWrote, readerOf, readsWords } from './replies.ts';
 import { patchedWords, readDocument } from './document.ts';
 import { decidedLine, finishedOf, finishedWords } from './finished.ts';
 import {
@@ -445,6 +445,7 @@ export class AsksService {
       search: (query, options) => this.#search.search(query, options),
       show: ref => this.show(ref),
       finishedAmong: refs => this.finishedAmong(refs),
+      askedAgain: ref => this.askedAgain(caller, ref),
       child: ((ref: AskRef, which: AskChild, query?: AskChildQuery) =>
         this.child(ref, which, query)) as AsksApiV2['child'],
     };
@@ -2260,6 +2261,27 @@ export class AsksService {
     return true;
   }
 
+  /** `AsksApiV2.askedAgain`: the ferret asks the question of `caller` anew, so what the owner wrote on it is no reply that it still works on. */
+  async askedAgain(caller: string, ref: AskRef): Promise<boolean> {
+    const { store, publish } = this.#deps;
+    const row = await store.ask(askNumber(ref));
+    if (row === undefined || row.raiser !== caller || row.state !== 'open' || row.waiting !== 'ferret') return false;
+    const done = await store.commit({
+      request: {
+        caller: 'asks',
+        requestId: `asked-again:${randomUUID()}`,
+        digest: digestOf('asked-again', row.id),
+        result: '{}',
+      },
+      statements: [askedAnew(row.id)],
+      changes: [mark(row.id)],
+    });
+    // Answered in this very moment, or resting with no word of theirs: it stays as it is.
+    if (!done.ok) return false;
+    publish.changed({ ask: idText(row.id) });
+    return true;
+  }
+
   #decideSnooze(row: AskDb, until: string | null): Decision {
     if (row.state !== 'open') return { statements: [] };
     return {
@@ -2358,6 +2380,10 @@ export class AsksService {
         ? undefined
         : (await this.closeNotes([row.id])).get(row.id);
     const full = note === undefined ? head : { ...head, closeNote: clipText(note, 2_048) };
+    if (row.state === 'open' && row.raised_by === 'daemon' && row.kind !== 'agenda' && row.waiting === 'owner') {
+      const wrote = await this.#deps.store.one<{ text: string }>(planWrote(row.id));
+      return wrote === undefined ? full : { ...full, wrote: clipText(wrote.text, 2_048) };
+    }
     // Archived by its age, the answer may still wait: the item goes on saying what it said.
     if (row.state !== 'answered' && row.state !== 'archived') return full;
     const delivery = await this.#deliveryLine(row.id);
