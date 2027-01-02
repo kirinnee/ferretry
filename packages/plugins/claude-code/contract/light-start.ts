@@ -85,19 +85,19 @@ function onlyDeniesMore(was: unknown, now: unknown): boolean {
   );
 }
 
-/** What a ferret is shown of a skill under one file, where that file says nothing: the light start's word for it. */
-const shownOf = (skills: Readonly<Record<string, unknown>>, name: string): unknown =>
-  skills[name] ?? LIGHT_START_SKILLS[name] ?? 'on';
-
-/** `skillOverrides` where every skill that differs is shown less than before, or as little. */
+/**
+ * `skillOverrides` where every skill that differs is shown less, whatever the other files of the profile say. They are laid over each
+ * other and this one may be the last word, so a skill it did not name before may have been hidden by another: only `off` is less than
+ * anything. A name that is taken out gives the word back to the other files, and waits.
+ */
 function onlyHidesMore(was: unknown, now: unknown): boolean {
   if (!isFields(now) || !(was === undefined || isFields(was))) return false;
   const before = was ?? {};
   return [...new Set([...Object.keys(before), ...Object.keys(now)])].every(name => {
     if (same(before[name], now[name])) return true;
-    const from = SHOWN.indexOf(shownOf(before, name) as Shown);
-    const to = SHOWN.indexOf(shownOf(now, name) as Shown);
-    return from >= 0 && to >= from;
+    if (now[name] === 'off') return true;
+    const from = SHOWN.indexOf(before[name] as Shown);
+    return from >= 0 && SHOWN.indexOf(now[name] as Shown) >= from;
   });
 }
 

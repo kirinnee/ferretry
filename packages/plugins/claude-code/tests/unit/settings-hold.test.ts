@@ -72,7 +72,7 @@ describe('a key', () => {
   test('that only denies a tool or hides a skill waits for nobody, in a file that stands and in a new one', () => {
     const lighter = {
       permissions: { deny: ['Workflow', 'ListAgents'] },
-      skillOverrides: { loop: 'off', simplify: 'name-only' },
+      skillOverrides: { loop: 'off', mine: 'off' },
       enableArtifact: false,
     };
     expect(added(lighter)).toEqual([]);
@@ -101,6 +101,30 @@ describe('a key', () => {
       settingsItemAgentHeld(before, item({ ...before.settings, enableArtifact: false }, ['--debug'])),
     ).toHaveLength(1);
   });
+
+  test('that shows a skill less than this very file did before waits for nobody', () => {
+    for (const [was, now] of [
+      ['on', 'name-only'],
+      ['name-only', 'user-invocable-only'],
+      ['on', 'off'],
+    ])
+      expect(
+        settingsItemAgentHeld(item({ skillOverrides: { mine: was } }), item({ skillOverrides: { mine: now } })),
+      ).toEqual([]);
+  });
+
+  // The files of a profile are laid over each other: what another one says of the skill is not known here.
+  for (const [what, was, now] of [
+    ['names a skill `on` that this file did not name', {}, { mine: 'on' }],
+    ['names a skill `name-only` that another file may have `off`', {}, { mine: 'name-only' }],
+    ['names one of the light start’s skills again, as little as it is shown anyway', {}, { simplify: 'name-only' }],
+    ['takes a skill out that another file may have `on`', { loop: 'off' }, {}],
+    ['hides one skill and takes another out', { loop: 'off' }, { mine: 'off' }],
+    ['gives a word Claude does not know', { mine: 'on' }, { mine: 'loud' }],
+  ] as const)
+    test(`that ${what} waits`, () => {
+      expect(settingsItemAgentHeld(item({ skillOverrides: was }), item({ skillOverrides: now }))).toHaveLength(1);
+    });
 
   test('that shows a skill again or takes the Artifact switch away waits', () => {
     const before = item({ skillOverrides: { loop: 'off' }, enableArtifact: false });
