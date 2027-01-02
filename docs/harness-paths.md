@@ -3,7 +3,7 @@
 This document is the contract for how a Ferretry daemon decides where `claude` and `codex` live on
 the host it is running on, what an operator may say about that, and what it reports back.
 
-It is about **where the harnesses are**, and — since the wrapper pins the answer — **which one a session runs**. A start still resolves an account to the **absolute wrapper path the fleet manifest publishes** and launches that, never a harness command. See [CLAUDE.md](../CLAUDE.md) for why that rule exists. What changed is the last step: the wrapper itself no longer runs the harness by name (see "Which one a session runs" below).
+It is about **where the harnesses are**, and — since the wrapper pins the answer — **which one a session runs**. A start still resolves an account to the **absolute wrapper path the fleet manifest publishes** and launches that, never a harness command. What changed is the last step: the wrapper itself no longer runs the harness by name (see "Which one a session runs" below).
 
 > **5.0 status (docs lag the code).** The 5.0 code reads the harness program from `binary` and `searchPaths` in
 > `config/harness-claude-code.yaml` and `config/harness-codex.yaml` (`packages/plugins/claude-code/contract/index.ts`,
