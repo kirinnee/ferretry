@@ -536,8 +536,10 @@ test('twenty ready-to-busy flips preserve one physical order across Tail and Mai
       await flush();
       await w.clock.advance(0);
       await flush();
+      // It landed at once, in its order (above). The mark may follow within a second: a real ledger is never read in no time.
+      await w.clock.advance(1_000);
+      await flush();
       expect(w.rows.find(row => row.sendId === sendId)?.fate).toBe('delivered');
-      await w.clock.advance(1);
     }
     expect(w.upstream.port.requests).toHaveLength(20);
     expect(w.typed).toHaveLength(10);

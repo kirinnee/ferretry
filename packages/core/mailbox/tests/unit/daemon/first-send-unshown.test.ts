@@ -23,11 +23,11 @@ const EMPTY: SendPaneObservation = { alive: true, dead: false, promptReady: true
  * row. Only the pane is made up. The first message typed is answered "typed, and nothing shows it" (`stranded`: it stands in the box
  * unsent), every later one is proved.
  */
-function world(stranded = false) {
-  const log: QueueEvent[] = [];
-  const typed: string[] = [];
-  const rows = new Map<string, LedgerRecord>();
-  const now = { ms: T0 };
+function world(stranded = false, before?: { log: QueueEvent[]; typed: string[]; rows: Map<string, LedgerRecord>; now: { ms: number } }) {
+  const log: QueueEvent[] = before?.log ?? [];
+  const typed: string[] = before?.typed ?? [];
+  const rows = before?.rows ?? new Map<string, LedgerRecord>();
+  const now = before?.now ?? { ms: T0 };
   const screen = { pane: EMPTY, after: EMPTY };
   const clock = {
     now: () => {
@@ -107,7 +107,9 @@ function world(stranded = false) {
     const message = foldQueue(log).find(each => each.id === sendId);
     return [message?.state, message?.waitReason, message?.waitBehind];
   };
-  return { say, typed, rows, waits, wake, screen, now };
+  /** The same queue and rows, read by a Ferretry that was started again. */
+  const restarted = () => world(stranded, { log, typed, rows, now });
+  return { say, typed, rows, waits, wake, screen, now, restarted };
 }
 const YARD = 'And the yard, please.';
 const SHED = 'And the shed, please.';
@@ -122,6 +124,42 @@ describe('a first message that was typed and not shown, over the real send half'
     should(w.typed).deepEqual([YARD]);
     should(w.rows.get('a')).containEql({ fate: 'unaccounted', unaccountedReason: 'landing_unconfirmed' });
     should(w.waits('b')).deepEqual(['queued', 'draft', 'a']);
+  });
+
+  it('should still have nothing typed behind it after Ferretry was started again', async () => {
+    const w = world();
+
+    await w.say('a', YARD);
+    const again = w.restarted();
+    await again.say('b', SHED);
+
+    should(w.typed).deepEqual([YARD]);
+    should(again.waits('b')).deepEqual(['queued', 'draft', 'a']);
+  });
+
+  it('should hold nothing after a start behind one that was typed longer ago, or was seen in the box', async () => {
+    const old = world();
+    await old.say('a', YARD);
+    old.now.ms += 121_000;
+    await old.restarted().say('b', SHED);
+    should(old.typed).deepEqual([YARD, SHED]);
+
+    const seen = world(true);
+    await seen.say('a', YARD);
+    await seen.restarted().say('b', SHED);
+    should(seen.typed).deepEqual([YARD, SHED]);
+  });
+
+  it('should hold nothing after a start when another message was typed after it and landed', async () => {
+    const w = world();
+
+    await w.say('a', YARD);
+    w.now.ms += 1_000;
+    const at = new Date(w.now.ms).toISOString();
+    w.rows.set('x', { ...(w.rows.get('a') as LedgerRecord), sendId: 'x', attemptAt: at, fate: 'delivered', unaccountedReason: undefined } as LedgerRecord);
+    await w.restarted().say('b', SHED);
+
+    should(w.typed).deepEqual([YARD, SHED]);
   });
 
   it('should hold no other one once two minutes have gone', async () => {

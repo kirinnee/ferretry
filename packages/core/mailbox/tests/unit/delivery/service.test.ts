@@ -2993,7 +2993,8 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
 
   it('never gives a new turn file the number an unconfirmed pointer still names', async () => {
     // annabeth's turn 63: the unconfirmed pointer never started its turn, and the next send overwrote its file.
-    const built = idle([pane({ promptReady: true })], unconfirmed());
+    // It was typed ten minutes ago: a younger one still holds the next send back.
+    const built = idle([pane({ promptReady: true })], unconfirmed({ attemptAt: at('2026-08-01T11:50:00.000Z') }));
 
     await built.service.send(request());
 
