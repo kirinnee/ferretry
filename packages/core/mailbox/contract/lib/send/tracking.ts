@@ -43,6 +43,11 @@ export interface SendTrackerSettings {
    */
   readonly restLimitMs: number;
   /**
+   * The same limit while the only thing missing is the last read of the transcript before a send is typed again: that read failed
+   * or took too long. It is a busy computer, not a send nobody can prove, and the next look may well type a swallowed message again.
+   */
+  readonly slowReadLimitMs: number;
+  /**
    * How often a person's send that nothing has been typed for yet (`untyped`) is tried again. Short,
    * because it is the owner's message waiting, and a try that finds the pane still unreadable costs
    * one capture and types nothing.
@@ -134,6 +139,7 @@ export const defaultSendTrackerSettings: SendTrackerSettings = {
   reviveLaunchMs: 90_000,
   busyExtensionMs: 60_000,
   restLimitMs: 60_000,
+  slowReadLimitMs: 5 * 60_000,
   untypedLookMs: 1_000,
   stuckAlarmMs: 2 * 60_000,
   holdLimitMs: 2 * 60 * 60_000,
