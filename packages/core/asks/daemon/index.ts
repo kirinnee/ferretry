@@ -39,6 +39,7 @@ import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
 import { decisionOf } from './lib/topics/decision.ts';
 import { giveOrphan, orphansToTheirFerrets } from './lib/topics/orphans.ts';
+import { itemsGoWithTheirTask } from './lib/topics/taken-over.ts';
 import { itemsToTheirFerrets } from './lib/topics/whose-item.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
@@ -317,6 +318,8 @@ export default implementDaemon(manifest, {
           await itemsToTheirFerrets(whose);
           // What was typed in a ferret's terminal before the daemon knew whose that is stands with no ferret: it gets one. Answered ones once, at the start.
           await orphansToTheirFerrets({ ...alone, ferretsOf: context.ferretsOf }, id === 'asks-whose');
+          // What a stopped ferret asked about its one task goes to the ferret that took the task over.
+          await itemsGoWithTheirTask({ ...alone, ferretsOf: context.ferretsOf });
         },
       });
     // What an older build joined between ferrets that are not one above the other opens again at its own ferret, once (`reopen-pass.ts`); what the owner said
