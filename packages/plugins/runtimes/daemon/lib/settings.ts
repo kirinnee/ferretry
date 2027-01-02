@@ -52,6 +52,30 @@ export function deepMergeSettings(base: SettingsObject, overlay: SettingsObject)
   return merged;
 }
 
+/** The list at `path`, or `undefined` where something else or nothing stands. */
+const listAt = (document: SettingsObject, path: readonly string[]): readonly unknown[] | undefined => {
+  const value = path.reduce<unknown>((at, key) => (isPlainObject(at) ? at[key] : undefined), document);
+  return Array.isArray(value) ? value : undefined;
+};
+
+/**
+ * `overlay` with the lists at `paths` holding what `base` has there as well, once each and the earlier first: for the few lists a
+ * harness adds up itself, where the later list must not take the place of the earlier one.
+ */
+export function withAddedUp(
+  base: SettingsObject,
+  overlay: SettingsObject,
+  paths: readonly (readonly string[])[],
+): SettingsObject {
+  return paths.reduce<SettingsObject>((document, path) => {
+    const earlier = listAt(base, path);
+    const later = listAt(document, path);
+    if (earlier === undefined || later === undefined) return document;
+    const both = path.reduceRight<unknown>((value, key) => ({ [key]: value }), [...new Set([...earlier, ...later])]);
+    return deepMergeSettings(document, both as SettingsObject);
+  }, overlay);
+}
+
 /** Collapse a whole layer stack, left to right. An empty stack is an empty object. */
 export function mergeSettingsLayers(layers: readonly SettingsObject[]): SettingsObject {
   return layers.reduce<SettingsObject>((merged, layer) => deepMergeSettings(merged, layer), {});

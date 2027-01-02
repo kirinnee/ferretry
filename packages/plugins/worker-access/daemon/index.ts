@@ -39,6 +39,11 @@ export default implementDaemon(manifest, {
         once: () => randomBytes(12).toString('hex'),
         ferrets,
         asks: asksOf(needs.asks),
+        paired: async () => {
+          const devices = await uses.access.current()?.devices();
+          if (devices === undefined) throw new Error('the list of paired devices is not there');
+          return new Set(devices.map(({ id }) => id));
+        },
         ledger: {
           read: async () => {
             const read = await kernel.state.read(WorkerAccessLedger);

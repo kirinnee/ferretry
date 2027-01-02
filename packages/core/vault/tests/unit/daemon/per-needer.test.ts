@@ -700,7 +700,15 @@ describe('secure copy’s reach through the Vault is by name', () => {
     if (capture === undefined) throw new Error('Accounts should be handed the command runner');
 
     for (const program of ['git', 'gh', 'vercel']) {
-      await capture({ command: [program, 'auth', 'token'], cwd: '/tmp', timeoutMs: 1000, maxOutputBytes: 1024 });
+      const ran = await capture({
+        ferret: 'ferret_1' as never,
+        command: [program, 'auth', 'token'],
+        cwd: '/tmp',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+      });
+      // The child's whole environment: whose command it is, and nothing else.
+      expect(JSON.parse(ran.stdout)).toEqual({ FY_TERMINAL: expect.stringMatching(/^[^/]+\/ferret_1\/command$/u) });
     }
 
     expect(spawned.map(each => each.program)).toEqual(['git', 'gh', 'vercel']);

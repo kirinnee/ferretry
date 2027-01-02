@@ -173,10 +173,14 @@ export async function workerComputer() {
     },
     dispose: async (): Promise<void> => {
       worker.kill('SIGTERM');
+      // Also after it linked anew, when an older line of its own may still wait for its last word.
+      const ended = await Promise.race([worker.exited.then(() => true), Bun.sleep(20_000).then(() => false)]);
+      if (!ended) worker.kill('SIGKILL');
       await worker.exited;
       await daemon.dispose();
       relay.stop();
       await rm(root, { recursive: true, force: true });
+      if (!ended) throw new Error(`fyw was told to stop and did not end; it said: ${said.slice(-1_500)}`);
     },
   };
 }

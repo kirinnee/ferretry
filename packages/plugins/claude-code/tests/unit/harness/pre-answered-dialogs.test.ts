@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '@ferretry/std';
 import should from 'should';
 import { CLAUDE_HOME_ENV, fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
+import { withLightStart } from '../../../daemon/lib/harness/light-start.ts';
 import { compareLaunchSettings, launchSettingsRecord } from '../../../daemon/lib/harness/launch-settings.ts';
 import { homeText, launchCommand } from '../../../daemon/lib/harness/launch.ts';
 import { mergeClaudeJson } from '../../../daemon/lib/harness/claude-json.ts';
@@ -55,7 +56,12 @@ describe('the screens a Claude home pre-answers', () => {
 
     // Assert: with the environment it is this; without it (an older launch) it is not, and compares as drifted
     should(record.sections['fixed-layer']).equal(
-      spell({ settings: fixed.settings, overlay: fixed.overlay, env: CLAUDE_HOME_ENV }),
+      spell({
+        settings: fixed.settings,
+        overlay: fixed.overlay,
+        env: CLAUDE_HOME_ENV,
+        light: withLightStart({}),
+      }),
     );
     const older = {
       ...record,

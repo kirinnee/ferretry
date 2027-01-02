@@ -40,6 +40,7 @@ import {
   USAGE_WORDS,
   UsagePort,
 } from './contract/index.ts';
+import { START_SIZE_STATE } from './contract/start-size.ts';
 
 const none = (why: string) => ({ none: why }) as const;
 
@@ -358,6 +359,7 @@ export default definePlugin({
       QUOTAS_STATE,
       INSIGHTS_STATE,
       COMPACTION_HISTORY_STATE,
+      START_SIZE_STATE,
     ],
     config: [USAGE_CONFIG],
     readModels: USAGE_READ_MODELS,

@@ -3,7 +3,7 @@
 Ferretry runs Claude Code and Codex on a **machine** (one daemon). This page is the contract: what the
 five things are, where they live, how to reach them, and what is refused. The reasons, the full rules,
 the flows and the per-harness mechanisms are in [design/account-model.md](design/account-model.md);
-where the two disagree, read that one and fix this one.
+where the two disagree, read that one and fix this one. The code is `packages/plugins/runtimes`, with Logins, Accounts, MCP and Skills beside it.
 
 ## The five things
 

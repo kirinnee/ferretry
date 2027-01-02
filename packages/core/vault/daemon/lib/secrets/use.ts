@@ -40,7 +40,7 @@ import {
   type SecretUseBoundary,
   type SecretUseResult,
 } from '../../../contract/index.ts';
-import { TERMINAL_NAME_ENV } from '@ferretry/core-ferrets/contract';
+import { parseTerminalName, TERMINAL_NAME_ENV } from '@ferretry/core-ferrets/contract';
 import { isAbsolute } from 'node:path';
 import type { ChildEnvironments } from './child-environments.ts';
 import { earnedRecipes, resolveChildEnvironment } from './policy.ts';
@@ -170,6 +170,8 @@ export class SecretUseService {
     caller: SecretCaller = {},
     noted?: (name: string, scope: SecretScope) => void,
     boundary?: SecretUseBoundary,
+    /** The terminal it was typed in, where no ferret is known: for the starts in the command, and for nothing else. */
+    terminal?: string,
   ): Promise<SecretUseResult> {
     // A relative directory would run the child wherever this daemon happens to be, which is its own
     // state home. Refused rather than resolved: guessing here means running the caller's command
@@ -213,10 +215,10 @@ export class SecretUseService {
       throw new SecretUseError('secret_limited', why);
     }
     const environment = resolveChildEnvironment(named, asked, lookupFor(values, caller, noted));
+    const typedIn = terminal !== undefined && parseTerminalName(terminal) !== undefined ? terminal : undefined;
+    const name = caller.ferret === undefined ? typedIn : this.nameOf?.(caller.ferret);
     const its: Readonly<Record<string, string>> =
-      boundary !== undefined || caller.ferret === undefined || this.nameOf === undefined
-        ? {}
-        : { [TERMINAL_NAME_ENV]: this.nameOf(caller.ferret) };
+      boundary !== undefined || name === undefined ? {} : { [TERMINAL_NAME_ENV]: name };
     // Keep the injected snapshot even if the vault rotates during the child. It joins current,
     // contributed and typed values BEFORE any of them can rewrite the original output.
     const injected = [
