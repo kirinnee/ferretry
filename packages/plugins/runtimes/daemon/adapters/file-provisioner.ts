@@ -680,8 +680,11 @@ export class FileFleetProvisioner implements FleetProvisioner {
 
     if (operation.kind === 'settings') {
       await journal.captureDirectory(path.dirname(operation.path));
-      if (operation.onePair !== undefined && (await this.leavesHome(operation, operation.onePair, journal, state)))
-        return [];
+      const left =
+        operation.onePair === undefined
+          ? await this.leavesFile(operation, state)
+          : await this.leavesHome(operation, operation.onePair, journal, state);
+      if (left) return [];
       // Clear the path only when this batch already owned it. After a fresh capture the path is empty, and anything
       // that has appeared since belongs to somebody else — the exclusive create then fails rather than silently
       // replacing their file.
@@ -1374,8 +1377,8 @@ export class FileFleetProvisioner implements FleetProvisioner {
   }
 
   /**
-   * Whether a home's settings file is left as it is, not a byte of it touched: it holds an address or a key and says already what the plan
-   * says, or it may not be written now. Then a mark stays beside it, and its launch file has the home settled first.
+   * Whether a home's settings file is left as it is, not a byte of it touched: it says already what the plan says, or it holds an address or
+   * a key and may not be written now. Then a mark stays beside it, and its launch file has the home settled first.
    *
    * The mark is set BEFORE the look for windows: a launch file shows itself before it looks for the mark, so one that starts now is seen
    * here, or it finds the mark. An apply that dies in between leaves the mark, and the next start settles the home.
@@ -1388,7 +1391,8 @@ export class FileFleetProvisioner implements FleetProvisioner {
   ): Promise<boolean> {
     const now = await this.homeNow(operation, onePair);
     // A link or a file past the read limit is never written over, open window or not: the write itself leaves it and says so.
-    if (now === undefined || (!now.doubt && !now.holdsPair)) return false;
+    if (now === undefined) return false;
+    if (!now.doubt && !now.holdsPair && !(now.stands && (await this.modeStands(operation)))) return false;
     const mark = waitingMarkOf(onePair.home);
     if (now.stands && !now.doubt) {
       this.recordLines(operation.record, now.planned, state);
@@ -1456,20 +1460,57 @@ export class FileFleetProvisioner implements FleetProvisioner {
     const found = await this.readExistingSettings(operation.path, operation.format);
     if (found?.kind === 'link' || found?.kind === 'oversized') return true;
     const record = await this.readRecord(operation.record ?? '');
+    const { planned, stands } = await this.fileNow(operation, found?.settings, record);
+    if (!listsRecorded(record.members, planned, operation.addsUp ?? [], hashOf)) return false;
+    if (operation.onePair === undefined) return stands;
+    const now = await this.homeNow(operation, operation.onePair);
+    return now === undefined || now.doubt || now.stands;
+  }
+
+  /** What the plan makes of a settings file that holds no login's line, and what is the plan's in it. Nothing is written. */
+  private async fileNow(
+    operation: Extract<FleetWriteOperation, { kind: 'settings' }>,
+    standing: SettingsObject | undefined,
+    record: RecordView,
+  ) {
     const { addsUp = [], replaceKeys = [], priorMembers = {} } = operation;
-    const { merged, planned } = await this.layered(found?.settings, operation.format, operation.layers, {
+    const { members } = record;
+    const { merged, planned } = await this.layered(standing, operation.format, operation.layers, {
       replaceKeys,
       addsUp,
-      members: record.members,
+      members,
     });
-    if (!listsRecorded(record.members, planned, addsUp, hashOf)) return false;
-    if (operation.onePair !== undefined) {
-      const now = await this.homeNow(operation, operation.onePair);
-      return now === undefined || now.doubt || now.stands;
-    }
-    const asked = { replaceKeys, priorMembers, path: operation.path, state: { skipped: [] } };
-    const { result } = this.folded(found?.settings, merged, record, asked);
-    return found !== undefined && stableJson(result) === stableJson(found.settings);
+    const skipped: ApplyState['skipped'] = [];
+    const asked = { replaceKeys, priorMembers, path: operation.path, state: { skipped } };
+    const { result, written } = this.folded(standing, merged, record, asked);
+    const lists = listMembers(planned, addsUp, hashOf, { standing: standing ?? {}, members });
+    const stands = standing !== undefined && stableJson(result) === stableJson(standing);
+    return { planned, stands, skipped, members: { ...lists, ...written } };
+  }
+
+  /**
+   * Whether a settings file holds already what the plan makes of it, and so is not touched: taken aside and made anew it would be gone for a
+   * moment, for a harness that reads or writes it right then. What is the plan's in it is recorded all the same, or the next apply would
+   * take it for the person's. A file nobody can read is not judged here: the write refuses it.
+   */
+  private async leavesFile(
+    operation: Extract<FleetWriteOperation, { kind: 'settings' }>,
+    state: ApplyState,
+  ): Promise<boolean> {
+    if (!(await this.modeStands(operation))) return false;
+    const found = await this.readExistingSettings(operation.path, operation.format).catch(() => undefined);
+    if (found?.kind !== 'settings') return false;
+    const record = operation.record === undefined ? NO_RECORD : await this.recordView(operation.record, state);
+    const now = await this.fileNow(operation, found.settings, record);
+    if (!now.stands) return false;
+    this.recordMembers(operation.record, now.members, state);
+    state.skipped.push(...now.skipped);
+    return true;
+  }
+
+  private async modeStands({ path: target, mode }: { readonly path: string; readonly mode: number }): Promise<boolean> {
+    const found = await this.disk.lstat(target);
+    return found?.kind === 'file' && found.mode === mode;
   }
 
   /** Whether the record names nothing the plan has no more: such an entry still has to leave the home. */

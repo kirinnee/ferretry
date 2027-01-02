@@ -3,7 +3,7 @@
  * manifest and the launch files are the same. Every row ends with an apply that leaves nothing to do, so no file event writes for ever.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { unavailableSharedHistory } from '../../daemon/adapters/shared-history-unavailable.ts';
 import { EMPTY_RUNTIME_IDS, type RuntimeIds } from '../../daemon/lib/account/ids.ts';
@@ -23,6 +23,8 @@ interface Files {
   readonly login?: Record<string, unknown>;
   /** The command of the one MCP server of the profile. */
   readonly server?: string;
+  /** The settings of a second runtime, in a profile of its own. */
+  readonly beside?: Record<string, unknown>;
 }
 
 async function machine(harness: 'claude' | 'codex') {
@@ -47,14 +49,19 @@ async function machine(harness: 'claude' | 'codex') {
     windows: { look: async () => (window.open ? { now: 'open', found: 'claude' } : { now: 'none' }) },
   });
   const id = '00000000-0000-4000-8000-0000000000e2';
+  const second = '00000000-0000-4000-8000-0000000000e3';
   let ids: RuntimeIds = EMPTY_RUNTIME_IDS;
-  const plan = ({ settings = {}, rules, login = { store: 'host' }, server }: Files) => {
+  const plan = ({ settings = {}, rules, login = { store: 'host' }, server, beside }: Files) => {
+    const free = [id, second].filter(one => !JSON.stringify(ids).includes(one));
     const made = materialiseFleet({
       model: parseAccountModel({
         version: 1,
         credentials: { mine: { harness, ...login } },
         components: {
-          settings: { own: { harness, document: settings } },
+          settings: {
+            own: { harness, document: settings },
+            ...(beside === undefined ? {} : { other: { harness, document: beside } }),
+          },
           ...(rules === undefined ? {} : { instructions: { house: rules } }),
           ...(server === undefined ? {} : { mcp: { docs: { command: server } } }),
           modelSets: { models: { models: ['claude-opus-5-5', 'gpt-6'], default: 'claude-opus-5-5' } },
@@ -68,15 +75,25 @@ async function machine(harness: 'claude' | 'codex') {
               ...(server === undefined ? [] : ['mcp/docs']),
             ],
           },
+          ...(beside === undefined
+            ? {}
+            : {
+                second: {
+                  layers: ['settings/other', 'modelSets/models', ...(server === undefined ? [] : ['mcp/docs'])],
+                },
+              }),
         },
-        runtimes: { one: { credential: 'mine', profile: 'default' } },
+        runtimes: {
+          one: { credential: 'mine', profile: 'default' },
+          ...(beside === undefined ? {} : { two: { credential: 'mine', profile: 'second' } }),
+        },
       } as unknown as AccountModelDocument),
       layout,
       ids,
-      mint: () => id,
+      mint: () => free.shift() ?? id,
       generatedAt: '2026-12-28T08:00:00.000Z',
       bodies: {
-        settings: { own: settings },
+        settings: { own: settings, ...(beside === undefined ? {} : { other: beside }) },
         ...(rules !== undefined && 'text' in rules ? { instructions: { house: rules.text } } : {}),
       },
       claudeStatusline: () => "'fy' statusline",
@@ -91,8 +108,10 @@ async function machine(harness: 'claude' | 'codex') {
   const home = join(layout.homesDirectory, id);
   const file = join(home, harness === 'claude' ? 'settings.json' : 'config.toml');
   const format = harness === 'claude' ? 'json' : 'toml';
+  const secondHome = join(layout.homesDirectory, second);
   return {
     home,
+    second: { home: secondHome, file: join(secondHome, harness === 'claude' ? 'settings.json' : 'config.toml') },
     window,
     /** One apply, whatever is left to do after it. */
     once: async (files: Files) => void (await provisioner.apply(plan(files))),
@@ -109,6 +128,11 @@ async function machine(harness: 'claude' | 'codex') {
 }
 
 const deny = (...list: string[]) => ({ permissions: { deny: list } });
+/** Which file it is, and when it was written last: another one after a file was made anew, however alike. */
+const same = async (file: string) => {
+  const { ino, mtimeNs, ctimeNs } = await stat(file, { bigint: true });
+  return { ino, mtimeNs, ctimeNs };
+};
 
 describe.each(['claude', 'codex'] as const)('a home of %s', harness => {
   test('that was never made does not stand, and stands once it is made', async () => {
@@ -123,6 +147,28 @@ describe.each(['claude', 'codex'] as const)('a home of %s', harness => {
     expect(await host.stands({ settings: { one: { word: 'b' } } })).toBe(false);
     await host.apply({ settings: { one: { word: 'b' } } });
     expect(await host.read()).toMatchObject({ one: { word: 'b' } });
+  });
+
+  test('keeps its very file when an edit concerns another home alone', async () => {
+    const host = await machine(harness);
+    const beside = { two: { word: 'x' } };
+    await host.apply({ settings: { one: { word: 'a' } }, beside });
+    if (harness === 'codex') {
+      await writeFile(host.second.file, `# mine\n${await readFile(host.second.file, 'utf8')}`);
+    }
+    const [before, changed] = [await same(host.second.file), await same(host.file)];
+    await host.apply({ settings: { one: { word: 'b' } }, beside });
+    expect(await same(host.second.file)).toEqual(before);
+    expect(await same(host.file)).not.toEqual(changed);
+    expect(await host.read()).toMatchObject({ one: { word: 'b' } });
+  });
+
+  test('gets its settings file back for its owner alone', async () => {
+    const host = await machine(harness);
+    await host.apply({ settings: { one: { word: 'a' } } });
+    await chmod(host.file, 0o644);
+    await host.apply({ settings: { one: { word: 'a' } } });
+    expect((await stat(host.file)).mode & 0o777).toBe(0o600);
   });
 
   test('stands with keys of its own that the harness wrote there', async () => {
@@ -215,6 +261,27 @@ describe('what a settings file of Claude denies', () => {
     await host.apply({ settings: deny('Glob', 'Bash(rm:*)') });
     await host.apply({ settings: deny('Grep') });
     expect(await host.read()).toMatchObject(deny('Grep', 'Bash(rm:*)'));
+  });
+
+  test('a home an edit does not concern keeps both its files, and what is the plan’s in them can still leave', async () => {
+    const host = await machine('claude');
+    const own = join(host.second.home, '.claude.json');
+    const read = async (file: string) => JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
+    await host.apply({ settings: deny('Glob'), beside: deny('Grep'), server: 'one' });
+    await writeFile(
+      host.second.file,
+      JSON.stringify({ ...(await read(host.second.file)), ...deny('Grep', 'Bash(rm:*)') }),
+    );
+    await writeFile(own, JSON.stringify({ ...(await read(own)), itsOwn: 1 }));
+    const before = [await same(host.second.file), await same(own)];
+    await host.apply({ settings: deny('Glob', 'Write'), beside: deny('Grep'), server: 'one' });
+    expect([await same(host.second.file), await same(own)]).toEqual(before);
+    expect(await host.read()).toMatchObject(deny('Glob', 'Write'));
+    await host.apply({ settings: deny('Glob'), beside: {} });
+    expect(await read(host.second.file)).toMatchObject(deny('Bash(rm:*)'));
+    const left = await read(own);
+    expect(left).toMatchObject({ itsOwn: 1 });
+    expect(JSON.stringify(left)).not.toContain('docs');
   });
 
   test('the same beside a key of its own, where the file is judged with its login', async () => {
