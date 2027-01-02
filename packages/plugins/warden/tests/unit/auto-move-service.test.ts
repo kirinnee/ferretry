@@ -8952,6 +8952,61 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
     should(parseAutoMoveMemory(JSON.parse(JSON.stringify(r.recorded.ledger)))).not.equal(undefined);
   });
 
+  it('should start the five minutes of work over when the ferret stops in between', async () => {
+    const r = subject({ withdraws: true, holdAfter: true, facts: async () => roomFor(100) });
+    const reset = NOW + 180 * MINUTE;
+    await r.sweep(NOW, config(), [limited('s1', 'rate_limited', 'claude-a-wrapper', reset)]);
+    const looks = [
+      'running',
+      'running',
+      'running',
+      'stopped',
+      'running',
+      'running',
+      'running',
+      'running',
+      'running',
+    ] as const;
+
+    for (const [n, status] of looks.entries())
+      await r.sweep(NOW + (n + 1) * MINUTE, config(), [limited('s1', status, 'claude-a-wrapper', reset)]);
+
+    // Five minutes of work are counted from the look after the stop (5 to 9), not from the first one
+    should(r.recorded.withdrawn).have.length(0);
+
+    await r.sweep(NOW + 10 * MINUTE, config(), [limited('s1', 'running', 'claude-a-wrapper', reset)]);
+    should(r.recorded.withdrawn).have.length(1);
+  });
+
+  it('should draw nothing once more when the ferret is on another login at the moment of the draw', async () => {
+    const r = await pickFails(
+      { resetAt: NOW + 3 * HOUR },
+      { landsThenFails: 'the claude of the login ended at its start', landsCode: 'ended_at_start' },
+    );
+    const cards = r.recorded.proposed.length;
+    r.recorded.agents.set('s1', 'claude-c-wrapper');
+
+    await r.sweep(NOW + 3 * HOUR + MINUTE, config(), onB);
+
+    should(r.recorded.proposed.length).equal(cards);
+  });
+
+  it('should not draw the question once more, and say why in the journal, when the ferret cannot be read after a restart', async () => {
+    const r = await pickFails(
+      { resetAt: NOW + 3 * HOUR },
+      { landsThenFails: 'the claude of the login ended at its start', landsCode: 'ended_at_start' },
+    );
+    const restarted = subject({ withdraws: true, holdAfter: true, facts: async () => logins(60, 40, false) });
+    restarted.recorded.ledger = r.recorded.ledger;
+    restarted.recorded.agents.set('s1', 'claude-b-wrapper');
+    const view = limited('s1', 'running', 'claude-b-wrapper');
+    const unreadable = { ...view, config: { ...view.config, harness: undefined } } as unknown as typeof view;
+
+    await restarted.sweep(NOW + 3 * HOUR + MINUTE, config(), [unreadable]);
+
+    should(restarted.recorded.journal).containEql('fleet.warden_card_back_gave_up');
+  });
+
   it('should not count a ferret that does not work (stopped, waiting for a person) as proof that its limit is over', async () => {
     const r = subject({ withdraws: true, holdAfter: true, facts: async () => roomFor(100) });
     const reset = NOW + 180 * MINUTE;
