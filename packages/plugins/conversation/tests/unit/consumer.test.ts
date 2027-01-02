@@ -17,6 +17,22 @@ conversationConformance('fakeConversationFor(board)', () => fakeConversationFor(
 conversationConformance('fakeConversationFor(warden)', () => fakeConversationFor(WARDEN_PLUGIN));
 
 describe('a consumer’s view of Conversation (conversationFor)', () => {
+  test('Writing may leave a note under the next message in Agenda’s voice and nothing else of it', async () => {
+    const core = fakeConversation();
+    const view = conversationFor('writing', core);
+    const note = await view.send(F1, { kind: 'agenda', delivery: 'with-next' }, { message: 'x', sendId: 'w-1' });
+    expect(note.ok).toBe(true);
+    expect(await view.send(F1, { kind: 'agenda' }, { message: 'y', sendId: 'w-2' })).toEqual({
+      ok: false,
+      error: { code: 'forbidden', message: "only Ferretry's Agenda may speak as the Agenda" },
+    });
+    // Any other consumer is still refused the note.
+    const other = conversationFor('lessons', core);
+    expect((await other.send(F1, { kind: 'agenda', delivery: 'with-next' }, { message: 'x', sendId: 'w-3' })).ok).toBe(
+      false,
+    );
+  });
+
   test('KCB-S the Warden claim is the Warden plugin’s alone: any other consumer is refused forbidden before the core is called', async () => {
     const core = fakeConversation();
     for (const consumer of ['board', 'lessons', 'usage', 'warden-impostor', '']) {

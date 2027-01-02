@@ -54,6 +54,12 @@ describe('writing routes through the real host', () => {
       expect(sent[0]?.message).not.toContain('Use six words for titles.');
     }
     expect((await world.conversation.sends(ferretId('gone'))).sends).toEqual([]);
+    // It is a note of Ferretry's under the next message, never a turn and never said in the owner's name.
+    for (const id of ['lead', 'helper']) {
+      const words = await world.conversation.ownerWords(ferretId(id));
+      expect(words.ok && words.value.words).toEqual([]);
+      expect((await world.conversation.sends(ferretId(id))).sends.map(entry => entry.senderKind)).toEqual(['daemon']);
+    }
     // A second, different save is a second message: each change in effect reaches the ferret before its next write.
     const again = doc(await host.request('GET', '/v1/writing'));
     await host.request('PUT', '/v1/writing', { body: { text: 'Use two words for titles.', etag: again.etag } });

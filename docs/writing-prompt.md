@@ -32,28 +32,30 @@ ferret, so it is a plugin's own file (as `lessons.yaml` is), owned by the `writi
   edit is in the next ferret started. Leads and helpers both read it.
 - **Every running ferret** is told when the prompt IN EFFECT changes, whoever changed it: the daemon watches the file,
   not one route, so a Settings save, `fy writing set`/`reset`, `fy config`, a hand edit and the confirm of a held edit
-  all reach it the same way. The telling is a queued message that does not interrupt, one paragraph that opens
-  "Ferretry changed the writing prompt" and says to run `fy writing` and follow what it prints before the ferret's next
-  write. It carries no prompt text, so it is never kept as something the owner said (Conversation's owner-words reader
-  drops a paragraph that opens like that, and Board reads those words as proof of who asked for a task). It is the same
-  kind of message as a passive-learning switch (listed as **live** in [launch-settings.md](launch-settings.md)).
+  all reach it the same way. The telling is a **note under the ferret's next message** (`{ kind: 'agenda', delivery:
+'with-next' }`, [message-delivery.md](message-delivery.md)): one paragraph that opens "Ferretry changed the writing
+  prompt" and says to run `fy writing` and follow what it prints before the ferret's next write. It is never a turn of
+  its own: an idle ferret is not woken and a working one is not interrupted. It carries no prompt text and is never
+  recorded as the owner's words (it is a known sentence of the Mailbox, part Writing, and the app takes it off the
+  bubble again).
   - **Only a change in effect is told.** The daemon remembers the prompt it last told: a rewrite that leaves the prompt
     as it was, a repeated save and a **held** save (the old prompt is still in effect) tell nobody, and the confirm of
     that held edit tells everybody once.
   - **One telling at a time, newest words.** Tellings run in turn, and each compares the prompt in effect when it
     sends with the last told, so an older save never lands after a newer one.
-  - A stopped ferret is not woken; it reads the prompt at its next launch. A ferret that cannot be reached is logged and
-    never fails the save.
-  - **Cost.** A message to a live ferret that is not mid-turn starts a turn, so a change in effect wakes every idle live
-    ferret on the machine once. Conversation offers no "with its next turn" delivery yet.
+  - A stopped ferret is left no note at all (it is not on the list): it reads the prompt at its next launch. A ferret
+    that cannot be reached is logged and never fails the save.
+  - **Cost.** None in turns: no ferret is woken by it. Of several notes waiting for one ferret, only the newest goes.
+  - **Who hears it is unchanged:** every running ferret of the machine, helpers too, each with its own copy (it is an
+    order for its own next write, not news of a task).
 - **Board and Asks** ship the line "follow the writing prompt" (`plugins/board/instructions/*.md`,
   `core/asks/instructions/writing.md`); this plugin ships the prompt itself, so a style change is made once.
 - **`fy writing`** prints the current prompt from the daemon. A running ferret reads it there when it is told the prompt
   changed (above), and Board and Asks tell it to follow what it prints.
 
-Declared gap: the notice goes through the owner's own send path, as a passive-learning switch does (Mailbox has no
-caller for a plugin's own notice; adding one is a core change like the loops caller). What keeps it out of the owner's
-words is its shape (above), not a recorded sender.
+The note is sent by the Writing plugin in the Agenda's note voice, which Conversation lets Writing use for this one
+purpose, as it lets Board and Topics; the Mailbox keeps only the known sentences (`isCarriedNote`), so nothing else
+can go that way.
 
 ## Who changes it
 

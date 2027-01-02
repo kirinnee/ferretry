@@ -17,6 +17,9 @@ export const BOARD_PLUGIN = 'board';
 /** The one consumer besides Agenda that may leave a switch's note for a ferret's next message (`{ kind: 'agenda', delivery: 'with-next' }`, and nothing else of Agenda's voice). */
 export const TOPICS_PLUGIN = 'topics';
 
+/** The plugin that leaves the note that the writing prompt changed (not exported: no part but Writing has a line of its own in Agenda's voice). */
+const WRITING_CONSUMER = 'writing';
+
 /** The one consumer that may send Terminals' notice (a terminal the owner closed). */
 export const TERMINALS_PLUGIN = 'terminals';
 
@@ -47,7 +50,9 @@ export function conversationFor(consumer: string, core: ConversationApi): Conver
   const warden = consumer === WARDEN_PLUGIN;
   const agenda = consumer === AGENDA_PLUGIN;
   // Work and Topics leave their switch's note the same way Agenda does; any other word in Agenda's voice stays Agenda's own.
-  const noteCarrier = agenda || consumer === BOARD_PLUGIN || consumer === TOPICS_PLUGIN;
+  // Writing leaves the line that its prompt changed the same way (no turn, and none for a ferret that rests).
+  const noteCarrier =
+    agenda || consumer === BOARD_PLUGIN || consumer === TOPICS_PLUGIN || consumer === WRITING_CONSUMER;
   const loops = consumer === LOOPS_PLUGIN;
   const terminals = consumer === TERMINALS_PLUGIN;
   const board = consumer === BOARD_PLUGIN;

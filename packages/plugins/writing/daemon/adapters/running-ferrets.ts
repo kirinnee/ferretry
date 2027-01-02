@@ -1,16 +1,20 @@
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
-import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import { carriedNoteId, type ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PromptAnnouncerPort } from '../lib/announcer.ts';
 
 /**
- * How a changed prompt reaches the ferrets that are running: the same way a switched passive-learning setting does
- * (docs/launch-settings.md, Live) — a queued message that does not interrupt, read at the ferret's next turn. A
- * STOPPED ferret is skipped: a send would revive it, and it reads the prompt at its next launch anyway.
+ * How a changed prompt reaches the ferrets that are running: as a NOTE under the next message each one gets anyway
+ * (`{ kind: 'agenda', delivery: 'with-next' }`, docs/message-delivery.md), the way a reworded rule or a switched
+ * mode does. It is no turn: an idle ferret is not woken and a working one is not interrupted, and the ferret reads
+ * `fy writing` before its next write. A STOPPED ferret is left nothing: it is not on the list, and it reads the prompt
+ * at its next launch anyway.
  */
 export class RunningFerrets implements PromptAnnouncerPort {
   constructor(
     private readonly ferrets: Pick<FerretsApi, 'list'>,
     private readonly conversation: Pick<ConversationApi, 'send'>,
+    /** A new id for each note: the same sentence a second time is a second note, and one id is one message. */
+    private readonly newId: () => string,
   ) {}
 
   async running(): Promise<readonly string[]> {
@@ -18,7 +22,11 @@ export class RunningFerrets implements PromptAnnouncerPort {
   }
 
   async tell(ferretId: string, message: string): Promise<void> {
-    const sent = await this.conversation.send(ferretId as FerretId, { kind: 'owner', feature: 'Writing' }, { message });
+    const sent = await this.conversation.send(
+      ferretId as FerretId,
+      { kind: 'agenda', delivery: 'with-next' },
+      { message, sendId: carriedNoteId(`writing-${ferretId}`, this.newId()) },
+    );
     if (!sent.ok) throw new Error(sent.error.message);
   }
 }
