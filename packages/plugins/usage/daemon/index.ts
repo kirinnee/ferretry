@@ -780,7 +780,8 @@ export default implementDaemon(manifest, {
       subscribers: {
         'logins.changed': ({ loginId, change }) => {
           inner.invalidate();
-          quota.keysChanged();
+          // A `status` is about that login alone, and a new number of a login comes with the same word.
+          quota.keysChanged(change === 'status' ? loginId : undefined);
           // Its quota is known before anybody looks or works on it (docs/provider-quotas.md).
           if (change === 'added') void quota.readAdded(loginId);
         },

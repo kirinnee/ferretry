@@ -76,7 +76,8 @@ When somebody is watching, when a login is new, and on one steady round. Never i
   its number from another program, so the computer does not see it come. The word therefore goes out where numbers are handed out: the first
   list that carries a number nobody was told of (another whole percent, or another refill time) publishes `logins.changed` with `status`, and
   the side bar, the composer, Info, New ferret, the move page, Status, Logins and Home read again together. The quota clock makes that list
-  itself right after a read. A page that is hidden reads when it is shown. The two minutes above stay for a word that was lost. GAP: a
+  itself right after a read. The fleet is not planned again at it, and no maker is asked again with a key it
+  refused because another login has a new number. A page that is hidden reads when it is shown. The two minutes above stay for a word that was lost. GAP: a
   provider's money (a balance, this month's spend) is not told; it follows with the next read.
 - A quota, balance or key-info endpoint answers about the account. Nothing here sends a prompt.
 
