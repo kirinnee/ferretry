@@ -77,6 +77,8 @@ import {
   FerretLaunchSecretFiles,
   FerretSummaryFiles,
   FerretWaitFiles,
+  TerminalRoots,
+  typedIn,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { harnessFrom, harnessKeysFrom } from './lib/harnesses.ts';
@@ -1484,7 +1486,16 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       // The project stamped on the ferret's record when it started; none for a ferret it does not hold (the Vault then
       // resolves the machine's secrets only).
       'secrets.ferret-projects:ferrets': ferretProjects(registry),
-      'agenda.context:ferrets': ferretsAgendaContext(registry, ready, archivedSummaryReader(kernel.state, registry)),
+      'agenda.context:ferrets': ferretsAgendaContext(
+        registry,
+        ready,
+        archivedSummaryReader(kernel.state, registry),
+        async call =>
+          await typedIn(call, {
+            daemonId: kernel.identity.daemonId,
+            handOf: hooks.contributions(TerminalRoots).find(entry => entry.item.handOf !== undefined)?.item.handOf,
+          }),
+      ),
       'sync.objects': ferretSyncObjects(fleetSync),
       'bearers:ferret': {
         mutationReady: () => relocations.available,

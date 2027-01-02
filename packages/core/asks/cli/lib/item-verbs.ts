@@ -1,4 +1,5 @@
 import type { CliContext, Manifest, VerbInvocation } from '@ferretry/kernel/manifest';
+import { ferretHere } from '@ferretry/kernel/contract';
 import type { AsksController } from './controller.ts';
 import { milliseconds } from '@ferretry/std';
 import { RouteAgendaGateway } from './gateway.ts';
@@ -20,7 +21,7 @@ type ItemVerbContext<M extends Manifest> = Pick<
 /**
  * The wiring every item verb shares, whichever plugin declares it: Asks' (`add`, `show`, `ls`, `done`, `dismiss`) and
  * Agenda's owner-side ones. `make` builds the controller (Asks' own, or Agenda's that extends it) over the gateway, the
- * terminal and the ferret this process runs inside (`FY_SESSION_ID`). `item` is one verb: its grammar reads the words as
+ * terminal and the ferret this process runs inside (`FY_SESSION_ID`, else the one its terminal stands under). `item` is one verb: its grammar reads the words as
  * typed, the controller does the rest, and a failure is its sentence with exit 1 as v4's parser did.
  */
 export function itemVerbs<M extends Manifest, C extends AsksController>(
@@ -39,7 +40,7 @@ export function itemVerbs<M extends Manifest, C extends AsksController>(
         async ms => void (await sleep?.(milliseconds(ms))),
       ),
       { success: message => io.out(`${message}\n`), diagnostic: message => io.err(`${message}\n`) },
-      own,
+      ferretHere(env),
       readText === undefined ? undefined : { read: readText },
       () => {
         if (clock === undefined) throw new Error('this fy has no clock to read a time against');
