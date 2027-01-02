@@ -930,6 +930,8 @@ describe('`fyd tails link`', () => {
         dial: stuck === 'dial' ? () => new Promise(() => undefined) : async () => silent(),
       }),
     ).then(exit => (code = exit));
+    // The hello's keys are reckoned in real time: the made-up clock stands until the code itself has been sent.
+    if (stuck === 'code') await until(() => sent === 2, 'the code being sent');
     for (let step = 0; step < 200 && code === undefined; step += 1) {
       await rig.clock.advance(milliseconds(1_000));
       await new Promise(resolve => setTimeout(resolve, 5));
